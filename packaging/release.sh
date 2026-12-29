@@ -16,11 +16,16 @@ git fetch -q origin main
 
 mac=$from/AgentMind-$version-macos-aarch64.tar.gz
 windows=$from/AgentMind-$version-windows-x86_64.tar.gz
-image=$from/AgentMind-$version-arm64.dmg
-installer=$from/AgentMind-$version-x64-setup.exe
-for file in "$mac" "$windows" "$image" "$installer"; do
-    [ -f "$file" ] || { echo "$file is missing." >&2; exit 1; }
+# What people download by hand, with the names from the scripts beside this one.
+set -- "$from/AgentMind-$version-arm64.dmg" "$from/AgentMind-$version-x64-setup.exe" \
+    "$from/agentmind_${version}_amd64.deb" "$from/agentmind_${version}_arm64.deb" \
+    "$from/agentmind-$version-1.x86_64.rpm" "$from/agentmind-$version-1.aarch64.rpm" \
+    "$from/agentmind-$version-linux-x86_64.tar.gz" "$from/agentmind-$version-linux-aarch64.tar.gz"
+missing=
+for file in "$mac" "$windows" "$@"; do
+    [ -s "$file" ] || { echo "$file is missing." >&2; missing=1; }
 done
+[ -z "$missing" ] || exit 1
 
 # An app with no key in it, or another one, would never take an update again.
 public=$(cargo run -q --release -p agentmind-desktop --example release -- "$key")
@@ -28,6 +33,11 @@ grep -q "^const KEY: &str = \"$public\";" crates/desktop/src/update.rs || {
     echo "KEY in crates/desktop/src/update.rs is not the public half of this key: $public" >&2
     exit 1
 }
+# The same for packages from before the key was there, and for those of a test, which take any key.
+for file in "$mac" "$windows" "$from/agentmind-$version-linux-x86_64.tar.gz" "$from/agentmind-$version-linux-aarch64.tar.gz"; do
+    tar -xOzf "$file" | LC_ALL=C grep -aq "$public" || { echo "$file was built without this key." >&2; exit 1; }
+    ! tar -xOzf "$file" | LC_ALL=C grep -aq AGENTMIND_TEST_KEY || { echo "$file was built for a test." >&2; exit 1; }
+done
 
 list=$(mktemp -d)
 trap 'rm -rf "$list"' EXIT
@@ -36,5 +46,5 @@ cargo run -q --release -p agentmind-desktop --example release -- \
     "$key" "$version" "$repo/releases/download/$tag" "$mac" "$windows" > "$list/versions"
 # As a draft, because computers must not find the list before the packages are there.
 gh release create "$tag" --draft --target "$(git rev-parse HEAD)" --title "AgentMind $version" --generate-notes \
-    "$mac" "$windows" "$image" "$installer" "$list/versions"
+    "$mac" "$windows" "$@" "$list/versions"
 echo "Look at the draft. This makes it public: gh release edit $tag --draft=false --latest"

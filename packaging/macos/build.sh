@@ -7,6 +7,8 @@ out=$target/macos
 app=$out/dmg/AgentMind.app
 
 sh packaging/licenses.sh
+# Without the name of the person who builds it.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"
 cargo build --release --locked -p agentmind-desktop -p agentmind-cli
 version=$(cargo pkgid -p agentmind-desktop)
 version=${version##*[#@]}
@@ -32,7 +34,7 @@ codesign --force --sign - --options runtime "$app"
 codesign --verify --strict --deep "$app"
 
 # What a running AgentMind downloads. Without COPYFILE_DISABLE, a Mac adds files of its own beside each one.
-COPYFILE_DISABLE=1 tar -czf "$out/AgentMind-$version-macos-$(uname -m | sed s/arm64/aarch64/).tar.gz" -C "$out/dmg" AgentMind.app
+COPYFILE_DISABLE=1 tar -czf "$out/AgentMind-$version-macos-$(uname -m | sed s/arm64/aarch64/).tar.gz" --uid 0 --gid 0 --numeric-owner -C "$out/dmg" AgentMind.app
 
 ln -s /Applications "$out/dmg/Applications"
 dmg=$out/AgentMind-$version-$(uname -m).dmg

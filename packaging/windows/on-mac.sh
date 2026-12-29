@@ -24,7 +24,7 @@ printf '#!/bin/sh\nexec "%s/x86_64-w64-mingw32-windres" "$@"\n' "$mingw" > "$out
 chmod +x "$out/bin/x86_64-w64-mingw32-windres"
 export PATH="$out/bin:$PATH"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$mingw/x86_64-w64-mingw32-clang"
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-static"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=~" # Without the name of who builds it.
 export CC_x86_64_pc_windows_gnullvm="$mingw/x86_64-w64-mingw32-clang"
 export CXX_x86_64_pc_windows_gnullvm="$mingw/x86_64-w64-mingw32-clang++"
 export AR_x86_64_pc_windows_gnullvm="$mingw/llvm-ar"
@@ -40,7 +40,7 @@ cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hoo
 cp LICENSE "$target/THIRD-PARTY-LICENSES.html" crates/desktop/fonts/*-OFL.txt "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$app/"
 version=$(cargo pkgid -p agentmind-desktop)
 version=${version##*[#@]}
-(cd "$out" && COPYFILE_DISABLE=1 tar -czf "AgentMind-$version-windows-x86_64.tar.gz" AgentMind)
+(cd "$out" && COPYFILE_DISABLE=1 tar -czf "AgentMind-$version-windows-x86_64.tar.gz" --uid 0 --gid 0 --numeric-owner AgentMind)
 installer=$out/AgentMind-$version-x64-setup.exe
 # Without a UTF-8 locale makensis crashes.
 LC_ALL=en_US.UTF-8 makensis -V2 -WX "-DVERSION=$version" "-DAPP=$app" "-DOUT=$installer" packaging/windows/agentmind.nsi
