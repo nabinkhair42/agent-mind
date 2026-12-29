@@ -8,7 +8,7 @@ use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::{Act, Does, Lead, Wish};
-use agentmind::suggested::Suggestion;
+use agentmind::suggested::Told;
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -271,7 +271,7 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     /// See `Ask::Suggestions`. This and the next one are only asked for a computer that this one `trusts`.
-    fn suggestions(&self, _session: &str, _open: &[String]) -> Result<Vec<Suggestion>, String> {
+    fn suggestions(&self, _session: &str, _open: &[String]) -> Result<Told, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Starts it, or puts it away. Does nothing when that was done before. Can take half a minute.

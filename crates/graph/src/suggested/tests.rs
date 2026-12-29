@@ -179,3 +179,51 @@ fn a_reminder_beside_a_message_that_waited_counts_too() {
     lab.write(A, &[json!({"type":"attachment","timestamp":at,"attachment":{"type":"reminder","content":reminder}})]);
     assert_eq!(lab.all()[0].began, Some(None));
 }
+
+#[test]
+fn a_link_of_the_app_leads_to_the_session_that_the_record_names() {
+    const C: &str = "33333333-3333-3333-3333-333333333333";
+    let mut lab = Lab::new("links");
+    let [asked, first, later] = [50, 40, 30].map(|ago| lab.at(ago));
+    let links = |lab: &Lab, of: &str| lab.store.app_sessions(&format!("session:{of}")).unwrap();
+    let is = |app: &str, session: &str| (app.to_string(), format!("session:{session}"));
+    lab.write(A, &[user(&asked, "Start two")]);
+    lab.write(A, &suggests(&first, 1, json!({})));
+    lab.write(
+        A,
+        &[
+            call(&first, "s", "start_session", json!({"initiation":"user_asked","title":"Draw","prompt":"Draw it"})),
+            result(&first, "s", "Started session \"Draw\" (session_id: local_draw, name: draw)."),
+            // Another tool read the record of somebody else.
+            says(&first, json!({"type":"tool_use","id":"r","name":"Read","input":{"file_path":"/none/a.jsonl"}})),
+            result(&first, "r", "Started session \"Draw\" (session_id: local_theirs, name: x). The session \"Draw\" you started (local_theirs) ended. Its Claude Code session is 44444444-4444-4444-4444-444444444444."),
+            user(&later, "<system-reminder>The user started your proposal task_1 (\"Task 1\") as session local_one.</system-reminder>"),
+        ],
+    );
+    assert!(links(&lab, A).is_empty(), "nobody knows them here yet");
+    lab.write(B, &[user(&first, "Draw it"), json!({"type":"custom-title","customTitle":"Draw"})]);
+    lab.write(C, &[user(&later, "Goal"), json!({"type":"custom-title","customTitle":"Task 1"})]);
+    assert_eq!(links(&lab, A), [is("local_draw", B), is("local_one", C)]);
+    assert!(links(&lab, B).is_empty(), "it counts only where the record says it");
+
+    // The app says it for certain, also when a person gave the session another name. The first one has no id yet.
+    let note = |quote: &str| {
+        format!(
+            "The session {quote}Paint{quote} you started (local_none) finished a turn. The session {quote}Task 1{quote} you started (local_one) \
+             finished a turn (branch {quote}x{quote}). Its Claude Code session is {B}."
+        )
+    };
+    let mut told = user(&later, &note("\""));
+    told["hostSaysNotTyped"] = json!(true);
+    lab.write(A, &[told]);
+    assert_eq!(links(&lab, A), [is("local_draw", B), is("local_one", B)]);
+    assert_eq!(lab.all()[0].began, Some(Some(format!("session:{B}"))), "the card knows it too");
+    lab.write(
+        B,
+        &[
+            user(&later, "Go on"),
+            json!({"type":"attachment","timestamp":later,"attachment":{"type":"reminder","content":note("\"")}}),
+        ],
+    );
+    assert_eq!(links(&lab, B), [is("local_one", B)]);
+}

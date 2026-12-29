@@ -2,10 +2,12 @@
 //! up, see `github::Address`.
 
 use super::files::{Files, InFile, InPicture, Spot};
-use super::now;
+use super::transcript::Transcript;
+use super::{OpenSession, Shared, now, preview};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::github::{self, Address, Item, Refused, State};
+use agentmind_desktop::graph::Session;
 use agentmind_desktop::{files, pictures, words};
 use gpui_kit::component::text::{CaretAffinity, TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -23,6 +25,19 @@ pub fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// A footnote of this text, or the way back from it. The kit names them so, and goes there itself.
+fn is_footnote(url: &str, body: &str) -> bool {
+    let place = url.strip_prefix("#fnref-").or(url.strip_prefix("#fn-"));
+    body.contains("[^") && place.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '-'))
+}
+
+/// What a link leads to, for its card.
+#[derive(Clone)]
+enum Leads {
+    Web(SharedString),
+    Session(Arc<Session>, Box<Shared>),
+}
+
 #[derive(Clone)]
 pub struct Rich {
     pub files: Entity<Files>,
@@ -34,35 +49,44 @@ impl Rich {
         Self { files: cx.new(|_| Files::default()), card: cx.new(|_| LinkCard::default()) }
     }
 
-    /// `from` is the state and the source of the text, to find the place of a link.
+    /// `body` is the source of the text, with its state to find the place of a link. `view` knows the sessions that it links.
     pub fn show(
         &self,
         text: TextView,
-        from: Option<(Entity<TextViewState>, SharedString)>,
+        (body, state): (SharedString, Option<Entity<TextViewState>>),
+        view: &Entity<Transcript>,
         spot: Option<Spot>,
     ) -> TextView {
         let (hovered, clicked) = (self.card.clone(), self.card.clone());
+        let ([drawn, rested, opened], source) = ([(); 3].map(|()| view.clone()), body.clone());
         text.plugin(InFile(self.files.clone()))
             .plugin(InPicture { files: self.files.clone(), alone: false, spot: None })
             .plugin(InPicture { files: self.files.clone(), alone: true, spot })
-            // A link to nowhere is text. A footnote leads to another place in the same text.
-            .link(|link, _| (is_web(&link.url) || link.url.starts_with('#')).then(|| link.clone()))
+            // A link to nowhere is text.
+            .link(move |link, cx| {
+                let goes = is_web(&link.url) || is_footnote(&link.url, &body);
+                (goes || drawn.read(cx).linked(&link.url).is_some()).then(|| link.clone())
+            })
             .on_link_hover(move |url, window, cx| {
-                let url = url.filter(|url| is_web(url)).cloned();
-                let pointer = window.mouse_position();
-                let place =
-                    url.as_ref().and(from.as_ref()).and_then(|(state, source)| place(state.read(cx), source, pointer));
-                hovered.update(cx, |card, cx| {
-                    card.rest(
-                        url.map(|url| (url, place.unwrap_or(Bounds::new(pointer, size(px(0.), theme::APART))))),
-                        cx,
-                    )
+                let leads = url.and_then(|url| {
+                    let view = rested.read(cx);
+                    let session = || Some(Leads::Session(view.linked(url)?, Box::new(view.shared())));
+                    if is_web(url) { Some(Leads::Web(url.clone())) } else { session() }
                 });
+                let pointer = window.mouse_position();
+                let place = leads.as_ref().and(state.as_ref()).and_then(|on| place(on.read(cx), &source, pointer));
+                let place = place.unwrap_or(Bounds::new(pointer, size(px(0.), theme::APART)));
+                hovered.update(cx, |card, cx| card.rest(leads.map(|leads| (leads, place)), cx));
             })
             .on_link_click(move |url, event, _, cx| {
                 clicked.update(cx, |card, cx| card.put_away(cx));
-                if !event.is_right_click() && is_web(url) {
+                if event.is_right_click() {
+                    return;
+                }
+                if is_web(url) {
                     cx.open_url(url);
+                } else if let Some(session) = opened.read(cx).linked(url) {
+                    opened.update(cx, |_, cx| cx.emit(OpenSession { id: session.id.clone(), hit: None }));
                 }
             })
     }
@@ -92,7 +116,7 @@ struct Known {
 
 /// A view of its own, so that nothing else is drawn again with it.
 pub struct LinkCard {
-    open: Option<(SharedString, Bounds<Pixels>)>,
+    open: Option<(Leads, Bounds<Pixels>)>,
     resting: Task<()>,
     known: HashMap<Address, Known>,
     /// The pictures of the authors. None for one without.
@@ -117,19 +141,21 @@ impl Default for LinkCard {
 }
 
 impl LinkCard {
-    fn rest(&mut self, on: Option<(SharedString, Bounds<Pixels>)>, cx: &mut Context<Self>) {
+    fn rest(&mut self, on: Option<(Leads, Bounds<Pixels>)>, cx: &mut Context<Self>) {
         self.put_away(cx);
-        let Some((url, place)) = on else { return };
+        let Some((leads, place)) = on else { return };
         self.resting = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(address) = Address::parse(&url) {
-                    this.ask(address, cx);
+                if let Leads::Web(url) = &leads {
+                    if let Some(address) = Address::parse(url) {
+                        this.ask(address, cx);
+                    }
+                    if url.starts_with("https://") {
+                        this.visit(files::site(url), cx);
+                    }
                 }
-                if url.starts_with("https://") {
-                    this.visit(files::site(&url), cx);
-                }
-                this.open = Some((url, place));
+                this.open = Some((leads, place));
                 cx.notify();
             });
         });
@@ -327,30 +353,33 @@ fn address(url: &str, icon: Option<Arc<RenderImage>>, cx: &App) -> Div {
 
 impl Render for LinkCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((url, link)) = &self.open else { return div().absolute() };
-        let looked_up = Address::parse(url).and_then(|at| {
-            self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known))
-        });
-        let content = match looked_up {
-            Some((at, known)) => self.item(&at, known.item.as_ref(), cx),
-            None => address(url, self.icons.get(files::site(url)).cloned().flatten(), cx),
+        let Some((leads, link)) = &self.open else { return div().absolute() };
+        let card = match leads {
+            Leads::Session(session, shared) => preview::card(session, shared, window, cx),
+            Leads::Web(url) => {
+                let looked_up = Address::parse(url).and_then(|at| {
+                    self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known))
+                });
+                let content = match looked_up {
+                    Some((at, known)) => self.item(&at, known.item.as_ref(), cx),
+                    None => address(url, self.icons.get(files::site(url)).cloned().flatten(), cx),
+                };
+                let theme = cx.theme();
+                div()
+                    .w(theme::LINK_CARD_WIDTH)
+                    .p(theme::APART)
+                    .rounded(theme::CARD_RADIUS)
+                    .border_1()
+                    .border_color(theme.foreground.opacity(0.08))
+                    .bg(theme.popover)
+                    .shadow_lg()
+                    .text_size(theme::BODY)
+                    .line_height(theme::CARD_LINE)
+                    .text_color(theme.foreground)
+                    .child(content)
+            }
         };
-        let theme = cx.theme();
-        let card = div()
-            .id("link-card")
-            .role(Role::Tooltip)
-            .w(theme::LINK_CARD_WIDTH)
-            .p(theme::APART)
-            .rounded(theme::CARD_RADIUS)
-            .border_1()
-            .border_color(theme.foreground.opacity(0.08))
-            .bg(theme.popover)
-            .shadow_lg()
-            .text_size(theme::BODY)
-            .line_height(theme::CARD_LINE)
-            .text_color(theme.foreground)
-            .child(content)
-            .test_support();
+        let card = card.id("link-card").role(Role::Tooltip).test_support();
         let fits = link.bottom() + theme::LINK_CARD + theme::APART * 3. < window.viewport_size().height;
         let (corner, y) = if fits {
             (Anchor::TopLeft, link.bottom() + theme::TIGHT)
@@ -379,12 +408,23 @@ mod tests {
         assert!(of("見て\u{3000}https://a.example", "a.ex").unwrap().starts_with("https"));
     }
 
+    #[test]
+    fn only_a_footnote_of_the_same_text_is_one() {
+        let body = "See[^1] and[^a]\n\n[^1]: Here";
+        for (url, is) in
+            [("#fn-1", true), ("#fnref-1-2", true), ("#fn-", false), ("#terminal/7", false), ("#local_a", false)]
+        {
+            assert_eq!(is_footnote(url, body), is, "{url}");
+        }
+        assert!(!is_footnote("#fn-1", "[See](#fn-1)"));
+    }
+
     #[gpui_kit::test]
     fn only_a_rest_on_a_link_opens_its_card_and_only_github_is_asked(cx: &mut TestAppContext) {
         // The icon of this site counts as asked for: a test asks nobody.
         let icons = HashMap::from([("github.com".to_string(), None)]);
         let card = cx.update(|cx| cx.new(|_| LinkCard { icons, ..LinkCard::default() }));
-        let on = |url: &'static str| Some((SharedString::from(url), Bounds::default()));
+        let on = |url: &'static str| Some((Leads::Web(url.into()), Bounds::default()));
         let pass = |on: Option<_>, ms: u64, cx: &mut TestAppContext| {
             card.update(cx, |card, cx| card.rest(on, cx));
             cx.executor().advance_clock(Duration::from_millis(ms));

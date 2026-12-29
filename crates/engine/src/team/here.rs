@@ -16,7 +16,7 @@ use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::store::{Act, Store, Wish, held};
-use agentmind::suggested::Suggestion;
+use agentmind::suggested::Told as InConversation;
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
@@ -147,7 +147,7 @@ impl Handler for Here {
         crate::lead::act(&self.folders, &self.store, &self.agents, &by, session, act)
     }
 
-    fn suggestions(&self, session: &str, open: &[String]) -> Reply<Vec<Suggestion>> {
+    fn suggestions(&self, session: &str, open: &[String]) -> Reply<InConversation> {
         row(&held(&self.store), &own(session), ["session", "session"])?;
         self.starts.suggestions(session, open)
     }

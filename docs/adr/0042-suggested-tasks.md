@@ -24,5 +24,5 @@ A session can suggest a task for a session of its own. Claude's app shows it as 
 
 - While that device is offline, the others show no cards of it. A teammate never sees one.
 - **Two clicks at the same moment in AgentMind and in Claude's app can start it twice.** Neither program hears of the other before the next message.
-- The app does not say which session it started. AgentMind finds it by its title, and says "Started in Claude's app" when none or several have it.
+- The app says which session it started only [once that one ended a turn](../providers/claude-code.md#links-to-sessions). Until then AgentMind finds it by its title, and says "Started in Claude's app" when none or several have it.
 - A person's "Dismiss" in Claude's app is not known to leave a mark in the transcript, so such a card can still have its button here.

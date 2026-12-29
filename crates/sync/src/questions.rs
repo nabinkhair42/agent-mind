@@ -191,7 +191,7 @@ pub(crate) enum Ask {
     Wish {
         wish: Wish,
     },
-    /// The tasks that a session suggests, and what the person does with one. `open` has the ids of those whose plan is wanted.
+    /// The tasks that a session suggests, with the sessions that it links, and what the person does with one. `open` has the ids of those whose plan is wanted.
     /// Only for a computer whose `Live` says `suggests`.
     Suggestions {
         session: String,

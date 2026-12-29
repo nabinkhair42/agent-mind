@@ -7,7 +7,7 @@ use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::{Act, Wish};
-use agentmind::suggested::Suggestion;
+use agentmind::suggested::Told;
 use agentmind::usage::Breakdown;
 use agentmind_changes::{Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
@@ -158,10 +158,10 @@ impl Team {
     }
 
     /// The ids in them are those there. What is open beyond the first 50 has no plan.
-    pub async fn suggestions(&self, computer: &str, session: &str, open: &[String]) -> Res<Vec<Suggestion>> {
+    pub async fn suggestions(&self, computer: &str, session: &str, open: &[String]) -> Res<Told> {
         let open = open.iter().take(MOST_OPEN).cloned().collect();
-        let all: Vec<Suggestion> = self.ask(computer, &Ask::Suggestions { session: session.into(), open }).await?;
-        Ok(tokio::task::spawn_blocking(|| all.into_iter().map(Suggestion::checked).collect()).await?)
+        let told: Told = self.ask(computer, &Ask::Suggestions { session: session.into(), open }).await?;
+        Ok(tokio::task::spawn_blocking(|| told.checked()).await?)
     }
 
     /// Can take half a minute. Done twice, it starts once.

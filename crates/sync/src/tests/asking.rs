@@ -3,7 +3,7 @@ use agentmind::background::Task;
 use agentmind::live::{Answer, AskedQuestion, Doing, Said};
 use agentmind::steps::Output;
 use agentmind::store::Wish;
-use agentmind::suggested::{Stage, Suggestion};
+use agentmind::suggested::{Stage, Suggestion, Told};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_reach_one_computer_once() {
@@ -203,7 +203,8 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         (Some(9), None)
     );
 
-    let tasks = cat.suggestions(&ana.id(), "s", &[]).await.unwrap();
+    let Told { tasks, links } = cat.suggestions(&ana.id(), "s", &[]).await.unwrap();
+    assert_eq!(links, [("local_1".to_string(), "session:b".to_string())]);
     assert_eq!((tasks.len(), tasks[0].brief.as_str()), (1, "password=[secret removed: password]"));
     cat.suggested(&ana.id(), "s", "task_1", true).await.unwrap();
     assert!(cat.suggested(&ana.id(), "s", "task_1", false).await.is_err());
@@ -297,10 +298,11 @@ impl Handler for Models {
     fn permit(&self, session: &str, id: &str, answer: &Answer) -> Result<(), String> {
         if (session, id) == ("s", "p1") && *answer != Answer::Deny { Ok(()) } else { Err("another question".into()) }
     }
-    fn suggestions(&self, _: &str, _: &[String]) -> Result<Vec<Suggestion>, String> {
+    fn suggestions(&self, _: &str, _: &[String]) -> Result<Told, String> {
         let (id, brief) = ("task_1".into(), "password=zebrafish1".into());
         let (after, title) = ("message:s:1".into(), "Draw".into());
-        Ok(vec![Suggestion { id, after, title, brief, plan: None, stage: Stage::Open }])
+        let task = Suggestion { id, after, title, brief, plan: None, stage: Stage::Open };
+        Ok(Told { tasks: vec![task], links: vec![("local_1".into(), "session:b".into())] })
     }
     fn suggested(&self, session: &str, id: &str, start: bool) -> Result<(), String> {
         if (session, id, start) == ("s", "task_1", true) { Ok(()) } else { Err("not that one".into()) }

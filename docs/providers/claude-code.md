@@ -41,11 +41,20 @@ Messages that sessions of Claude Code send each other (`SendMessage`) are not do
 Claude's app keeps each of its cards as a call of a tool of its own. The forms of 1 to 3 are from the record of one session of 29 December 2026, and the fourth was never seen:
 
 1. `mcp__ccd_session__start_session` with `initiation: "own_initiative"`, `title`, `prompt` and `background`, and sometimes `model`, `effort` and `use_worktree`. Other values of `initiation` start at once or ask at once, so they are no card. The result says `Proposed "<title>" (task_id: task_…)`. Without that the app did not take it.
-2. When the person starts one, the next message to the agent has a reminder: `The user started your proposal task_… ("<title>") as session local_…`. That id is the app's own and leads to no transcript.
+2. When the person starts one, the next message to the agent has a reminder: `The user started your proposal task_… ("<title>") as session local_…`. That id is the app's own. [Which session it is](#links-to-sessions).
 3. `mcp__ccd_session__dismiss_task` with the `task_id` takes a card away. After seven days it goes by itself.
 4. The agent can start one with only its `proposal_id`, once the person said so. AgentMind counts it as started when the result names a `local_…`.
 
 `target`, `host`, `preset`, `environment`, `repository` and `cwd` are for another place (from the description of the tool), so AgentMind does not start those.
+
+### Links to sessions
+
+An answer in Claude's app links a session as `[title](#local_<uuid>)`, or as `claude://claude.ai/epitaxy/local_<uuid>`. That id is the app's own. The record of the session with the link tells which session it is, in three places:
+
+1. For certain, in the news that one ended: `The session "<title>" you started (local_…) finished a turn (branch "…"). Its Claude Code session is <uuid>.`
+2. By the title only, in the reminder of a started card, and in the result of the tool: `Started session "<title>" (session_id: local_…, name: …)`.
+
+AgentMind keeps these pairs for that one session (`app_session` in `crates/graph/src/suggested.rs`), so a link never leads to what the record of another session says. What any other tool printed does not count, because it can quote a record. `#terminal/…` is a tab of the app and leads nowhere here.
 
 ## Live state
 

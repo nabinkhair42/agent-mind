@@ -14,7 +14,7 @@ use agentmind::modes::{self, offered, unchecked};
 use agentmind::secrets::clean;
 use agentmind::steps::transcript;
 use agentmind::store::Store;
-use agentmind::suggested::{How, Suggested, Suggestion};
+use agentmind::suggested::{How, Suggested, Told};
 use agentmind_messaging::{self as messaging, Approval, Plan, RUNNING, Wanted, Wants};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
@@ -283,7 +283,7 @@ impl Starts {
 
     /// `session` is the agent's own id of one of this device, and `open` has the ids of those whose plan is wanted: looking
     /// for that can take seconds.
-    pub fn suggestions(&self, session: &str, open: &[String]) -> Reply<Vec<Suggestion>> {
+    pub fn suggestions(&self, session: &str, open: &[String]) -> Reply<Told> {
         let store = self.store()?;
         let mut all = messaging::suggestions(&store, session).map_err(text)?;
         let known = if open.is_empty() { Vec::new() } else { suggested(&store, session)? };
@@ -292,7 +292,8 @@ impl Starts {
             // Without it the card says less, and a start says why.
             one.plan = known.and_then(|known| self.plan_as(&store, session, known).ok());
         }
-        Ok(all)
+        let links = store.app_sessions(&format!("session:{session}")).map_err(text)?;
+        Ok(Told { tasks: all, links })
     }
 
     /// The click of the person, on this device or on another one of theirs. Can take half a minute. Nothing happens when it

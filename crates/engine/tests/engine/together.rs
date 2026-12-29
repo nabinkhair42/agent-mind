@@ -660,7 +660,7 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
         assert!(asks.join().unwrap().contains(&format!("session:{TASK}")));
     });
     assert!(task().contains("Draw it here"));
-    let began = app.suggestions(&here.open, &[]).unwrap().pop().unwrap().one;
+    let began = app.suggestions(&here.open, &[]).unwrap().tasks.pop().unwrap().one;
     assert_eq!((began.title.as_str(), began.stage), ("Draw it here", Stage::Began(format!("session:{TASK}"))));
     a_suggested_task_starts_once(here, &mine, other);
     app.set_mine(&bens, false).unwrap();
@@ -681,18 +681,22 @@ fn a_suggested_task_starts_once(here: &Here, mine: &Store, other: &Arc<App>) {
         mine.conn.execute(sql, [open.as_str(), id, how]).unwrap();
     }
     let stage = |app: &App, session: &str, id: &str| {
-        let all = app.suggestions(session, &[]).unwrap();
+        let all = app.suggestions(session, &[]).unwrap().tasks;
         all.into_iter().find(|one| one.one.id == id).map(|one| one.one.stage)
     };
     assert!(until_true(20, &|| stage(other, &there, "task_a") == Some(Stage::Open)));
     for (app, session) in [(app, open), (&**other, &there)] {
-        let all = app.suggestions(session, &["task_a".into()]).unwrap();
+        let all = app.suggestions(session, &["task_a".into()]).unwrap().tasks;
         let one = all.iter().find(|one| one.one.id == "task_a").unwrap();
         assert!(app.messages(session, Place::Latest).unwrap().messages.iter().any(|message| message.key == one.key));
         let plan = one.one.plan.clone().unwrap();
         assert_eq!((plan.agent.as_str(), plan.mode.as_str()), ("codex", "Read only"), "its mode is not known");
         assert_eq!(fs::canonicalize(&plan.folder).unwrap(), fs::canonicalize(&here.shop).unwrap());
     }
+    let link = "INSERT INTO app_session VALUES (?1, 'local_b', 'Fix', '', ?2)";
+    mine.conn.execute(link, [open.as_str(), ASKS]).unwrap();
+    assert_eq!(app.suggestions(open, &[]).unwrap().links["local_b"], format!("session:{ASKS}"));
+    assert_eq!(other.suggestions(&there, &[]).unwrap().links["local_b"], format!("session:@1/{ASKS}"));
     let task = root.join("codex-task");
     other.start_suggestion(&there, "task_a").unwrap();
     let got = fs::read_to_string(&task).unwrap();

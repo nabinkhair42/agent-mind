@@ -41,7 +41,7 @@ pub(crate) enum Event {
 /// Without parsing, because bookkeeping rows make up most of a transcript.
 pub(super) fn wanted(agent: Agent, line: &[u8]) -> bool {
     static CLAUDE: LazyLock<bytes::Regex> = LazyLock::new(|| {
-        bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)"|your proposal task_"#).expect("a valid pattern")
+        bytes::Regex::new(r#""type":"(?:user|assistant|ai-title|custom-title|agent-name|queued_command|permission-mode|relocated)"|"subtype":"(?:turn_duration|compact_boundary)"|your proposal task_|Its Claude Code session is "#).expect("a valid pattern")
     });
     static CODEX: LazyLock<bytes::Regex> = LazyLock::new(|| {
         bytes::Regex::new(r#""(?:response_item|session_meta|turn_context|(?:task|turn)_(?:started|complete)|turn_aborted|token_count|token_usage_record)"|"type":"Reasoning""#).expect("a valid pattern")

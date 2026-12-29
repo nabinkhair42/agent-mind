@@ -279,6 +279,10 @@ impl Transcript {
         }
     }
 
+    pub fn shared(&self) -> Shared {
+        self.shared.clone()
+    }
+
     /// None while the end of the conversation is not loaded.
     pub fn asked(&self) -> Option<Vec<(i64, Arc<str>)>> {
         let whole = matches!(self.answer, Some(Ok(()))) && !self.newer;

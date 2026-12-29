@@ -141,7 +141,7 @@ pub fn prose(
         .code_block_actions(|block, window, cx| corner(block, None, window, cx))
         // What an agent wrote must not make this computer fetch anything.
         .image_source(|_| ImageSource::Resource(Resource::Embedded("".into())));
-    rich.show(text, state.map(|state| (state, body.clone())), message.map(|message| view.read(cx).spot(message, cx)))
+    rich.show(text, (body.clone(), state), view, message.map(|message| view.read(cx).spot(message, cx)))
 }
 
 #[derive(Clone)]

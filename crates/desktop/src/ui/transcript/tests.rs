@@ -764,7 +764,7 @@ fn only_what_the_agent_wrote_to_its_end_can_be_run(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn suggested_tasks_stand_below_their_answer_and_say_what_became_of_them(cx: &mut TestAppContext) {
-    use agentmind_desktop::app::{Stage, Suggested, Suggestion};
+    use agentmind_desktop::app::{InConversation, Stage, Suggested, Suggestion};
     let (view, cx) = window("suggested", Live::default(), cx);
     cx.simulate_resize(size(px(800.), px(900.)));
     let task = |id: &str, stage: Stage| Suggested {
@@ -782,7 +782,7 @@ fn suggested_tasks_stand_below_their_answer_and_say_what_became_of_them(cx: &mut
     let began = Session { id: "session:b".into(), state: State::Working, ..Session::default() };
     view.update(cx, |view, _| view.shared.sessions.borrow_mut().push(Arc::new(began)));
     let seen = |cx: &mut VisualTestContext, all: Vec<Suggested>| {
-        view.update(cx, |view, cx| view.show_tasks(all, cx));
+        view.update(cx, |view, cx| view.show_tasks(InConversation { tasks: all, ..Default::default() }, cx));
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -806,4 +806,28 @@ fn suggested_tasks_stand_below_their_answer_and_say_what_became_of_them(cx: &mut
     let (card, began) = seen(cx, vec![task("1", Stage::Began("session:b".into())), task("2", Stage::Open)]);
     assert_eq!((card.unwrap().0.as_str(), &began[..]), ("2 suggested tasks", &["Draw 1, Working".to_string()][..]));
     assert!(seen(cx, Vec::new()).0.is_none());
+}
+
+#[gpui_kit::test]
+fn a_link_leads_only_to_a_session_that_the_record_names_and_that_is_here(cx: &mut TestAppContext) {
+    let (view, cx) = window("linked", Live::default(), cx);
+    view.update(cx, |view, cx| {
+        let known = Session { id: "session:b".into(), ..Session::default() };
+        view.shared.sessions.borrow_mut().push(Arc::new(known));
+        let links = [("local_b", "session:b"), ("local_gone", "session:gone")];
+        let links = links.map(|(id, session)| (id.to_string(), session.to_string())).into();
+        view.show_tasks(agentmind_desktop::app::InConversation { links, ..Default::default() }, cx);
+        for (url, is) in [
+            ("#local_b", true),
+            ("claude://claude.ai/epitaxy/local_b", true),
+            ("#session:b", true),
+            ("#local_gone", false),
+            ("#local_of_another_record", false),
+            ("#terminal/7", false),
+            ("#session:gone", false),
+            ("https://claude.ai/epitaxy/local_b", false),
+        ] {
+            assert_eq!(view.linked(url).is_some_and(|session| session.id == "session:b"), is, "{url}");
+        }
+    });
 }

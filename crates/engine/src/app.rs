@@ -32,7 +32,7 @@ pub use overview::Overview;
 use overview::{apart, own_id};
 pub use pictured::Pictured;
 pub use subscriptions::{Allowance, Other, Span};
-pub use suggested::Suggested;
+pub use suggested::{InConversation, Suggested};
 pub use talk::{Answered, Talk};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use wishes::{Wish, Wishes, wisher};

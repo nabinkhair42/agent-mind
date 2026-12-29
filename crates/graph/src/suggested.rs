@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS suggested(
   asked TEXT, -- the call with which the agent itself began it
   became TEXT, -- dismissed, or the app's own id of the session that began
   PRIMARY KEY(owner, call)) WITHOUT ROWID;
+-- The sessions that Claude's app began for this one, by the app's own id, with which an answer links them.
+CREATE TABLE IF NOT EXISTS app_session(
+  owner TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, at TEXT NOT NULL,
+  session TEXT, -- the id of Claude Code, NULL until the app told it
+  PRIMARY KEY(owner, id)) WITHOUT ROWID;
 ";
 
 const DISMISSED: &str = "dismissed";
@@ -79,8 +84,22 @@ pub struct Suggestion {
     pub stage: Stage,
 }
 
+/// What Claude's app and our own `agentmind start` left in the conversation of a session.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Told {
+    pub tasks: Vec<Suggestion>,
+    /// The app's id of a session, as a link has it, and the session, with `session:`.
+    pub links: Vec<(String, String)>,
+}
+
+impl Told {
+    /// For what another computer sent.
+    pub fn checked(self) -> Self {
+        Self { tasks: self.tasks.into_iter().map(Suggestion::checked).collect(), ..self }
+    }
+}
+
 impl Suggestion {
-    /// For one that another computer sent.
     pub fn checked(self) -> Self {
         let stage = match self.stage {
             Stage::Failed(why) => Stage::Failed(clip(&clean(&why), 300)),
@@ -133,6 +152,14 @@ pub(crate) fn read(tx: &Transaction, owner: &str, row: &Value) -> Result<()> {
             .expect("a valid pattern")
     });
     static SESSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\blocal_[\w-]+").expect("a valid pattern"));
+    // In an attachment the quotes are those of JSON.
+    static ENDED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"The session \\?"([^\n]{0,300}?)\\?" you started \((local_[\w-]+)\)"#).expect("a valid pattern")
+    });
+    static ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"Its Claude Code session is ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b")
+            .expect("a valid pattern")
+    });
     if row["isSidechain"] == true {
         return Ok(());
     }
@@ -153,7 +180,19 @@ pub(crate) fn read(tx: &Transaction, owner: &str, row: &Value) -> Result<()> {
         }
         return Ok(());
     }
+    let at = row["timestamp"].as_str().unwrap_or_default();
+    let linked = |id: &str, title: &str, at: &str, session: Option<&str>| {
+        let sql = "INSERT INTO app_session(owner, id, title, at, session) VALUES (?1, ?2, ?3, ?4, ?5)
+                   ON CONFLICT(owner, id) DO UPDATE SET session = coalesce(excluded.session, session)";
+        tx.prepare_cached(sql)?.execute(params![owner, id, clip(&clean(title), TITLE), at, session]).map(drop)
+    };
     let began = |task: &str, session: &str| {
+        // It began after its task was suggested, and before anybody hears of it.
+        let sql = "SELECT title, at FROM suggested WHERE owner = ?1 AND task = ?2";
+        let known = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+        if let Some((title, at)) = tx.prepare_cached(sql)?.query_row([owner, task], known).optional()? {
+            linked(session, &title, &at, None)?;
+        }
         // The agent can have taken its card away because of the start.
         let sql = "UPDATE suggested SET became = ?3 WHERE owner = ?1 AND task = ?2 AND (became IS NULL OR became = ?4)";
         tx.prepare_cached(sql)?.execute([owner, task, session, DISMISSED]).map(drop)
@@ -170,6 +209,15 @@ pub(crate) fn read(tx: &Transaction, owner: &str, row: &Value) -> Result<()> {
         if let (Some(task), Some(session)) = (asked, SESSION.find(&said)) {
             began(&task, session.as_str())?;
         }
+        // Only what the app's own tool gave back: any other one can quote the record of somebody else.
+        let sql = "DELETE FROM app_session WHERE owner = ?1 AND id = 'call ' || ?2 RETURNING title, at";
+        let started = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+        let started = tx.prepare_cached(sql)?.query_row([owner, call], started).optional()?;
+        if let (Some((title, at)), Some(session)) =
+            (started.filter(|_| said.contains("Started session")), SESSION.find(&said))
+        {
+            linked(session.as_str(), &title, &at, None)?;
+        }
     }
     // Not what a tool gave back, which can quote anything.
     let said = match row["type"].as_str() {
@@ -178,6 +226,15 @@ pub(crate) fn read(tx: &Transaction, owner: &str, row: &Value) -> Result<()> {
     };
     for found in BEGAN.captures_iter(&said) {
         began(&found[1], &found[2])?;
+    }
+    let ended: Vec<_> = ENDED.captures_iter(&said).collect();
+    for (n, found) in ended.iter().enumerate() {
+        // Up to the next one, which has an id of its own.
+        let from = found.get(0).map_or(0, |all| all.end());
+        let to = ended.get(n + 1).and_then(|next| next.get(0)).map_or(said.len(), |next| next.start());
+        if let Some(id) = ID.captures(&said[from..to]) {
+            linked(&found[2], &found[1], at, Some(&id[1]))?;
+        }
     }
     Ok(())
 }
@@ -188,6 +245,12 @@ fn suggests(tx: &Transaction, owner: &str, row: &Value, call: &Value, input: &Va
     if let Some(task) = text("proposal_id") {
         tx.prepare_cached("UPDATE suggested SET asked = ?3 WHERE owner = ?1 AND task = ?2")?
             .execute([owner, task, call])?;
+    }
+    let at = row["timestamp"].as_str().unwrap_or_default();
+    if let Some(title) = text("title").filter(|_| input["initiation"] != "own_initiative") {
+        // Until the app says which session that is.
+        let sql = "INSERT OR REPLACE INTO app_session(owner, id, title, at) VALUES (?1, 'call ' || ?2, ?3, ?4)";
+        tx.prepare_cached(sql)?.execute([owner, call, &clip(&clean(title), TITLE), at])?;
     }
     let Some(prompt) = text("prompt").filter(|_| input["initiation"] == "own_initiative") else { return Ok(()) };
     let title = clip(&clean(text("title").or(prompt.lines().next()).unwrap_or_default()), TITLE);
@@ -203,14 +266,7 @@ fn suggests(tx: &Transaction, owner: &str, row: &Value, call: &Value, input: &Va
     tx.prepare_cached(
         "INSERT OR REPLACE INTO suggested(owner, call, at, title, brief, how) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?
-    .execute(params![
-        owner,
-        call,
-        row["timestamp"].as_str().unwrap_or_default(),
-        title,
-        clean(&brief),
-        serde_json::to_string(&how).unwrap_or_default()
-    ])?;
+    .execute(params![owner, call, at, title, clean(&brief), serde_json::to_string(&how).unwrap_or_default()])?;
     Ok(())
 }
 
@@ -232,14 +288,37 @@ impl Store {
             .map(|(id, at, title, brief, how, became, expired)| {
                 let dismissed = became.as_deref() == Some(DISMISSED);
                 let began = became.is_some() && !dismissed;
-                let began = began.then(|| self.began_there(session, &title, &at)).transpose()?;
+                let app = became.filter(|_| began).unwrap_or_default();
+                let began = began.then(|| self.of_app(session, &app, &title, &at)).transpose()?;
                 let how = serde_json::from_str(&how).unwrap_or_default();
                 Ok(Suggested { id, at, title, brief, how, dismissed, began, expired })
             })
             .collect()
     }
 
-    /// The app names the new session after its task, and nothing else in the graph leads there. None when several fit.
+    /// Those that are known here, each as the app calls it in the links of this session.
+    pub fn app_sessions(&self, session: &str) -> Result<Vec<(String, String)>> {
+        let sql = "SELECT id, title, at FROM app_session WHERE owner = ?1 AND id LIKE 'local%'";
+        let all = self
+            .conn
+            .prepare_cached(sql)?
+            .query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<(String, String, String)>>>()?;
+        let known = all.into_iter().map(|(id, title, at)| Ok((self.of_app(session, &id, &title, &at)?, id)));
+        let known = known.collect::<Result<Vec<_>>>()?;
+        Ok(known.into_iter().filter_map(|(node, id)| Some((id, node?))).collect())
+    }
+
+    /// `id` is the app's own.
+    fn of_app(&self, by: &str, id: &str, title: &str, at: &str) -> Result<Option<String>> {
+        let sql = "SELECT 'session:' || session FROM app_session WHERE owner = ?1 AND id = ?2 AND session IS NOT NULL";
+        match self.conn.prepare_cached(sql)?.query_row([by, id], |r| r.get(0)).optional()? {
+            Some(node) => Ok(Some(node)),
+            None => self.began_there(by, title, at),
+        }
+    }
+
+    /// The app names the new session after its task. None when several fit.
     fn began_there(&self, by: &str, title: &str, at: &str) -> Result<Option<String>> {
         let sql = "SELECT id FROM node n WHERE kind = 'session' AND at >= ?3 AND id <> ?1 AND id NOT LIKE 'session:@%'
                      AND (label = ?2 OR EXISTS (SELECT 1 FROM called WHERE session = n.id AND name = ?2))
@@ -270,6 +349,11 @@ pub(crate) fn clean_suggested(conn: &Connection) -> Result<()> {
             "UPDATE suggested SET title = ?3, brief = ?4 WHERE owner = ?1 AND call = ?2",
             params![owner, call, clean(&title), clean(&brief)],
         )?;
+    }
+    let mut all = conn.prepare("SELECT owner, id, title FROM app_session")?;
+    let all = all.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?.collect::<Result<Vec<[String; 3]>>>()?;
+    for [owner, id, title] in all {
+        conn.execute("UPDATE app_session SET title = ?3 WHERE owner = ?1 AND id = ?2", [owner, id, clean(&title)])?;
     }
     Ok(())
 }

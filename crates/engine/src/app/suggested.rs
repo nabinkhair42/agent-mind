@@ -1,10 +1,12 @@
-//! The tasks that a session suggests, in its conversation (ADR 0042). The device with the session keeps them and starts them.
+//! The tasks that a session suggests, in its conversation (ADR 0042). The device with the session keeps them and starts them. With
+//! them come the sessions that its answers link by an id of Claude's app.
 
 use super::{App, Reply, text};
 use crate::agents::bare;
 use crate::graph;
 use agentmind::suggested::{Stage, Suggestion};
 use rusqlite::OptionalExtension;
+use std::collections::HashMap;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Suggested {
@@ -14,17 +16,24 @@ pub struct Suggested {
     pub one: Suggestion,
 }
 
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct InConversation {
+    pub tasks: Vec<Suggested>,
+    /// By the id in the link: the session, with `session:`.
+    pub links: HashMap<String, String>,
+}
+
 impl App {
     /// Those of a session and of the earlier ones of its chat. `open` has the ids of those whose plan is wanted, which can take
     /// seconds. Empty for a teammate's session, and while another device of the person cannot be reached.
-    pub fn suggestions(&self, session: &str, open: &[String]) -> Reply<Vec<Suggested>> {
+    pub fn suggestions(&self, session: &str, open: &[String]) -> Reply<InConversation> {
         let chain = graph::chain(&self.graph()?.store().conn, session).map_err(text)?;
-        let mut all = Vec::new();
+        let (mut all, mut links) = (Vec::new(), HashMap::new());
         for session in chain {
             let Some((computer, there)) = self.elsewhere(&session)? else {
-                all.extend(
-                    self.starter().suggestions(bare(&session), open)?.into_iter().map(|one| (session.clone(), one)),
-                );
+                let found = self.starter().suggestions(bare(&session), open)?;
+                links.extend(found.links);
+                all.extend(found.tasks.into_iter().map(|one| (session.clone(), one)));
                 continue;
             };
             let able = |near: &agentmind_sync::Near| near.mine && near.link.online() && near.live.suggests;
@@ -33,11 +42,14 @@ impl App {
             }
             let found = self.team.ask(&computer, async |team| team.suggestions(&computer, &there, open).await)?;
             let store = self.graph()?.store();
-            for mut one in found {
-                let here = |id: &str, kind: &str| {
-                    let id = id.strip_prefix(kind).unwrap_or(id);
-                    store.theirs(&computer, id).map(|id| id.replacen("session:", kind, 1)).map_err(text)
-                };
+            let here = |id: &str, kind: &str| {
+                let id = id.strip_prefix(kind).unwrap_or(id);
+                store.theirs(&computer, id).map(|id| id.replacen("session:", kind, 1)).map_err(text)
+            };
+            for (id, session) in found.links {
+                links.insert(id, here(&session, "session:")?);
+            }
+            for mut one in found.tasks {
                 one.after = here(&one.after, "message:")?;
                 if let Stage::Began(id) = &mut one.stage {
                     *id = here(id, "session:")?;
@@ -54,7 +66,7 @@ impl App {
                 placed.push(Suggested { key, session, one });
             }
         }
-        Ok(placed)
+        Ok(InConversation { tasks: placed, links })
     }
 
     /// Only after the click of the person. Can take half a minute. Nothing happens when it was started or put away before.

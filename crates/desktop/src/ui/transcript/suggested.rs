@@ -5,7 +5,7 @@ use super::rows::Row;
 use crate::theme;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::{OpenSession, icons, panel, secret};
-use agentmind_desktop::app::{Plan, Stage, Suggested, unchecked};
+use agentmind_desktop::app::{InConversation, Plan, Stage, Suggested, unchecked};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::component::button::Button;
@@ -13,12 +13,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Tasks {
     all: Vec<Suggested>,
+    /// The sessions that the answers link, by the ids of Claude's app.
+    links: HashMap<String, String>,
     /// Those whose brief is open.
     open: HashSet<String>,
     /// What the person clicked goes on.
@@ -63,8 +65,19 @@ impl Transcript {
         }));
     }
 
-    pub(super) fn show_tasks(&mut self, found: Vec<Suggested>, cx: &mut Context<Self>) {
-        let found = with_plans(&self.tasks.all, found);
+    /// The session that a link in this conversation means. None for one that is not known here.
+    pub fn linked(&self, url: &str) -> Option<Arc<Session>> {
+        let id = url.strip_prefix('#').or(url.strip_prefix("claude://claude.ai/epitaxy/"))?;
+        let node = self.tasks.links.get(id).map(String::as_str).or(id.starts_with("session:").then_some(id))?;
+        self.shared.sessions.borrow().iter().find(|session| session.is(node)).cloned()
+    }
+
+    pub(super) fn show_tasks(&mut self, found: InConversation, cx: &mut Context<Self>) {
+        if self.tasks.links != found.links {
+            self.tasks.links = found.links;
+            cx.notify();
+        }
+        let found = with_plans(&self.tasks.all, found.tasks);
         // Also without a change here: what the sessions do that began stands in the card.
         if !found.is_empty() {
             cx.notify();
@@ -118,7 +131,7 @@ impl Transcript {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.tasks.busy.remove(&id);
                     let failed = |one: &Suggested| one.one.id == id && matches!(one.one.stage, Stage::Failed(_));
-                    let told = found.as_ref().is_ok_and(|all| all.iter().any(failed));
+                    let told = found.as_ref().is_ok_and(|all| all.tasks.iter().any(failed));
                     if let Some(why) = done.err().filter(|_| !told) {
                         Toast::new("suggested", Tone::Bad, "That did not work")
                             .about(words::plainly(&why))
