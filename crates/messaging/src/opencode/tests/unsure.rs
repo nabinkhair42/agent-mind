@@ -170,3 +170,60 @@ fn a_stop_that_the_reader_has_not_seen_yet_holds_the_follow_up_back() {
     drop((store, db));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_turn_that_its_server_took_along_is_told_once_until_the_server_goes_on_with_it() {
+    let (ids, busy) = (["ses_cut", "ses_over"], Arc::new(Mutex::new(true)));
+    let runs = busy.clone();
+    let dir = serve("cut", move |line, _| match () {
+        _ if line.contains("/active") => {
+            let both = json!({ "ses_cut": {}, "ses_over": {} });
+            Some((200, json!({ "data": if *runs.lock().unwrap() { both } else { json!({}) } })))
+        }
+        _ if line.contains("/api/session?") => Some((200, json!({ "data": ids.map(|id| one(id)["data"][0].clone()) }))),
+        _ => Some((200, json!({ "data": [] }))),
+    });
+    let _ = std::fs::remove_dir_all(dir.join("data"));
+    let _ = std::fs::remove_file(dir.join("opencode.db"));
+    let db = rusqlite::Connection::open(dir.join("opencode.db")).unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+         CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+         CREATE TABLE session_part(message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+         INSERT INTO session_v2 VALUES ('ses_cut', NULL, '/w', 'Coupons', 1, 1798091000002), ('ses_over', NULL, '/w', 'Coupons', 1, 1798091000002);
+         INSERT INTO session_message VALUES
+           ('a', 'ses_cut', 'user', 1, 1798091000000, 1798091000000, '{"text":"Add coupons"}'),
+           ('b', 'ses_cut', 'idle', 2, 1798091000001, 1798091000001, '{"outcome":"succeeded"}'),
+           ('c', 'ses_cut', 'user', 3, 1798091000002, 1798091000002, '{"text":"And dates"}'),
+           ('d', 'ses_over', 'user', 1, 1798091000001, 1798091000001, '{"text":"Add coupons"}'),
+           ('e', 'ses_over', 'idle', 2, 1798091000002, 1798091000002, '{"outcome":"succeeded"}');"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    let mut store = agentmind::store::Store::open(&dir.join("data/graph.db")).unwrap();
+    agentmind::opencode::read(&mut agentmind::ingest::Ingester::new(), &mut store, &dir.join("opencode.db")).unwrap();
+    let homes =
+        crate::Homes { data: dir.join("data"), codex: dir.join("no"), opencode: dir.clone(), vscode: dir.join("no") };
+    let hears = || crate::facts::facts(&store, &homes, Agent::OpenCode).facts.len();
+    // Nothing waits, so nothing is sent and no server is started.
+    let told = |id: &str| {
+        assert_eq!(crate::deliver(&store, &homes, Agent::OpenCode).unwrap(), 0);
+        crate::queued(&store, id).unwrap().into_iter().map(|one| (one.text, one.status)).collect::<Vec<_>>()
+    };
+    let paused = || agentmind::turns::paused(&store.conn).unwrap().into_keys().collect::<Vec<_>>();
+    assert_eq!((hears(), told("ses_cut")), (2, vec![]), "it works");
+    let (service, away) = (dir.join("service.json"), dir.join("away.json"));
+    std::fs::rename(&service, &away).unwrap();
+    assert_eq!(hears(), 0);
+    let word = ("Continue".into(), "failed: OpenCode's background server ended in the middle of this.".into());
+    assert_eq!([told("ses_cut"), told("ses_cut")], [vec![word.clone()], vec![word]]);
+    assert_eq!((told("ses_over"), paused()), (vec![], vec!["ses_cut".to_string()]), "that one had ended");
+    std::fs::rename(&away, &service).unwrap();
+    assert_eq!((hears(), told("ses_cut")), (2, vec![]), "the server goes on with it by itself");
+    *busy.lock().unwrap() = false;
+    hears();
+    std::fs::remove_file(&service).unwrap();
+    assert_eq!(told("ses_cut"), [], "it rested when the server ended");
+    drop((store, db));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

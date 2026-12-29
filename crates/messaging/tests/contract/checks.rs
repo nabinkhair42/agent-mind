@@ -154,16 +154,25 @@ fn silence(lab: &mut Lab) -> Is {
     told
 }
 
-/// It goes on by itself, or the person is told.
+/// It goes on by itself, or the person is told and what waits stays there.
 fn killed(lab: &mut Lab) -> Is {
     lab.asks("crash", &plain())?;
+    // VS Code has to be open for anything to go, so there nothing else has to hold it.
+    if lab.program != "code" {
+        lab.asks("Later", &plain())?;
+    }
     lab.until("the agent did not get it", |lab, _| lab.got("crash").then_some(()))?;
     // Its stand-in would only end again.
     lab.until("nobody says so", |lab, live| {
         lab.waits_long();
-        let again = lab.got("Continue");
-        (again || lab.failed().is_some() && live.is_none_or(|live| live.busy != Some(true))).then_some(())
-    })
+        (lab.goes_on() || lab.failed().is_some() && live.is_none_or(|live| live.busy != Some(true))).then_some(())
+    })?;
+    (0..5).for_each(|_| drop(lab.round()));
+    let waits = lab.why() == Some(Why::Error) && !lab.got("Later") && lab.failed().is_some();
+    right(
+        lab.goes_on() || waits || lab.program == "code",
+        &format!("what waits went out: {:?}, {:?}", lab.why(), lab.failed()),
+    )
 }
 
 fn elsewhere(lab: &mut Lab) -> Is {

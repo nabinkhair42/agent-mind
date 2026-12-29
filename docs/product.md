@@ -117,6 +117,7 @@ AgentMind [finds, downloads and installs new versions](adr/0009-updates.md) by i
 - **Quitting AgentMind ends the turns that it runs.** Closing the window does not. Those of Claude Code and Codex go on at the next start.
 - A session that AgentMind runs waits at a question until someone answers it.
 - A session of Copilot, Cursor, Antigravity, Kiro or Grok Build that is open in a window of its own shows as Finished, and nothing goes into it before it [goes on here](adr/0034-continue-here.md).
+- When OpenCode's background server ends in the middle of a turn, the session says so and its queue waits for the person. AgentMind does not start that server by itself.
 - An OpenCode or VS Code session counts as open for a day after it last changed, because those programs never close one.
 - A sub-agent that never wrote how it ended shows as "unfinished".
 - A new worktree has what git keeps and what `.worktreeinclude` lists. No setup script runs, and files of Git LFS are short stand-ins.

@@ -258,7 +258,11 @@ impl Server {
         self.tell("session.execution.started", json!({}));
         let error = |kind: &str| json!({ "outcome": "failed", "error": { "type": kind, "message": "The made-up model broke." } });
         match text.as_str() {
-            "crash" => exit(1),
+            // Once somebody saw that it works.
+            "crash" => drop(std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                exit(1)
+            })),
             "waits" => {}
             // After its own limit of five minutes it says so.
             "hush" => self.tell("session.retry.scheduled", json!({ "attempt": 2 })),

@@ -26,6 +26,7 @@ What OpenCode does that our code cannot tell you. [Working with the agents](../a
 - OpenCode never closes a session. AgentMind shows one as open for a day after it last changed.
 - **Without a connection it tries again**: ten times in a minute and a half when the model's server refuses, and up to an hour without a network ([source](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/model-retry.ts)).
 - After its server was killed, the next start goes on with the turn by itself, and a follow-up waits behind it (tried).
+- **So when the server is gone in the middle of a turn, the session says so, and its queue waits for the person.** AgentMind goes by its own note that the turn ran and by the database, which has an `idle` for each turn that ended. It starts no server for that. "Continue" does, and then OpenCode finishes the old turn before it reads the word. When the server starts in another way and goes on with the turn, the note goes away.
 - The server answers a stop before it has read the body, and closes the connection. Two of ten answers were lost that way. So send a request as one piece.
 
 ## Follow-ups, stops and questions

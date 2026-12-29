@@ -5,8 +5,8 @@ use super::claude::Begins;
 use super::delivery::with_pictures;
 use super::queue::{check, check_command, command, enqueue, enqueue_with, go_on, may_choose, named};
 use super::{
-    Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, cut, free,
-    is_id, note_of, opencode, runs_itself, source, vscode,
+    Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, cut, cut_off,
+    free, is_id, note_of, opencode, runs_itself, source, vscode,
 };
 use crate::exchange::runs_here;
 use crate::started::began_here;
@@ -176,7 +176,9 @@ fn starts(homes: &Homes, agent: Agent, folder: &Path, begins: Begins, text: &str
         }
         Agent::Cline => Err("AgentMind cannot start a task with Cline.".into()),
     }?;
-    if agent != Agent::OpenCode && free::frees(choice) {
+    if agent == Agent::OpenCode {
+        cut_off::runs(&homes.data, agent, &session, false);
+    } else if free::frees(choice) {
         free::note(&homes.data, &session, true)?;
     }
     Ok(session)

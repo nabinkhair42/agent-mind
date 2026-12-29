@@ -2,8 +2,8 @@
 //! weighs it. Whatever differs from one provider to the next for this is asked here, so nobody else asks for a provider.
 
 use crate::{
-    Agent, Blocked, CLAUDE_KEEPS, Error, Homes, LiveSession, Res, claude, codex, line, live_sessions, mod_is_new,
-    mod_says, opencode, vscode,
+    Agent, Blocked, CLAUDE_KEEPS, Error, Homes, LiveSession, Res, claude, codex, cut_off, line, live_sessions,
+    mod_is_new, mod_says, opencode, vscode,
 };
 use agentmind::store::Store;
 use std::path::Path;
@@ -60,7 +60,17 @@ pub fn facts(store: &Store, homes: &Homes, agent: Agent) -> Heard {
             }
             heard
         }
-        Agent::OpenCode => heard(homes, opencode::with_behind(&homes.opencode)),
+        Agent::OpenCode => {
+            let said = opencode::with_behind(&homes.opencode);
+            for (live, _) in said.iter().flatten() {
+                match live.busy {
+                    Some(true) => cut_off::works(store, &homes.data, agent, &live.session),
+                    Some(false) => cut_off::over(&homes.data, agent, &live.session),
+                    None => {}
+                }
+            }
+            heard(homes, said)
+        }
         _ => {
             let said = live_sessions(store, homes, agent);
             heard(homes, said.map(|all| all.into_iter().map(|live| (live, Vec::new())).collect()))

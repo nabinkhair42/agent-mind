@@ -185,6 +185,7 @@ impl Lab {
     pub fn waits_long(&self) {
         let earlier = "UPDATE edge SET at = strftime('%Y-%m-%dT%H:%M:%fZ', at, '-10 minutes') WHERE rel = 'said_in';
             UPDATE node SET at = strftime('%Y-%m-%dT%H:%M:%fZ', at, '-10 minutes') WHERE kind = 'session';
+            UPDATE turn_time SET ended = strftime('%Y-%m-%dT%H:%M:%fZ', ended, '-10 minutes');
             UPDATE event SET at = at - 600;
             UPDATE follow_up SET at = at - 600, claimed_at = claimed_at - 600;";
         self.store.conn.execute_batch(earlier).unwrap();
@@ -220,6 +221,11 @@ impl Lab {
     /// Whether the agent got these words since the last check.
     pub fn got(&self, text: &str) -> bool {
         self.rows("with").iter().any(|row| row["text"] == text)
+    }
+
+    /// These two know a message by its id, so a cut-off turn goes on by itself, with what waits or with our word.
+    pub fn goes_on(&self) -> bool {
+        matches!(self.agent, Agent::Claude | Agent::Codex) && (self.got("Continue") || self.got("Later"))
     }
 
     pub fn rows(&self, file: &str) -> Vec<Value> {

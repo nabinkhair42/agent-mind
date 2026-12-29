@@ -82,6 +82,11 @@ pub fn with_behind(state: &Path) -> Res<Vec<(LiveSession, Vec<String>)>> {
     Ok(listed(state, &[])?.into_iter().map(&mut named).collect())
 }
 
+/// None runs. One that does not answer can run.
+pub fn is_off(state: &Path) -> bool {
+    server(state).is_none_or(|server| server.get("/api/session/active").is_err_and(|why| gone(&why)))
+}
+
 /// With the time when each changed last.
 fn listed(state: &Path, finished: &[(String, String)]) -> Res<Vec<(LiveSession, Value)>> {
     let session = |id: &str, cwd: &str, busy, needs_you| LiveSession {

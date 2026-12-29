@@ -34,7 +34,10 @@ pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
     let mut own = None;
     here::look(store, homes, agent)?;
     let elsewhere = |session: &str| agent == Agent::Codex && codex::is_elsewhere(homes, session);
-    cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
+    // While OpenCode's server runs, it runs the turns too.
+    if agent != Agent::OpenCode || cut_off::any(&homes.data, agent) && opencode::is_off(&homes.opencode) {
+        cut_off::go_on(store, &mut own, &homes.data, agent, elsewhere)?;
+    }
     let (mut late, mut any, mut wanted) = (late(store)?, false, Vec::new());
     // The mod in each open Claude Code session asks for its own, so nobody has to know what these do.
     let waiting = if agent == Agent::Claude { Default::default() } else { waiting(store)? };
@@ -156,7 +159,13 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
             let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
             let words = Words { key, text: &text, now: *now, pictures: &pictures, choice };
             match session.agent {
-                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, &words),
+                Agent::OpenCode => {
+                    let sent = opencode::send(&homes.opencode, &session.session, &words);
+                    if sent.as_ref().err().is_none_or(|why| unsure(&why.to_string())) {
+                        cut_off::works(store, &homes.data, session.agent, &session.session);
+                    }
+                    sent
+                }
                 _ => vscode::send(
                     &homes.vscode,
                     &session.session,

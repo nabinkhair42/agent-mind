@@ -1,6 +1,7 @@
 //! Turns that ended with their program, because AgentMind quit or something crashed. A small file says that a turn runs, and
 //! how often it was begun again without an answer. One that is there without a program goes on with "Continue". The agents of
-//! ADR 0022 take no id with a message, so there the person says it.
+//! ADR 0022 take no id with a message, so there the person says it. OpenCode's server is not ours and goes on with the turn
+//! when it starts again. Nobody may start it for that, so there the person says it too.
 
 use crate::claude::look_again;
 use crate::delivery::{change, confirm, read, set_status, source};
@@ -13,6 +14,7 @@ use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
 const TRIES: u32 = 3;
+const SERVER_ENDED: &str = "OpenCode's background server ended in the middle of this.";
 const CUT: &str = "This was cut off when AgentMind ended.";
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";
 
@@ -32,9 +34,36 @@ pub fn over(data: &Path, agent: Agent, session: &str) {
     let _ = std::fs::remove_file(folder(data, agent).join(session));
 }
 
-/// Also in a program of the person. Only Codex writes that down.
-fn done(store: &Store, session: &str) -> Res<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND started <> '' AND ended >= started AND paused IS NULL)";
+/// Like `runs`, for a server that is not ours. When it goes on with a turn that was cut off, nobody has to hear of that
+/// any more.
+pub fn works(store: &Store, data: &Path, agent: Agent, session: &str) {
+    if !is_id(session) || folder(data, agent).join(session).exists() {
+        return;
+    }
+    runs(data, agent, session, false);
+    let sql = "DELETE FROM follow_up WHERE session = ?1 AND text = ?2 AND status = 'failed: ' || ?3";
+    let told = store.conn.execute_batch(SCHEMA).map_err(Into::into);
+    let told = told.and_then(|()| change(store, session, |db| db.execute(sql, [session, CONTINUE, SERVER_ENDED])));
+    if let Err(e) = told {
+        eprintln!("agentmind: the word about a cut-off turn stays: {e}");
+    }
+}
+
+pub fn any(data: &Path, agent: Agent) -> bool {
+    std::fs::read_dir(folder(data, agent)).is_ok_and(|mut files| files.next().is_some())
+}
+
+/// Also in a program of the person. Only Codex writes that down, and OpenCode the end of each turn.
+fn done(store: &Store, agent: Agent, session: &str) -> Res<bool> {
+    let sql = match agent {
+        Agent::OpenCode => {
+            "SELECT coalesce((SELECT max(ended) FROM turn_time WHERE owner = 'session:' || ?1)
+            >= (SELECT max(at) FROM edge WHERE dst = 'session:' || ?1 AND rel = 'said_in'), 0)"
+        }
+        _ => {
+            "SELECT EXISTS (SELECT 1 FROM turn WHERE session = ?1 AND started <> '' AND ended >= started AND paused IS NULL)"
+        }
+    };
     Ok(store.conn.query_row(sql, [session], |r| r.get(0))?)
 }
 
@@ -64,7 +93,8 @@ pub fn go_on(
             continue;
         }
         let sql = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND computer IS NULL AND status IN ('waiting', 'sending'))";
-        if store.conn.query_row(sql, [&session], |r| r.get(0))? {
+        // OpenCode would first go on with the old turn, so what waits stays behind it until the person says so.
+        if agent != Agent::OpenCode && store.conn.query_row(sql, [&session], |r| r.get(0))? {
             continue;
         }
         // Nobody took its last notes when AgentMind ended, so its transcript says how far it came.
@@ -73,7 +103,7 @@ pub fn go_on(
             continue;
         }
         confirm(store)?;
-        if done(store, &session)? || !store.stands(&format!("session:{session}"))? {
+        if done(store, agent, &session)? || !store.stands(&format!("session:{session}"))? {
             over(data, agent, &session);
             continue;
         }
@@ -83,8 +113,11 @@ pub fn go_on(
         let given: Option<i64> = store.conn.query_row(sql, [&session], |r| r.get(0)).optional()?;
         let file = folder(data, agent).join(&session);
         let tries: u32 = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
-        let asks = !matches!(agent, Agent::Claude | Agent::Codex);
-        let (enough, why) = if asks { (true, CUT) } else { (tries >= TRIES, ENOUGH) };
+        let (enough, why) = match agent {
+            Agent::Claude | Agent::Codex => (tries >= TRIES, ENOUGH),
+            Agent::OpenCode => (true, SERVER_ENDED),
+            _ => (true, CUT),
+        };
         if enough {
             over(data, agent, &session);
         } else {
