@@ -2,7 +2,8 @@ use super::form::declined;
 use super::log::Log;
 use super::now::{Given, Note, Now, Prompt, What};
 use super::provider::{Provider, Steers, notes};
-use crate::agents::{QUICK, SLOW};
+use crate::accounts::{self, Whose};
+use crate::agents::{QUICK, SIGNED_OUT, SLOW};
 use crate::claude::few_words;
 use crate::delivery::{Claimed, Sent, UNSURE};
 use crate::line::{Line, Timed};
@@ -56,7 +57,21 @@ pub struct Session {
 
 impl Session {
     /// `free` is for the mode without checks. Can take a minute.
-    pub fn open(data: &Path, provider: &'static Provider, folder: &Path, what: Opens, free: bool) -> Res<Arc<Self>> {
+    pub fn open(
+        data: &Path,
+        provider: &'static Provider,
+        folder: &Path,
+        whose: Whose,
+        what: Opens,
+        free: bool,
+    ) -> Res<Arc<Self>> {
+        // Without a login there Copilot takes the one of GitHub's own program, which can be another person's.
+        if provider.agent == Agent::Copilot && whose.own.is_some() && !accounts::signed_in(provider.agent, whose.own)? {
+            return Err(SIGNED_OUT.into());
+        }
+        if let Opens::Old(session) | Opens::Copy(session) = what {
+            accounts::lend(provider.agent, whose, session)?;
+        }
         let (asker, key) = (notes(data).join("askers").join(local::uuid()?), runs::fresh()?);
         let setup = |command: &mut std::process::Command| {
             command.args(provider.args).args(if free { provider.freeing() } else { &[] }).current_dir(folder);
@@ -65,6 +80,7 @@ impl Session {
                 command.env_remove(name);
             }
             command.env(ASKER_FILE, &asker).env(RUN, &key);
+            accounts::enter_for(command, provider.agent, whose);
             Ok(())
         };
         let (pipe, output) = Pipe::open(&provider.place(), &setup, |_| {})?;
@@ -89,13 +105,13 @@ impl Session {
             let _ = std::fs::remove_file(&reader.asker);
             reader.news.notify_all();
         });
-        session.begin(what).inspect_err(|_| {
+        session.begin(what, whose.own.is_some()).inspect_err(|_| {
             session.link.close();
         })?;
         Ok(session)
     }
 
-    fn begin(&self, opens: Opens) -> Res<()> {
+    fn begin(&self, opens: Opens, added: bool) -> Res<()> {
         let (from, what) = match opens {
             Opens::New => (None, "start"),
             Opens::Old(old) => (Some(old), "open this session"),
@@ -104,7 +120,7 @@ impl Session {
         let old = if let Opens::Old(old) = opens { Some(old) } else { None };
         let why = |failed| self.provider.why(failed, what);
         let hello = self.link.call("initialize", self.provider.hello(), SLOW).map_err(why)?;
-        if let Some(way) = self.provider.signs_in(&hello)? {
+        if let Some(way) = self.provider.signs_in(&hello, added)? {
             self.link.call("authenticate", json!({"methodId": way, "_meta": {"headless": true}}), SLOW).map_err(why)?;
         }
         let can = &hello["agentCapabilities"];

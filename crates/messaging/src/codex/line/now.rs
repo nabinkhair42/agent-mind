@@ -1,9 +1,10 @@
 //! What a row says to a page is in `told.rs`, the same as for Codex's shared server.
 
-use crate::What;
+use crate::codex::shared::is_sealed;
 use crate::codex::told::{Told, command, given};
 use crate::line::Heard;
 use crate::link::Failed;
+use crate::{Blocked, What};
 use agentmind::background::{State, Task};
 use agentmind::live::{Answer, Did, Permission, now};
 use agentmind::secrets::clean;
@@ -287,6 +288,9 @@ fn limit(error: &Value) -> bool {
 fn why(error: &Value) -> String {
     if error["codexErrorInfo"] == "unauthorized" {
         return "Codex is not signed in any more. Sign in to it again, then send this.".into();
+    }
+    if is_sealed(error) {
+        return Blocked::OtherThoughts.to_string();
     }
     let words = error["message"].as_str().unwrap_or_default().trim();
     let words = if words.is_empty() { "It gave no reason." } else { words };

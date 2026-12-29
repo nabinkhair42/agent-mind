@@ -25,7 +25,7 @@ pub fn models(homes: &Homes, agent: Agent, own: Own) -> Res<Vec<Model>> {
     type Last = Arc<Mutex<Option<(Instant, Vec<Model>)>>>;
     static LAST: Mutex<BTreeMap<(&str, Option<PathBuf>), Last>> = Mutex::new(BTreeMap::new());
     if !matches!(agent, Agent::Claude | Agent::Codex) {
-        return if acp::speaks(agent) { acp::models(&homes.data, agent) } else { Ok(Vec::new()) };
+        return if acp::speaks(agent) { acp::models(&homes.data, agent, own) } else { Ok(Vec::new()) };
     }
     let last = held(&LAST).entry((agent.name(), own.map(PathBuf::from))).or_default().clone();
     // Held while the program answers, so that nobody starts a second one.

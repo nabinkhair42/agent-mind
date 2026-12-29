@@ -403,6 +403,7 @@ pub fn brief(why: &str) -> String {
         Some(Blocked::FolderNotTrusted) => "Its folder is not trusted yet".into(),
         Some(Blocked::OpenElsewhere) => "It is open somewhere else".into(),
         Some(Blocked::BackgroundOff) => "Claude Code's list of sessions is off".into(),
+        Some(Blocked::OtherThoughts) => "This account cannot go on with it".into(),
         Some(Blocked::OtherRights) => "Open it in Claude Code".into(),
         _ if why == REFUSED => "Only possible at that device".into(),
         _ => why.split_once(". ").map_or(why.trim_end_matches('.'), |(first, _)| first).into(),

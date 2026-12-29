@@ -51,6 +51,12 @@ impl App {
         {
             eprintln!("agentmind: a new account did not get the add-on: {}", hide(&text(e)));
         }
+        // Tried again with its first task.
+        if agent == Agent::Codex
+            && let Err(e) = messaging::share_codex_locks(&self.folders.homes(), &account.folder)
+        {
+            eprintln!("agentmind: a new account does not share its locks: {}", hide(&text(e)));
+        }
         Ok(account.id)
     }
 
@@ -100,7 +106,8 @@ impl App {
             self.changed_accounts();
             // What is known of its limits can be of the login from before.
             usage::forget_limits(&self.graph()?.adder().conn, key).map_err(text)?;
-            if self.accounts(agent).len() > 1
+            if accounts::says_usage(agent)
+                && self.accounts(agent).len() > 1
                 && let Err(e) = self.ask_limit(agent, id)
             {
                 eprintln!("agentmind: {} did not say what is left: {}", agent.name(), hide(&e));
@@ -120,8 +127,9 @@ impl App {
         account.map(|account| accounts::environment(agent, &account.folder)).unwrap_or_default()
     }
 
-    /// Returns the session that goes on, which is the same one for Claude Code (ADR 0033). `name` is how a text names the old
-    /// one, and `words` is what the person writes to it. An empty field of `choice` stays as the session has it, except a
+    /// Returns the session that goes on, which is the same one where `goes_whole` says so (ADR 0033, 0040). With the account
+    /// that it has already it is a new one with a quote, for a server that refuses the old one. `name` is how a text names
+    /// the old one, and `words` is what the person writes to it. An empty field of `choice` stays as the session has it, except a
     /// mode without checks. Only after their click: the other account gets the conversation. Can take a minute.
     pub fn go_on_as(
         &self,
@@ -133,15 +141,16 @@ impl App {
     ) -> Reply<String> {
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let path = agentmind::steps::transcript(&store.conn, session).map_err(text)?.0;
-        let agent = Agent::of_source(&path.ok_or("That session is not on this computer.")?);
+        let path = path.ok_or("That session is not on this computer.")?;
+        let (agent, own) = (Agent::of_source(&path), accounts::of(&self.folders.data, Path::new(&path)));
         let to = self.account(agent, account)?;
-        if agent == Agent::Claude {
+        if accounts::same_session(&path) && own.is_ok_and(|own| own != to) {
             let bare = session.trim_start_matches("session:");
             let went = messaging::go_on_as(&store, &self.folders.homes(), bare, to.as_ref(), words, choice);
             self.agents.wake();
             return went.map(|()| session.into()).map_err(|e| hide(&text(e)));
         }
-        // No program has a way to do that between two folders, so it gets what another agent would get.
+        // It gets what another agent would get.
         let task = format!("{}{name}\n\n{words}\n\n{name}:\n", super::GOES_ON);
         let task = task.clone() + &self.hand_over(session, task.len())?;
         let folder = super::folder(&self.graph()?.main, session)?;
@@ -150,8 +159,17 @@ impl App {
 
     /// Whether a session of the usual account would go on without the person's own instructions. Can take ten seconds.
     pub fn lacks_instructions(&self, agent: Agent, account: Option<&str>) -> bool {
-        let to = self.account(agent, account).ok().flatten().filter(|_| agent == Agent::Claude);
-        to.is_some_and(|to| accounts::lacks_instructions(&self.folders.claude, &to.folder))
+        let usual = if agent == Agent::Copilot { &self.folders.copilot } else { &self.folders.claude };
+        let to = self.account(agent, account).ok().flatten();
+        to.is_some_and(|to| accounts::lacks_instructions(agent, usual, &to.folder))
+    }
+
+    /// Whether another account goes on with the session itself, and not with a quote of it. Reads a file.
+    pub fn goes_whole(&self, session: &str) -> bool {
+        let path = self.graph().ok().and_then(|graph| {
+            agentmind::steps::transcript(&graph.store().conn, session).ok().and_then(|(path, _)| path)
+        });
+        path.is_some_and(|path| accounts::same_session(&path))
     }
 
     /// The usual account works with the login in this variable in place of the one in its folder.

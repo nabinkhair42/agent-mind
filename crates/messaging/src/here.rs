@@ -3,7 +3,7 @@
 
 use crate::accounts::{self, Account, home};
 use crate::agents::{QUICK, run_set};
-use crate::begin::keeps_effort;
+use crate::begin::{keeps, moves};
 use crate::delivery::{change, goes, open};
 use crate::line::{has, ours};
 use crate::queue::{check, check_session, enqueue_with, go_on, remove};
@@ -82,7 +82,7 @@ pub fn continue_here(store: &Store, session: &str, account: Option<(Option<&Acco
     store.conn.execute_batch(SCHEMA)?;
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     let agent = Agent::of_source(&path);
-    if !can(agent, &path) || account.is_some() && agent != Agent::Claude {
+    if !can(agent, &path) || account.is_some() && !accounts::same_session(&path) {
         return Err(
             "Its agent does not tell when another program lets go of a session, so it cannot go on here.".into()
         );
@@ -100,7 +100,7 @@ pub fn continue_here(store: &Store, session: &str, account: Option<(Option<&Acco
     save(store, session, &row)?;
     note(&store.conn, session, What::ComesHere, "");
     if let Some((_, text, choice)) = account {
-        let choice = keeps_effort(store, session, choice)?;
+        let choice = keeps(store, session, &path, choice)?;
         row.words = Some(enqueue_with(store, session, text, &choice)?);
         save(store, session, &row)?;
     }
@@ -193,14 +193,16 @@ fn take(store: &Store, homes: &Homes, live: &LiveSession, path: &str, row: &Wait
     if live.agent == Agent::Claude {
         let Some(left) = claude::left(&homes.data, &live.session)? else { return Ok(false) };
         job = left;
-        if row.switches {
-            let to = accounts::chosen(&homes.data, Agent::Claude, row.account.as_deref())?;
-            claude::switch(&homes.data, &live.session, &known_project(store, &live.cwd)?, to.as_ref())?;
-            go_on(store, &live.session)?; // That account has credit of its own.
-        }
-        claude::look_again(&live.session);
     } else if !can(live.agent, path) {
         return Err(Blocked::OpenElsewhere.into());
+    }
+    if row.switches {
+        let to = accounts::chosen(&homes.data, live.agent, row.account.as_deref())?;
+        moves(homes, &live.session, path, &known_project(store, &live.cwd)?, to.as_ref())?;
+        go_on(store, &live.session)?; // That account has credit of its own.
+    }
+    if live.agent == Agent::Claude {
+        claude::look_again(&live.session);
     }
     open(store, homes, live, job.as_ref()).map(|()| true)
 }

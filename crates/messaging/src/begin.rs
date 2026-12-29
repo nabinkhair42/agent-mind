@@ -1,5 +1,6 @@
 //! Tasks that start, and sessions that go on in a copy.
 
+use super::accounts::Whose;
 use super::claude::Begins;
 use super::delivery::with_pictures;
 use super::queue::{check, check_command, command, enqueue, enqueue_with, go_on, may_choose, named};
@@ -11,6 +12,7 @@ use crate::exchange::runs_here;
 use crate::started::began_here;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, Mode};
+use agentmind::steps;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind::turns;
@@ -166,11 +168,11 @@ fn starts(homes: &Homes, agent: Agent, folder: &Path, begins: Begins, text: &str
         Agent::OpenCode => {
             taken().and_then(|(text, pictures)| opencode::start(&homes.opencode, folder, &text, &pictures, choice))
         }
-        Agent::Copilot if in_vscode(homes, agent) => {
+        Agent::Copilot if begins.own.is_none() && in_vscode(homes, agent) => {
             taken().and_then(|(text, pictures)| vscode::start(&homes.vscode, folder, &text, &pictures, choice))
         }
         Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
-            acp::start(&homes.data, agent, folder, None, text, choice)
+            acp::start(&homes.data, agent, folder, Whose::new(begins.own), None, text, choice)
         }
         Agent::Cline => Err("AgentMind cannot start a task with Cline.".into()),
     }?;
@@ -199,7 +201,7 @@ fn in_vscode(homes: &Homes, agent: Agent) -> bool {
 pub fn task_models(homes: &Homes, agent: Agent, account: Option<&Account>) -> Res<Vec<Model>> {
     match agent {
         Agent::OpenCode => opencode::models_here(&homes.opencode),
-        _ if in_vscode(homes, agent) => vscode::models_here(&homes.vscode),
+        _ if account.is_none() && in_vscode(homes, agent) => vscode::models_here(&homes.vscode),
         _ => agents::models(homes, agent, account.map(|account| &*account.folder)),
     }
 }
@@ -279,11 +281,12 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
         return Err(Blocked::TranscriptGone.into());
     }
     let own = accounts::own(&homes.data, Path::new(&path))?;
-    let own = own.as_deref();
+    let home = accounts::home(&homes.data, Path::new(&path));
+    let (own, home) = (own.as_deref(), home.as_deref());
     match agent {
         // In its own account the copy would lie where the app of the first one never looks.
-        Agent::Claude if accounts::home(&homes.data, Path::new(&path)).as_deref() != own => {
-            cut::whole(store, homes, session, Path::new(&path), &known_project(store, cwd)?, text, &choice)
+        Agent::Claude | Agent::Codex if home != own => {
+            cut::whole(store, homes, agent, session, &path, &known_project(store, cwd)?, text, &choice)
         }
         Agent::Claude => {
             let begins = Begins { from: Some(session), sender: None, own };
@@ -313,13 +316,14 @@ fn forked(store: &Store, homes: &Homes, agent: Agent, session: &str, text: &str)
         }
         _ if !runs_itself(store, session)? => Err("This agent cannot copy this session.".into()),
         Agent::Copilot | Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => {
-            acp::start(&homes.data, agent, &known_project(store, cwd)?, Some(session), text, &Choice::default())
+            let (folder, whose) = (known_project(store, cwd)?, Whose { own, home });
+            acp::start(&homes.data, agent, &folder, whose, Some(session), text, &Choice::default())
         }
         Agent::Cline => Err("This agent cannot copy this session.".into()),
     }
 }
 
-/// The same session goes on with the login of another account (ADR 0033), first with what waits for it and then with
+/// The same session goes on with the login of another account (ADR 0033, 0040), first with what waits for it and then with
 /// `text`. None is the usual one. Only after a click: that account gets the whole conversation. An empty field of
 /// `choice` stays as the session has it, but it goes on without checks only when the person chose that now. Can take
 /// half a minute.
@@ -331,30 +335,58 @@ pub fn go_on_as(
     text: &str,
     choice: &Choice,
 ) -> Res<()> {
+    let (path, cwd) = source(store, session)?.ok_or("That session is not on this computer.")?;
+    let agent = Agent::of_source(&path);
     let went = || {
         check(text)?;
         choice.check()?;
-        let (path, cwd) = source(store, session)?.ok_or("That session is not on this computer.")?;
         let own = accounts::own(&homes.data, Path::new(&path))?;
-        if Agent::of_source(&path) != Agent::Claude || own.as_ref() == account.map(|account| &account.folder) {
+        if !accounts::same_session(&path) || own.as_ref() == account.map(|account| &account.folder) {
             return Err("This session cannot go on with that account.".into());
         }
-        if !has_transcript(store, session)? {
+        if steps::file(&path).is_none() {
             return Err(Blocked::TranscriptGone.into());
         }
-        claude::switch(&homes.data, session, &known_project(store, &cwd)?, account)?;
-        enqueue_with(store, session, text, &keeps_effort(store, session, choice)?)?;
+        let (folder, choice) = (known_project(store, &cwd)?, keeps(store, session, &path, choice)?);
+        moves(homes, session, &path, &folder, account)?;
+        enqueue_with(store, session, text, &choice)?;
         go_on(store, session)
     };
-    went().inspect_err(|why| note_of(&store.conn, Some(Agent::Claude), session, What::NotStarted, &why.to_string()))
+    went().inspect_err(|why| note_of(&store.conn, Some(agent), session, What::NotStarted, &why.to_string()))
 }
 
-/// Claude Code forgets the effort at each start, but not the model.
-pub(super) fn keeps_effort(store: &Store, session: &str, choice: &Choice) -> Res<Choice> {
-    let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
-    let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
-    let effort = choice.effort.clone().or(now.and_then(|now| Choice::from_body(&now).effort));
-    Ok(Choice { effort, ..choice.clone() })
+/// What goes with the first words that another account gets, where `choice` leaves it to the session.
+pub(super) fn keeps(store: &Store, session: &str, transcript: &str, choice: &Choice) -> Res<Choice> {
+    let mut choice = choice.clone();
+    match Agent::of_source(transcript) {
+        // Claude Code forgets the effort at each start, but not the model.
+        Agent::Claude => {
+            let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
+            let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+            choice.effort = choice.effort.or(now.and_then(|now| Choice::from_body(&now).effort));
+        }
+        // Its transcript says what it may do, and Codex goes on with that.
+        Agent::Codex if choice.mode.is_none() && codex::present(Path::new(transcript)) == Some("full-access") => {
+            choice.mode = Some("workspace".into());
+        }
+        _ => {}
+    }
+    Ok(choice)
+}
+
+/// From now on that account works on the session. None is the usual one. An error when somebody has it open.
+pub(super) fn moves(
+    homes: &Homes,
+    session: &str,
+    transcript: &str,
+    folder: &Path,
+    account: Option<&Account>,
+) -> Res<()> {
+    match Agent::of_source(transcript) {
+        Agent::Claude => claude::switch(&homes.data, session, folder, account),
+        Agent::Codex => codex::go_on_with(homes, session, transcript, account),
+        agent => acp::go_on_with(&homes.data, agent, session, transcript, account),
+    }
 }
 
 pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {

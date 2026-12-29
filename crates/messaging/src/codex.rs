@@ -1,14 +1,16 @@
 mod commands;
 mod line;
 mod server;
+mod shared;
 mod told;
 
 pub use commands::{commands, skill, skills};
 pub use line::start;
-use server::switch;
+use server::switch as change;
 pub use server::{ELSEWHERE, is_apart, join, listen, note_joins, permit, runs, stop};
+pub use shared::{Place, share_locks};
 
-use crate::accounts;
+use crate::accounts::{self, Account};
 use crate::agents::{self, older};
 use crate::delivery::Claimed;
 use crate::line::{has, sessions as ours};
@@ -17,6 +19,7 @@ use crate::{Agent, AgentState, Blocked, Homes, LiveSession, REFUSED, Res};
 use agentmind::store::Store;
 use agentmind::{ingest, models::Choice, modes, turns};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -30,8 +33,7 @@ pub fn sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
     // Asked first, because one that ends now is not open elsewhere.
     let known = line::ids();
     let mut others = Vec::new();
-    for home in homes.codexes() {
-        let mut live = open_in(&home);
+    for (home, mut live) in open_in(&homes.codexes()) {
         live.retain(|open| !known.contains(&open.session));
         for session in &mut live {
             // From the turns in its transcript. Codex itself does not say it.
@@ -46,27 +48,33 @@ pub fn sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
     Ok(all)
 }
 
-/// Codex holds a lock on `thread-writer-locks/<session>.lock` for as long as a session is open.
+/// Codex holds a lock on `thread-writer-locks/<session>.lock` for as long as a session is open. The homes share them, so
+/// each comes once, under the home where it lies.
 // shortcut: that folder is not documented, use a session list command when Codex has one.
-fn open_in(home: &Path) -> Vec<LiveSession> {
-    let open: Vec<String> = std::fs::read_dir(home.join("thread-writer-locks"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| is_locked(&entry.path()))
-        .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".lock")?.to_string()))
-        .filter(|id| id.len() == 36) // Not `.coordination.lock`.
-        .collect();
-    if open.is_empty() {
-        return Vec::new(); // Skips listing every transcript.
+fn open_in(homes: &[PathBuf]) -> BTreeMap<PathBuf, Vec<LiveSession>> {
+    let mut open: BTreeMap<String, &PathBuf> = BTreeMap::new();
+    for home in homes {
+        let locks = std::fs::read_dir(home.join("thread-writer-locks")).into_iter().flatten().flatten();
+        let held = locks.filter(|entry| is_locked(&entry.path()));
+        let ids = held.filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".lock")?.to_string()));
+        // Not `.coordination.lock`.
+        for id in ids.filter(|id| id.len() == 36) {
+            open.entry(id).or_insert(home);
+        }
     }
-    let rollouts = ingest::transcripts(&[(Agent::Codex, home)]);
-    open.into_iter()
-        .map(|id| {
-            let meta = newest(&rollouts, &id).and_then(|path| first_row(path)).unwrap_or_default();
-            session(id, meta["payload"]["cwd"].as_str().unwrap_or_default().into(), None)
-        })
-        .collect()
+    let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    if open.is_empty() {
+        return found; // Skips listing every transcript.
+    }
+    let rollouts = ingest::transcripts(&homes.iter().map(|home| (Agent::Codex, home.as_path())).collect::<Vec<_>>());
+    for (id, first) in open {
+        let path = newest(&rollouts, &id);
+        let meta = path.and_then(|path| first_row(path)).unwrap_or_default();
+        let home = path.and_then(|path| homes.iter().find(|home| path.starts_with(home))).unwrap_or(first);
+        let session = session(id, meta["payload"]["cwd"].as_str().unwrap_or_default().into(), None);
+        found.entry(home.clone()).or_default().push(session);
+    }
+    found
 }
 
 fn session(id: String, cwd: String, busy: Option<bool>) -> LiveSession {
@@ -89,13 +97,18 @@ fn newest<'a>(all: &'a [(Agent, PathBuf)], session: &str) -> Option<&'a PathBuf>
 }
 
 /// For whoever does not know the transcript of the session.
-pub(crate) fn home_of(homes: &Homes, session: &str) -> PathBuf {
-    let has = |home: &PathBuf| {
-        let named = |(_, path): &(Agent, PathBuf)| path.to_string_lossy().contains(session);
-        is_open(home, session) || ingest::transcripts(&[(Agent::Codex, home)]).iter().any(named)
-    };
+pub(crate) fn home_of(homes: &Homes, session: &str) -> Place {
+    let all = homes.codexes();
     // Most people have one, and then nothing is looked for.
-    homes.codexes().into_iter().skip(1).find(has).unwrap_or_else(|| homes.codex.clone())
+    let added = &all[1..];
+    if let Some(path) =
+        added.iter().chain(&all[..1]).filter(|_| !added.is_empty()).find_map(|home| transcript(home, session))
+    {
+        return homes.codex_of(&path.to_string_lossy()).unwrap_or_else(|_| Place::of(&homes.codex));
+    }
+    // One that began at this moment. The locks do not say in which home, because all have the same.
+    let has = |home: &&PathBuf| server::has(home, session).is_ok();
+    Place::of(added.iter().find(has).unwrap_or(&homes.codex))
 }
 
 pub(crate) fn is_open(home: &Path, session: &str) -> bool {
@@ -109,7 +122,7 @@ pub fn is_open_by(transcript: &Path, session: &str) -> bool {
 }
 
 pub fn is_elsewhere(homes: &Homes, session: &str) -> bool {
-    !has(session) && is_open(&home_of(homes, session), session)
+    !has(session) && is_open(&home_of(homes, session).home, session)
 }
 
 /// A crash leaves the file behind without its lock, so the file alone proves nothing.
@@ -169,25 +182,49 @@ pub fn finished(store: &Store, live: &[LiveSession]) -> Res<Vec<LiveSession>> {
 pub fn send(
     store: &Store,
     data: &Path,
-    home: &Path,
+    place: &Place,
     session: &LiveSession,
     followup: &Claimed,
     may_start: bool,
 ) -> Res<()> {
-    if !has(&session.session) && is_open(home, &session.session) {
-        return elsewhere(home, session, &followup.text, &followup.choice);
+    if !has(&session.session) && is_open(&place.home, &session.session) {
+        return elsewhere(place, session, &followup.text, &followup.choice);
     }
-    if may_start { line::go_on(store, data, home, session, followup) } else { Err(REFUSED.into()) }
+    if may_start { line::go_on(store, data, place, session, followup) } else { Err(REFUSED.into()) }
+}
+
+/// None is the usual account. From now on it works on the session, which stays the same one (ADR 0040). Can take half a
+/// minute.
+pub fn go_on_with(homes: &Homes, session: &str, transcript: &str, account: Option<&Account>) -> Res<()> {
+    let login = account.map_or(&homes.codex, |account| &account.folder);
+    let place = Place { login: login.clone(), ..homes.codex_of(transcript)? };
+    let ours = crate::line::ours(session);
+    if ours.as_ref().is_some_and(|line| line.live().busy == Some(true)) {
+        return Err(accounts::WORKS.into());
+    }
+    if ours.is_none() && is_open(&place.home, session) {
+        return Err(Blocked::OpenElsewhere.into());
+    }
+    line::signed_in(&place.login)?;
+    crate::line::end(session);
+    [&place.home, &place.login].into_iter().try_for_each(|home| share_locks(homes, home))?;
+    place.lend(session)?;
+    Ok(accounts::go_on_with(&homes.data, session, account.map(|account| &*account.id), None)?)
 }
 
 /// The session gets the text only after Codex accepted the `choice`.
-fn elsewhere(home: &Path, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
+fn elsewhere(place: &Place, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
     if text.is_empty() {
         return Err(Blocked::OpenElsewhere.into()); // It was only to be opened here.
     }
-    let Some(text) = commands::run(home, &session.session, text, choice)? else { return Ok(()) };
+    // That program has the login from before, and the person chose another one.
+    if place.moved() {
+        return Err(Blocked::OpenElsewhere.into());
+    }
+    let home = &place.home;
+    let Some(text) = commands::run(place, &session.session, text, choice)? else { return Ok(()) };
     if *choice != Choice::default() {
-        switch(home, &session.session, choice)?;
+        change(home, &session.session, choice)?;
     }
     agents::send(accounts::codex(home), session, &text)
 }
@@ -223,12 +260,12 @@ pub(crate) fn last_turn(transcript: &Path) -> Option<String> {
 }
 
 /// Also for a finished one that can go on.
-pub fn can_choose(home: &Path, session: &str) -> Res<()> {
+pub fn can_choose(place: &Place, session: &str) -> Res<()> {
     if has(session) {
         return Ok(());
     }
-    if is_open(home, session) {
-        return server::has(home, session);
+    if is_open(&place.home, session) {
+        return if place.moved() { Err(ELSEWHERE.into()) } else { server::has(&place.home, session) };
     }
     if goes_on()? {
         Ok(())

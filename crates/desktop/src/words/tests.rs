@@ -507,8 +507,11 @@ fn another_account_is_named_and_the_person_hears_what_it_gets() {
         ["Codex · Work (ana@shop.test)", "Codex"]
     );
     let whole = "Work gets the whole conversation, and its organization may be able to read it.";
-    assert_eq!(other_account("Work", Some(Agent::Claude)), whole);
-    assert!(other_account("Work", Some(Agent::Codex)).starts_with("Work gets a summary"));
+    assert_eq!(other_account("Work", true), whole);
+    assert!(other_account("Work", false).starts_with("Work gets a summary"));
+    for agent in Agent::ALL {
+        assert_eq!(one_account(agent).is_none(), crate::app::App::takes_accounts(agent), "{agent:?}");
+    }
 }
 
 #[test]

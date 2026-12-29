@@ -8,7 +8,8 @@ mod provider;
 mod session;
 mod told;
 
-use crate::agents::{self, QUICK};
+use crate::accounts::{self, Account, Own, Whose};
+use crate::agents::{self, QUICK, SIGNED_OUT};
 use crate::delivery::{Claimed, change, given, set_status, with_pictures};
 use crate::line::{self, Line as _};
 use crate::{Agent, Blocked, LiveSession, REFUSED, Res, cut_off, free, note_of};
@@ -29,6 +30,9 @@ use std::time::{Duration, SystemTime};
 fn ours(session: &str) -> Option<Arc<Session>> {
     line::own(session)
 }
+
+/// Grok Build holds a session for up to this long after its program ended.
+const HOLDS: Duration = Duration::from_secs(1);
 
 /// Copilot does so only in the terminal.
 pub fn speaks(agent: Agent) -> bool {
@@ -56,17 +60,31 @@ pub fn version(agent: Agent) -> Option<Res<String>> {
 }
 
 /// Begins a new session, or a copy of `from`, and returns its id. Can take a minute.
-pub fn start(data: &Path, agent: Agent, folder: &Path, from: Option<&str>, text: &str, choice: &Choice) -> Res<String> {
+pub(crate) fn start(
+    data: &Path,
+    agent: Agent,
+    folder: &Path,
+    whose: Whose,
+    from: Option<&str>,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
     let provider = provider(agent).ok_or("AgentMind cannot start this agent.")?;
     let session = Session::open(
         data,
         provider,
         folder,
+        whose,
         from.map_or(Opens::New, Opens::Copy),
         free::frees(choice) && provider.opens_free(),
     )?;
     let begun = begin(data, &session).and_then(|()| {
-        remember(data, agent, &session.models());
+        remember(data, agent, whose.own, &session.models());
+        // The copy of Grok Build lies beside the first one.
+        if agent == Agent::Grok && whose.own != whose.home {
+            let account = accounts::all(data).into_iter().find(|account| Some(&*account.folder) == whose.own);
+            accounts::go_on_with(data, &session.id(), account.as_ref().map(|account| &*account.id), None)?;
+        }
         session.choose(choice)?;
         let (text, pictures) =
             if session.takes_pictures() { with_pictures(data, text, None)? } else { (text.into(), Vec::new()) };
@@ -130,17 +148,19 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
             if !folder.is_dir() {
                 return Err(Blocked::FolderGone.into());
             }
+            let path = Path::new(&path);
             if again.is_none() {
-                provider.alone(data, &live.session, Path::new(&path))?;
+                provider.alone(data, &live.session, path)?;
             }
-            let open =
-                || Session::open(data, provider, folder, Opens::Old(&live.session), free && provider.opens_free());
+            let (own, home) = (accounts::own(data, path)?, accounts::home(data, path));
+            let whose = Whose { own: own.as_deref(), home: home.as_deref() };
+            let (old, free) = (Opens::Old(&live.session), free && provider.opens_free());
+            let open = || Session::open(data, provider, folder, whose, old, free);
             let session = open().or_else(|why| {
                 if again.is_none() {
                     return Err(why);
                 }
-                // Grok Build holds a session for up to a second after its program ended.
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(HOLDS);
                 open()
             })?;
             begin(data, &session).inspect_err(|_| {
@@ -167,6 +187,28 @@ pub fn send(store: &Store, data: &Path, live: &LiveSession, followup: &Claimed, 
     }
     session.settle(store)?;
     done
+}
+
+/// None is the usual account. From now on it works on the session, which stays the same one (ADR 0040). Can take ten
+/// seconds.
+pub fn go_on_with(data: &Path, agent: Agent, session: &str, transcript: &str, account: Option<&Account>) -> Res<()> {
+    let provider = provider(agent).ok_or("AgentMind cannot go on with this session.")?;
+    let open = ours(session);
+    match &open {
+        Some(open) if open.live().busy == Some(true) => return Err(accounts::WORKS.into()),
+        Some(_) => {}
+        None => provider.alone(data, session, Path::new(transcript))?,
+    }
+    // Version 1 of Grok Build does not say it, and then refuses the first message.
+    if account.is_some_and(|account| matches!(accounts::signed_in(agent, Some(&account.folder)), Ok(false))) {
+        return Err(SIGNED_OUT.into());
+    }
+    accounts::go_on_with(data, session, account.map(|account| &*account.id), None)?;
+    line::end(session);
+    if open.is_some() && agent == Agent::Grok {
+        std::thread::sleep(HOLDS);
+    }
+    free::note(data, session, false)
 }
 
 fn settle(store: &Store, session: &Session) -> Res<()> {
@@ -211,8 +253,8 @@ pub fn finished(store: &Store, agent: Agent, wanted: &[(String, String)]) -> Res
 }
 
 /// A finished one has those that the agent named last.
-pub fn session_models(data: &Path, agent: Agent, session: &str) -> Res<Vec<Model>> {
-    ours(session).map_or_else(|| models(data, agent), |session| Ok(session.models()))
+pub fn session_models(data: &Path, agent: Agent, own: Own, session: &str) -> Res<Vec<Model>> {
+    ours(session).map_or_else(|| models(data, agent, own), |session| Ok(session.models()))
 }
 
 /// A finished one can go on in each, and only the one without checks is known of it.
@@ -249,13 +291,10 @@ const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Only an open session names them, so one is opened in AgentMind's own folder when there was none for a week, and
 /// removed again where the agent can do that.
-pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
+pub fn models(data: &Path, agent: Agent, own: Own) -> Res<Vec<Model>> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = held(&ONE);
-    let (provider, file) = (
-        provider(agent).ok_or("This agent names no models.")?,
-        provider::notes(data).join(format!("{}.json", agent.name())),
-    );
+    let (provider, file) = (provider(agent).ok_or("This agent names no models.")?, named(data, agent, own));
     let new = file
         .metadata()
         .and_then(|about| about.modified())
@@ -264,20 +303,25 @@ pub fn models(data: &Path, agent: Agent) -> Res<Vec<Model>> {
         return Ok(known);
     }
     std::fs::create_dir_all(provider::notes(data))?;
-    let session = Session::open(data, provider, &provider::notes(data), Opens::New, false)?;
+    let session = Session::open(data, provider, &provider::notes(data), Whose::new(own), Opens::New, false)?;
     note_copies(data, &session);
     let models = session.models();
     session.forget();
-    remember(data, agent, &models);
+    remember(data, agent, own, &models);
     Ok(models)
 }
 
+/// Another account can have others. The folder of an added one is named like `grok-2`.
+fn named(data: &Path, agent: Agent, own: Own) -> PathBuf {
+    let account = own.and_then(Path::file_name).unwrap_or(agent.name().as_ref());
+    provider::notes(data).join(format!("{}.json", account.display()))
+}
+
 /// Only for a menu, so it may fail.
-fn remember(data: &Path, agent: Agent, models: &[Model]) {
-    let folder = provider::notes(data);
+fn remember(data: &Path, agent: Agent, own: Own, models: &[Model]) {
     if let Ok(text) = serde_json::to_vec(models) {
-        let _ = std::fs::create_dir_all(&folder)
-            .and_then(|()| std::fs::write(folder.join(format!("{}.json", agent.name())), text));
+        let _ =
+            std::fs::create_dir_all(provider::notes(data)).and_then(|()| std::fs::write(named(data, agent, own), text));
     }
 }
 

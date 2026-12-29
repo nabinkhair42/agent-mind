@@ -26,7 +26,8 @@ fn open_sessions_are_the_locked_ones() {
             held.push(lock);
         }
     }
-    let mut got: Vec<_> = open_in(&home).into_iter().map(|s| (s.session, s.cwd, s.can_send)).collect();
+    let open = open_in(std::slice::from_ref(&home)).remove(&home).unwrap_or_default();
+    let mut got: Vec<_> = open.into_iter().map(|s| (s.session, s.cwd, s.can_send)).collect();
     got.sort();
     drop(held);
     std::fs::remove_dir_all(&home).unwrap();

@@ -10,12 +10,14 @@ use agentmind_desktop::settings::{add_on_here, same_login};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const ABOUT: &str = "For work and your own. A new one starts without settings, skills and MCP servers.";
+
+/// Behind it for Copilot, whose sessions in the editor have the login of that.
+const IN_VSCODE: &str = "VS Code keeps a login of its own, which you change there.";
 
 const OUT: &str = "Not signed in";
 const RENAME: &str = "Leave it empty for the name of the login. It stays on this device.";
@@ -48,7 +50,11 @@ impl Accounts {
         }
     }
 
+    /// Cline says nowhere who is signed in.
     fn logins(&self) -> Vec<Login> {
+        if self.agent == Agent::Cline {
+            return Vec::new();
+        }
         self.shared.backend.accounts(self.agent)
     }
 
@@ -258,30 +264,27 @@ impl Accounts {
             .child(div().flex_none().max_w(relative(0.5)).truncate().child(title))
             .child(say(("signed-in", ix), note, cx).flex_1().min_w_0().truncate())
             .child(control);
-        // The card has a line above the first one itself.
-        let below = ix > 0 || Backend::takes_accounts(self.agent);
-        v_flex()
-            .when(below, |d| d.border_t_1().border_color(cx.theme().sidebar_accent))
-            .child(row)
-            .children(terminal)
-            .into_any_element()
+        v_flex().border_t_1().border_color(cx.theme().sidebar_accent).child(row).children(terminal).into_any_element()
     }
 }
 
 impl Render for Accounts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.logins();
-        let add = Backend::takes_accounts(self.agent).then(|| {
+        let add = if let Some(why) = words::one_account(self.agent) {
+            line("Accounts", say("about-accounts", Ok(why.into()), cx), div())
+        } else {
             let add = parts::small(parts::normal("add-account", "Add account"));
             let add = parts::starts(add, IconName::Plus, self.adding)
                 .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-            let about = self.failed.clone().map_or(Ok(ABOUT.into()), |why| Err(why.into()));
+            let about = if self.agent == Agent::Copilot { format!("{ABOUT} {IN_VSCODE}") } else { ABOUT.into() };
+            let about = self.failed.clone().map_or(Ok(about.into()), |why| Err(why.into()));
             line("Accounts", say("about-accounts", about, cx), add)
-        });
+        };
         let same: Vec<_> = (0..rows.len()).map(|ix| same_login(&rows, ix).map(str::to_string)).collect();
         let rows = rows.into_iter().zip(same).enumerate();
         let rows: Vec<_> = rows.map(|(ix, (login, same))| self.account(ix, login, same, cx)).collect();
-        v_flex().children(add).children(rows)
+        v_flex().child(add).children(rows)
     }
 }
 

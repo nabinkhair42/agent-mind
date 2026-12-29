@@ -1,7 +1,7 @@
 //! What a follow-up to Codex can begin with. Codex has no list of its commands for another program, and reads none in a
 //! text it is handed. But it lists its skills, begins one that a text names with `$`, and has requests for two commands.
 
-use super::{ELSEWHERE, first_row, is_open, server, transcript};
+use super::{ELSEWHERE, Place, first_row, is_open, server, transcript};
 use crate::accounts;
 use crate::agents::{QUICK, ask_codex};
 use crate::queue::{command, offered};
@@ -17,10 +17,11 @@ const OWN: [(&str, &str); 2] = [
     ("review", "Review uncommitted changes, or what you name"),
 ];
 
-pub fn commands(home: &Path, session: &str) -> Vec<Command> {
+pub fn commands(place: &Place, session: &str) -> Vec<Command> {
+    let home = &place.home;
     let folder = || first_row(&transcript(home, session)?)?["payload"]["cwd"].as_str().map(PathBuf::from);
     let folder = folder();
-    let skills = folder.as_ref().map(|folder| skills(home, folder)).unwrap_or_default();
+    let skills = folder.as_ref().map(|folder| skills(&place.login, folder)).unwrap_or_default();
     // A finished one goes on in a program of AgentMind.
     let takes = if is_open(home, session) { server::has(home, session).is_ok() } else { folder.is_some() };
     if takes { with_own(skills) } else { skills }
@@ -77,16 +78,17 @@ pub(super) fn said<'a>(session: &str, text: &'a str, listed: impl FnOnce() -> Ve
     request(session, name, rest).map(|(method, params)| Said::Asks(method, params))
 }
 
-/// None when it ran the command, or else the words that Codex gets. For a session in the shared server.
-pub(super) fn run<'a>(home: &Path, session: &str, text: &'a str, choice: &Choice) -> Res<Option<Cow<'a, str>>> {
-    let (method, params) = match said(session, text, || commands(home, session))? {
+/// Runs the command that a follow-up begins with, or gives the words that Codex gets for it. For a session in the shared
+/// server.
+pub(super) fn run<'a>(place: &Place, session: &str, text: &'a str, choice: &Choice) -> Res<Option<Cow<'a, str>>> {
+    let (method, params) = match said(session, text, || commands(place, session))? {
         Said::Words(words) => return Ok(Some(words)),
         Said::Asks(method, params) => (method, params),
     };
     if *choice != Choice::default() {
-        server::switch(home, session, choice)?;
+        server::switch(&place.home, session, choice)?;
     }
-    server::with(home, session)?.ok_or(ELSEWHERE)?.call(method, params)?;
+    server::with(&place.home, session)?.ok_or(ELSEWHERE)?.call(method, params)?;
     Ok(None)
 }
 

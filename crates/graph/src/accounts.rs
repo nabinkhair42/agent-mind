@@ -11,8 +11,14 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Kiro (`KIRO_HOME`) and Grok Build (`GROK_HOME`) are a line each, once two logins were tried there.
-const SEVERAL: [(Agent, &str); 2] = [(Agent::Claude, "CLAUDE_CONFIG_DIR"), (Agent::Codex, "CODEX_HOME")];
+/// Whose login lies in the folder that this variable names. The others have one for the whole device, also Kiro with a
+/// `KIRO_HOME` of its own: `docs/switching.md` says how that was tried.
+const SEVERAL: [(Agent, &str); 4] = [
+    (Agent::Claude, "CLAUDE_CONFIG_DIR"),
+    (Agent::Codex, "CODEX_HOME"),
+    (Agent::Copilot, "COPILOT_HOME"),
+    (Agent::Grok, "GROK_HOME"),
+];
 
 /// In characters.
 pub const MAX_NAME: usize = 30;
@@ -124,7 +130,8 @@ impl Accounts {
 
     /// In order. A helper's transcript lies in a folder with the name of its session.
     fn went_on(&self, transcript: &Path) -> &[Value] {
-        let rows = transcript.ancestors().find_map(|part| self.went_on.get(part.file_stem()?.to_str()?)?.as_array());
+        let of = |part: &Path| self.went_on.get(named(part.file_stem()?.to_str()?))?.as_array();
+        let rows = transcript.ancestors().find_map(of);
         rows.map_or(&[], |rows| rows)
     }
 
@@ -146,6 +153,11 @@ impl Accounts {
         let logins = self.logins(agent);
         if logins.len() < 2 { None } else { logins.into_iter().find(|login| login.id.as_deref() == id) }
     }
+}
+
+/// The session in the name of a transcript. Codex has `rollout-<time>-<session>`, and `_<segment>` behind it after an edit.
+fn named(name: &str) -> &str {
+    name.strip_prefix("rollout-").and_then(|rest| rest.get(20..56)).unwrap_or(name)
 }
 
 static CHANGING: Mutex<()> = Mutex::new(());
@@ -231,7 +243,7 @@ fn replace(file: &Path, text: &[u8]) -> Res<()> {
 }
 
 /// An empty name takes the given one away. `id` is the account that gets it.
-fn named(data: &Path, accounts: &[Account], agent: Agent, name: &str, id: Option<&str>) -> Res<String> {
+fn allowed(data: &Path, accounts: &[Account], agent: Agent, name: &str, id: Option<&str>) -> Res<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let same = |other: &str| other.to_lowercase() == name.to_lowercase();
     let taken = |account: &Account| account.agent == agent && Some(&*account.id) != id && same(&account.name);
@@ -252,7 +264,7 @@ pub fn add(data: &Path, agent: Agent, name: &str) -> Res<Account> {
     if variable(agent).is_none() {
         return Err("This agent works with one account.".into());
     }
-    let name = named(data, &accounts, agent, name, Some(""))?;
+    let name = allowed(data, &accounts, agent, name, Some(""))?;
     fs::create_dir_all(folders(data))?;
     let mut number = 2;
     let (id, folder) = loop {
@@ -286,11 +298,11 @@ pub fn rename(data: &Path, agent: Agent, id: Option<&str>, name: &str) -> Res<()
     let _one = held(&CHANGING);
     let mut accounts = read(data)?;
     let Some(id) = id else {
-        let name = named(data, &accounts, agent, name, None)?;
+        let name = allowed(data, &accounts, agent, name, None)?;
         return note(data, agent.name(), |login| login["given"] = name.into()).map(drop);
     };
     let at = accounts.iter().position(|account| account.id == id).ok_or(Removed)?;
-    accounts[at].name = named(data, &accounts, accounts[at].agent, name, Some(id))?;
+    accounts[at].name = allowed(data, &accounts, accounts[at].agent, name, Some(id))?;
     write(data, &accounts)
 }
 
@@ -422,7 +434,7 @@ mod tests {
             (Agent::Claude, "work"),
             (Agent::Claude, "default"),
             (Agent::Claude, "ana@shop.test"),
-            (Agent::Copilot, "Other"),
+            (Agent::Kiro, "Other"),
         ] {
             assert!(add(&data, agent, name).is_err(), "{name}");
         }
@@ -477,6 +489,12 @@ mod tests {
         go_on_with(&data, "a", None, None).unwrap();
         assert_eq!((of(&data, &transcript), home(&data, &transcript)), (Ok(None), Some(work.folder.clone())));
         go_on_with(&data, "a", id, None).unwrap();
+        let (bare, other) = ("11111111-0000-4000-8000-000000000001", Some(&*codex.id));
+        go_on_with(&data, bare, other, None).unwrap();
+        for name in [format!("{bare}.jsonl"), format!("{bare}_22222222.jsonl"), format!("{bare}.jsonl.zst")] {
+            let path = format!("/home/ana/.codex/sessions/2026/01/02/rollout-2026-01-02T03-04-05-{name}");
+            assert_eq!(of(&data, Path::new(&path)).unwrap().as_ref(), Some(&codex), "{name}");
+        }
 
         remove(&data, &work.id).unwrap();
         assert_eq!((of(&data, usual), went_on(&data, usual)), (Ok(None), None), "it goes on as it began");

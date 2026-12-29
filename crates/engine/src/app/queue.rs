@@ -291,7 +291,14 @@ impl App {
             }
             self.team.ask(&computer, async |team| team.come(&computer, &there, true).await)?;
         } else {
-            let to = account.map(|(id, ..)| self.account(Agent::Claude, id)).transpose()?;
+            let to = match account {
+                Some((id, ..)) => {
+                    let path = agentmind::steps::transcript(&self.graph()?.store().conn, session).map_err(text)?.0;
+                    let path = path.ok_or("That session is not on this computer.")?;
+                    Some(self.account(Agent::of_source(&path), id)?)
+                }
+                None => None,
+            };
             let account = to.as_ref().zip(account).map(|(to, (_, words, choice))| (to.as_ref(), words, choice));
             crate::team::come(&self.folders, bare(session), true, account)?;
         }

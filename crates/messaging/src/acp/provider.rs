@@ -1,6 +1,6 @@
 //! What differs between the providers that speak the Agent Client Protocol. `docs/agents.md` has the sources.
 
-use crate::agents::{QUICK, run};
+use crate::agents::{QUICK, SIGNED_OUT, run};
 use crate::link::{Failed, USED_UP};
 use crate::{Agent, Blocked, Res, vscode};
 use agentmind::ingest::output;
@@ -136,16 +136,17 @@ impl Provider {
 
     /// Only for a program that waits for that before its first session, and only with what it knows already. The other
     /// ways open a browser, so they are left to the person.
-    pub fn signs_in(&self, hello: &Value) -> Res<Option<&'static str>> {
+    /// `added` is for an account that the person added.
+    pub fn signs_in(&self, hello: &Value, added: bool) -> Res<Option<&'static str>> {
         let ways: Vec<&str> =
             hello["authMethods"].as_array().into_iter().flatten().filter_map(|way| way["id"].as_str()).collect();
         if self.agent != Agent::Grok || ways.is_empty() {
             return Ok(None);
         }
-        let key = std::env::var_os("XAI_API_KEY").is_some_and(|key| !key.is_empty());
+        let key = !added && std::env::var_os("XAI_API_KEY").is_some_and(|key| !key.is_empty());
         let known = [("xai.api_key", key), ("cached_token", true)];
         let known = known.into_iter().find(|(way, there)| *there && ways.contains(way));
-        known.map(|(way, _)| Some(way)).ok_or_else(|| self.signed_out().into())
+        known.map(|(way, _)| Some(way)).ok_or_else(|| if added { SIGNED_OUT.into() } else { self.signed_out().into() })
     }
 
     fn signed_out(&self) -> String {

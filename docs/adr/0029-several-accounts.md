@@ -2,7 +2,7 @@
 
 People can have a work login and a personal login with the same provider. AgentMind gives each added account a name and a folder. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../switching.md#accounts-and-conversation-history) can override where credentials and state come from.
 
-Changed on 29 December 2026: a Claude Code session goes on with another account as the same session, and AgentMind remembers its account ([decision 0033](0033-the-same-session-under-another-account.md)).
+Changed on 29 December 2026: a Claude Code session goes on with another account as the same session, and AgentMind remembers its account ([decision 0033](0033-the-same-session-under-another-account.md)). On the same day Codex followed, and Copilot in a terminal and Grok Build got several accounts ([decision 0040](0040-the-same-session-for-every-provider.md)).
 
 ## How it behaves
 

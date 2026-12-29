@@ -63,7 +63,7 @@ impl App {
     /// looks. Takes seconds, and returns whether somebody was asked.
     pub fn ask_limits(&self) -> bool {
         let several = |agent| Some((agent, self.accounts(agent))).filter(|(_, logins)| logins.len() > 1);
-        let all = [Agent::Claude, Agent::Codex].into_iter().filter_map(several);
+        let all = Agent::ALL.into_iter().filter(|agent| accounts::says_usage(*agent)).filter_map(several);
         let all = all.flat_map(|(agent, logins)| logins.into_iter().map(move |login| (agent, login)));
         let due = |(agent, login): &(Agent, Login)| {
             let (key, mut asked) = (login.id.as_deref().unwrap_or(agent.name()), held(&ASKED));

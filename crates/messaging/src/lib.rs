@@ -57,6 +57,7 @@ pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Bl
 pub use claude::account::{any as any_claude_account, set_any as set_any_claude_account};
 pub use claude::note_made;
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
+pub use codex::share_locks as share_codex_locks;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, last_used, renew_mods, signs, tasks_ended};
 use delivery::{
@@ -363,7 +364,7 @@ fn stop_there(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<bo
             claude::stop(&homes.data, place.as_deref(), session, turn)?
         }
         Agent::Codex => {
-            let home = homes.codex_of(&path)?;
+            let home = homes.codex_of(&path)?.home;
             codex::stop(&home, session, turn)? && ends(store, session, || codex::runs(&home, session, turn))?
         }
         Agent::OpenCode => {
@@ -450,7 +451,7 @@ fn permit_there(store: &Store, homes: &Homes, session: &str, id: &str, answer: &
     let (path, _) = source(store, session)?.ok_or("That session is not on this computer.")?;
     match Agent::of_source(&path) {
         Agent::Claude => claude::permit(store, &homes.data, session, id, answer),
-        Agent::Codex => codex::permit(&homes.codex_of(&path)?, session, id, answer),
+        Agent::Codex => codex::permit(&homes.codex_of(&path)?.home, session, id, answer),
         Agent::OpenCode => opencode::permit(&homes.opencode, session, id, answer),
         Agent::Copilot => vscode::permit(&homes.vscode, session, id, answer),
         Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok | Agent::Cline => {
@@ -554,7 +555,7 @@ pub fn session_models(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Mo
             .and_then(|()| models(homes, Agent::Codex, own.as_deref())),
         Agent::OpenCode => opencode::models(&homes.opencode, session),
         Agent::Copilot if vscode::wrote(Path::new(&path)) => vscode::models(&homes.vscode, session),
-        agent if acp::takes(&path) => acp::session_models(&homes.data, agent, session),
+        agent if acp::takes(&path) => acp::session_models(&homes.data, agent, own.as_deref(), session),
         _ => Err("The model of this session can only be changed where it runs.".into()),
     }
 }
