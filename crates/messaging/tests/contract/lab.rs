@@ -1,6 +1,7 @@
 //! One agent with a session, and what AgentMind does for it in each of its rounds.
 
-use crate::{CANNOT, FAULT, codex, servers};
+use crate::programs::transcript;
+use crate::{CANNOT, FAULT, servers};
 use agentmind::ingest::Ingester;
 use agentmind::live::{Did, Permission};
 use agentmind::models::Choice;
@@ -92,24 +93,7 @@ impl Lab {
     }
 
     pub fn transcript(&self) -> PathBuf {
-        let (id, home) = (&self.session, self.root.join("home"));
-        match self.program {
-            "claude" => home.join("projects/shop").join(format!("{id}.jsonl")),
-            "codex" => codex::transcript(&self.homes.codex, id),
-            "opencode" => self.root.join("opencode.db"),
-            "code" | "copilot" => home.join(".copilot/session-state").join(id).join("events.jsonl"),
-            // AgentMind writes it, because Cursor does not.
-            "cursor-agent" => {
-                let project = self.homes.data.join("cursor/projects/agentmind-acp/agent-transcripts");
-                project.join(id).join(format!("{id}.jsonl"))
-            }
-            "agy" => {
-                home.join(".gemini/antigravity-cli/brain").join(id).join(".system_generated/logs/transcript.jsonl")
-            }
-            "kiro-cli" => home.join(".kiro/sessions/0a").join(id).join("messages.jsonl"),
-            "grok" => home.join(".grok/sessions/w").join(id).join("updates.jsonl"),
-            _ => home.join(".cline/data/sessions").join(id).join(format!("{id}.messages.json")),
-        }
+        transcript(&self.root, self.program, &self.session)
     }
 
     /// For a stand-in that writes no transcript, its place and folder are enough.

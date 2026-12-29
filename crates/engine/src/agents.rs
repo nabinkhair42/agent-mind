@@ -28,7 +28,7 @@ use agentmind_messaging::facts::Source;
 #[cfg(test)]
 use agentmind_sync::LiveSession;
 use read::read;
-use rounds::{deliver, tend, watch};
+use rounds::{deliver, notice, tend, watch};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -39,11 +39,15 @@ use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
 
 pub const PAUSE: Duration = Duration::from_secs(3);
-/// Between two looks at the transcripts. The team wants to see a new message within 2 seconds.
-const LOOK: Duration = Duration::from_millis(1500);
-/// The same while an agent works, which somebody may be watching here or on another computer.
+/// Between two looks at the transcripts, and between two questions to an agent that answers at once. The window shows
+/// within a second what a session does.
+const LOOK: Duration = Duration::from_millis(600);
+/// The same for a computer on which a look takes long.
+const SELDOM: Duration = Duration::from_millis(1500);
+/// While an agent works, which somebody may be watching here or on another computer.
 const SOON: Duration = Duration::from_millis(500);
-/// Between two looks at the queue while something is in it: the Claude Code mod takes a follow-up without telling.
+/// Between two looks at the queue while something is in it: the Claude Code mod takes a follow-up without telling. And
+/// between two looks at what our own programs and the mod say, which costs next to nothing.
 const QUICK: Duration = Duration::from_millis(200);
 /// How long sub-agents are read before the sessions get another turn.
 const LONG: Duration = Duration::from_secs(10);
@@ -85,6 +89,7 @@ enum Part {
     Send(Agent),
     Queue,
     Read,
+    Notice,
     Team,
     Awake,
     Approvals,
@@ -118,6 +123,8 @@ impl Agents {
             agents.wake_parts(&[Part::Queue]);
         };
         let agents = self.clone();
+        let (heard, noticed, say) = (worked.clone(), folders.data.clone(), tell.clone());
+        add(Part::Notice, keep("noticing what programs say", move |woken| notice(&noticed, &heard, &say, woken)));
         add(Part::Read, keep("reading sessions", move |woken| read(&f, &agents, &worked, &tell, woken)));
         let (f, agents, tell, others) = (folders.clone(), self.clone(), changed.clone(), team.clone());
         add(Part::Queue, keep("keeping the queue", move |woken| tend(&f, &agents, &tell, &|| others.tell(), woken)));
@@ -187,7 +194,7 @@ impl Agents {
     /// Whether an agent that did something is asked at once what its sessions do. Each question starts Claude Code's
     /// program, and a line in a transcript says nothing new while one is known to work: `watch` asks every few seconds then.
     fn asks(&self, agent: Agent, signed: bool) -> bool {
-        agent != Agent::Claude || signed || !self.works(agent)
+        !messaging::facts::asks_a_program(agent) || signed || !self.works(agent)
     }
 
     fn works(&self, agent: Agent) -> bool {

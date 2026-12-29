@@ -1,4 +1,5 @@
 use super::*;
+use crate::graph::Starter;
 
 fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
     Arc::new(Session {
@@ -11,32 +12,33 @@ fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
     })
 }
 
-#[test]
-fn rows_are_held_unless_the_first_open_session_is_missing() {
-    let before = [session("a", "shop", 9, State::Working), session("b", "shop", 1, State::Working)];
-    let after = [session("a", "shop", 1, State::Working), session("b", "shop", 9, State::Closed)];
-    assert!(!hold(&mut [], &before, &after));
-    // At launch, also with a pin or a follow-up that failed.
-    let unknown = [session("a", "shop", 9, State::Closed)];
-    assert!(!hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &after));
-    assert!(!hold(&mut lines(&unknown, &["a".into()], None, None, &Unfolded::default()), &unknown, &after));
-    let looking = [session("a", "shop", 9, State::Looking)];
-    assert!(!hold(&mut lines(&looking, &[], None, None, &Unfolded::default()), &looking, &after));
-    assert!(hold(&mut lines(&looking, &[], None, None, &Unfolded::default()), &looking, &unknown));
-    let failed = [Arc::new(Session { failed: Some("no".into()), ..(*unknown[0]).clone() })];
-    assert!(!hold(&mut lines(&failed, &[], None, None, &Unfolded::default()), &failed, &after));
-    assert!(hold(&mut lines(&unknown, &[], None, None, &Unfolded::default()), &unknown, &unknown));
-    let mut held = lines(&before, &[], None, None, &Unfolded::default());
-    assert!(hold(&mut held, &before, &after));
-    assert_eq!(held[1..], [Line::Session(after[0].clone()), Line::Session(after[1].clone())]);
+/// One that `by` began.
+fn child(id: &str, by: &str, project: &str, at: i64, state: State) -> Arc<Session> {
+    let started_by = Some(Starter { id: by.into(), title: by.into() });
+    Arc::new(Session { started_by, ..(*session(id, project, at, state)).clone() })
 }
 
+fn kept(pinned: &[&str], folded: &[&str]) -> Kept {
+    let mut kept = Kept::default();
+    pinned.iter().for_each(|id| kept.pin(id));
+    folded.iter().for_each(|id| kept.fold(id));
+    kept
+}
+
+fn ids(sessions: &[Arc<Session>]) -> String {
+    sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>().join(",")
+}
+
+/// `-` stands before a child, and what is hidden behind a folded row in brackets.
 fn read(lines: Vec<Line>) -> String {
     let name = |line| match line {
         Line::Pinned => "Pinned".into(),
-        Line::Project { name, open } => format!("{name}:{open}"),
-        Line::Session(s) => s.id.clone(),
-        Line::Rest { open, .. } => format!("rest:{open}"),
+        Line::Project { name, open, behind } if behind.is_empty() => format!("{name}:{open}"),
+        Line::Project { name, open, behind } => format!("{name}:{open}[{}]", ids(&behind)),
+        Line::Session(s, Place::Child) => format!("-{}", s.id),
+        Line::Session(s, Place::Parent { folded: true, behind }) => format!("{}[{}]", s.id, ids(&behind)),
+        Line::Session(s, _) => s.id.clone(),
+        Line::Rest { open, child, .. } => format!("{}rest:{open}", if child { "-" } else { "" }),
         Line::More { count, open } => format!("more:{count}:{open}"),
     };
     lines.into_iter().map(name).collect::<Vec<_>>().join(" ")
@@ -50,10 +52,8 @@ fn projects_follow_the_board_and_pinned_sessions_stand_once() {
         session("ready", "api", 8, State::Ready),
         session("busy", "shop", 2, State::Working),
     ];
-    let names = |pinned: &[&str], current| {
-        let pinned: Vec<_> = pinned.iter().map(|id| id.to_string()).collect();
-        read(lines(&sessions, &pinned, current, None, &Unfolded::default()))
-    };
+    let names =
+        |pinned: &[&str], current| read(lines(&sessions, &kept(pinned, &[]), current, None, &Unfolded::default()));
     assert_eq!(names(&[], None), "shop:1 busy old api:1 ready blog:0 done");
     assert_eq!(names(&["ready", "old", "gone"], Some("old")), "Pinned ready old shop:1 busy api:1 blog:0 done");
 }
@@ -62,15 +62,18 @@ fn projects_follow_the_board_and_pinned_sessions_stand_once() {
 fn a_project_shows_its_open_and_latest_sessions_until_all_are_asked_for() {
     let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Closed)).collect();
     let mut unfolded = Unfolded::default();
-    assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 rest:false");
+    assert_eq!(read(lines(&sessions, &Kept::default(), None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 rest:false");
     // The one on screen always has a row, and a single one needs no other row to stand behind.
-    assert_eq!(read(lines(&sessions, &[], Some("f1"), None, &unfolded)), "shop:0 f7 f6 f5 f4 f1 rest:false");
-    assert_eq!(read(lines(&sessions[1..], &[], None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 f2");
+    assert_eq!(
+        read(lines(&sessions, &Kept::default(), Some("f1"), None, &unfolded)),
+        "shop:0 f7 f6 f5 f4 f1 rest:false"
+    );
+    assert_eq!(read(lines(&sessions[1..], &Kept::default(), None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 f2");
     sessions.extend((1..=6).map(|at| session(&format!("w{at}"), "shop", at, State::Working)));
-    assert_eq!(read(lines(&sessions, &[], None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 rest:false");
+    assert_eq!(read(lines(&sessions, &Kept::default(), None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 rest:false");
     unfolded.sessions.insert("shop".into());
     assert_eq!(
-        read(lines(&sessions, &[], None, None, &unfolded)),
+        read(lines(&sessions, &Kept::default(), None, None, &unfolded)),
         "shop:6 w6 w5 w4 w3 w2 w1 f7 f6 f5 f4 f3 f2 f1 rest:true"
     );
 }
@@ -79,13 +82,11 @@ fn a_project_shows_its_open_and_latest_sessions_until_all_are_asked_for() {
 fn a_folded_project_lists_only_the_session_on_screen() {
     let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Closed)).collect();
     sessions.push(session("ready", "api", 8, State::Ready));
-    let rows = |pinned: &[String], current| {
-        let mut lines = lines(&sessions, pinned, current, None, &Unfolded::default());
-        fold(&mut lines, &["shop".into()].into(), current);
-        read(lines)
+    let rows = |pinned: &[&str], current| {
+        read(lines(&sessions, &kept(pinned, &["shop"]), current, None, &Unfolded::default()))
     };
-    assert_eq!(rows(&[], None), "api:1 ready shop:0");
-    assert_eq!(rows(&["f2".into()], Some("f1")), "Pinned f2 api:1 ready shop:0 f1");
+    assert_eq!(rows(&[], None), "api:1 ready shop:0[f7,f6,f5,f4,f3,f2,f1]");
+    assert_eq!(rows(&["f2"], Some("f1")), "Pinned f2 api:1 ready shop:0[f7,f6,f5,f4,f3] f1");
 }
 
 #[test]
@@ -97,23 +98,124 @@ fn many_projects_stand_behind_the_last_row() {
             .enumerate()
             .map(|(ix, id)| session(&id.to_string(), &id.to_uppercase().to_string(), 20 - ix as i64, State::Closed)),
     );
-    let rows = |pinned: &[String], current, project, projects| {
-        let rows = lines(&sessions, pinned, current, project, &Unfolded { projects, ..Unfolded::default() });
-        read(rows.into_iter().filter(|line| !matches!(line, Line::Session(_))).collect())
+    let rows = |pinned: &[&str], current, project, projects| {
+        let kept = kept(pinned, &[]);
+        let rows = lines(&sessions, &kept, current, project, &Unfolded { projects, ..Unfolded::default() });
+        read(rows.into_iter().filter(|line| !matches!(line, Line::Session(..))).collect())
     };
     assert_eq!(rows(&[], None, None, false), "shop:1 A:0 B:0 C:0 D:0 more:4:false");
     // The row goes to the end, and a click on a project moves nothing.
     assert_eq!(rows(&[], None, None, true), "shop:1 A:0 B:0 C:0 D:0 E:0 F:0 G:0 H:0 more:4:true");
     assert_eq!(rows(&[], None, Some("G"), true), rows(&[], None, None, true));
     // A pin and the page on screen are always listed.
-    assert_eq!(rows(&["h".into()], None, Some("G"), false), "Pinned shop:1 G:0 H:0 A:0 B:0 more:4:false");
+    assert_eq!(rows(&["h"], None, Some("G"), false), "Pinned shop:1 G:0 H:0 A:0 B:0 more:4:false");
     assert_eq!(rows(&[], Some("f"), None, false), "shop:1 F:0 A:0 B:0 C:0 more:4:false");
     // Pinned projects come first in the order of their pins, and one that is gone changes nothing.
     let pins = ["H", "gone", "B"].map(project_pin);
+    let pins = pins.each_ref().map(|pin| pin.as_str());
     assert_eq!(rows(&pins, None, None, false), "H:0 B:0 shop:1 A:0 C:0 more:4:false");
     // For two it is not worth it.
     assert_eq!(
-        read(lines(&sessions[..7], &[], None, None, &Unfolded::default())),
+        read(lines(&sessions[..7], &Kept::default(), None, None, &Unfolded::default())),
         "shop:1 busy A:0 a B:0 b C:0 c D:0 d E:0 e F:0 f"
     );
+}
+
+#[test]
+fn sessions_stand_below_the_one_that_began_them() {
+    let mut sessions = vec![
+        session("lead", "shop", 1, State::Closed),
+        child("old", "lead", "shop", 3, State::Closed),
+        child("new", "lead", "api", 5, State::Closed),
+        child("deep", "new", "blog", 4, State::Closed),
+        session("other", "shop", 4, State::Closed),
+        session("alone", "api", 2, State::Closed),
+    ];
+    let rows = |sessions: &[Arc<Session>], pinned: &[&str], folded: &[&str], current| {
+        read(lines(sessions, &kept(pinned, folded), current, None, &Unfolded::default()))
+    };
+    // The newest first, of any project and any depth, each once. The family has one place, and a project whose sessions
+    // all stand elsewhere comes last.
+    assert_eq!(rows(&sessions, &[], &[], None), "shop:0 lead -new -deep -old other api:0 alone blog:0");
+    assert_eq!(rows(&sessions, &[], &["lead"], None), "shop:0 lead[new,deep,old] other api:0 alone blog:0");
+    assert_eq!(rows(&sessions, &[], &["lead"], Some("old")), "shop:0 lead[new,deep] -old other api:0 alone blog:0");
+    assert_eq!(rows(&sessions, &[], &["shop"], Some("old")), "shop:0[lead,new,deep,other] old api:0 alone blog:0");
+    // A pinned child stands with the pins, with its own children.
+    assert_eq!(rows(&sessions, &["new"], &[], None), "Pinned new -deep api:0 alone shop:0 other lead -old blog:0");
+    assert_eq!(rows(&sessions, &["lead"], &[], None), "Pinned lead -new -deep -old shop:0 other api:0 alone blog:0");
+    // Without the one that began it, each is a normal row again.
+    assert_eq!(rows(&sessions[1..], &[], &[], None), "api:0 new -deep alone shop:0 other old blog:0");
+    // One that works brings all of them up.
+    sessions[1] = child("old", "lead", "shop", 3, State::Working);
+    sessions[4] = session("other", "shop", 9, State::Ready);
+    assert_eq!(rows(&sessions, &[], &[], None), "shop:2 lead -new -deep -old other api:0 alone blog:0");
+    // The first one of a chat can have begun them.
+    sessions[0] =
+        Arc::new(Session { earlier: vec!["lead".into()], ..(*session("next", "shop", 1, State::Closed)).clone() });
+    assert_eq!(rows(&sessions, &[], &[], None), "shop:2 next -new -deep -old other api:0 alone blog:0");
+    // Nothing rules out a circle, and none of them may be lost in it.
+    let circle = [child("a", "b", "shop", 1, State::Closed), child("b", "a", "shop", 2, State::Closed)];
+    assert_eq!(rows(&circle, &[], &[], None), "shop:0 b a");
+}
+
+#[test]
+fn a_session_shows_the_open_and_the_latest_that_it_began() {
+    let mut sessions = vec![session("lead", "shop", 1, State::Ready), child("busy", "lead", "shop", 1, State::Working)];
+    sessions.extend((2..=8).map(|at| child(&format!("f{at}"), "lead", "shop", at, State::Closed)));
+    let mut unfolded = Unfolded::default();
+    let rows = |unfolded: &Unfolded| read(lines(&sessions, &Kept::default(), None, None, unfolded));
+    assert_eq!(rows(&unfolded), "shop:2 lead -f8 -f7 -f6 -f5 -busy -rest:false");
+    unfolded.sessions.insert("lead".into());
+    assert_eq!(rows(&unfolded), "shop:2 lead -f8 -f7 -f6 -f5 -f4 -f3 -f2 -busy -rest:true");
+}
+
+#[test]
+fn rows_keep_their_places_while_they_are_held() {
+    let rows = |sessions: &[Arc<Session>]| lines(sessions, &Kept::default(), None, None, &Unfolded::default());
+    let before = [
+        session("a", "shop", 9, State::Working),
+        child("a1", "a", "shop", 9, State::Working),
+        session("b", "shop", 8, State::Working),
+        session("done", "shop", 1, State::Closed),
+        session("p", "api", 2, State::Working),
+    ];
+    let old = rows(&before);
+    assert_eq!(read(old.clone()), "shop:3 a -a1 b done api:1 p");
+    // `b` did something, `p` is done, `new` and `a2` are new, and `asks` was in no list.
+    let after = [
+        session("a", "shop", 9, State::Working),
+        child("a1", "a", "shop", 9, State::Closed),
+        child("a2", "a", "shop", 12, State::Working),
+        session("b", "shop", 11, State::Working),
+        session("new", "shop", 10, State::Working),
+        session("p", "api", 2, State::Closed),
+        session("asks", "blog", 1, State::NeedsYou),
+    ];
+    assert_eq!(read(rows(&after)), "blog:1 asks shop:4 a -a2 -a1 b new api:0 p");
+    let held = |grows| hold(&old, rows(&after), &after, grows);
+    assert_eq!(read(held(false)), "shop:4 a -a1 b done api:0 p", "a button is down");
+    assert_eq!(read(held(true)), "blog:1 asks shop:4 a -a2 -a1 b new done api:0 p");
+    // The marks are those of now.
+    assert!(held(false).contains(&Line::Session(after[1].clone(), Place::Child)));
+    assert!(same_places(&old, &held(false)) && !same_places(&old, &held(true)));
+    assert_eq!(read(hold(&[], rows(&after), &after, true)), read(rows(&after)), "there was nothing to hold");
+    // A chat that another provider goes on with keeps its one row.
+    let next = [Arc::new(Session { earlier: vec!["b".into()], ..(*session("c", "shop", 12, State::Working)).clone() })];
+    assert_eq!(read(hold(&rows(&before[2..3]), rows(&next), &next, true)), "shop:1 c");
+}
+
+#[test]
+fn the_mark_that_matters_most_stands_for_the_others() {
+    let failed =
+        Arc::new(Session { failed: Some("made up".into()), ..(*session("failed", "shop", 1, State::Ready)).clone() });
+    let all = [
+        session("done", "shop", 1, State::Closed),
+        session("works", "shop", 1, State::Working),
+        session("unread", "shop", 1, State::Ready),
+        failed,
+        session("asks", "shop", 1, State::NeedsYou),
+    ];
+    let first = |n: usize| foremost(all[..n].iter(), &["unread".into()].into()).map(|s| s.id.clone());
+    assert_eq!(first(1), None, "it has no mark");
+    assert_eq!([2, 3, 4, 5].map(|n| first(n).unwrap()), ["works", "unread", "failed", "asks"]);
 }

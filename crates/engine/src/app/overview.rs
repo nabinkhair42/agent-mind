@@ -2,7 +2,7 @@ use super::begin::starts_there;
 use super::wishes::{Wishes, wishes};
 use super::work::shown_path;
 use super::{App, Followup, Reply, hide, text};
-use crate::graph::{self, Agent, Coming, Paused, Session, State, Waits, Worktree};
+use crate::graph::{self, Agent, Coming, Paused, Session, Starter, State, Waits, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
 use crate::team::{last_open_on, system_of, worktrees_on};
@@ -89,7 +89,9 @@ impl App {
         };
         for session in &mut sessions {
             session.lead = leads.remove(&session.id);
-            session.started_by = starters.get(&session.id).and_then(|id| titles.get(id)).cloned();
+            session.started_by = starters
+                .get(&session.id)
+                .and_then(|id| Some(Starter { id: id.clone(), title: titles.get(id)?.clone() }));
             session.starts = always.contains(session.id.trim_start_matches("session:"));
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);

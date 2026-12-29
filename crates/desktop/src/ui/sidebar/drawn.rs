@@ -11,7 +11,7 @@ use crate::ui::{OpenSettings, icons, secret};
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::sidebar::Line;
+use agentmind_desktop::sidebar::{Line, Place, foremost};
 use agentmind_desktop::words;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -118,17 +118,17 @@ impl Sidebar {
                     )
                     .into_any_element()
             }
-            Line::Project { name, open } => {
+            Line::Project { name, open, behind } => {
                 let go = Go::Project(name.clone());
                 let short = words::project(name).to_string();
                 let (key, folded) = (project_pin(name), self.shared.kept().folded.contains(name));
-                let shows = !folded && matches!(self.lines.get(ix + 1), Some(Line::Session(_)));
+                let shows = !folded && matches!(self.lines.get(ix + 1), Some(Line::Session(..)));
                 let icon = if shows { IconName::FolderOpen } else { IconName::Folder };
                 let pinned = self.shared.kept().pinned.contains(&key);
                 let (lit, over) = (self.lit(&go, window), self.over(&key, window));
                 // A pin at rest would look like the button of the row below the pointer.
                 let buttons = (lit || over).then(|| self.buttons(&key, &OF_PROJECT, lit, cx));
-                let mark = if folded && buttons.is_none() { self.behind(name, cx) } else { None };
+                let mark = if buttons.is_none() { self.mark(behind.iter(), cx) } else { None };
                 let beside = if buttons.is_some() {
                     theme::CLOSE + BUTTON * OF_PROJECT.len() as f32
                 } else if mark.is_some() {
@@ -140,6 +140,7 @@ impl Sidebar {
                 let label = format!("{short}, {}{open} open", if pinned { "pinned, " } else { "" });
                 let button = self
                     .button(ElementId::Name(key.clone().into()), go, label, over, window, cx)
+                    .aria_level(1)
                     .aria_expanded(!folded);
                 let button = self.menus.of(button, &cx.entity(), Of::Project(key.clone()), lit, &self.shared);
                 let (title, cut) = secret::fading("project", &short, room, window, cx);
@@ -172,41 +173,54 @@ impl Sidebar {
                     .child(button.child(Icon::new(icon).with_size(theme::ICON).flex_none()).child(text).test_support())
                     .into_any_element()
             }
-            Line::Rest { project, open } => {
+            Line::Rest { of, title, open, child } => {
                 let text = if *open { "Show less" } else { "Show more" };
                 let (id, label) = (
-                    ElementId::Name(format!("rest:{project}").into()),
-                    format!("{text} of {}", words::project(project)),
+                    ElementId::Name(format!("rest:{of}").into()),
+                    format!("{text} of {}", if *child { title.as_str() } else { words::project(title) }),
                 );
                 let button = self
-                    .button(id, Go::Rest(project.clone()), label, false, window, cx)
+                    .button(id, Go::Rest(of.clone()), label, false, window, cx)
                     .aria_expanded(*open)
-                    .pl(theme::INDENT)
+                    .pl(if *child { theme::INDENT_BELOW } else { theme::INDENT })
                     .text_color(theme::label(cx.theme()));
                 row.child(button.child(text).test_support()).into_any_element()
             }
-            Line::Session(session) => {
+            Line::Session(session, place) => {
                 let go = Go::Session(session.id.clone());
                 let unread = self.shared.kept().unread.contains(&session.id);
                 let label =
                     format!("{}, {}{}", session.title, if unread { "unread, " } else { "" }, words::state(session));
+                let (indent, level) =
+                    if *place == Place::Child { (theme::INDENT_BELOW, 3) } else { (theme::INDENT, 2) };
+                let (folds, behind) = match place {
+                    Place::Parent { folded, behind } => (Some(*folded), &behind[..]),
+                    _ => (None, &[][..]),
+                };
                 let worktree = words::worktree(session);
                 let label = worktree.iter().fold(label, |label, worktree| format!("{label}, {worktree}"));
+                let first = foremost(behind.iter(), &self.shared.kept().unread);
+                let label = first.iter().fold(label, |label, s| format!("{label}, {} below it", words::state(s)));
                 let (lit, over) = (self.lit(&go, window), self.over(&session.id, window));
                 let state = if lit || over {
                     Some((self.buttons(&session.id, buttons(session), lit, cx), BUTTON * buttons(session).len() as f32))
                 } else {
-                    state(session, unread, cx).map(|state| (state, theme::SMALL_ICON))
+                    let mark = self.mark(std::iter::once(session).chain(behind), cx);
+                    mark.map(|mark| (mark, theme::SMALL_ICON))
                 };
                 let marked = if worktree.is_some() { theme::CLOSE + theme::MARK } else { px(0.) };
                 let room = self.shared.sidebar() - BESIDE + PAD
-                    - theme::INDENT
+                    - indent
                     - marked
                     - state.as_ref().map_or(px(0.), |(_, wide)| theme::CLOSE + *wide);
                 let (title, _) = secret::fading("title", &session.title, room, window, cx);
                 let button = self
                     .button(ElementId::Name(format!("row:{}", session.id).into()), go, label, over, window, cx)
-                    .pl(theme::INDENT)
+                    .aria_level(level)
+                    .when_some(folds, |d, folded| {
+                        d.relative().aria_expanded(!folded).child(self.arrow(&session.id, folded, cx))
+                    })
+                    .pl(indent)
                     .child(div().flex_1().min_w_0().child(title))
                     .children(icons::worktree(session, cx))
                     .children(
@@ -233,20 +247,33 @@ impl Sidebar {
         }
     }
 
-    fn behind(&self, project: &str, cx: &App) -> Option<AnyElement> {
-        let kept = self.shared.kept();
-        let hidden = self
-            .sessions
-            .iter()
-            .filter(|s| s.project == project && !kept.pinned.contains(&s.id) && self.page != Go::Session(s.id.clone()));
-        let rank = |s: &&Arc<Session>| match Column::of(s) {
-            Column::NeedsYou => 0,
-            _ if kept.unread.contains(&s.id) => 1,
-            Column::Working => 2,
-            _ => 3,
+    /// Of the one that matters most.
+    fn mark<'a>(&self, sessions: impl Iterator<Item = &'a Arc<Session>>, cx: &App) -> Option<AnyElement> {
+        let first = foremost(sessions, &self.shared.kept().unread)?;
+        let tone = match Column::of(first) {
+            Column::NeedsYou | Column::Working => Tone::of(first),
+            _ => Tone::You,
         };
-        let first = hidden.min_by_key(rank)?;
-        state(first, kept.unread.contains(&first.id), cx)
+        Some(sign(tone, cx))
+    }
+
+    /// Folds what a session began. It stands where its project has the folder, so no title moves for it.
+    fn arrow(&self, id: &str, folded: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let name = if folded { "Show the sessions it started" } else { "Hide the sessions it started" };
+        let row = Go::Session(id.into());
+        let arrow = Button::new("fold")
+            .ghost()
+            .size(BUTTON)
+            .rounded(theme::ROW_RADIUS)
+            .tab_stop(false)
+            .icon(parts::chevron(!folded).text_color(theme::label(cx.theme())))
+            .accessibility_label(name)
+            .tooltip(name)
+            .on_click(cx.listener(move |this, _, _, cx| this.fold(row.clone(), cx)));
+        // The middle of the folder's icon above it.
+        let left = PAD + theme::ICON / 2. - BUTTON / 2.;
+        let place = div().absolute().left(left).top((theme::NAV_ROW - px(2.) - BUTTON) / 2.);
+        place.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(arrow)
     }
 
     fn buttons(&self, id: &str, all: &[What], lit: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -359,19 +386,12 @@ pub(super) fn target(line: &Line) -> Option<Go> {
     match line {
         Line::Pinned => None,
         Line::Project { name, .. } => Some(Go::Project(name.clone())),
-        Line::Session(session) => Some(Go::Session(session.id.clone())),
-        Line::Rest { project, .. } => Some(Go::Rest(project.clone())),
+        Line::Session(session, _) => Some(Go::Session(session.id.clone())),
+        Line::Rest { of, .. } => Some(Go::Rest(of.clone())),
         Line::More { .. } => Some(Go::More),
     }
 }
 
 pub(super) fn buttons(session: &Session) -> &'static [What] {
     if stays(session).is_some() { &[What::Pin] } else { &[What::Pin, What::Archive] }
-}
-
-fn state(session: &Session, unread: bool, cx: &App) -> Option<AnyElement> {
-    match Column::of(session) {
-        Column::NeedsYou | Column::Working => Some(sign(Tone::of(session), cx)),
-        _ => unread.then(|| sign(Tone::You, cx)),
-    }
 }

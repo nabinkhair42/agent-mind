@@ -26,7 +26,8 @@ pub struct Kept {
     pub archived: BTreeMap<String, i64>,
     /// None of these works or needs the person: that has a sign of its own.
     pub unread: BTreeSet<String>,
-    /// The projects, by name, whose sessions the sidebar does not list.
+    /// The projects, by name, whose sessions the sidebar does not list, and the sessions, by id, whose children it does
+    /// not list.
     pub folded: BTreeSet<String>,
     /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
     #[serde(skip)]
@@ -122,9 +123,11 @@ impl Kept {
                     self.names.entry(new.clone()).or_insert(name);
                     some = true;
                 }
-                if self.unread.remove(old) {
-                    self.unread.insert(new.clone());
-                    some = true;
+                for marks in [&mut self.unread, &mut self.folded] {
+                    if marks.remove(old) {
+                        marks.insert(new.clone());
+                        some = true;
+                    }
                 }
                 // Work goes on, so the chat is out of the archive.
                 some |= self.archived.remove(old).is_some();
@@ -168,6 +171,7 @@ impl Kept {
         self.names.retain(|id, _| !ids.contains(id));
         self.archived.retain(|id, _| !ids.contains(id));
         self.unread.retain(|id| !ids.contains(id));
+        self.folded.retain(|id| !ids.contains(id));
     }
 
     pub fn pin(&mut self, id: &str) {
@@ -178,9 +182,10 @@ impl Kept {
         }
     }
 
-    pub fn fold(&mut self, project: &str) {
-        if !self.folded.remove(project) {
-            self.folded.insert(project.into());
+    /// The name of a project, or the id of a session.
+    pub fn fold(&mut self, what: &str) {
+        if !self.folded.remove(what) {
+            self.folded.insert(what.into());
         }
     }
 

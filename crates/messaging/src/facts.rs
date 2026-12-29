@@ -198,6 +198,11 @@ pub const NUMBERS: Agent = Agent::Codex;
 
 pub const IN_VSCODE: Agent = Agent::Copilot;
 
+/// Asking what its sessions do starts a program each time, which takes a quarter of a second of the processor.
+pub fn asks_a_program(agent: Agent) -> bool {
+    agent == Agent::Claude
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum GoesOn {
     /// As `goes_on` says for all sessions of the agent. True when its transcript has to be there.

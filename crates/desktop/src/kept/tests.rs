@@ -19,9 +19,9 @@ fn an_archived_session_is_out_of_the_lists_until_something_happens() {
     assert!(!kept.wake(&all));
     let listed = kept.listed(&all);
     assert!(
-        !lines(&listed, &[], None, None, &crate::sidebar::Unfolded::default())
+        !lines(&listed, &kept, None, None, &crate::sidebar::Unfolded::default())
             .iter()
-            .any(|line| matches!(line, Line::Session(s) if s.id == "open"))
+            .any(|line| matches!(line, Line::Session(s, _) if s.id == "open"))
     );
     assert_eq!(columns(&listed, None, false, 300).concat().len(), 1);
 
@@ -129,7 +129,9 @@ fn what_was_kept_stays_with_the_chat() {
     kept.unread.insert("a".into());
     kept.archived.insert("a".into(), 5);
     let chat = [Arc::new(Session { earlier: vec!["b".into(), "a".into()], ..session("c", 9, State::Ready) })];
+    kept.fold("b");
     assert!(kept.follow(&chat) && !kept.follow(&chat));
+    assert!(kept.folded.contains("c") && !kept.folded.contains("b"));
     assert_eq!(
         (kept.pinned.join(" "), kept.names["c"].as_str(), kept.unread.contains("c"), kept.archived.len()),
         ("x c y".into(), "Coupons", true, 0)

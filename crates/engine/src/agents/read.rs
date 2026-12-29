@@ -1,5 +1,5 @@
 use super::folders::Folders;
-use super::{Agents, LONG, LOOK, PAUSE, SOON, safely, wait};
+use super::{Agents, LONG, LOOK, PAUSE, SELDOM, SOON, safely, wait};
 use crate::error::Res;
 use crate::graph::Agent;
 use crate::import::{self, Failed, RETRY};
@@ -8,12 +8,12 @@ use agentmind::opencode::{Database, Session};
 use agentmind::store::{Store, held};
 use agentmind::usage;
 use agentmind_messaging as messaging;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::sleep;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// For others that want to write into the graph: SQLite looks every 100 ms whether it can.
 const LET_IN: Duration = Duration::from_millis(110);
@@ -40,7 +40,7 @@ struct Look {
     took: Duration,
 }
 
-/// `worked` also hears whether more says so than a line in a transcript.
+/// `worked` also hears whether more says so than a line in the middle of a turn.
 pub(super) fn read(
     folders: &Folders,
     agents: &Agents,
@@ -50,18 +50,14 @@ pub(super) fn read(
 ) -> Res<()> {
     let mut reader = Reader::new(folders, agents)?;
     loop {
-        let Some(Look { mut updated, more, took }) = reader.look(woken)? else { return Ok(()) };
+        let Some(Look { updated, more, took }) = reader.look(woken)? else { return Ok(()) };
         let first = reader.note_end(more)?;
         if !updated.is_empty() || first {
             changed();
         }
-        let signs = messaging::signs(&folders.data);
-        let signed = std::mem::replace(&mut reader.signs, signs) != signs;
-        if signed && !updated.contains(&Agent::Claude) {
-            updated.push(Agent::Claude);
-        }
         if !updated.is_empty() || first {
-            worked(if first { &messaging::ASKED } else { &updated }, signed || first);
+            let ended = updated.contains(&Agent::Claude) && reader.ended()?;
+            worked(if first { &messaging::ASKED } else { &updated }, ended || first);
         }
         // After all else, and a little each time, so that what happens now is still read at once.
         if !more && reader.counts_now() {
@@ -82,7 +78,8 @@ struct Reader<'a> {
     /// Since the import was last noted.
     new: HashSet<&'static str>,
     ask_opencode: Instant,
-    signs: (usize, Option<SystemTime>),
+    /// When the last turn of each session of Claude Code ended that counted as working.
+    ends: HashMap<String, String>,
     /// None when all are counted.
     count_at: Option<Instant>,
     unread: HashSet<String>,
@@ -96,15 +93,14 @@ impl<'a> Reader<'a> {
             eprintln!("agentmind: sessions stay under the old names of their projects until the next start: {e}");
             ingester = folders.reader();
         }
-        let (ask_opencode, signs) = (Instant::now(), messaging::signs(&folders.data));
         Ok(Self {
             folders,
             agents,
             store,
             ingester,
             new: HashSet::new(),
-            ask_opencode,
-            signs,
+            ask_opencode: Instant::now(),
+            ends: HashMap::new(),
             count_at: Some(Instant::now()),
             unread: HashSet::new(),
         })
@@ -262,6 +258,20 @@ impl<'a> Reader<'a> {
         Ok(first)
     }
 
+    /// Whether a session that its list calls working wrote down the end of a turn since the last look. Without the
+    /// add-on nothing else says so.
+    fn ended(&mut self) -> Res<bool> {
+        let live = self.agents.keeper.live();
+        let works = live.iter().filter(|(_, open)| open.agent == Agent::Claude.name() && open.busy == Some(true));
+        let sql = "SELECT coalesce(max(ended), '') FROM turn_time WHERE owner = ?1";
+        let mut stmt = self.store.conn.prepare_cached(sql)?;
+        let now = works.map(|(id, _)| Ok((id.clone(), stmt.query_row([id], |r| r.get(0))?)));
+        let now: HashMap<String, String> = now.collect::<Res<_>>()?;
+        let new = now.iter().any(|(id, end)| !end.is_empty() && self.ends.get(id).is_some_and(|last| last != end));
+        self.ends = now;
+        Ok(new)
+    }
+
     fn counts_now(&self) -> bool {
         self.count_at.is_some_and(|at| at <= Instant::now())
     }
@@ -287,6 +297,6 @@ impl<'a> Reader<'a> {
         let works = works
             || messaging::standing(&self.store)?.iter().any(|one| matches!(one.status.as_str(), "sending" | "given"));
         // With very many transcripts a look takes longer, and must not become all that this computer does.
-        Ok(if works { SOON.max(took * 10).min(LOOK) } else { LOOK })
+        Ok(if works { SOON.max(took * 10) } else { LOOK.max(took * 20) }.min(SELDOM))
     }
 }

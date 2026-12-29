@@ -123,6 +123,8 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
     let chats = || {
         let mut sessions = graph.sessions(&LiveMap::new()).unwrap();
         sessions.iter_mut().filter(|s| s.id == "session:b").for_each(|s| s.queued = 1);
+        let by = Starter { id: "session:lead".into(), title: "Lead".into() };
+        sessions.iter_mut().filter(|s| s.id == "session:a").for_each(|s| s.started_by = Some(by.clone()));
         graph.chats(&graph.store().conn, sessions).unwrap()
     };
     let shown = || chats().into_iter().map(|s| (s.id, s.title, s.earlier)).collect::<Vec<_>>();
@@ -134,6 +136,8 @@ fn a_session_that_goes_on_with_another_shows_the_older_one_above_it() {
         (1, 0, Some("session:b")),
         "an earlier one has a follow-up that waits"
     );
+    let by = |chat: &Session| chat.started_by.as_ref().map(|by| by.id.clone());
+    assert_eq!([by(&chat), by(&chat.itself())], ["session:lead", "session:lead"].map(|id| Some(id.to_string())));
     let found = graph.search("coupons", &HashSet::new()).unwrap();
     assert_eq!(found.iter().map(|f| f.session.as_str()).collect::<Vec<_>>(), ["session:c"]);
     // The answer to what was asked before still belongs to the chat, and a new question does not.

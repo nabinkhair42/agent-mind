@@ -19,8 +19,8 @@ pub(crate) use messages::{chain, own, with_pictures};
 use rusqlite::{ErrorCode, InterruptHandle, Result};
 pub use search::{Found, Hit};
 pub use sessions::{
-    Coming, Folder, Latest, LiveMap, Paused, Removed, Session, Speaks, State, Waits, folder, folders, projects,
-    refusal, sources, worktrees,
+    Coming, Folder, Latest, LiveMap, Paused, Removed, Session, Speaks, Starter, State, Waits, folder, folders,
+    projects, refusal, sources, worktrees,
 };
 use std::collections::HashMap;
 use std::path::Path;

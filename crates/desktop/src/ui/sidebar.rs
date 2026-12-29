@@ -8,7 +8,7 @@ use crate::theme;
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
-use agentmind_desktop::sidebar::{Line, Unfolded, fold, hold, lines};
+use agentmind_desktop::sidebar::{Line, Place, Unfolded, hold, lines, same_places};
 use drawn::{buttons, target};
 use gpui_kit::component::menu::{AppMenuBar, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
@@ -24,6 +24,8 @@ const BESIDE: Pixels = px(33.);
 /// How long the pointer rests before the card comes, and how long the card stays on the way to another row.
 const REST: Duration = Duration::from_millis(400);
 const LINGER: Duration = Duration::from_millis(120);
+/// How long after the last move of the pointer the rows keep their places, so that none moves away below a click.
+const HOLD: Duration = Duration::from_secs(1);
 const BUTTON: Pixels = px(22.);
 const OF_PROJECT: [What; 2] = [What::Pin, What::NewTask];
 
@@ -38,7 +40,7 @@ pub enum Go {
     Session(String),
     /// The projects that are not listed, which it shows or hides.
     More,
-    /// The same for the older sessions of this project.
+    /// The same for the older sessions of this project, or for those that this session began.
     Rest(String),
     Settings(Page),
     Back,
@@ -58,8 +60,10 @@ pub struct Sidebar {
     hovered: Option<String>,
     card: Option<String>,
     resting: Task<()>,
-    /// Rows keep their places while the pointer is over them.
-    pointed: bool,
+    /// While it is there, the rows keep their places.
+    held: Option<Task<()>>,
+    /// The left button went down here and did not come up yet.
+    pressed: bool,
     unfolded: Unfolded,
     /// Only on Windows.
     pub menu: Option<Entity<AppMenuBar>>,
@@ -90,7 +94,8 @@ impl Sidebar {
             hovered: None,
             card: None,
             resting: Task::ready(()),
-            pointed: false,
+            held: None,
+            pressed: false,
             unfolded: Unfolded::default(),
             menu: super::menu::IN_WINDOW.then(|| AppMenuBar::new(cx)),
         }
@@ -98,21 +103,30 @@ impl Sidebar {
 
     /// `now` when the person asked for what is new.
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, now: bool, cx: &mut Context<Self>) {
-        let before = std::mem::replace(&mut self.sessions, sessions);
-        // The marks stay true; the order waits until the pointer has left.
-        if !now && self.pointed && hold(&mut self.lines, &before, &self.sessions) {
-            return cx.notify();
-        }
-        self.arrange(cx);
+        self.sessions = sessions;
+        self.arrange(now, cx);
     }
 
     /// Nothing tells it that the pointer has left when it is taken away from below it.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.hovered = None;
         self.put_away(cx);
-        if std::mem::take(&mut self.pointed) {
-            self.arrange(cx);
+        self.let_go(cx);
+    }
+
+    /// The pointer is somewhere else, or it rests. In another program a button can come up unheard.
+    pub fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.pressed = false;
+        if self.held.take().is_some() {
+            self.arrange(false, cx);
         }
+    }
+
+    fn hold(&mut self, cx: &mut Context<Self>) {
+        self.held = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD).await;
+            let _ = this.update(cx, |this, cx| if this.pressed { this.hold(cx) } else { this.let_go(cx) });
+        }));
     }
 
     pub fn turn_to(&mut self, page: Go, cx: &mut Context<Self>) {
@@ -120,11 +134,8 @@ impl Sidebar {
         self.cursor = page;
         self.button = None;
         self.put_away(cx);
-        if !self.pointed {
-            self.arrange(cx);
-            self.reveal();
-        }
-        cx.notify();
+        self.arrange(false, cx);
+        self.reveal();
     }
 
     /// An open card changes to the next session at once.
@@ -155,14 +166,21 @@ impl Sidebar {
         }
     }
 
-    fn arrange(&mut self, cx: &mut Context<Self>) {
+    /// `now` also moves rows below the pointer.
+    fn arrange(&mut self, now: bool, cx: &mut Context<Self>) {
         let (current, project) = match &self.page {
             Go::Session(id) => (Some(id.as_str()), None),
             Go::Project(name) => (None, Some(name.as_str())),
             _ => (None, None),
         };
-        let mut new = lines(&self.sessions, &self.shared.kept().pinned, current, project, &self.unfolded);
-        fold(&mut new, &self.shared.kept().folded, current);
+        let mut new = lines(&self.sessions, &self.shared.kept(), current, project, &self.unfolded);
+        if self.held.is_some() && !now {
+            new = hold(&self.lines, new, &self.sessions, !self.pressed);
+        }
+        // The card would go with its row.
+        if self.hovered.is_some() && !same_places(&self.lines, &new) {
+            self.put_away(cx);
+        }
         let (range, count) = difference(&self.lines, &new);
         if !range.is_empty() || count > 0 {
             // A list keeps the row at its top in view, so new rows above it would be out of sight.
@@ -177,8 +195,11 @@ impl Sidebar {
     }
 
     pub fn beside(&self, step: isize) -> Option<String> {
-        let ids: Vec<&String> =
-            self.lines.iter().filter_map(|line| if let Line::Session(s) = line { Some(&s.id) } else { None }).collect();
+        let ids: Vec<&String> = self
+            .lines
+            .iter()
+            .filter_map(|line| if let Line::Session(s, _) = line { Some(&s.id) } else { None })
+            .collect();
         let at = ids.iter().position(|id| self.page == Go::Session(id.to_string()))?;
         ids.get(at.checked_add_signed(step)?).map(|id| id.to_string())
     }
@@ -230,19 +251,42 @@ impl Sidebar {
             }
             go => return cx.emit(go),
         }
-        self.arrange(cx);
+        self.arrange(true, cx);
         // Folded, the row is above the place where it was.
         self.reveal();
     }
 
+    /// Those that a session began, with the arrow beside it or with the keyboard, which also folds a project.
+    fn fold(&mut self, row: Go, cx: &mut Context<Self>) {
+        let (Go::Project(what) | Go::Session(what)) = &row else { return };
+        self.shared.kept().fold(what);
+        self.shared.save_kept(cx);
+        (self.cursor, self.button) = (row, None);
+        self.arrange(true, cx);
+        self.reveal();
+    }
+
+    /// Of the row that has the keyboard. None when it has nothing below it.
+    fn folded(&self) -> Option<bool> {
+        match self.lines.iter().find(|line| target(line).as_ref() == Some(&self.cursor))? {
+            Line::Project { name, .. } => Some(self.shared.kept().folded.contains(name)),
+            Line::Session(_, Place::Parent { folded, .. }) => Some(*folded),
+            _ => None,
+        }
+    }
+
     fn chosen(&self) -> Option<&Arc<Session>> {
         self.lines.iter().find_map(|line| {
-            if let Line::Session(s) = line { Some(s) } else { None }
+            if let Line::Session(s, _) = line { Some(s) } else { None }
                 .filter(|s| self.cursor == Go::Session(s.id.clone()))
         })
     }
 
+    /// Right unfolds a row and then goes to its buttons, and left goes back and then folds it.
     fn across(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.button.is_none() && self.folded() == Some(step > 0) {
+            return self.fold(self.cursor.clone(), cx);
+        }
         let all = match (&self.cursor, self.chosen()) {
             (Go::Project(_), _) => &OF_PROJECT[..],
             (_, Some(session)) => buttons(session),
@@ -351,12 +395,25 @@ impl Render for Sidebar {
                 this.menus.show(&cx.entity(), &this.shared, window, cx);
             }))
             // A press opens the session or its menu, and scrolling takes the row away from below the pointer.
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.put_away(cx)))
+            .capture_any_mouse_down(cx.listener(|this, down: &MouseDownEvent, _, cx| {
+                this.put_away(cx);
+                this.pressed = down.button == MouseButton::Left;
+                this.hold(cx);
+            }))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.pressed = false;
+                this.hold(cx);
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
+            .on_mouse_move(cx.listener(|this, moved: &MouseMoveEvent, _, cx| {
+                this.pressed &= moved.pressed_button.is_some();
+                this.hold(cx);
+            }))
             .on_scroll(cx.listener(|this, _, _, cx| this.put_away(cx)))
             .on_hover(cx.listener(|this, pointed: &bool, _, cx| {
-                this.pointed = *pointed;
-                if !pointed {
-                    this.arrange(cx);
+                // It also says so when the pointer moves with a button down.
+                if !pointed && !this.pressed {
+                    this.let_go(cx);
                 }
             }))
             .size_full()

@@ -1,8 +1,9 @@
 use crate::board::Column;
 use crate::graph::{Session, State};
-use crate::kept::project_pin;
+use crate::kept::{Kept, project_pin};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::iter::{once, successors};
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -11,12 +12,17 @@ pub enum Line {
     Project {
         name: String,
         open: usize,
+        /// The sessions that it hides while it is folded.
+        behind: Vec<Arc<Session>>,
     },
-    Session(Arc<Session>),
-    /// The last row of a project that has more sessions than it shows, or shows them all.
+    Session(Arc<Session>, Place),
+    /// Below a project or a session that has more sessions than it shows, or shows them all.
     Rest {
-        project: String,
+        /// The name of the project, or the id of the session.
+        of: String,
+        title: String,
         open: bool,
+        child: bool,
     },
     /// The last row, while so many projects are not shown.
     More {
@@ -25,77 +31,219 @@ pub enum Line {
     },
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub enum Place {
+    Alone,
+    /// Below the session that began it, or that began the one that did.
+    Child,
+    Parent {
+        folded: bool,
+        /// The ones that it hides while it is folded.
+        behind: Vec<Arc<Session>>,
+    },
+}
+
+impl Line {
+    fn key(&self) -> (u8, &str) {
+        match self {
+            Self::Pinned => (0, ""),
+            Self::Project { name, .. } => (1, name),
+            Self::Session(session, _) => (2, &session.id),
+            Self::Rest { of, .. } => (3, of),
+            Self::More { .. } => (4, ""),
+        }
+    }
+
+    fn is_child(&self) -> bool {
+        matches!(self, Self::Session(_, Place::Child) | Self::Rest { child: true, .. })
+    }
+}
+
 /// Nothing remembers it over a start.
 #[derive(Default)]
 pub struct Unfolded {
     pub projects: bool,
+    /// As `Line::Rest` names them.
     pub sessions: HashSet<String>,
 }
 
-/// So many projects are listed without an open session, and so many sessions of a project when they are finished.
+/// So many projects are listed without an open session, and so many sessions of a project or a session when they are
+/// finished.
 const SOME: usize = 5;
 /// So many projects need no row to stand behind.
 const FEW: usize = 2;
 
-/// Those with an open session, a pin or the page on screen (`current` is its session, `project` its project) are always
-/// listed. Below a project its open sessions and the one on screen always have a row.
+/// As on the board: column by column, latest activity first, by the minute.
+type Rank<'a> = (usize, Reverse<i64>, &'a str);
+
+fn rank(session: &Session) -> Rank<'_> {
+    (Column::of(session) as usize, Reverse(session.at / 60), &session.id)
+}
+
+fn is_open(session: &Session) -> bool {
+    Column::of(session) != Column::Finished
+}
+
+/// A session with all that it began, and all that those began.
+struct Family<'a> {
+    top: &'a Arc<Session>,
+    /// The newest first.
+    children: Vec<&'a Arc<Session>>,
+    /// Of the first of them.
+    rank: Rank<'a>,
+}
+
+impl Family<'_> {
+    fn any(&self, is: impl Fn(&Session) -> bool) -> bool {
+        is(self.top) || self.children.iter().any(|child| is(child))
+    }
+}
+
+/// A pinned one stands with the pins, and one whose parent is in no list stands for itself.
+fn families<'a>(sessions: &'a [Arc<Session>], pinned: &[String]) -> Vec<Family<'a>> {
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    if sessions.iter().any(|s| s.started_by.is_some()) {
+        let ids = |(ix, s): (usize, &'a Arc<Session>)| once(&s.id).chain(&s.earlier).map(move |id| (id.as_str(), ix));
+        by_id.extend(sessions.iter().enumerate().flat_map(ids));
+    }
+    let parent = |ix: &usize| {
+        let by = sessions[*ix].started_by.as_ref().filter(|_| !pinned.contains(&sessions[*ix].id))?;
+        by_id.get(by.id.as_str()).copied()
+    };
+    // The limit is for a circle, which nothing rules out.
+    let top = |ix| successors(Some(ix), parent).take(64).last().filter(|top| parent(top).is_none()).unwrap_or(ix);
+    let mut all: Vec<Option<Family>> = sessions.iter().map(|_| None).collect();
+    let mut below = Vec::new();
+    for (ix, session) in sessions.iter().enumerate() {
+        match top(ix) {
+            top if top == ix => all[ix] = Some(Family { top: session, children: Vec::new(), rank: rank(session) }),
+            top => below.push((top, session)),
+        }
+    }
+    below.sort_by_key(|(_, session)| (Reverse(session.at / 60), &session.id));
+    for (top, session) in below {
+        if let Some(family) = &mut all[top] {
+            family.children.push(session);
+            family.rank = family.rank.min(rank(session));
+        }
+    }
+    all.into_iter().flatten().collect()
+}
+
+#[derive(Default)]
+struct Group<'a> {
+    /// Of the first session that no other project has below one of its own. None when there is no such.
+    rank: Option<Rank<'a>>,
+    /// Those that belong to the project, wherever they stand.
+    own: Vec<&'a Arc<Session>>,
+    /// Those that stand below it.
+    families: Vec<Family<'a>>,
+}
+
+/// Those that `always` have a row, and the first others up to `SOME`. Says whether some are left out.
+fn some<T>(all: Vec<T>, always: impl Fn(&T) -> bool, unfolded: bool) -> (Vec<T>, bool) {
+    let mut free = SOME.saturating_sub(all.iter().filter(|one| always(one)).count());
+    let shown: Vec<bool> = all
+        .iter()
+        .map(|one| {
+            let fills = !always(one) && free > 0;
+            free -= fills as usize;
+            fills || always(one)
+        })
+        .collect();
+    // A row for a single one would take its place.
+    let more = all.len() > shown.iter().filter(|shown| **shown).count() + 1;
+    let kept = all.into_iter().zip(shown).filter(|(_, shown)| !more || unfolded || *shown);
+    (kept.map(|(one, _)| one).collect(), more)
+}
+
+/// Projects with an open session, a pin or the page on screen (`current` is its session, `project` its project) are
+/// always listed. Below a project and below a session the open ones and the one on screen always have a row, and the one
+/// on screen also when they are folded.
 pub fn lines(
     sessions: &[Arc<Session>],
-    pinned: &[String],
+    kept: &Kept,
     current: Option<&str>,
     project: Option<&str>,
     unfolded: &Unfolded,
 ) -> Vec<Line> {
-    let mut sorted: Vec<&Arc<Session>> = sessions.iter().collect();
-    // As on the board: column by column, latest activity first, by the minute.
-    sorted.sort_by_key(|s| (Column::of(s) as usize, Reverse(s.at / 60), &s.id));
-    let (mut groups, mut places) = (Vec::<Vec<&Arc<Session>>>::new(), HashMap::new());
-    for session in sorted {
-        let place = *places.entry(&session.project).or_insert(groups.len());
-        if place == groups.len() {
-            groups.push(Vec::new());
-        }
-        groups[place].push(session);
+    let (pinned, folded) = (&kept.pinned, &kept.folded);
+    let here = |s: &Session| current == Some(s.id.as_str());
+    let always = |s: &Session| is_open(s) || here(s);
+    let mut groups: HashMap<&str, Group> = HashMap::new();
+    for session in sessions {
+        groups.entry(&session.project).or_default().own.push(session);
     }
-    let pin = |group: &[&Arc<Session>]| {
-        let key = project_pin(&group[0].project);
+    let (mut pins, mut families) = (Vec::new(), families(sessions, pinned));
+    families.sort_by_key(|family| family.rank);
+    for family in families {
+        // They come in their order.
+        groups.entry(&family.top.project).or_default().rank.get_or_insert(family.rank);
+        match pinned.iter().position(|id| *id == family.top.id) {
+            Some(at) => pins.push((at, family)),
+            None => groups.entry(&family.top.project).or_default().families.push(family),
+        }
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    let pin = |name: &str| {
+        let key = project_pin(name);
         pinned.iter().position(|pin| *pin == key).unwrap_or(pinned.len())
     };
-    groups.sort_by_cached_key(|group| pin(group));
-    let mut lines: Vec<_> =
-        pinned.iter().filter_map(|id| sessions.iter().find(|s| s.id == *id)).cloned().map(Line::Session).collect();
-    if !lines.is_empty() {
-        lines.insert(0, Line::Pinned);
+    groups.sort_by_cached_key(|(name, group)| (pin(name), group.rank.is_none(), group.rank, *name));
+    let mut lines = Vec::new();
+    let show = |family: Family, lines: &mut Vec<Line>| {
+        let (top, children) = (family.top, family.children);
+        let folded = folded.contains(&top.id);
+        let place = match children.is_empty() {
+            true => Place::Alone,
+            false => {
+                let hidden = children.iter().filter(|child| folded && !here(child));
+                Place::Parent { folded, behind: hidden.map(|child| (*child).clone()).collect() }
+            }
+        };
+        lines.push(Line::Session(top.clone(), place));
+        let open = unfolded.sessions.contains(&top.id);
+        let (shown, more) = match folded {
+            true => (children.into_iter().filter(|child| here(child)).collect(), false),
+            false => some(children, |child| always(child), open),
+        };
+        lines.extend(shown.into_iter().map(|child| Line::Session(child.clone(), Place::Child)));
+        if more {
+            lines.push(Line::Rest { of: top.id.clone(), title: top.title.clone(), open, child: true });
+        }
+    };
+    if !pins.is_empty() {
+        lines.push(Line::Pinned);
+        pins.sort_by_key(|(at, _)| *at);
+        pins.into_iter().for_each(|(_, family)| show(family, &mut lines));
     }
-    let open = |s: &Session| Column::of(s) != Column::Finished;
-    let quiet = |group: &[&Arc<Session>]| {
-        project != Some(group[0].project.as_str())
-            && pin(group) == pinned.len()
-            && !group.iter().any(|s| open(s) || current == Some(s.id.as_str()) || pinned.contains(&s.id))
+    let quiet = |(name, group): &(&str, Group)| {
+        project != Some(*name)
+            && pin(name) == pinned.len()
+            && !group.own.iter().any(|s| always(s) || pinned.contains(&s.id))
+            && !group.families.iter().any(|family| family.any(always))
     };
     let count = groups.len() - groups.iter().filter(|group| !quiet(group)).count().max(SOME.min(groups.len()));
     if count > FEW && !unfolded.projects {
-        groups.sort_by_key(|group| quiet(group));
+        groups.sort_by_key(&quiet);
         groups.truncate(groups.len() - count);
     }
-    for group in groups {
-        let name = &group[0].project;
-        lines.push(Line::Project { name: name.clone(), open: group.iter().filter(|s| open(s)).count() });
-        let below: Vec<_> = group.iter().filter(|s| !pinned.contains(&s.id)).collect();
-        let always = |s: &Session| open(s) || current == Some(&s.id);
-        let mut free = SOME.saturating_sub(below.iter().filter(|s| always(s)).count());
-        let mut shown = below.clone();
-        shown.retain(|s| {
-            let fills = !always(s) && free > 0;
-            free -= fills as usize;
-            fills || always(s)
-        });
-        // A row for a single one would take its place.
-        let more = below.len() > shown.len() + 1;
-        let all = unfolded.sessions.contains(name);
-        lines.extend(if more && !all { shown } else { below }.into_iter().map(|s| Line::Session((*s).clone())));
+    for (name, Group { own, families, .. }) in groups {
+        let open = own.iter().filter(|s| is_open(s)).count();
+        let (name, folded) = (name.to_string(), folded.contains(name));
+        if folded {
+            let all = families.iter().flat_map(|family| once(&family.top).chain(&family.children));
+            let (shown, behind): (Vec<_>, Vec<_>) = all.map(|s| (*s).clone()).partition(|s| here(s));
+            lines.push(Line::Project { name, open, behind });
+            lines.extend(shown.into_iter().map(|session| Line::Session(session, Place::Alone)));
+            continue;
+        }
+        let unfolded = unfolded.sessions.contains(&name);
+        let (shown, more) = some(families, |family| family.any(always), unfolded);
+        lines.push(Line::Project { name: name.clone(), open, behind: Vec::new() });
+        shown.into_iter().for_each(|family| show(family, &mut lines));
         if more {
-            lines.push(Line::Rest { project: name.clone(), open: all });
+            lines.push(Line::Rest { title: name.clone(), of: name, open: unfolded, child: false });
         }
     }
     if count > FEW {
@@ -104,32 +252,60 @@ pub fn lines(
     lines
 }
 
-pub fn fold(lines: &mut Vec<Line>, folded: &BTreeSet<String>, current: Option<&str>) {
-    let mut below = false;
-    lines.retain(|line| match line {
-        Line::Project { name, .. } => {
-            below = folded.contains(name);
-            true
+/// `new` with the rows in the places of `old`, so that none moves away from below the pointer. With `grows` a row that is
+/// missing comes in all the same, because the session is new or needs the person.
+pub fn hold(old: &[Line], new: Vec<Line>, sessions: &[Arc<Session>], grows: bool) -> Vec<Line> {
+    let known: HashMap<_, _> = new.iter().map(|line| (line.key(), line)).collect();
+    let now = |line: &Line| match (known.get(&line.key()), line) {
+        (Some(new), _) if new.is_child() == line.is_child() => (*new).clone(),
+        (_, Line::Session(session, place)) => {
+            // Another provider can have gone on with it.
+            let now =
+                sessions.iter().find(|s| s.id == session.id).or_else(|| sessions.iter().find(|s| s.is(&session.id)));
+            Line::Session(now.unwrap_or(session).clone(), place.clone())
         }
-        Line::Session(session) => !below || current == Some(&session.id),
-        Line::Rest { .. } => !below,
-        Line::Pinned | Line::More { .. } => true,
-    });
+        _ => line.clone(),
+    };
+    let mut held: Vec<Line> = old.iter().map(now).collect();
+    let mut there = HashSet::new();
+    held.retain(|line| there.insert((line.key().0, line.key().1.to_string())));
+    for (ix, line) in new.iter().enumerate().filter(|_| grows) {
+        if there.contains(&(line.key().0, line.key().1.to_string())) {
+            continue;
+        }
+        let before = new[..ix].iter().rev();
+        let after = before.filter_map(|line| held.iter().position(|held| held.key() == line.key())).next();
+        let mut at = after.map_or(0, |at| at + 1);
+        // Never between a session and those that it began.
+        if !line.is_child() {
+            at += held[at..].iter().take_while(|line| line.is_child()).count();
+        }
+        held.insert(at, line.clone());
+    }
+    held
 }
 
-/// Brings the rows up to date without moving one. False when there is none to keep, and when the first open session is
-/// known: at launch each one counts as finished until its agent was asked.
-pub fn hold(lines: &mut [Line], before: &[Arc<Session>], sessions: &[Arc<Session>]) -> bool {
-    let open = |s: &Session| !s.is_closed() && !matches!(s.state, State::Elsewhere | State::Looking);
-    let known = before.iter().any(|s| open(s));
-    for line in lines.iter_mut() {
-        if let Line::Session(session) = line
-            && let Some(now) = sessions.iter().find(|s| s.id == session.id)
-        {
-            *session = now.clone();
-        }
-    }
-    !lines.is_empty() && (known || !sessions.iter().any(|s| open(s)))
+/// Whether the same rows stand in the same places.
+pub fn same_places(old: &[Line], new: &[Line]) -> bool {
+    old.iter().map(Line::key).eq(new.iter().map(Line::key))
+}
+
+/// The one whose mark matters most: it needs the person, a follow-up failed, it is unread, it works. None when none of
+/// them has a mark.
+pub fn foremost<'a>(
+    sessions: impl Iterator<Item = &'a Arc<Session>>,
+    unread: &BTreeSet<String>,
+) -> Option<&'a Arc<Session>> {
+    let urgent = |session: &Session| {
+        Some(match Column::of(session) {
+            Column::NeedsYou if session.state == State::NeedsYou => 0,
+            Column::NeedsYou => 1,
+            _ if unread.contains(&session.id) => 2,
+            Column::Working => 3,
+            _ => return None,
+        })
+    };
+    sessions.filter_map(|session| Some((urgent(session)?, session))).min_by_key(|(urgent, _)| *urgent).map(|(_, s)| s)
 }
 
 #[cfg(test)]

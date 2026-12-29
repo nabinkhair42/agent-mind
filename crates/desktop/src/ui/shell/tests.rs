@@ -386,3 +386,121 @@ fn the_page_with_the_card_has_no_dialog_until_the_person_leaves_it(cx: &mut Test
     asks(3, LEADS, &shell, cx);
     assert!(asked(cx), "a control room has no card");
 }
+
+fn told(sessions: &[Arc<Session>], shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let all = Overview { sessions: sessions.to_vec(), today: "2026-01-31".into(), ..Overview::default() };
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(Ok(all), window, cx)));
+    cx.run_until_parked();
+}
+
+fn place(id: &str, cx: &mut VisualTestContext) -> Option<Point<Pixels>> {
+    let id = SharedString::from(format!("row:session:{id}"));
+    cx.update(|window, _| window.find_all(id).first().map(|row| row.bounds().center()))
+}
+
+/// The rows of these sessions from the top.
+fn order(cx: &mut VisualTestContext) -> String {
+    let mut rows: Vec<_> = ["a", "b", "c", "d"].into_iter().filter_map(|id| Some((place(id, cx)?.y, id))).collect();
+    rows.sort_by(|one, other| one.0.partial_cmp(&other.0).unwrap());
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+fn later(ms: u64, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+/// `ago` is in minutes.
+fn at(id: &str, ago: i64, state: State) -> Arc<Session> {
+    let session = in_shop(&format!("session:{id}"));
+    Arc::new(Session { at: now() - ago * 60, state, ..(*session).clone() })
+}
+
+#[gpui_kit::test]
+fn rows_hold_still_only_while_the_pointer_moves_or_presses(cx: &mut TestAppContext) {
+    let (shell, cx) = window("hold", 800., cx);
+    let (first, then) = (
+        [at("a", 5, State::Ready), at("b", 9, State::Ready)],
+        [at("a", 5, State::Ready), at("b", 1, State::Ready), at("c", 9, State::Ready)],
+    );
+    told(&first, &shell, cx);
+    assert_eq!(order(cx), "ab");
+    let b = place("b", cx).unwrap();
+    cx.simulate_mouse_move(b, None, Modifiers::default());
+    told(&then, &shell, cx);
+    assert_eq!(order(cx), "acb", "the new one has its row at once");
+    later(900, cx);
+    cx.simulate_mouse_move(b + point(px(3.), px(0.)), None, Modifiers::default());
+    later(900, cx);
+    assert_eq!(order(cx), "acb", "it moved again");
+    later(200, cx);
+    assert_eq!(order(cx), "bac", "it rests there, and the order is right again");
+
+    // Between press and release nothing moves, not even for a new one, and not when the pointer trembles.
+    told(&first, &shell, cx);
+    let b = place("b", cx).unwrap();
+    cx.simulate_mouse_down(b, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(b + point(px(2.), px(1.)), MouseButton::Left, Modifiers::default());
+    told(&then, &shell, cx);
+    later(5_000, cx);
+    assert_eq!(place("b", cx), Some(b));
+    assert_eq!(place("c", cx), None);
+    cx.simulate_mouse_up(b, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(shell.read_with(cx, |shell, cx| shell.on_screen(cx)).as_deref(), Some("session:b"), "what was pressed");
+    later(1_100, cx);
+    assert_eq!(order(cx), "bac");
+
+    // It can come up beside the sidebar.
+    told(&first, &shell, cx);
+    cx.simulate_mouse_down(b, MouseButton::Left, Modifiers::default());
+    told(&then, &shell, cx);
+    assert_eq!(order(cx), "ab");
+    cx.simulate_mouse_up(point(px(900.), px(400.)), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(order(cx), "bac");
+
+    // Nobody hears a button come up in another program.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    told(&first, &shell, cx);
+    cx.simulate_mouse_down(b, MouseButton::Left, Modifiers::default());
+    told(&then, &shell, cx);
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert_eq!(order(cx), "bac");
+}
+
+#[gpui_kit::test]
+fn left_and_right_fold_what_a_session_began(cx: &mut TestAppContext) {
+    use agentmind_desktop::graph::Starter;
+    let (shell, cx) = window("nested", 800., cx);
+    let below = |id: &str, state: State| {
+        let started_by = Some(Starter { id: "session:a".into(), title: "Cart".into() });
+        Arc::new(Session { started_by, ..(*at(id, 3, state)).clone() })
+    };
+    let all =
+        [at("a", 5, State::Ready), below("b", State::Ready), below("c", State::NeedsYou), at("d", 9, State::Ready)];
+    told(&all, &shell, cx);
+    assert_eq!(order(cx), "abcd");
+    let sidebar = shell.read_with(cx, |shell, _| shell.sidebar.clone());
+    cx.update(|window, cx| sidebar.focus_handle(cx).focus(window, cx));
+    // From Board over the project to the session.
+    press("down down left", cx);
+    assert_eq!(order(cx), "ad");
+    assert!(label("row:session:a", cx).unwrap().ends_with("Needs you below it"), "{:?}", label("row:session:a", cx));
+    assert!(shell.read_with(cx, |shell, _| shell.shared.kept().folded.contains("session:a")));
+    press("right", cx);
+    assert_eq!(order(cx), "abcd");
+    click("fold", cx);
+    assert_eq!(order(cx), "ad");
+    assert!(shell.read_with(cx, |shell, _| shell.session.is_none()), "the arrow opens nothing");
+    // The one that began them is gone.
+    told(&all[1..], &shell, cx);
+    later(1_100, cx);
+    assert_eq!(order(cx), "cbd");
+    // At the project they fold it.
+    told(&all, &shell, cx);
+    press("up left", cx);
+    assert_eq!(order(cx), "");
+}

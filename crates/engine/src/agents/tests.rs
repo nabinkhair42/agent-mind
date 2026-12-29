@@ -1,3 +1,4 @@
+use super::rounds::rests;
 use super::*;
 use crate::graph::{SubAgentState, agent_state};
 use agentmind::live::now;
@@ -190,26 +191,18 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
 fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
     let root = std::env::temp_dir().join(format!("agentmind-signs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let folders = Folders {
-        data: root.join("data"),
-        claude: root.join("claude"),
-        codex: root.join("codex"),
-        opencode: root.join("opencode"),
-        ..Default::default()
-    };
-    let sign = folders.data.join("claude/made-up.state");
+    let sign = root.join("data/claude/made-up.state");
     std::fs::create_dir_all(sign.parent().unwrap()).unwrap();
     std::fs::write(sign.with_file_name("crashed.state"), "").unwrap(); // Nobody ever removes it.
     let ((wake, woken), (worked, asked)) = (channel(), channel());
-    let reading = spawn(move || {
-        read(&folders, &Agents::default(), &|who, signed| worked.send((who.to_vec(), signed)).unwrap(), &|| {}, &woken)
-            .is_ok()
+    let data = root.join("data");
+    let noticing = spawn(move || {
+        notice(&data, &|who, signed| worked.send((who.to_vec(), signed)).unwrap(), &|| {}, &woken).is_ok()
     });
     let soon = || {
         wake.send(()).unwrap();
-        asked.recv_timeout(PAUSE).is_ok_and(|told: (Vec<Agent>, bool)| told == (vec![Agent::Claude], true))
+        asked.recv_timeout(LOOK).is_ok_and(|told: (Vec<Agent>, bool)| told == (vec![Agent::Claude], true))
     };
-    assert_eq!(asked.recv_timeout(4 * PAUSE).unwrap(), (messaging::ASKED.to_vec(), true));
     assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
     std::fs::write(&sign, "").unwrap();
     assert!(soon(), "a session waits");
@@ -223,8 +216,21 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
     std::fs::write(&alive, "").unwrap();
     assert!(!soon(), "and still runs");
     drop(wake);
-    assert!(reading.join().unwrap());
+    assert!(noticing.join().unwrap());
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn only_an_agent_that_starts_a_program_is_left_alone_for_long() {
+    let soon = Duration::from_millis(5);
+    for works in [true, false] {
+        assert_eq!(rests(Agent::Codex, soon, works, false), LOOK, "it takes no time");
+        assert_eq!(rests(Agent::Claude, soon, works, false), PAUSE);
+        assert_eq!(rests(Agent::Codex, soon, works, true), PAUSE, "it does not answer");
+    }
+    let slow = Duration::from_millis(250);
+    assert_eq!(rests(Agent::OpenCode, slow, true, false), PAUSE, "it may wait for the person");
+    assert_eq!(rests(Agent::OpenCode, slow, false, false), 100 * slow);
 }
 
 #[test]

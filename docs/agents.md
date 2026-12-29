@@ -48,6 +48,25 @@ Two topics have pages of their own: [tokens](tokens.md), and [sessions that ask 
 - A call begins without its input. Until that is there, a step has a kind and no text.
 - When the transcript is more than five seconds ahead of a stream, the page shows the transcript.
 
+### How soon
+
+Our own programs and the add-on are looked at every 200 ms, transcripts every 600 ms while that is quick, and an agent that answers at once is asked as often. Only `claude agents` starts a program for each question, so it is asked every three seconds while a session works, and at once when the add-on or the end of a turn in a transcript gives a reason.
+
+The longest time until the list knew it, measured on one Mac with stand-ins on 29 December 2026 (`how_soon` in `crates/engine/examples`):
+
+| Session | New | Works | Needs the person | Ends |
+|---|---|---|---|---|
+| Run by AgentMind, every provider that it runs | 0.6 s | 0.6 s | 0.6 s | 0.4 s |
+| Claude Code elsewhere, with the add-on | 0.7 s | 0.5 s | 0.5 s | 0.6 s |
+| Claude Code elsewhere, without it | 0.7 s | 0.9 s | **2.5 s** | 0.9 s |
+| Codex in a program of its own | 0.7 s | 0.6 s | it does not say so | 0.6 s |
+| Cline | 0.7 s | 0.5 s | it does not say so | 0.4 s |
+| The others in a window of their own | 0.7 s | nobody says it | nobody says it | nobody says it |
+
+- Claude Code writes nothing down when it waits for the person. Only the add-on says it at once.
+- OpenCode's database is looked at every hundred times as long as that takes, so with version 1 and thousands of sessions a new one can take longer.
+- Not measured: real agents, sessions on other devices, and OpenCode or Copilot in VS Code when a window of theirs begins the turn.
+
 ## Follow-ups
 
 - **"Given" is not "sent".** That an agent took a message does not say that it reads it. Only its own transcript does, by the words. An open Claude Code session is the exception: its add-on says so. A command has nothing to be found by, so there the acceptance counts.

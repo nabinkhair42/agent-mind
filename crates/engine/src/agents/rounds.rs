@@ -1,5 +1,5 @@
 use super::folders::Folders;
-use super::{Agents, PAUSE, Part, QUICK, safely, wait};
+use super::{Agents, LOOK, PAUSE, Part, QUICK, safely, wait};
 use crate::error::Res;
 use crate::graph::Agent;
 use crate::keeper::{Fact, kept};
@@ -9,13 +9,54 @@ use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
 use agentmind_messaging::facts::Source;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// Asks an agent again when one of its sessions did something, or when the mod in one says so. Otherwise it rests a
-/// hundred times as long as the agent took to answer, because a question can start its whole program. While one works it
-/// rests shorter: not every session says when its turn ends.
+/// Our own programs and the mod in a session of Claude Code say at once what changed, so nobody has to ask for it.
+pub(super) fn notice(
+    data: &Path,
+    worked: &impl Fn(&[Agent], bool),
+    changed: &impl Fn(),
+    woken: &Receiver<()>,
+) -> Res<()> {
+    let (mut signs, mut own) = (messaging::signs(data), messaging::facts::own_facts());
+    while wait(woken, QUICK) {
+        let before = std::mem::replace(&mut own, messaging::facts::own_facts());
+        let new = |all: &[messaging::facts::Fact], other: &[messaging::facts::Fact]| -> Vec<Agent> {
+            all.iter().filter(|fact| !other.contains(fact)).map(|fact| fact.live.agent).collect()
+        };
+        let mut who = [new(&own, &before), new(&before, &own)].concat();
+        if !who.is_empty() {
+            changed();
+        }
+        let now = messaging::signs(data);
+        if std::mem::replace(&mut signs, now) != now {
+            who.push(Agent::Claude);
+        }
+        who.sort_by_key(|agent| agent.name());
+        who.dedup();
+        if !who.is_empty() {
+            worked(&who, true);
+        }
+    }
+    Ok(())
+}
+
+/// How long an agent is left alone after it `took` so long to answer. One that works is asked more often, because not
+/// every session says when its turn ends or that it waits for the person.
+pub(super) fn rests(agent: Agent, took: Duration, works: bool, failed: bool) -> Duration {
+    let longest = if works { (took * 4).clamp(PAUSE, 10 * PAUSE) } else { 10 * PAUSE };
+    match works {
+        _ if failed => took.clamp(PAUSE, longest),
+        _ if messaging::facts::asks_a_program(agent) => (took * 100).clamp(PAUSE, longest),
+        true => (took * 20).clamp(LOOK, longest),
+        false => (took * 100).clamp(LOOK, longest),
+    }
+}
+
+/// Asks an agent again when one of its sessions did something or says so, and after a rest.
 pub(super) fn watch(
     agent: Agent,
     folders: &Folders,
@@ -25,9 +66,16 @@ pub(super) fn watch(
 ) -> Res<()> {
     let store = Store::open(&folders.graph())?;
     let mut asking = HashSet::new();
+    let mut looked: Option<Instant> = None;
     loop {
         let asked = Instant::now();
         let heard = safely(|| Ok(messaging::facts::facts(&store, &folders.homes(), agent)));
+        let took = asked.elapsed();
+        // These answer slowly, or change seldom.
+        let looks = looked.is_none_or(|at| at.elapsed() >= PAUSE);
+        if looks {
+            looked = Some(Instant::now());
+        }
         let messaging::facts::Heard { facts, error } = heard.unwrap_or_else(|_| messaging::facts::Heard {
             error: Some("It was not asked.".into()),
             ..Default::default()
@@ -37,14 +85,12 @@ pub(super) fn watch(
             safely(|| Ok(messaging::note_sizes(&store, &folders.homes(), agent, &open)?))
                 .unwrap_or_else(|e| eprintln!("agentmind: no size of a context window: {e}"));
         }
-        if agent == messaging::facts::IN_VSCODE {
+        if looks && agent == messaging::facts::IN_VSCODE {
             let runs = messaging::vscode_runs(&folders.homes());
             if agents.vscode.swap(runs, Ordering::Relaxed) != runs {
                 changed();
             }
         }
-        let took = asked.elapsed();
-        let rest = took * if error.is_none() { 100 } else { 1 };
         let mut all: HashMap<String, Vec<Fact>> = HashMap::new();
         for (id, mut fact) in facts.into_iter().map(kept::fact) {
             if fact.says.needs_you.as_deref() == Some("It needs your permission to continue.") {
@@ -77,18 +123,18 @@ pub(super) fn watch(
         now.difference(&asking).for_each(|id| messaging::note(&store.conn, id, messaging::What::Asked, ""));
         asking = now;
         // Afterwards, because an agent that does not answer takes ten seconds.
-        let now = messaging::goes_on(agent);
+        let now = if looks { messaging::goes_on(agent) } else { held(&agents.goes_on)[agent.name()] };
         if held(&agents.goes_on).insert(agent.name(), now) != Some(now) {
             changed();
         }
         // These two answer slowly each time, and no other computer asks for them.
-        if !messaging::facts::FIRST.contains(&agent)
+        if looks
+            && !messaging::facts::FIRST.contains(&agent)
             && agents.note_start(agent, messaging::can_start(&folders.homes(), agent))
         {
             changed();
         }
-        let longest = if agents.works(agent) { (took * 4).clamp(PAUSE, 10 * PAUSE) } else { 10 * PAUSE };
-        if !wait(woken, rest.clamp(PAUSE, longest)) {
+        if !wait(woken, rests(agent, took, agents.works(agent), error.is_some())) {
             return Ok(());
         }
     }

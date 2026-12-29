@@ -12,14 +12,16 @@ mod claude;
 mod codex;
 mod lab;
 mod opencode;
+mod programs;
 mod servers;
 mod vscode;
 
 use agentmind_messaging::{Agent, end_ours};
 use checks::CHECKS;
 use lab::Lab;
+use programs::{plays, prepare, surround};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
@@ -36,8 +38,6 @@ const AGENTS: [(&str, Agent, &str); 10] = [
     ("Grok Build", Agent::Grok, "grok"),
     ("Cline", Agent::Cline, "cline"),
 ];
-
-const OVER_ACP: [&str; 5] = ["cursor-agent", "agy", "kiro-cli", "grok", "copilot"];
 
 const WORKS: &str = "works";
 /// The reason after it is what the code gives to the window.
@@ -99,48 +99,12 @@ const IN_CLINE: &str = "cannot: Go on with this session in Cline.";
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap() {
-        "shell" => print!("{}", acp::root().join("bin").display()),
-        "claude" => claude_code(&args),
-        "codex" => codex(&args),
-        "opencode" => opencode::opencode(&args),
-        "code" => vscode::vscode(),
-        name if OVER_ACP.contains(&name) => acp::agent(name, &args),
+        name if plays(name, &args) => {}
         _ if args.iter().any(|a| a == "--list") => println!("every_agent_does_the_same: test"),
         _ => match env::var("CHECKS_OF") {
             Ok(name) => checks_of(&name),
             Err(_) => every_agent_does_the_same(&args),
         },
-    }
-}
-
-fn claude_code(args: &[String]) {
-    let file = |name: &str| fs::read_to_string(acp::root().join(name)).unwrap();
-    match args[0].as_str() {
-        "--version" => println!("2.1.358 (Claude Code)"),
-        "plugin" => println!("[]"),
-        "auth" => println!("{}", json!({ "loggedIn": true, "orgId": file("signed") })),
-        "agents" => println!("{}", file("rows")),
-        "-p" => claude::claude(args),
-        // It is asked for its models alone.
-        "--safe-mode" => {
-            let model = |id: &str| json!({ "value": id, "resolvedModel": format!("claude-{id}"), "displayName": id, "supportedEffortLevels": ["high"] });
-            let models = json!({ "models": [model("small"), model("big")] });
-            println!(
-                "{}",
-                json!({ "type": "control_response", "response": { "subtype": "success", "response": models } })
-            );
-        }
-        other => panic!("{other}"),
-    }
-}
-
-fn codex(args: &[String]) {
-    match args[0].as_str() {
-        "--version" => println!("codex-cli 0.180.0"),
-        "login" => {}
-        "queue" => fs::write(acp::root().join("queue"), args.join("|")).unwrap(),
-        "app-server" => codex::app_server(args, env::var("CODEX_HOME").unwrap().into()),
-        other => panic!("{other}"),
     }
 }
 
@@ -157,14 +121,7 @@ fn every_agent_does_the_same(only: &[String]) {
             let root = root.join(program);
             prepare(&root, program);
             let mut checks = Command::new(env::current_exe().unwrap());
-            let bin = root.join("bin");
-            checks.env("CHECKS_OF", name).env("FAKE", &root).env("PATH", &bin);
-            // Only Agent Client Protocol programs are looked for in the person's shell too.
-            checks.env("SHELL", bin.join(if OVER_ACP.contains(&program) { "shell" } else { "none" }));
-            for home in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR"] {
-                checks.env(home, root.join("home"));
-            }
-            checks.env("CODEX_HOME", root.join("home/.codex")).env_remove("XAI_API_KEY");
+            surround(checks.env("CHECKS_OF", name), &root, program);
             (name, checks.stdout(Stdio::piped()).spawn().unwrap())
         })
         .collect();
@@ -193,17 +150,6 @@ fn every_agent_does_the_same(only: &[String]) {
             }
         }
         panic!("{new} of {} differ from the table", found.len());
-    }
-}
-
-fn prepare(root: &Path, program: &str) {
-    let _ = fs::remove_dir_all(root);
-    for folder in ["bin", "shop", "data", "home/projects/shop"] {
-        fs::create_dir_all(root.join(folder)).unwrap();
-    }
-    for name in [program, "shell"] {
-        let copy = root.join("bin").join(format!("{name}{}", env::consts::EXE_SUFFIX));
-        fs::copy(env::current_exe().unwrap(), copy).unwrap();
     }
 }
 

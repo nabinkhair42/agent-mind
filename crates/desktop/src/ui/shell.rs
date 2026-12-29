@@ -245,6 +245,9 @@ impl Shell {
                     this.look_for_starters(cx);
                     this.shared.updates.update(cx, |updates, cx| updates.notice(cx));
                 }
+                if !window.is_window_active() {
+                    this.sidebar.update(cx, |sidebar, cx| sidebar.let_go(cx));
+                }
                 if window.is_window_active() && this.shared.kept().back(page.as_deref()) {
                     this.shared.save_kept(cx);
                     this.sidebar.update(cx, |_, cx| cx.notify());

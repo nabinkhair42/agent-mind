@@ -160,7 +160,7 @@ pub fn plan_short(plan: &Plan) -> String {
 }
 
 pub fn started_by(session: &Session) -> Option<String> {
-    session.started_by.as_ref().map(|title| format!("Started by {}", hide(title)))
+    session.started_by.as_ref().map(|by| format!("Started by {}", hide(&by.title)))
 }
 
 pub fn control_room(session: &Session) -> Option<&'static str> {

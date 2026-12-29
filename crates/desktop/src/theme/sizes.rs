@@ -56,6 +56,8 @@ pub const ROOMY: Pixels = px(1000.);
 pub const NAV_ROW: Pixels = px(30.);
 /// Where the titles in the sidebar start: below the name of their project, after its icon.
 pub const INDENT: Pixels = px(31.);
+/// The same for a session that another one began.
+pub const INDENT_BELOW: Pixels = px(47.);
 pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
 pub const ICON: Pixels = px(16.);

@@ -59,6 +59,7 @@ impl Graph {
             }
             let Some(first) = session.earlier.last() else { continue };
             session.title = folded[first].title.clone();
+            session.started_by = folded[first].started_by.clone();
             let Some(earlier) = session
                 .earlier
                 .iter()
@@ -82,6 +83,7 @@ impl Graph {
                 model,
                 effort,
                 earlier: chat,
+                started_by,
                 ..
             } = newest;
             *session = Session {
@@ -97,6 +99,7 @@ impl Graph {
                 effort,
                 earlier: chat,
                 speaks: Some(Arc::new(speaks)),
+                started_by,
                 ..Session::clone(earlier)
             };
         }

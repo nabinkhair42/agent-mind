@@ -150,10 +150,16 @@ pub struct Session {
     pub speaks: Option<Arc<Speaks>>,
     /// Its person made it a control room, on this device or on another one of theirs.
     pub lead: Option<Lead>,
-    /// The title of the session whose agent began this one.
-    pub started_by: Option<String>,
+    pub started_by: Option<Starter>,
     /// Its agent may start others without a question.
     pub starts: bool,
+}
+
+/// The session whose agent began this one. Its id can be that of an earlier session of its chat, see `Session::is`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Starter {
+    pub id: String,
+    pub title: String,
 }
 
 /// The id of the other session.

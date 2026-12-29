@@ -14,7 +14,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
 - The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
-- A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. A session can have a name of its own. All of that counts on this computer only.
+- A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded. A session can have a name of its own. All of that counts on this computer only.
 - A tab for each open session. Tabs are gone after a restart.
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
 - Sessions in worktrees stand under their project with the branch, also when the worktree is gone.
@@ -136,12 +136,13 @@ AgentMind [finds, downloads and installs new versions](adr/0009-updates.md) by i
 | First screen after opening the app | under 1 second |
 | Opening another session | under 100 ms |
 | Drawing one frame | under 8.3 ms, for 120 frames a second |
+| What a session of this computer does, in the list | under 1 second, but [not every provider says it](agents.md#how-soon) |
 | A new message on every computer of a team | within 2 seconds |
 | Reading the whole board again, with 9,000 sessions | under 50 ms |
 | Reading a session's page, or its commits and files | under 30 ms |
 | Looking for new transcript text when there is none | under 100 ms |
 
-All were met on one Mac in December 2026. Windows, Linux and real networks were not measured. Search has no target: with 180,000 messages the slowest took about 100 ms. To measure again, run the examples `window_speed` in `crates/desktop`, `big_history` in `crates/engine` with the scale 5, and `team_cost` there.
+All were met on one Mac in December 2026. Windows, Linux and real networks were not measured. Search has no target: with 180,000 messages the slowest took about 100 ms. To measure again, run the examples `window_speed` in `crates/desktop`, `big_history` in `crates/engine` with the scale 5, and `team_cost` and `how_soon` there.
 
 ## Out of scope
 
