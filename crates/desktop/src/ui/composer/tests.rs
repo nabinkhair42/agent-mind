@@ -217,15 +217,19 @@ fn a_model_that_cannot_be_used_keeps_the_text_until_the_person_decides(cx: &mut 
         composer.shared.drafts().choose(&session, picked.clone());
         composer.models = Some(Err("OpenCode did not answer.".into()));
         composer.input.update(cx, |input, cx| input.set_value("Go on".to_string(), window, cx));
+        composer.shared.drafts().trouble("session:a", "The follow-up was not moved.".into());
+        cx.notify();
     });
     cx.run_until_parked();
+    let lines = |window: &mut Window| ["send-error", "put-away", "keep-own"].map(|id| window.find_all(id).len());
+    cx.update(|window, _| assert_eq!(lines(window), [1, 1, 0], "one line at a time, and it can be put away"));
     composer.update_in(cx, |composer, window, cx| {
         composer.send(false, window, cx);
         assert_eq!((composer.chooser.read(cx).whole(cx).as_str(), composer.picked()), ("Go on", Some(picked)));
         assert!(composer.shared.drafts().clone().next("session:a").is_none(), "nothing left");
     });
     cx.run_until_parked();
-    cx.update(|window, _| assert_eq!(window.find_all("keep-own").len(), 1));
+    cx.update(|window, _| assert_eq!(lines(window), [0, 0, 1], "what holds the text back"));
     composer.update(cx, |composer, cx| composer.keep_own(composer.unusable().unwrap().step.unwrap(), cx));
     cx.run_until_parked();
     cx.update(|window, _| assert!(window.find_all("keep-own").is_empty()));
@@ -249,14 +253,16 @@ fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppCon
         state: State::Ready,
         ..Session::default()
     };
+    let failure = |why| Followup { id: 1, text: "Go on".into(), failed: Some(why), ..Followup::default() };
     let (composer, cx) = resting(&data, session(None), cx);
     for (failed, offers) in [(Some(Blocked::OtherThoughts), 1), (Some(Blocked::OpenElsewhere), 0), (None, 0)] {
         composer.update(cx, |composer, cx| {
             composer.session = Some(Arc::new(session(failed)));
+            composer.queue = failed.map(|why| failure(why.to_string())).into_iter().collect();
             cx.notify();
         });
         cx.run_until_parked();
-        assert_eq!(cx.update(|window, _| window.find_all("New session with a quote").len()), offers, "{failed:?}");
+        assert_eq!(cx.update(|window, _| window.find_all("quote").len()), offers, "{failed:?}");
     }
     let _ = std::fs::remove_dir_all(data);
 }

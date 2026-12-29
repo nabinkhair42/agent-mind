@@ -100,19 +100,25 @@ pub fn quiet_line(Notice { short, whole, .. }: Notice, steps: Vec<AnyElement>, c
         .gap(theme::CLOSE)
         .text_size(theme::SMALL)
         .text_color(cx.theme().muted_foreground)
-        .child(Icon::new(IconName::Info).with_size(theme::SMALL_ICON).flex_none())
         .child(div().flex_1().min_w_0().child(known(short, whole)))
         .children(steps.into_iter().map(|step| div().flex_none().child(step)))
 }
 
 /// `folder` is one of this computer.
-pub fn refused(why: String, folder: Option<PathBuf>, cx: &App) -> impl IntoElement {
+pub fn refused(why: String, folder: Option<PathBuf>, button: Option<AnyElement>, cx: &App) -> impl IntoElement {
     let folder = folder.filter(|_| why.contains(VSCODE_OFF) && folder::has_code());
     let open = folder.map(|path| {
         small_button("open-code", "Open VS Code", cx)
             .on_click(move |_, window, cx| folder::open_in_code(path.clone(), window, cx))
     });
-    h_flex().child(div().flex_1().min_w_0().child(problem(why, cx))).children(open)
+    h_flex()
+        // As high as `quiet_line`, whose place it can take.
+        .my(theme::TIGHT)
+        .pr(theme::CLOSE)
+        .gap(theme::CLOSE)
+        .child(div().flex_1().min_w_0().child(problem(why, cx)))
+        .children(open)
+        .children(button.map(|button| div().flex_none().child(button)))
 }
 
 /// `whole` is the complete sentence, for the pointer, when it says more.

@@ -151,18 +151,21 @@ impl Composer {
         // Behind a text that starts another agent all others are for that one.
         let starts = self.shared.drafts().starting(&id).is_some();
         if let Some(other) = self.other().filter(|_| !starts) {
-            // The tray says why, and the text stays.
+            // The tray says why, in place of what went wrong before, and the text stays.
             if self.unusable().is_some() {
+                self.shared.drafts().forgive(&id);
                 return self.ask_other(cx);
             }
             if self.session.as_ref().is_some_and(|session| words::at_work(session).is_some()) {
-                return;
+                self.shared.drafts().forgive(&id);
+                return cx.notify();
             }
             self.shared.drafts().write(&id, String::new());
             return self.begin(other, text, named, window, cx);
         }
         if !starts && self.unusable().is_some() {
             // It says so above the text. It can be there again since the agent was asked.
+            self.shared.drafts().forgive(&id);
             self.ask_models(cx);
             return self.ask_modes(cx);
         }

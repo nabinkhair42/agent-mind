@@ -1,6 +1,6 @@
 use super::choice::{mode_rows, model_rows};
 use super::other::modes;
-use super::pieces::{field, outside, quiet_line, ring, send_button, small_button, tipped, writing};
+use super::pieces::{field, outside, quiet_line, refused, ring, send_button, small_button, tipped, writing};
 use super::send::COMES;
 use super::{Composer, Did, chooser};
 use crate::theme;
@@ -108,6 +108,19 @@ struct Now {
     takes: bool,
 }
 
+struct Trouble {
+    why: String,
+    kind: Kind,
+}
+
+enum Kind {
+    /// After a moment, by itself.
+    Goes,
+    /// The button of the line in whose place it stands can still help.
+    Helps,
+    Stays,
+}
+
 /// How long the page of a session takes to hear what the turn that runs is called.
 pub(super) const NAMES: Duration = Duration::from_secs(3);
 
@@ -140,7 +153,15 @@ impl Composer {
         session || self.turn.is_some() && self.stopping == self.turn
     }
 
-    fn told(&self, now: &Now, notice: Option<Notice>, held: bool, cx: &mut Context<Self>) -> Option<Div> {
+    /// The one line on the tray: what went wrong last, or else what the person should know. The button of the second stays
+    /// where it helps against the first, and else the first can be put away.
+    fn told(
+        &self,
+        now: &Now,
+        notice: Option<Notice>,
+        trouble: Option<Trouble>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let credit = matches!(now.session.paused, Some(Paused::Credit { .. }))
             && now.starting.is_none()
             && now.other.is_none()
@@ -155,23 +176,12 @@ impl Composer {
                 .into_any_element()
         });
         let say = |words: String| Notice { short: words.clone(), whole: words, step: None };
-        let sealed = now.session.failed.clone().filter(|_| now.starting.is_none() && now.session.account.is_some());
-        let sealed = sealed.filter(|why| Blocked::named(why) == Some(Blocked::OtherThoughts));
-        let quote = sealed.as_ref().and(now.session.account.as_ref()).map(|own| {
-            let own = own.id.clone();
-            small_button("New session with a quote", "New session with a quote", cx)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(own.clone()))))
-                .into_any_element()
-        });
         let notice = notice
-            .or_else(|| sealed.map(|why| Notice { short: words::brief(&why), whole: why, step: None }))
-            // The follow-up that waits says already that the credit is used up.
-            .or_else(|| account.as_ref().filter(|_| held).map(|_| say("Another account can go on".into())))
             .or_else(|| account.as_ref().and_then(|_| words::out_of_credit(&now.session, &self.today)).map(say))
             .or_else(|| {
                 let (login, until) = full.as_ref()?;
                 let sooner = words::free_sooner(&now.session, login, until, &self.today)?;
-                let credit = words::out_of_credit(&now.session, &self.today).filter(|_| !held);
+                let credit = words::out_of_credit(&now.session, &self.today);
                 Some(say(credit.into_iter().chain([sooner]).collect::<Vec<_>>().join(". ")))
             })
             .or_else(|| {
@@ -179,9 +189,30 @@ impl Composer {
                 let step = if self.can_come() { Step::Come } else { Step::OpenIn };
                 let step = (!Self::is_gone(&now.session)).then_some(step);
                 Some(Notice { short: words::brief(&why), whole: why, step })
-            })?;
-        let step = notice.step.and_then(|step| self.step_button(step, &now.session, cx));
-        Some(quiet_line(notice, step.into_iter().chain(quote).chain(account).collect(), cx))
+            });
+        let Some(Trouble { why, kind }) = trouble else {
+            let notice = notice?;
+            let step = notice.step.and_then(|step| self.step_button(step, &now.session, cx));
+            return Some(quiet_line(notice, step.into_iter().chain(account).collect(), cx).into_any_element());
+        };
+        let button = match kind {
+            Kind::Helps => {
+                notice.and_then(|notice| notice.step).and_then(|step| self.step_button(step, &now.session, cx))
+            }
+            Kind::Stays => notice.map(|_| {
+                let id = now.session.id.clone();
+                parts::small(parts::icon("put-away", IconName::Close, "Close"))
+                    .w(theme::SMALL_BUTTON)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shared.drafts().forgive(&id);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }),
+            Kind::Goes => None,
+        };
+        let folder = now.session.folder.clone().filter(|_| now.session.computer.is_none());
+        Some(refused(why, folder, button, cx).into_any_element())
     }
 
     fn doer(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
@@ -412,7 +443,7 @@ impl Render for Composer {
         let waits = other.is_some() && (unusable.is_some() || words::at_work(&session).is_some());
         let notice = match &other {
             Some(other) => {
-                let account = self.login(other).filter(|_| self.is_own(other)).map(|login| login.full());
+                let account = self.login(other).filter(|_| self.is_own(other)).map(|login| login.name);
                 let waiting = self.queue.iter().filter(|f| f.failed.is_none()).count();
                 words::before_next(
                     &session,
@@ -422,31 +453,34 @@ impl Render for Composer {
                     waiting,
                 )
             }
-            None => words::notice(&session)
-                .filter(|_| starting.is_none())
-                .filter(|notice| notice.step.is_some() || held.is_none()),
+            None => words::notice(&session).filter(|_| starting.is_none()),
         };
         let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
         let notice = unusable.or(notice);
         let sentence = notice.as_ref().filter(|_| waits).map(|notice| notice.whole.clone()).or(sentence);
         let trouble = {
             let drafts = self.shared.drafts();
-            let known = drafts.problem(&session.id).or_else(|| drafts.problem(&add_on(&session))).cloned();
-            words::still(&session).filter(|_| !self.is_stopping()).or(known)
+            let of = |kind: Kind| move |why: String| Trouble { why, kind };
+            // Why a picture or a file was not added.
+            let note = self.chooser.read(cx).note().map(|note| note.to_string()).map(of(Kind::Goes));
+            note.or_else(|| words::still(&session).filter(|_| !self.is_stopping()).map(of(Kind::Helps)))
+                .or_else(|| drafts.problem(&session.id).cloned().map(of(Kind::Stays)))
+                .or_else(|| drafts.problem(&add_on(&session)).cloned().map(of(Kind::Helps)))
         };
         let question = self.question(&session, window, cx);
         let focused = self.input.focus_handle(cx).is_focused(window);
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
-        let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
+        let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
         let now = Now { session, other, waits, starting, mode, editing, open, empty, sentence, takes };
-        let told = self.told(&now, notice, held.is_some(), cx);
+        let told = self.told(&now, notice, trouble, cx);
         let said = told.is_some();
-        // Why a picture or a file was not added is gone after a moment.
-        let trouble = note.map(|note| note.to_string()).or(trouble);
+        // That line says already that the credit is used up.
+        let credit = said && now.other.is_none() && matches!(now.session.paused, Some(Paused::Credit { .. }));
+        let held = held.map(|held| if credit { Notice { short: String::new(), ..held } } else { held });
         let question = question.or_else(|| self.blocked_card(&now.session, cx));
-        let tray = self.tray(question, held, told, trouble, window, cx);
+        let tray = self.tray(question, held, told, window, cx);
         let add = open.then(|| chooser::add_button(&self.chooser, true, cx));
         let receiver = h_flex()
             .flex_1()

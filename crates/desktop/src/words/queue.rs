@@ -51,8 +51,8 @@ pub fn may(rights: Rights) -> Option<(&'static str, &'static str)> {
 /// Nobody can answer it when it asks for more.
 fn rights(rights: Rights) -> &'static str {
     match rights {
-        Rights::Read => "It can only read files",
-        Rights::Write => "It can write in this folder",
+        Rights::Read => "It can only read files, and what needs more is refused",
+        Rights::Write => "It can write in this folder, and what needs more is refused",
         Rights::Full => "It has full access to this device",
     }
 }
@@ -84,9 +84,7 @@ fn comes(session: &Session) -> Notice {
         _ => "",
     };
     let short = close_there(session);
-    let whole = format!(
-        "{short}. It stays the same session, with its model, its effort and its mode. What you write or choose waits.{how}"
-    );
+    let whole = format!("{short}. What you write or choose waits.{how}");
     Notice { short, whole, step: Some(Step::Stay) }
 }
 
@@ -134,15 +132,11 @@ pub fn blocked(session: &Session) -> String {
 pub fn about_blocked(session: &Session, open: bool) -> &'static str {
     match session.agent {
         Some(Agent::Claude) if open && !session.ours && session.state == State::NeedsYou => {
-            "Claude shows a card of its own now. Nobody knows yet whether a message arrives while it is open. With “Continue here” it does."
+            "This may not arrive while Claude shows its own card. With “Continue here” it does."
         }
-        Some(Agent::Claude) if open => {
-            "This tells Claude so in a message. Auto mode checks it again and can still say no."
-        }
-        Some(Agent::Claude) => {
-            "It was not shown as a whole, or is not yours to allow. Claude asks again where the session runs."
-        }
-        _ => "Codex allows it once with /approve, only in its own terminal.",
+        Some(Agent::Claude) if open => "Auto mode checks it again and can still say no.",
+        Some(Agent::Claude) => "You can allow it only where the session runs.",
+        _ => "You can allow it only in the terminal of Codex, with /approve.",
     }
 }
 
@@ -152,11 +146,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         Able::Yes => {}
         Able::No(why) => return Err(why),
         Able::There if session.is_closed() && !takes_nothing(session) => {
-            return Err(format!(
-                "This session is closed. Open it in {}{} to send a follow-up.",
-                program(session),
-                there(session)
-            ));
+            return Err(format!("Open it in {}{} to send a follow-up.", program(session), there(session)));
         }
         Able::There => {
             return Err(format!(
@@ -173,17 +163,11 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         }
         _ if session.is_closed() => {
             let place = folder(session).map_or(String::new(), |name| format!(" in {name}"));
-            let may = session
-                .rights
-                .map_or(String::new(), |may| format!(" {}, as before. What needs more is refused.", rights(may)));
-            format!("Closed. Your follow-up starts it again{place}.{may}")
+            let may = session.rights.map_or(String::new(), |may| format!(" {}.", rights(may)));
+            format!("Your follow-up starts it again{place}.{may}")
         }
         (_, Some(why)) if let Some((until, _)) = lacks(session) => {
-            let change = if why == ADD_ON_MISSING {
-                " Adding it changes your Claude Code settings, and you can remove it in Settings."
-            } else {
-                ""
-            };
+            let change = if why == ADD_ON_MISSING { " Adding it changes your Claude Code settings." } else { "" };
             format!("{why}{change} Your follow-up waits {until}.")
         }
         (State::Elsewhere, _) => format!(
@@ -252,8 +236,8 @@ pub fn notice(session: &Session) -> Option<Notice> {
         None => {}
     }
     if session.still.is_some() && come(session).is_some() {
-        let whole = format!("{}, and stop it here from then on.", close_there(session));
-        return Some(Notice { short: "It can go on here instead".into(), whole, step: come(session) });
+        let why = still(session)?;
+        return Some(Notice { short: why.clone(), whole: why, step: come(session) });
     }
     let whole = sending(session).ok()??;
     let (short, step) = match session.state {
@@ -292,31 +276,30 @@ pub fn before_next(
     if let Some(who) = at_work(session) {
         return Some(Notice {
             short: format!("{next} can start when {who} is done"),
-            whole: format!(
-                "{who} still works in this folder. {next} can start when that is done or stopped. Your text stays here."
-            ),
+            whole: format!("{next} can start when {who} is done or stopped. Your text stays here."),
             step: can(session).stop.yes().then_some(Step::Stop),
         });
     }
-    let gets = account.map(|(name, whole)| super::other_account(name, whole));
-    let short = gets.as_ref().and_then(|gets| gets.split_once(", and its ")).map(|(first, _)| first.to_string());
     let without = session.agent.filter(|_| lacks).map(super::no_instructions);
-    let short = short.into_iter().chain(without.as_ref().map(|says| says.trim_end_matches('.').into()));
-    let whole = gets.into_iter().chain(without);
+    let short = account.map(|(name, whole)| {
+        let what = if whole { "the whole conversation" } else { "a summary" };
+        format!("{name} gets {what}{}", if without.is_some() { ", without your instructions" } else { "" })
+    });
+    let whole = account.map(|(name, whole)| super::other_account(name, whole)).into_iter().chain(without);
     let waits = (waiting > 0).then(|| {
-        let what = super::count(waiting, "follow-up");
         if account.is_some_and(|(_, whole)| whole) {
-            return (format!("{what} {} along", if waiting == 1 { "goes" } else { "go" }), format!("What waits here goes to {next} before your message."));
+            return (None, format!("What waits here goes to {next} before your message."));
         }
+        let what = super::count(waiting, "follow-up");
         let own = session.account.as_ref().filter(|_| account.is_some()).map_or(who(session), |login| &login.name);
         let stay = if waiting == 1 { "stays" } else { "stay" };
         (
-            format!("{what} {stay} with {own}"),
+            Some(format!("{what} {stay} with {own}")),
             format!("What waits here is not for {next}. {own} gets it when the old session goes on. Remove it if nobody needs it."),
         )
     });
     let (more, all) = waits.unzip();
-    let short = short.chain(more).collect::<Vec<_>>().join(". ");
+    let short = short.into_iter().chain(more.flatten()).collect::<Vec<_>>().join(". ");
     (!short.is_empty()).then(|| Notice { short, whole: whole.chain(all).collect::<Vec<_>>().join(" "), step: None })
 }
 
@@ -340,8 +323,8 @@ const NEXT: &str = "Holds from your next message on";
 /// A failed one says itself what happened.
 pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice> {
     queue.iter().find(|f| f.failed.is_none() && !f.sending)?;
-    if session.comes() {
-        return None; // `notice` says it.
+    if notice(session).is_some() {
+        return None; // It says so, and has the button.
     }
     let say = |short: &str, whole: String, step| Some(Notice { short: short.into(), whole, step });
     if lacks(session).is_some() {
@@ -358,16 +341,8 @@ pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice
     {
         return Some(stopped(session, paused, today));
     }
-    if session.is_closed() && session.needs_app {
-        return say("Waits for VS Code", sending(session).ok()??, None);
-    }
-    if let Some((short, whole)) = held_back(session, queue, today) {
-        return say(short, whole, None);
-    }
-    if session.state != State::NeedsYou {
-        return None;
-    }
-    say("Waits for your answer", format!("{}.", holds(session)), None)
+    let (short, whole) = held_back(session, queue, today)?;
+    say(short, whole, None)
 }
 
 /// Why the queue of a session waits although nothing runs there, and what ends that.
@@ -391,7 +366,7 @@ fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
         Paused::Credit { until: Some(at) } => (format!("Out of credit until {}", clock(at, today)), go_on),
         Paused::Credit { until: None } => (format!("{who} is out of credit"), go_on),
     };
-    Notice { whole: format!("{short}. Your follow-ups wait."), short, step }
+    Notice { whole: short.clone(), short, step }
 }
 
 pub fn brief(why: &str) -> String {
@@ -479,9 +454,8 @@ pub(super) fn held_back(session: &Session, queue: &[Followup], today: &str) -> O
     let (name, count) = (&first.to.as_ref()?.0, 1 + here.count());
     let (begin, which) = if count == 1 { ("Waits".into(), "") } else { (format!("{count} wait"), "the first ") };
     let until = first.until.as_ref().map_or(String::new(), |at| format!(", {which}until {}", clock(at, today)));
-    let whole = format!(
-        "{begin} for {name} to come online{until}. AgentMind sends by itself when it is open there. What waited for 7 days fails, and can be sent again."
-    );
+    let whole =
+        format!("{begin} for {name} to come online{until}. What waited for 7 days fails, and can be sent again.");
     Some(("Waits until it is online", whole))
 }
 

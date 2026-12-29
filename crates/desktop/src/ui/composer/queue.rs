@@ -3,10 +3,10 @@ mod moving;
 pub use moving::Lift;
 use moving::Lifted;
 
-use super::{Composer, hint, refused, shelf, small_button};
+use super::{Composer, Did, hint, outside, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
-use agentmind_desktop::app::{Followup, is_elsewhere, no_answer};
+use agentmind_desktop::app::{Blocked, Followup, is_elsewhere, no_answer};
 use agentmind_desktop::graph::State;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::words::Notice;
@@ -218,7 +218,8 @@ impl Composer {
         let quiet = cx.theme().muted_foreground;
         // Without room for the words, the mark says them too.
         let held = held.map(|held| {
-            let words = (!self.narrow).then(|| {
+            let words = (!self.narrow && !held.short.is_empty()).then(|| {
+                let more = held.whole != held.short;
                 div()
                     .id("held")
                     .role(Role::Status)
@@ -226,7 +227,7 @@ impl Composer {
                     .text_size(theme::SMALL)
                     .text_color(quiet)
                     .child(held.short)
-                    .tooltip(hint(held.whole.into()))
+                    .when(more, |d| outside(d, held.whole.into()))
             });
             h_flex().flex_none().gap(theme::CLOSE).children(words).children(step)
         });
@@ -239,10 +240,16 @@ impl Composer {
                 .accessibility_label(words)
                 .tooltip(words)
         };
-        // Again it would fail for the same reason.
+        // Again it would fail for the same reason, also below.
+        let named = followup.failed.as_deref().and_then(Blocked::named);
+        let own = self.session.as_ref().and_then(|session| session.account.as_ref()).map(|own| own.id.clone());
+        let quote = own.filter(|_| named == Some(Blocked::OtherThoughts)).map(|own| {
+            small_button("quote", "New session with a quote", cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(own.clone()))))
+        });
         let elsewhere = self.can_come() && followup.failed.as_deref().is_some_and(is_elsewhere);
         let come = elsewhere.then(|| self.come_button("come-with-it", Some(id), cx));
-        let again = (followup.failed.is_some() && !elsewhere).then(|| {
+        let again = (followup.failed.is_some() && !elsewhere && quote.is_none()).then(|| {
             parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id))
                 .disabled(self.is_busy() && !self.runs(id))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
@@ -277,6 +284,7 @@ impl Composer {
         actions
             .children(held)
             .children(come)
+            .children(quote)
             .children(again)
             .children(self.join(followup, cx))
             .children(no_edit)
@@ -377,8 +385,7 @@ impl Composer {
         &mut self,
         question: Option<AnyElement>,
         held: Option<Notice>,
-        told: Option<Div>,
-        trouble: Option<String>,
+        told: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
@@ -422,20 +429,14 @@ impl Composer {
             )
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
-        let folder = self
-            .session
-            .as_ref()
-            .filter(|session| session.computer.is_none())
-            .and_then(|session| session.folder.clone());
         let said = LiveRegion::new("moved", self.said.clone()).absolute().size_0().overflow_hidden();
-        (count > 0 || told.is_some() || trouble.is_some() || question.is_some()).then(|| {
+        (count > 0 || told.is_some() || question.is_some()).then(|| {
             shelf(cx)
                 .children(question)
                 .children((count > 0).then(|| {
                     div().relative().child(list).child(parts::fades(&self.scroll, theme::tray(cx.theme()), px(0.)))
                 }))
                 .children(told)
-                .children(trouble.map(|why| refused(why, folder, cx)))
                 .child(said)
         })
     }

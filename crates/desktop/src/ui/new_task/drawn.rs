@@ -164,7 +164,7 @@ impl Render for NewTask {
             Err(why) => {
                 let here = self.at(cx).is_some_and(|computer| computer.id == HERE);
                 let folder = self.folder(cx).filter(|_| here).map(|folder| PathBuf::from(&folder.path));
-                refused(why.clone(), folder, cx).into_any_element()
+                refused(why.clone(), folder, None, cx).into_any_element()
             }
         });
         let say = |whole: &String| Notice { short: words::brief(whole), whole: whole.clone(), step: None };

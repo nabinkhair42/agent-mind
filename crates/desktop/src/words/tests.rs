@@ -202,6 +202,7 @@ fn without_the_add_on_a_follow_up_waits_and_the_box_has_the_button() {
         [step(&missing), step(&session(ADD_ON_OFF)), step(&session(ADD_ON_STARTING))],
         [Some(Step::AddOn(AddOn::Add)), Some(Step::AddOn(AddOn::SwitchOn)), None]
     );
+    assert_eq!(held(&missing, &[waiting()], ""), None, "the line with the button says it");
     assert!(
         sending(&missing)
             .unwrap()
@@ -216,7 +217,10 @@ fn without_the_add_on_a_follow_up_waits_and_the_box_has_the_button() {
         assert!(sending(&other).unwrap_err().contains(says) && step(&other).is_none());
     }
     assert!(
-        sending(&Session { goes_on: true, state: State::Closed, ..missing }).unwrap().unwrap().starts_with("Closed. ")
+        sending(&Session { goes_on: true, state: State::Closed, ..missing })
+            .unwrap()
+            .unwrap()
+            .contains("starts it again")
     );
     assert_eq!(sending(&session("Update it.")), Err("Update it.".into()));
     // One that starts by itself is no business of the person, until something waits for it. Then it also goes in when a
@@ -238,7 +242,8 @@ fn what_only_another_program_can_do_offers_to_go_on_here() {
     assert_eq!(says(&open), None, "nothing is missing there");
     let asks = Session { state: State::NeedsYou, needs_you: Some("Asks".into()), ..open.clone() };
     assert_eq!(says(&asks), Some(("Answer it in Claude Code".into(), come)));
-    assert_eq!(says(&Session { still: Some(String::new()), ..open.clone() }).unwrap().1, come);
+    let still_there = Session { still: Some(String::new()), ..open.clone() };
+    assert_eq!(says(&still_there), Some((still(&still_there).unwrap(), come)));
     let blocked = Session { blocked: Some(ADD_ON_STARTING.into()), ..open.clone() };
     assert_eq!(held(&blocked, &[waiting()], "").unwrap().step, come);
 
@@ -273,7 +278,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
     assert_eq!((short(&on), on.rights.and_then(may)), (None, Some(("read-only", "Read only"))));
     assert_eq!(
         sending(&on).unwrap().unwrap(),
-        "Closed. Your follow-up starts it again in shop. It can only read files, as before. What needs more is refused."
+        "Your follow-up starts it again in shop. It can only read files, and what needs more is refused."
     );
     assert_eq!(waits(&waiting, &on, ""), "Waits until Claude takes it");
     let cursor = Session { agent: Some(Agent::Cursor), ..session(State::Working) };
@@ -301,10 +306,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         sending(&cline(State::Closed, Some("Ben".into()))).unwrap_err(),
         "Go on with this session in Cline on Ben, or continue in another agent."
     );
-    assert_eq!(
-        sending(&session(State::Closed)).unwrap_err(),
-        "This session is closed. Open it in Claude Code to send a follow-up."
-    );
+    assert_eq!(sending(&session(State::Closed)).unwrap_err(), "Open it in Claude Code to send a follow-up.");
 
     let commits = ["1a2b3c4d5e", "9f8e7d6c5b"].map(|hash| Commit {
         hash: hash.into(),
@@ -551,17 +553,15 @@ fn the_box_says_when_another_one_can_go_on_and_who_gets_what_waits() {
     assert_eq!(says(&claude, "Codex", None, 0), (String::new(), None));
     assert_eq!(says(&claude, "Codex", None, 2).0, "2 follow-ups stay with Claude");
     assert_eq!(says(&claude, "Work", Some(("Work", true)), 0).0, "Work gets the whole conversation");
+    assert_eq!(says(&claude, "Work", Some(("Work", true)), 1).0, "Work gets the whole conversation");
     assert_eq!(
-        says(&claude, "Work", Some(("Work", true)), 1).0,
-        "Work gets the whole conversation. 1 follow-up goes along"
-    );
-    assert!(
-        says(&copilot, "Work", Some(("Work", false)), 1)
-            .0
-            .ends_with("in a new session. 1 follow-up stays with Copilot")
+        says(&copilot, "Work", Some(("Work", false)), 1).0,
+        "Work gets a summary. 1 follow-up stays with Copilot"
     );
     let lacks = before_next(&claude, "Work", Some(("Work", true)), true, 0).unwrap();
-    assert!(lacks.short.ends_with("do not go along") && lacks.whole.ends_with(&no_instructions(Agent::Claude)));
+    assert!(
+        lacks.short.ends_with(", without your instructions") && lacks.whole.ends_with(&no_instructions(Agent::Claude))
+    );
     let works = Session { stops: true, ..session(Agent::Claude, State::Working) };
     assert_eq!(says(&works, "Codex", None, 1), ("Codex can start when Claude is done".into(), Some(Step::Stop)));
     let helpers = Session { agents_working: 1, ..claude };
