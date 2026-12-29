@@ -16,15 +16,9 @@ use std::time::Duration;
 /// `ui/tray.rs` keeps it.
 pub static IN_TRAY: AtomicBool = AtomicBool::new(false);
 
-/// Not on a Mac, where AgentMind goes on.
-pub fn closing() -> &'static str {
-    match IN_TRAY.load(Ordering::Relaxed) {
-        true if cfg!(windows) => "AgentMind goes on beside the clock. Quit it there.",
-        true => "AgentMind goes on in the tray. Quit it there.",
-        false => {
-            "Closing the window quits AgentMind. Follow-ups wait, and this device is offline for your team until you open it again."
-        }
-    }
+/// Whether the end of the window is the end of AgentMind. Never on a Mac, and elsewhere only without a tray.
+pub fn closing_quits() -> bool {
+    !cfg!(target_os = "macos") && !IN_TRAY.load(Ordering::Relaxed)
 }
 
 /// It reads the disk.

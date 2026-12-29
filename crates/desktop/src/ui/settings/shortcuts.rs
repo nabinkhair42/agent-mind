@@ -69,7 +69,7 @@ impl Shortcuts {
         let said = keys.as_ref().map_or("Not set".into(), Kbd::format);
         let quiet = |words: &'static str| div().text_color(theme.muted_foreground).child(words);
         let face = match &keys {
-            _ if records => quiet("Press the keys").into_any_element(),
+            _ if records => quiet("Press keys, or Backspace for none").into_any_element(),
             Some(keys) => parts::caps(keys, cx).into_any_element(),
             None => quiet("Not set").into_any_element(),
         };

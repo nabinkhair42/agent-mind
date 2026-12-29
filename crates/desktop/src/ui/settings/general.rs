@@ -4,7 +4,7 @@ use super::super::{RestartToUpdate, Shared, parts, updates};
 use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::{Accent, Look, Tell};
-use agentmind_desktop::settings::closing;
+use agentmind_desktop::settings::closing_quits;
 use agentmind_desktop::update::{New, RELEASES, news};
 use gpui_kit::component::button::{Button, Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
@@ -18,6 +18,7 @@ const AFTER_RESET: &str = "Continue after a limit resets";
 const TELL_RUNS: &str = "Send the result of Run to the agent";
 const FINISHED: &str = "Finished turns";
 const NEEDS_YOU: &str = "Needs you";
+const BY_ITSELF: &str = "Update automatically";
 
 pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let cards = v_flex()
@@ -57,9 +58,10 @@ fn window(shared: Shared, cx: &App) -> Div {
         },
     );
     let accent = line(ACCENT, div(), choice(accents, cx));
-    // On a Mac it does what every Mac app does.
-    let closing = (!cfg!(target_os = "macos"))
-        .then(|| row("closing-note", "Closing the window", Ok(closing().into()), div(), cx));
+    let closing = closing_quits().then(|| {
+        let note = "Quits AgentMind, because this desktop has no tray. Follow-ups wait until you open it again.";
+        row("closing-note", "Closing the window", Ok(note.into()), div(), cx)
+    });
     card("Window", None, [look, accent].into_iter().chain(closing).map(IntoElement::into_any_element), None, cx)
 }
 
@@ -75,7 +77,7 @@ fn sessions(shared: Shared, cx: &App) -> Div {
             kept.backend.go_on_after_reset(since);
             window.refresh();
         });
-    let after = row("after-reset-note", AFTER_RESET, Ok("Sessions that ran out of credit go on by themselves. This uses your credit.".into()), switch, cx);
+    let after = row("after-reset-note", AFTER_RESET, Ok("This uses your credit.".into()), switch, cx);
     let kept = shared.clone();
     let switch = Switch::new("tell-runs").accessibility_label(TELL_RUNS).checked(now.tell_runs).on_click(
         move |on, window, cx| {
@@ -83,20 +85,14 @@ fn sessions(shared: Shared, cx: &App) -> Div {
             window.refresh();
         },
     );
-    let runs = row(
-        "tell-runs-note",
-        TELL_RUNS,
-        Ok("When a command that you run from an answer has ended, the agent gets its output and goes on.".into()),
-        switch,
-        cx,
-    );
+    let runs = line(TELL_RUNS, div(), switch);
     let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
         shared.backend.stay_awake(*on);
         window.refresh();
     });
     let awake =
-        row("awake-note", AWAKE, Ok("Only while an agent works or is about to continue. Closing the lid still puts it to sleep.".into()), switch, cx);
+        row("awake-note", AWAKE, Ok("Only while an agent works, and not with the lid closed.".into()), switch, cx);
     card("Sessions", None, [after, runs, awake].map(IntoElement::into_any_element), None, cx)
 }
 
@@ -120,20 +116,14 @@ fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
         .dropdown_caret(true)
         .accessibility_label(format!("{FINISHED}: {name}"));
     let menu = Opens::new("finished-turns", FINISHED, page, rows, button).anchor(Anchor::TopRight);
-    let finished = row("finished-note", FINISHED, Ok("Also when one stops with an error or a limit.".into()), menu, cx);
+    let finished = line(FINISHED, div(), menu);
     let switch = Switch::new("needs-you").accessibility_label(NEEDS_YOU).checked(now.tell_needs).on_click(
         move |on, window, cx| {
             shared.keep_layout(|layout| layout.tell_needs = *on, cx);
             window.refresh();
         },
     );
-    let needs = row(
-        "needs-you-note",
-        NEEDS_YOU,
-        Ok("When a session waits for you while you are in another app.".into()),
-        switch,
-        cx,
-    );
+    let needs = line(NEEDS_YOU, div(), switch);
     card("Notifications", None, [finished, needs].map(IntoElement::into_any_element), None, cx)
 }
 
@@ -178,17 +168,11 @@ fn versions(shared: Shared, cx: &App) -> Div {
     let by_itself = now.can_look().then(|| {
         let on = shared.layout.get().updates;
         let switch =
-            Switch::new("updates").accessibility_label("Look for new versions").checked(on).on_click(move |on, window, cx| {
+            Switch::new("updates").accessibility_label(BY_ITSELF).checked(on).on_click(move |on, window, cx| {
                 shared.keep_layout(|layout| layout.updates = *on, cx);
                 window.refresh();
             });
-        row(
-            "updates-note",
-            "Look for new versions",
-            Ok("AgentMind gets them in the background, and installs them when it starts again.".into()),
-            switch,
-            cx,
-        )
+        line(BY_ITSELF, div(), switch)
     });
     card("AgentMind", None, std::iter::once(version).chain(by_itself).map(IntoElement::into_any_element), None, cx)
 }

@@ -74,13 +74,6 @@ impl Page {
         }
     }
 
-    /// Only where the name does not say what it is for.
-    fn about(self) -> Option<&'static str> {
-        match self {
-            Self::Shortcuts => Some("Click keys to change them. Esc stops, Backspace removes them."),
-            _ => None,
-        }
-    }
 
     pub fn icon(self) -> Icon {
         match self {
@@ -256,9 +249,7 @@ fn heading(page: Page, cx: &App) -> Div {
         .text_size(theme::HEADING)
         .line_height(theme::SETTING_TITLE)
         .child(page.name());
-    let about =
-        page.about().map(|about| div().text_size(theme::READING).text_color(cx.theme().muted_foreground).child(about));
-    v_flex().pt(theme::NEAR).pb(theme::WIDE).gap(theme::TIGHT).child(name).children(about)
+    v_flex().pt(theme::NEAR).pb(theme::WIDE).child(name)
 }
 
 fn card(

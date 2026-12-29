@@ -2,7 +2,7 @@
 
 [The rules](../design.md) hold here too. Eight pages in three groups: General, Keyboard shortcuts and Usage; Devices and Providers; Import, Archived sessions and Diagnostics. The sidebar changes to their list, and Escape goes back.
 
-A page is one calm column of panels. A row says what it is, its state, and has one control. **Nothing in Settings deletes data. Show only what AgentMind really knows, and no page for something that does not work yet.**
+A page is one calm column of panels. A row says what it is, its state, and has one control. A line below the name stands only where a person would do something wrong without it, such as what costs credit. **Nothing in Settings deletes data. Show only what AgentMind really knows, and no page for something that does not work yet.**
 
 **A line of text stands only where a person would do something wrong without it**: something is sent, costs credit, gives somebody access or cannot be taken back. It stands where that happens, mostly in the question that asks. What works says nothing, and a fault says what is wrong and what to do. What is needed seldom is behind "..." or in a tooltip.
 
@@ -34,8 +34,8 @@ The most important page: people connect, name and remove their computers here.
 
 ## The other pages
 
-- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, and what goes on by itself. A new version is said once in a toast, never in a dialog, and is installed at a restart that the person chooses.
-- **Keyboard shortcuts:** a click on the keys records new ones. Keys that another feature has, that a text box needs or that belong to the system are refused.
+- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, and what goes on by itself. A new version is said once in a toast, never in a dialog, and is installed at a restart that the person chooses. The row AgentMind says the same as the button in the sidebar, has one button for the next step, and "What is new" opens the page of that version.
+- **Keyboard shortcuts:** a click on the keys records new ones, and Backspace leaves none. Keys that another feature has, that a text box needs or that belong to the system are refused.
 - **Import:** what came from each agent, which files could not be read and why, and where the data is.
 - **Archived sessions:** the latest first, with Unarchive.
 - **Diagnostics:** what AgentMind did for each session, the problems first. It holds no words of a conversation, a command or a file. "Copy report" leaves out titles, folders and names.
