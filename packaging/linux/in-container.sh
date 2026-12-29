@@ -19,7 +19,7 @@ DOCKERFILE
 
 # Only what is committed, and nothing in the container can write into this folder.
 git archive HEAD | docker run --rm -i --platform "linux/$arch" -v "agentmind-linux-$arch:/target" -v "$to:/out" \
-    -e CARGO_TARGET_DIR=/target "agentmind-linux-$arch" sh -euc '
+    -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS "agentmind-linux-$arch" sh -euc '
         mkdir /work; tar -x -C /work
         sh /work/packaging/linux/build.sh
         cp /target/linux/*.deb /target/linux/*.rpm /target/linux/*.tar.gz /out/'

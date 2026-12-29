@@ -27,8 +27,12 @@ pub fn paint(accent: Accent, cx: &mut App) {
     });
 }
 
-/// Call `show` next.
+/// Call it before `gpui_kit::init`, which otherwise looks for a font of the system and ends the app where none that it
+/// knows is installed, as on a small Linux. Call `show` next.
 pub fn apply(cx: &mut App) {
+    if !cx.has_global::<Theme>() {
+        cx.set_global(Theme::default());
+    }
     let fonts = [
         include_bytes!("../../fonts/Geist-Regular.ttf").as_slice(),
         include_bytes!("../../fonts/Geist-Medium.ttf"),
