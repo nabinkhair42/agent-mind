@@ -6,7 +6,7 @@ use agentmind::pictures;
 use agentmind::store::{Store, Wish, held};
 use agentmind_sync::{self as sync, Delivery, Team};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 use tokio::task::block_in_place;
@@ -59,7 +59,7 @@ impl Others {
     }
 
     /// Ends when the device cannot be reached, and the next round goes on.
-    async fn tell_wishes(&self, team: &Team, store: &Mutex<Store>, data: &PathBuf, computer: &str) -> sync::Res<()> {
+    async fn tell_wishes(&self, team: &Team, store: &Mutex<Store>, data: &Path, computer: &str) -> sync::Res<()> {
         let all = block_in_place(|| held(store).all_wishes())?;
         for wish in self.wishes.left(computer, all.clone()) {
             let text = match give(team, data, computer, &wish.text).await {
