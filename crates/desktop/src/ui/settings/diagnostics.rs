@@ -242,7 +242,7 @@ impl Render for Diagnostics {
         let cards = self.cards(window, cx);
         v_flex()
             .w_full()
-            .child(heading(Page::Diagnostics, cx))
+            .child(heading(Page::Diagnostics))
             .child(v_flex().gap(theme::NEAR).child(above).children(failed).children(cards))
     }
 }

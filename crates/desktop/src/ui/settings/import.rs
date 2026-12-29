@@ -193,7 +193,7 @@ impl Render for Imports {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .w_full()
-            .child(heading(Page::Import, cx))
+            .child(heading(Page::Import))
             .child(v_flex().gap(theme::NEAR).child(self.imports(window, cx)).child(self.here(cx)))
     }
 }

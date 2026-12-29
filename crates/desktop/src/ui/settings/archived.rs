@@ -167,12 +167,8 @@ impl Archived {
                 .child(Picker::draw(&self.project, "", folder, None, false, cx));
             row.child(quiet("on")).child(Picker::draw(&self.computer, "", icons::computer(here), None, false, cx))
         });
-        let page = v_flex()
-            .track_focus(&self.top)
-            .pt(theme::WIDE)
-            .child(heading(Page::Archived, cx))
-            .children(which)
-            .child(tray);
+        let page =
+            v_flex().track_focus(&self.top).pt(theme::WIDE).child(heading(Page::Archived)).children(which).child(tray);
         column(page).into_any_element()
     }
 

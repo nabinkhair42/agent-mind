@@ -287,6 +287,6 @@ impl Render for Computers {
         } else {
             cards.child(self.list(cx)).children(connect)
         };
-        v_flex().w_full().child(heading(Page::Computers, cx)).child(cards)
+        v_flex().w_full().child(heading(Page::Computers)).child(cards)
     }
 }

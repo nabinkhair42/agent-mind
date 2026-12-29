@@ -124,7 +124,7 @@ impl Render for Shortcuts {
         });
         v_flex()
             .track_focus(&self.focus)
-            .child(div().relative().child(heading(Page::Shortcuts, cx)).children(all))
+            .child(div().relative().child(heading(Page::Shortcuts)).children(all))
             .child(v_flex().gap(theme::NEAR).children(cards))
     }
 }

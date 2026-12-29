@@ -83,7 +83,7 @@ impl Usage {
                 }))
         });
         let (name, times) = (
-            heading(Page::Usage, cx).p_0(),
+            heading(Page::Usage).p_0(),
             h_flex().flex_wrap().gap(theme::CLOSE).child(choice(unit, cx)).child(choice(times, cx)),
         );
         let top = h_flex()

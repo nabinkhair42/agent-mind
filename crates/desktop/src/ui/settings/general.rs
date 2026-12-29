@@ -27,7 +27,7 @@ pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
         .child(sessions(shared.clone(), cx))
         .child(notifications(shared.clone(), page, cx))
         .child(versions(shared.clone(), cx));
-    v_flex().child(heading(Page::General, cx)).child(cards)
+    v_flex().child(heading(Page::General)).child(cards)
 }
 
 fn window(shared: Shared, cx: &App) -> Div {

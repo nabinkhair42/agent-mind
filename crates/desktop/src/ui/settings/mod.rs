@@ -74,7 +74,6 @@ impl Page {
         }
     }
 
-
     pub fn icon(self) -> Icon {
         match self {
             Self::Computers => Icon::new(assets::IconName::Laptop),
@@ -242,7 +241,7 @@ pub(super) fn choice(choices: ToggleGroup, cx: &App) -> Div {
 /// Err for a problem.
 type Note = Result<SharedString, SharedString>;
 
-fn heading(page: Page, cx: &App) -> Div {
+fn heading(page: Page) -> Div {
     let name = div()
         .id("title")
         .role(Role::Heading)

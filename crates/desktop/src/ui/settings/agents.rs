@@ -316,9 +316,6 @@ impl Render for Agents {
                 )
             })
         };
-        v_flex()
-            .w_full()
-            .child(heading(Page::Agents, cx))
-            .child(v_flex().gap(theme::NEAR).children(here).children(last))
+        v_flex().w_full().child(heading(Page::Agents)).child(v_flex().gap(theme::NEAR).children(here).children(last))
     }
 }
