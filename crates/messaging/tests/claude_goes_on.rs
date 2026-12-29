@@ -12,7 +12,7 @@ use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, end_ours, enqueue, enqueue_command, enqueue_from,
-    enqueue_with, live_sessions, queued, session_models, session_modes, tell,
+    enqueue_with, live_sessions, queued, remove, session_models, session_modes, tell,
 };
 use serde_json::json;
 use stand_in::row as said;
@@ -285,6 +285,8 @@ fn a_finished_session_goes_on_once_as_itself() {
     write("rows", "[]");
     fs::remove_file(root.join(alive)).unwrap();
     finish(&mut store, another);
+    // Else it goes with one of the next, when this computer is slow.
+    remove(&store, another, last(&store, another).id).unwrap();
 
     // Only commands that Claude Code has everywhere.
     again();
