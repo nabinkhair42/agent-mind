@@ -281,6 +281,8 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         waits(&waiting, &cursor, ""),
         "Cursor takes nothing into a running turn, so it waits until Cursor is done"
     );
+    let joins = Session { joins: true, ..session(State::Working) };
+    assert_eq!(sending(&joins).unwrap().unwrap(), "Claude reads your follow-up after this step.");
     let app = Session { needs_app: true, ..on.clone() };
     assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
     let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Closed) };

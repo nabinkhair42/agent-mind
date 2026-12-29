@@ -155,7 +155,10 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
             assert!(!composer.open());
         });
         cx.run_until_parked();
-        cx.update(|window, _| window.find_all("open-in").len())
+        cx.update(|window, _| {
+            assert!(["send", "add", "mode"].into_iter().all(|control| window.find_all(control).is_empty()));
+            window.find_all("open-in").len()
+        })
     };
     assert_eq!([way(None), way(Some(Blocked::UpdateCodex)), way(Some(Blocked::FolderGone))], [1, 1, 0]);
     std::fs::remove_dir_all(data).unwrap();

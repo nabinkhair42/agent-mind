@@ -196,6 +196,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (State::NeedsYou, _) => {
             format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), place(session), there(session))
         }
+        _ if can(session).now.yes() => format!("{who} reads your follow-up after this step."),
         (State::Starting | State::Working | State::Stopping, _) => {
             format!("{who} works. Your follow-up waits until it is done.")
         }

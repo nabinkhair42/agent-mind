@@ -264,7 +264,7 @@ impl Composer {
     }
 
     fn rights(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
-        if now.starting.is_some() {
+        if now.starting.is_some() || !now.open {
             return None;
         }
         if let Some(other) = &now.other {
@@ -279,9 +279,9 @@ impl Composer {
             let button = model_menu::mode_button(&self.mode_opener, &cx.entity(), modes, shown, cx);
             return Some(button.into_any_element());
         }
-        let can = now.open && !now.editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
+        let can = !now.editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
         // One that goes on keeps what it was allowed.
-        let may = now.session.rights.filter(|_| now.takes && now.session.is_closed()).and_then(words::may);
+        let may = now.session.rights.filter(|_| now.session.is_closed()).and_then(words::may);
         let (id, name) = match (&now.mode, may) {
             (Some(mode), _) => (Some(mode.id.as_str()), mode.name.clone()),
             (None, Some((id, name))) => (Some(id), name.to_string()),
@@ -322,10 +322,12 @@ impl Composer {
             None => "Follow-up".to_string(),
         };
         let writing = writing(&self.input, &self.chooser, now.open).aria_label(label).readonly(!now.open);
-        div().w_full().when(!now.open && now.empty, |d| d.opacity(0.5)).child(writing)
+        // A box that takes nothing does not ask for anything.
+        div().w_full().when(!now.open && now.empty, |d| d.opacity(0.)).child(writing)
     }
 
-    fn sends(&self, now: &Now, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// None where nothing can be sent or stopped. `said` is that the tray says already why, or what happens then.
+    fn sends(&self, now: &Now, said: bool, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let Now { session, other, editing, open, empty, sentence, waits, .. } = now;
         let (editing, open, empty) = (*editing, *open, *empty);
         let turn = match self.nameless {
@@ -338,6 +340,9 @@ impl Composer {
         // The page can see the end of a turn before the list of sessions says it.
         let runs = !self.ended && (stop.yes() || there);
         let stops = empty && !editing && (runs || self.is_stopping());
+        if !open && !stops {
+            return None;
+        }
         let label: SharedString = match other {
             _ if stops && self.is_stopping() => "Stopping".into(),
             _ if stops && there => words::stop_there(session).into(),
@@ -349,12 +354,12 @@ impl Composer {
             }
             None => "Send the follow-up".into(),
         };
-        let tip = sentence.clone().filter(|_| !stops && !editing).map_or(label.clone(), SharedString::from);
+        let tip = sentence.clone().filter(|_| !stops && !editing && !said).map_or(label.clone(), SharedString::from);
         let can = if stops {
             // The page hears a moment later what the turn is called.
             stop.yes() && self.turn.is_some() && !self.is_stopping()
         } else {
-            open && !empty && !waits && !self.chooser.read(cx).adding()
+            !empty && !waits && !self.chooser.read(cx).adding()
         };
         let send =
             send_button(label, can, cx)
@@ -363,7 +368,7 @@ impl Composer {
                 .on_click(cx.listener(
                     move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) },
                 ));
-        tipped(tip, send)
+        Some(tipped(tip, send))
     }
 
     fn measure(this: &Entity<Self>, bounds: Bounds<Pixels>, cx: &mut App) {
@@ -437,11 +442,12 @@ impl Render for Composer {
         let (empty, note) = (self.chooser.read(cx).whole(cx).trim().is_empty(), self.chooser.read(cx).note());
         let now = Now { session, other, waits, starting, mode, editing, open, empty, sentence, takes };
         let told = self.told(&now, notice, held.is_some(), cx);
+        let said = told.is_some();
         // Why a picture or a file was not added is gone after a moment.
         let trouble = note.map(|note| note.to_string()).or(trouble);
         let question = question.or_else(|| self.blocked_card(&now.session, cx));
         let tray = self.tray(question, held, told, trouble, window, cx);
-        let add = chooser::add_button(&self.chooser, open, cx);
+        let add = open.then(|| chooser::add_button(&self.chooser, true, cx));
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
@@ -472,13 +478,15 @@ impl Render for Composer {
         let below = h_flex()
             .w_full()
             .pt(theme::ROW_SIDE)
+            // The same height without its buttons.
+            .min_h(theme::SEND + theme::ROW_SIDE)
             .gap(theme::CLOSE)
-            .child(add)
+            .children(add)
             .child(receiver)
             .children(usage)
             .children(cancel)
             .children(self.rights(&now, cx))
-            .child(self.sends(&now, cx));
+            .children(self.sends(&now, said, cx));
         let this = cx.entity();
         let field = chooser::boxed(&self.chooser, open, field(self.ringed, cx), cx)
             .children(chooser::pictures_row(&self.chooser, open, window, cx))
