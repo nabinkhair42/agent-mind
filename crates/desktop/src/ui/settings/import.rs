@@ -81,20 +81,19 @@ impl Imports {
     }
 
     fn imports(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let foot = Some("Secrets are removed before anything is stored. Your agents' files are never changed.");
         let import = match &self.import {
             Some(Ok(import)) => import,
             Some(Err(why)) => {
                 let why = say("import-problem", Err(format!("What was imported cannot be read. {why}").into()), cx)
                     .py(theme::NEAR);
-                return card("Providers", None, [why.into_any_element()], foot, cx);
+                return card("Providers", None, [why.into_any_element()], None, cx);
             }
             None => {
                 return card(
                     "Providers",
                     None,
                     [still_loading("import", "Looking for sessions on this device", window, cx)],
-                    foot,
+                    None,
                     cx,
                 );
             }
@@ -158,7 +157,7 @@ impl Imports {
                     .into_any_element(),
             );
         }
-        card("Providers", Some(state), rows, foot, cx)
+        card("Providers", Some(state), rows, None, cx)
     }
 
     fn here(&self, cx: &App) -> Div {
