@@ -140,13 +140,15 @@ pub fn set_always(store: &Store, session: &str, on: bool) -> Res<()> {
     Ok(())
 }
 
-/// The agent that waited no more hears that its session began.
-pub fn tell_begun(store: &Store, number: i64) -> Res<()> {
+/// For `tell_begun`, when the agent waited no more.
+pub const BEGUN: &str = "Your person said yes. This session has begun with the task that you gave.";
+
+/// The agent that gave the task hears from the new session that it began.
+pub fn tell_begun(store: &Store, number: i64, words: &str) -> Res<()> {
     let sql = "SELECT session FROM follow_up WHERE id = ?1";
     let Some(session) = store.conn.query_row(sql, [number], |r| r.get::<_, String>(0)).optional()? else {
         return Ok(());
     };
-    let words = "Your person said yes. This session has begun with the task that you gave.";
     crate::exchange::says(store, &session, &format!("{TELL}{number}"), words)
 }
 

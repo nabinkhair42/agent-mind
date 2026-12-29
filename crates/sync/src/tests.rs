@@ -100,6 +100,7 @@ impl Handler for App {
                 all: vec![("done".into(), Pick::Mode(known(Agent::Claude, "plan").unwrap()))],
             }),
             leads: Some(vec![Lead { session: "done".into(), ..Lead::default() }]),
+            suggests: true,
             joined: Some(Vec::new()),
             tells_steps: true,
             tells_context: true,

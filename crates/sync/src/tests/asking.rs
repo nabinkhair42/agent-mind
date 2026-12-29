@@ -3,6 +3,7 @@ use agentmind::background::Task;
 use agentmind::live::{Answer, AskedQuestion, Doing, Said};
 use agentmind::steps::Output;
 use agentmind::store::Wish;
+use agentmind::suggested::{Stage, Suggestion};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_reach_one_computer_once() {
@@ -35,6 +36,7 @@ async fn requests_reach_one_computer_once() {
             choices: None,
             leads: None,
             wish_lists: None,
+            suggests: false,
             shows: Some(false),
             system: Some(String::new()),
             coming: None,
@@ -201,6 +203,15 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         (Some(9), None)
     );
 
+    let tasks = cat.suggestions(&ana.id(), "s", &[]).await.unwrap();
+    assert_eq!((tasks.len(), tasks[0].brief.as_str()), (1, "password=[secret removed: password]"));
+    cat.suggested(&ana.id(), "s", "task_1", true).await.unwrap();
+    assert!(cat.suggested(&ana.id(), "s", "task_1", false).await.is_err());
+    assert!(dan.suggestions(&ana.id(), "s", &[]).await.is_err());
+    assert!(dan.suggested(&ana.id(), "s", "task_1", true).await.is_err());
+    let suggests = [cat.live(&ana.id()).await.unwrap().suggests, dan.live(&ana.id()).await.unwrap().suggests];
+    assert_eq!(suggests, [true, false]);
+
     // What runs in the background: the outputs of those that are asked for, and never where they lie.
     let open = ["one".to_string()];
     let all = cat.background(&ana.id(), "s", &open).await.unwrap();
@@ -285,6 +296,14 @@ impl Handler for Models {
     }
     fn permit(&self, session: &str, id: &str, answer: &Answer) -> Result<(), String> {
         if (session, id) == ("s", "p1") && *answer != Answer::Deny { Ok(()) } else { Err("another question".into()) }
+    }
+    fn suggestions(&self, _: &str, _: &[String]) -> Result<Vec<Suggestion>, String> {
+        let (id, brief) = ("task_1".into(), "password=zebrafish1".into());
+        let (after, title) = ("message:s:1".into(), "Draw".into());
+        Ok(vec![Suggestion { id, after, title, brief, plan: None, stage: Stage::Open }])
+    }
+    fn suggested(&self, session: &str, id: &str, start: bool) -> Result<(), String> {
+        if (session, id, start) == ("s", "task_1", true) { Ok(()) } else { Err("not that one".into()) }
     }
     fn wish(&self, _: &Wish, _: &Peer) -> Result<i64, String> {
         Ok(9)

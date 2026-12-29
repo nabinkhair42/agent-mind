@@ -103,7 +103,7 @@ impl Store {
 }
 
 pub(crate) fn forget(tx: &Transaction, owner: &str) -> Result<()> {
-    for table in ["thought", "turn_time", "worked", "model_change"] {
+    for table in ["thought", "turn_time", "worked", "model_change", "suggested"] {
         tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), [owner])?;
     }
     Ok(())

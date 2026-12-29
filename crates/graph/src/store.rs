@@ -24,7 +24,7 @@ pub(crate) use wishes::moved;
 pub use wishes::{End, Wish, WishList, take_wish, wisher};
 
 use crate::models::Choice;
-use crate::{pictures, secrets, team, turns, usage};
+use crate::{pictures, secrets, suggested, team, turns, usage};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, params};
 use std::path::Path;
 
@@ -159,6 +159,7 @@ impl Store {
         conn.execute_batch(names::SCHEMA)?;
         conn.execute_batch(shown::SCHEMA)?;
         conn.execute_batch(wishes::SCHEMA)?;
+        conn.execute_batch(suggested::SCHEMA)?;
         usage::prepare(&conn)?;
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;

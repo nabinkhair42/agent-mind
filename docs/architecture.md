@@ -43,6 +43,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - When a folder gets a git remote, its sessions move to the project's new name by themselves. When a remote changes, a session that also worked in another checkout stays there.
 - **Private tables never leave the computer:** how far a transcript was read, thoughts, turns and the activity log. They have no triggers, so neither search nor agents see them. Tokens go to teammates as sums, and what is left of a subscription only to the person's own devices.
 - **What an agent does right now never gets into the graph**, and neither do steps, pictures or what a command printed. They are read from the transcript when somebody opens them. A teammate's computer is asked for them, and nothing of that is stored here.
+- **Suggested tasks are private to the device with the session.** The person's other devices ask it for them ([decision 0042](adr/0042-suggested-tasks.md)).
 - **Wishes are private to the person.** Their own devices send them to each other, and they never get into the changes for the team ([decision 0041](adr/0041-wishes-of-a-session.md)).
 - The state of a sub-agent is decided when someone looks. It is Finished only when its transcript says that it ended.
 - Reading is incremental, and leaves a half-written row for next time. Sub-agents come last.

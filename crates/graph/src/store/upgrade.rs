@@ -3,6 +3,7 @@ use super::wishes::{clean_wishes, take_over};
 use super::{clean_body, triggers};
 use crate::ingest::{Agent, parent_session};
 use crate::store::LATEST_TIME;
+use crate::suggested::clean_suggested;
 use crate::{rollout, secrets, usage};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, TransactionBehavior, params};
 use std::path::Path;
@@ -83,7 +84,8 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('relocated', '1')", [])? > 0 {
         reread_moved(&tx)?;
     }
-    // Both have the transcripts of Claude Code read again: for what other sessions wrote, and without what its app wrote.
+    // Both have the transcripts of Claude Code read again: for what other sessions wrote, and for the tasks
+    // that a session suggested, without what the app wrote.
     if tx.execute("INSERT OR IGNORE INTO meta VALUES ('letters', '1'), ('host_rows', '1')", [])? > 0 {
         tx.execute_batch("UPDATE source SET size = -1, hash = 0 WHERE path LIKE '%.jsonl' AND path NOT LIKE '%rollout-%' AND path NOT LIKE '%subagents%'")?;
     }
@@ -197,6 +199,7 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
         tx.execute("DELETE FROM shown", [])?;
         clean_names(&tx)?; // After the titles: the old ones have come into it.
         clean_wishes(&tx)?;
+        clean_suggested(&tx)?;
         let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
         let thoughts =
             thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;

@@ -150,6 +150,15 @@ pub fn plan(plan: &Plan) -> Vec<(&'static str, String)> {
     all
 }
 
+/// The same in one line, without what the person knows anyway.
+pub fn plan_short(plan: &Plan) -> String {
+    let provider = agent(Agent::named(&plan.agent)).unwrap_or("Unknown").to_string();
+    let away = (!plan.computer.is_empty()).then(|| hide(&plan.device));
+    let all = [Some(provider), plan.account_name.as_ref().map(|name| hide(name)), Some(hide(&plan.model))];
+    let all = all.into_iter().chain([Some(hide(&plan.mode)), Some(project(&plan.project).into()), away]).flatten();
+    all.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
 pub fn started_by(session: &Session) -> Option<String> {
     session.started_by.as_ref().map(|title| format!("Started by {}", hide(title)))
 }

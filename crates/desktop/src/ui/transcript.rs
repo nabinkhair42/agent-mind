@@ -5,6 +5,7 @@ mod open;
 mod prose;
 mod read;
 mod rows;
+mod suggested;
 pub mod todos;
 
 pub use actions::Edited;
@@ -14,6 +15,7 @@ pub use prose::prose;
 use read::{READ_AT, Ready};
 pub use rows::{Done, Row, Shown, What, row, steps};
 use rows::{goes_on, shown};
+pub use suggested::facts;
 
 use super::files::{PictureRead, Spot};
 use super::links::Rich;
@@ -158,6 +160,7 @@ pub struct Transcript {
     menu: Option<i64>,
     /// The exchanges of this session. None for a sub-agent.
     pub talks: Option<Entity<Talks>>,
+    tasks: suggested::Tasks,
     _watch: [Subscription; 4],
 }
 
@@ -206,6 +209,7 @@ impl Transcript {
             editing: None,
             menu: None,
             talks: None,
+            tasks: Default::default(),
             _watch: [watch, files, pictures, runs],
         }
     }
@@ -222,6 +226,7 @@ impl Transcript {
         self.fixed = None;
         self.editing = None;
         self.menu = None;
+        self.tasks = Default::default();
         self.texts.clear();
         self.unfolded.clear();
         (self.tail, self.pending) = (Rc::default(), Vec::new());
@@ -591,7 +596,9 @@ impl Render for Transcript {
                 MessageScroller::new("conversation", self.scroller.clone(), move |ix, window, cx| match rows.get(ix) {
                     Some(_) => {
                         let drawn = drawn.clone();
-                        let row = div().child(message(&rows, ix, (agent, lead), &view, window, cx));
+                        let row = div()
+                            .child(message(&rows, ix, (agent, lead), &view, window, cx))
+                            .children(suggested::card(&rows, ix, &view, cx));
                         row.on_prepaint(move |bounds, _, _| drawn.borrow_mut().rows.push((ix, bounds.top())))
                             .into_any_element()
                     }

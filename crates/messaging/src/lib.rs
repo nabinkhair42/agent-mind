@@ -35,15 +35,17 @@ mod runs;
 mod silent;
 mod sizes;
 mod started;
+mod suggestions;
 mod tell;
 mod vscode;
 
 pub use accounts::Account;
+pub use agentmind::suggested::Plan;
 pub use agents::{
     CLAUDE_NEEDED, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, loads_alone, models, move_mod,
     remove_mod,
 };
-pub use approval::{Approval, Plan, What as Wants, answer_approval, approvals, plan_approval};
+pub use approval::{Approval, What as Wants, answer_approval, approvals, plan_approval};
 pub use ask::{
     ANSWER_TIME, ANSWERS, Asked, COPY, answer, answer_aside, answer_there, answered, can_answer, questions, told,
 };
@@ -86,7 +88,8 @@ pub use resets::go_on_after_reset;
 pub use runs::{Caller, RUN, allow, fresh, tidy};
 pub use silent::{CONTINUE, Does, tell_silent};
 pub use sizes::note_sizes;
-pub use started::{Wanted, always, began, begins, room, set_always, start_session, starters, tell_begun};
+pub use started::{BEGUN, Wanted, always, began, begins, room, set_always, start_session, starters, tell_begun};
+pub use suggestions::{approval_id, click, click_began, click_failed, put_away, starts_cut_off, suggestions};
 pub use tell::{tell, tell_with};
 pub use vscode::OFF as VSCODE_OFF;
 

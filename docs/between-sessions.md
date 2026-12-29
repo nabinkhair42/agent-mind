@@ -2,7 +2,7 @@
 
 For whoever touches the commands `ask`, `tell`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
 
-Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [wishes](adr/0041-wishes-of-a-session.md).
+Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [wishes](adr/0041-wishes-of-a-session.md), [suggested tasks](adr/0042-suggested-tasks.md).
 
 ## Which words go where
 

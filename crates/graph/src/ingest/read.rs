@@ -20,6 +20,7 @@ use crate::rollout;
 use crate::steps::{self, end_turn, put_model, put_thought, put_worked};
 use crate::store::{Source, Store, index_later, index_now, is_deleted, load_source, put_names, save_source};
 use crate::subagents::Subagent;
+use crate::suggested;
 use crate::turns::Turn;
 use crate::usage::Meter;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
@@ -325,6 +326,9 @@ impl Ingester {
         let mut events = events(agent, &row, pass);
         if agent == Agent::Claude && !pass.subagent {
             wrap_up(&row, &mut events, &mut pass.src, |at| row_at(file.path, at))?;
+            if suggested::told(line) {
+                suggested::read(tx, &pass.session, &row)?;
+            }
         }
         if agent == Agent::Kiro && !pass.subagent {
             kiro::starts(tx, pass, &row)?;

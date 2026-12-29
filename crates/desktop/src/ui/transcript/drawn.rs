@@ -184,6 +184,8 @@ pub(super) fn message(
         rows.get(ix + 1).map(Row::asks).or(goes_on.then_some(false)).map_or(px(0.), |next| between(row.you, next));
     // Room for the line with Copy and the time, which stands in the free space below every other answer.
     let below = if !row.you && copy.is_some() || row.ended.is_some() { below.max(theme::COPY) } else { below };
+    // Its suggested tasks stand right below that line, and bring the space to the next message.
+    let below = if this.has_tasks(row.key) { theme::COPY } else { below };
     let last = ix + 1 == rows.len();
     let sent = |count| {
         small_pictures(&this.rich.files, &this.spot(row.key, cx), &Whose::Message(row.key), count, cx)

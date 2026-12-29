@@ -6,6 +6,7 @@ use crate::choices::Choices;
 use crate::error::Res;
 use crate::graph;
 use crate::states::{Works, note_states};
+use crate::wanted::Starts;
 use crate::wishes::Told;
 use agentmind::attached::{self};
 use agentmind::secrets::clean;
@@ -75,6 +76,8 @@ impl Others {
         let here = Here {
             choices: self.choices.clone(),
             wishes: self.wishes.clone(),
+            // It ends with `running`, so the two do not hold each other for ever.
+            starts: Starts { folders: folders.clone(), agents: agents.clone(), team: self.clone() },
             folders: folders.clone(),
             store: store.clone(),
             agents: agents.clone(),

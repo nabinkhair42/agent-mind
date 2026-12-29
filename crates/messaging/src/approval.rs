@@ -4,9 +4,9 @@
 use crate::Res;
 use crate::runs::{Caller, program};
 use crate::started::Wanted;
-use agentmind::models::Choice;
 use agentmind::secrets;
 use agentmind::store::Store;
+use agentmind::suggested::Plan;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -27,29 +27,6 @@ pub enum What {
     Start(Box<Wanted>),
 }
 
-/// What comes of `Wanted` when the engine has looked up all names. The person sees this before they say yes.
-#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub struct Plan {
-    pub task: String,
-    /// `Agent::name`.
-    pub agent: String,
-    /// Its id. None: the usual one.
-    pub account: Option<String>,
-    /// How the person calls it. None when there is only one.
-    pub account_name: Option<String>,
-    /// Empty for this device.
-    pub computer: String,
-    pub device: String,
-    pub folder: String,
-    pub project: String,
-    /// A new worktree with this name.
-    pub worktree: Option<String>,
-    pub choice: Choice,
-    /// Empty when the agent decides.
-    pub mode: String,
-    pub model: String,
-}
-
 #[derive(Clone, PartialEq, Debug)]
 pub struct Approval {
     pub id: i64,
@@ -64,6 +41,8 @@ pub struct Approval {
     pub known: bool,
     /// The command still waits. Else its session has to hear of the answer in another way.
     pub waits: bool,
+    /// When it was asked, as the graph writes a time.
+    pub at: String,
 }
 
 /// The same approval of a program stands there once, and a command that comes later gets its answer. None without one in time.
@@ -111,12 +90,12 @@ pub(crate) fn approval(
 /// Those without an answer, the oldest first.
 pub fn approvals(store: &Store) -> Res<Vec<Approval>> {
     store.conn.execute_batch(APPROVALS)?;
-    let sql = "SELECT id, session, what, heard >= unixepoch() - 3, plan, known, program FROM approval WHERE answer IS NULL AND why IS NULL AND at > unixepoch() - ?1 ORDER BY id";
+    let sql = "SELECT id, session, what, heard >= unixepoch() - 3, plan, known, program, strftime('%Y-%m-%dT%H:%M:%fZ', at, 'unixepoch') FROM approval WHERE answer IS NULL AND why IS NULL AND at > unixepoch() - ?1 ORDER BY id";
     let row = |r: &rusqlite::Row| {
         let Ok(what) = serde_json::from_str(&r.get::<_, String>(2)?) else { return Ok(None) };
         let plan = r.get::<_, Option<String>>(4)?.and_then(|plan| serde_json::from_str(&plan).ok());
         let (id, session, program) = (r.get(0)?, r.get(1)?, r.get(6)?);
-        Ok(Some(Approval { id, session, what, plan, program, known: r.get(5)?, waits: r.get(3)? }))
+        Ok(Some(Approval { id, session, what, plan, program, known: r.get(5)?, waits: r.get(3)?, at: r.get(7)? }))
     };
     let found = store.conn.prepare_cached(sql)?.query_map([OPEN], row)?.collect::<Result<Vec<_>, _>>()?;
     Ok(found.into_iter().flatten().collect())

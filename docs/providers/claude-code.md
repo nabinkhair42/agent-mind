@@ -36,6 +36,17 @@ Sub-agents, read in the program of 2.1.311 and never compared with real transcri
 
 Messages that sessions of Claude Code send each other (`SendMessage`) are not documented. Seen in transcripts of December 2026: `origin.kind` is `peer`, and `from` is the address of a socket that changes with each start. So only the name leads to that session. An `origin` with `senderTaskId` is a report of an own sub-agent, and is left out.
 
+### Suggested tasks
+
+Claude's app keeps each of its cards as a call of a tool of its own. The forms of 1 to 3 are from the record of one session of 29 December 2026, and the fourth was never seen:
+
+1. `mcp__ccd_session__start_session` with `initiation: "own_initiative"`, `title`, `prompt` and `background`, and sometimes `model`, `effort` and `use_worktree`. Other values of `initiation` start at once or ask at once, so they are no card. The result says `Proposed "<title>" (task_id: task_…)`. Without that the app did not take it.
+2. When the person starts one, the next message to the agent has a reminder: `The user started your proposal task_… ("<title>") as session local_…`. That id is the app's own and leads to no transcript.
+3. `mcp__ccd_session__dismiss_task` with the `task_id` takes a card away. After seven days it goes by itself.
+4. The agent can start one with only its `proposal_id`, once the person said so. AgentMind counts it as started when the result names a `local_…`.
+
+`target`, `host`, `preset`, `environment`, `repository` and `cwd` are for another place (from the description of the tool), so AgentMind does not start those.
+
 ## Live state
 
 - `claude agents --json --all` lists open sessions, whether each is busy, and what it waits for. Only one that runs has a `pid`. Each question starts the program, so a new line in a transcript is no reason to ask.

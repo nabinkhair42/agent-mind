@@ -761,3 +761,49 @@ fn only_what_the_agent_wrote_to_its_end_can_be_run(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*asks.borrow(), ["ls -l"]);
 }
+
+#[gpui_kit::test]
+fn suggested_tasks_stand_below_their_answer_and_say_what_became_of_them(cx: &mut TestAppContext) {
+    use agentmind_desktop::app::{Stage, Suggested, Suggestion};
+    let (view, cx) = window("suggested", Live::default(), cx);
+    cx.simulate_resize(size(px(800.), px(900.)));
+    let task = |id: &str, stage: Stage| Suggested {
+        key: 8,
+        session: "session:a".into(),
+        one: Suggestion {
+            id: id.into(),
+            after: String::new(),
+            title: format!("Draw {id}"),
+            brief: "All of it\nand more".into(),
+            plan: None,
+            stage,
+        },
+    };
+    let began = Session { id: "session:b".into(), state: State::Working, ..Session::default() };
+    view.update(cx, |view, _| view.shared.sessions.borrow_mut().push(Arc::new(began)));
+    let seen = |cx: &mut VisualTestContext, all: Vec<Suggested>| {
+        view.update(cx, |view, cx| view.show_tasks(all, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let labels = |id: &'static str| {
+                window.find_all(id).iter().filter_map(|one| Some(one.label()?.to_string())).collect::<Vec<_>>()
+            };
+            let card = window.find_all(ElementId::from(("suggested", 8u64)));
+            let place = card.first().map(|card| (card.label().unwrap_or_default().to_string(), card.bounds()));
+            (place, labels("began-1"))
+        })
+    };
+    let (card, _) = seen(cx, vec![task("1", Stage::Open), task("2", Stage::Failed("Not signed in.".into()))]);
+    let (label, place) = card.unwrap();
+    assert_eq!(label, "2 suggested tasks");
+    let (answer, next) = view.read_with(cx, |view, _| {
+        let ix = view.rows.iter().rposition(|row| row.key == 8).unwrap();
+        let top = |ix: usize| view.drawn.borrow().rows.iter().find(|(row, _)| *row == ix).unwrap().1;
+        (top(ix), top(ix + 1))
+    });
+    assert!(answer + theme::COPY < place.top() && place.bottom() < next, "{answer:?} {place:?} {next:?}");
+    let (card, began) = seen(cx, vec![task("1", Stage::Began("session:b".into())), task("2", Stage::Open)]);
+    assert_eq!((card.unwrap().0.as_str(), &began[..]), ("2 suggested tasks", &["Draw 1, Working".to_string()][..]));
+    assert!(seen(cx, Vec::new()).0.is_none());
+}

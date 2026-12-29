@@ -1,8 +1,9 @@
 //! Sessions that agents begin (ADR 0039). An agent asks for an approval, here its names are looked up, and then it starts: at once
-//! for a control room or after an "Always" of the person, and else after their click.
+//! for a control room or after an "Always" of the person, and else after their click. The same for the tasks that a session
+//! suggests (ADR 0042).
 
 use crate::agents::{Agents, Folders, PAUSE, wait};
-use crate::app::{HERE, Reply, THIS_COMPUTER, text};
+use crate::app::{HERE, Reply, THIS_COMPUTER, folder, text};
 use crate::error::Res;
 use crate::graph::{self, Agent};
 use crate::team::Others;
@@ -11,13 +12,15 @@ use agentmind::accounts::Accounts;
 use agentmind::models::{Choice, Model};
 use agentmind::modes::{self, offered, unchecked};
 use agentmind::secrets::clean;
+use agentmind::steps::transcript;
 use agentmind::store::Store;
+use agentmind::suggested::{How, Suggested, Suggestion};
 use agentmind_messaging::{self as messaging, Approval, Plan, RUNNING, Wanted, Wants};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 
 /// What the person chose last for a new task, as the window keeps it.
 #[derive(Deserialize, Default)]
@@ -49,6 +52,7 @@ pub(crate) struct Starts {
 /// Looks every few seconds for a session that an agent wants to begin.
 pub(crate) fn look_for(starts: &Starts, woken: &Receiver<()>) -> Res<()> {
     let store = Store::open(&starts.folders.graph())?;
+    messaging::starts_cut_off(&store)?;
     let mut seen = HashSet::new();
     loop {
         let all = messaging::approvals(&store)?;
@@ -89,7 +93,7 @@ impl Starts {
             Err(why) => return messaging::answer_approval(&store, approval.id, &Err(why)).map_err(text),
         };
         if approval.known && self.needs_nobody(&store, &approval.session, &plan)? {
-            return self.start(approval, &plan);
+            return self.start(approval, &plan).map(drop);
         }
         messaging::plan_approval(&store, approval.id, &plan).map_err(text)
     }
@@ -243,10 +247,24 @@ impl Starts {
         Ok(leads || !free && messaging::always(store).map_err(text)?.contains(session))
     }
 
+    /// After the yes of the person, which counts once: they can say it in the dialog and in the conversation.
+    pub fn allow(&self, approval: &Approval, plan: &Plan) -> Reply<()> {
+        let (store, id) = (self.store()?, messaging::approval_id(approval.id));
+        if !messaging::click(&store, &approval.session, &id, Some(approval)).map_err(text)? {
+            return Ok(());
+        }
+        match self.start(approval, plan) {
+            Ok(node) => messaging::click_began(&store, &id, &node).map_err(text),
+            Err(why) => messaging::click_failed(&store, &id, &why).map_err(text).and(Err(why)),
+        }
+    }
+
     /// Can take half a minute. What comes of it is the answer to the approval.
-    pub fn start(&self, approval: &Approval, plan: &Plan) -> Reply<()> {
+    fn start(&self, approval: &Approval, plan: &Plan) -> Reply<String> {
         let store = self.store()?;
-        let done = self.begin(&store, &approval.session, plan);
+        // Others can have begun since the approval.
+        let room = messaging::room(&store, &approval.session).map_err(text);
+        let done = room.and_then(|()| self.begin(&store, &approval.session, plan));
         let answer = done.as_ref().map(|(node, number)| {
             let place = if plan.computer.is_empty() { String::new() } else { format!(" on {}", plan.device) };
             let name = Agent::named(&plan.agent).map_or("The agent", Agent::title);
@@ -257,15 +275,118 @@ impl Starts {
         let waits = messaging::approvals(&store).map_err(text)?.iter().any(|now| now.id == approval.id && now.waits);
         messaging::answer_approval(&store, approval.id, &answer.map_err(Clone::clone)).map_err(text)?;
         if let (Ok((_, number)), false) = (&done, waits) {
-            messaging::tell_begun(&store, *number).map_err(text)?;
+            messaging::tell_begun(&store, *number, messaging::BEGUN).map_err(text)?;
         }
         self.agents.wake();
-        done.map(drop)
+        done.map(|(node, _)| node)
+    }
+
+    /// `session` is the agent's own id of one of this device, and `open` has the ids of those whose plan is wanted: looking
+    /// for that can take seconds.
+    pub fn suggestions(&self, session: &str, open: &[String]) -> Reply<Vec<Suggestion>> {
+        let store = self.store()?;
+        let mut all = messaging::suggestions(&store, session).map_err(text)?;
+        let known = if open.is_empty() { Vec::new() } else { suggested(&store, session)? };
+        for one in all.iter_mut().filter(|one| one.stage.starts() && one.plan.is_none() && open.contains(&one.id)) {
+            let known = known.iter().find(|known| known.id == one.id);
+            // Without it the card says less, and a start says why.
+            one.plan = known.and_then(|known| self.plan_as(&store, session, known).ok());
+        }
+        Ok(all)
+    }
+
+    /// The click of the person, on this device or on another one of theirs. Can take half a minute. Nothing happens when it
+    /// was started or put away before.
+    pub fn start_suggestion(&self, session: &str, id: &str) -> Reply<()> {
+        let store = self.store()?;
+        if let Some(approval) = asked(&store, session, id)? {
+            let plan = approval.plan.as_ref().ok_or("AgentMind still looks up how it would start. Try again.")?;
+            return self.allow(&approval, plan);
+        }
+        let now = messaging::suggestions(&store, session).map_err(text)?;
+        if !now.iter().any(|one| one.id == id && one.stage.starts()) {
+            return Ok(());
+        }
+        let known = suggested(&store, session)?.into_iter().find(|one| one.id == id);
+        let known = known.ok_or("That suggestion is gone.")?;
+        if !messaging::click(&store, session, id, None).map_err(text)? {
+            return Ok(());
+        }
+        self.agents.wake();
+        let begun = self.plan_as(&store, session, &known).and_then(|plan| self.begin(&store, session, &plan));
+        let done = match &begun {
+            Ok((node, number)) => messaging::click_began(&store, id, node).and_then(|()| {
+                let words = format!(
+                    "Your person started your suggested task {id} (\"{}\") in AgentMind, as this session. Do not start it too. \
+                     Take its card away with the tool dismiss_task.",
+                    known.title.replace('"', "'")
+                );
+                messaging::tell_begun(&store, *number, &words)
+            }),
+            Err(why) => messaging::click_failed(&store, id, why),
+        };
+        self.agents.wake();
+        done.map_err(text)?;
+        begun.map(drop)
+    }
+
+    pub fn drop_suggestion(&self, session: &str, id: &str) -> Reply<()> {
+        let store = self.store()?;
+        match asked(&store, session, id)? {
+            Some(approval) => messaging::answer_approval(&store, approval.id, &Err(NOT_NOW.into())),
+            None => messaging::put_away(&store, session, id),
+        }
+        .map_err(text)?;
+        self.agents.wake();
+        Ok(())
+    }
+
+    /// With the provider, the account, the model and the mode of the session that suggests it, unless it names a model.
+    fn plan_as(&self, store: &Store, session: &str, known: &Suggested) -> Reply<Plan> {
+        let How { worktree, model, effort, .. } = &known.how;
+        let node = format!("session:{session}");
+        let path = transcript(&store.conn, &node).map_err(text)?.0.ok_or("That session is not on this device.")?;
+        let agent = Agent::of_source(&path);
+        let account = messaging::accounts::of(&self.folders.data, Path::new(&path)).map_err(text)?;
+        let logins = Accounts::read(&self.folders.data).logins(agent);
+        let id = account.map(|account| account.id);
+        let login = logins.iter().find(|login| login.id == id).filter(|_| logins.len() > 1);
+        let used: String =
+            store.conn.query_row("SELECT body FROM node WHERE id = ?1", [&node], |r| r.get(0)).map_err(text)?;
+        let used = Choice::from_body(&used);
+        let (model, model_name) = match model {
+            Some(model) => self.model(agent, id.as_deref(), false, model),
+            None => (used.model.clone(), used.model.as_deref().map_or(String::new(), agentmind::models::name)),
+        };
+        let effort = effort.clone().or(used.effort.filter(|_| known.how.model.is_none()));
+        let now = messaging::session_modes(store, &self.folders.homes(), session).map_err(text)?.now;
+        let mode = as_high(agent, now.map(|mode| mode.id));
+        let choice = Choice { model, effort, mode: mode.as_ref().map(|mode| mode.id.clone()) };
+        choice.check()?;
+        let folder = folder(&Mutex::new(self.store()?), &node)?.to_string_lossy().into_owned();
+        let project = graph::folders(&store.conn).map_err(text)?.into_iter().find(|known| known.path == folder);
+        let project = match project {
+            Some(project) => project.project,
+            None => store.about(&node).map_err(text)?.map_or(folder.clone(), |(_, _, project)| project),
+        };
+        Ok(Plan {
+            // Its first line becomes the title of the session.
+            task: format!("{}\n\n{}", known.title, known.brief),
+            agent: agent.name().into(),
+            account: id.clone(),
+            account_name: login.map(|login| login.name.clone()),
+            computer: String::new(),
+            device: THIS_COMPUTER.into(),
+            folder,
+            project,
+            worktree: worktree.then(|| known.title.clone()),
+            choice,
+            mode: mode.map_or(String::new(), |mode| mode.name),
+            model: model_name,
+        })
     }
 
     fn begin(&self, store: &Store, session: &str, plan: &Plan) -> Reply<(String, i64)> {
-        // Others can have begun since the approval.
-        messaging::room(store, session).map_err(text)?;
         let agent = Agent::named(&plan.agent).ok_or("That provider is not known here.")?;
         let away = !plan.computer.is_empty();
         let (number, task) = messaging::begins(store, session, &plan.task, away).map_err(text)?;
@@ -300,6 +421,28 @@ impl Starts {
     }
 }
 
+pub(crate) const NOT_NOW: &str =
+    "Your person said not now, so nothing was done. Do not ask again without a new reason.";
+
+/// The mode of the session that suggests a task, which is never a yes to one without checks. When that is not known, or works
+/// without them, the first one of the provider, in which it asks before it changes anything.
+fn as_high(agent: Agent, now: Option<String>) -> Option<modes::Mode> {
+    let mut all = offered(agent);
+    all.retain(|mode| !mode.is_unchecked());
+    let same = all.iter().position(|mode| Some(&mode.id) == now.as_ref()).unwrap_or_default();
+    (same < all.len()).then(|| all.remove(same))
+}
+
+fn suggested(store: &Store, session: &str) -> Reply<Vec<Suggested>> {
+    store.suggested(&format!("session:{session}")).map_err(text)
+}
+
+/// The approval that stands in the conversation of this session under this id.
+fn asked(store: &Store, session: &str, id: &str) -> Reply<Option<Approval>> {
+    let all = messaging::approvals(store).map_err(text)?;
+    Ok(all.into_iter().find(|one| one.session == session && messaging::approval_id(one.id) == id))
+}
+
 fn of_project(name: &str, wanted: &str) -> bool {
     is(wanted, &[name, name.rsplit('/').next().unwrap_or(name)])
 }
@@ -331,4 +474,21 @@ fn folder_here(store: &Store, session: &str, wanted: &Wanted, last: &Last) -> Re
         Ok((project(&path).unwrap_or_else(|| path.clone()), path))
     };
     chosen.map_or_else(own, Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_suggested_task_never_gets_a_higher_mode() {
+        let mode = |agent, now: &str| as_high(agent, Some(now.to_string())).map(|mode| mode.id);
+        assert_eq!(mode(Agent::Claude, "auto").as_deref(), Some("auto"));
+        assert_eq!(mode(Agent::Claude, "plan").as_deref(), Some("plan"));
+        for not_taken_over in ["bypassPermissions", "dontAsk", ""] {
+            assert_eq!(mode(Agent::Claude, not_taken_over).as_deref(), Some("default"));
+        }
+        assert_eq!(mode(Agent::Codex, "full-access").as_deref(), Some("read-only"));
+        assert_eq!(as_high(Agent::Claude, None).unwrap().id, "default");
+    }
 }

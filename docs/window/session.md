@@ -15,6 +15,8 @@
 - What a teammate sent shows only its words, and "From" with the name. The note that the agent reads above them never shows.
 - A line goes through the conversation where another provider or another model goes on: "Opus 5.5 goes on from here". When something other than AgentMind changed the model, it says "(changed outside AgentMind)".
 - Another mode from the control room is one quiet line: "Mode: Auto, by Fix the cart".
+- **Tasks that the session suggests** stand in one card below that answer: "2 suggested tasks". The title opens the brief as plain text, and how it would start. Once started, the row says what that session does, with the mark of its agent, and a click opens it. One that nobody can start any more says why, and one that was dismissed is gone ([decision 0042](../adr/0042-suggested-tasks.md)).
+- **What a program wrote by itself is no bubble,** such as the news of Claude's app that other sessions ended. Nothing stands in its place.
 - The marks at the left edge stand for the person's messages, as in Codex. The arrows choose one and Enter goes there. Alt+Page Up and Alt+Page Down go to the question before and after.
 
 ## While the agent works

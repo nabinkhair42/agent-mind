@@ -430,6 +430,8 @@ impl SessionView {
             // Its last message may have grown, or its turn may have ended.
             if !self.session.is_closed() && self.session.state != State::Elsewhere {
                 self.transcript.update(cx, |t, cx| t.refresh(cx));
+            } else {
+                self.transcript.update(cx, |t, cx| t.look_for_tasks(cx));
             }
             // Why its computer cannot be reached can change without the session.
             if self.session.state == State::Elsewhere {

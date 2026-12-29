@@ -7,6 +7,7 @@ use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::{Act, Wish};
+use agentmind::suggested::Suggestion;
 use agentmind::usage::Breakdown;
 use agentmind_changes::{Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
@@ -154,6 +155,18 @@ impl Team {
             return Err(format!("{name} has an older AgentMind, or does not call this device its own.").into());
         }
         self.ask(computer, &Ask::Lead { session: session.into(), by: by.into(), act: act.clone() }).await
+    }
+
+    /// The ids in them are those there. What is open beyond the first 50 has no plan.
+    pub async fn suggestions(&self, computer: &str, session: &str, open: &[String]) -> Res<Vec<Suggestion>> {
+        let open = open.iter().take(MOST_OPEN).cloned().collect();
+        let all: Vec<Suggestion> = self.ask(computer, &Ask::Suggestions { session: session.into(), open }).await?;
+        Ok(tokio::task::spawn_blocking(|| all.into_iter().map(Suggestion::checked).collect()).await?)
+    }
+
+    /// Can take half a minute. Done twice, it starts once.
+    pub async fn suggested(&self, computer: &str, session: &str, id: &str, start: bool) -> Res<()> {
+        self.ask(computer, &Ask::Suggested { session: session.into(), id: id.into(), start }).await
     }
 
     /// Returns `Live::wish_lists` there.

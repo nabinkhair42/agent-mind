@@ -42,6 +42,10 @@ _Avoid_: Undo, recreate
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
+**Suggested task**:
+A task that a session proposes for a session of its own. It stands as a card in the conversation, and only the person starts it or dismisses it.
+_Avoid_: Proposal, chip, wish (that one stays in the same session)
+
 **Wish**:
 What a session does later, put down by its person or by its agent. When a turn of the session ended well, the top one goes to it by itself as its next message. One that an agent wrote needs the yes of the person first. All of a session in their order are its wish list.
 _Avoid_: Backlog item, draft, to-do, follow-up (that one was sent already)

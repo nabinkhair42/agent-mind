@@ -191,6 +191,17 @@ pub(crate) enum Ask {
     Wish {
         wish: Wish,
     },
+    /// The tasks that a session suggests, and what the person does with one. `open` has the ids of those whose plan is wanted.
+    /// Only for a computer whose `Live` says `suggests`.
+    Suggestions {
+        session: String,
+        open: Vec<String>,
+    },
+    Suggested {
+        session: String,
+        id: String,
+        start: bool,
+    },
     /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
     Stop {
         session: String,
@@ -322,7 +333,8 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Answer { session, id, answer } => {
             fits(&[session, id]) && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT)
         }
-        Ask::Background { session, open } => {
+        Ask::Suggested { session, id, .. } => fits(&[session, id]),
+        Ask::Background { session, open } | Ask::Suggestions { session, open } => {
             open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID
         }
         Ask::Shell(wanted) => wanted.fits(),
@@ -372,7 +384,7 @@ pub(crate) fn said(name: &str, why: &str) -> String {
 fn patience(ask: &Ask) -> Duration {
     match ask {
         Ask::Question { aside: true, .. } => ASIDE_WAIT,
-        Ask::Question { .. } | Ask::Lead { .. } => ANSWER_WAIT,
+        Ask::Question { .. } | Ask::Lead { .. } | Ask::Suggested { .. } => ANSWER_WAIT,
         _ => MESSAGE_WAIT,
     }
 }

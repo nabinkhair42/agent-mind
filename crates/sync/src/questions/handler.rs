@@ -8,6 +8,7 @@ use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::{Act, Does, Lead, Wish};
+use agentmind::suggested::Suggestion;
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -80,6 +81,9 @@ pub struct Live {
     /// would only hang up when a control room wants something of a session there.
     #[serde(default)]
     pub leads: Option<Vec<Lead>>,
+    /// It shows the tasks that its sessions suggest to the person's own computers, and starts them there.
+    #[serde(default)]
+    pub suggests: bool,
     /// An older AgentMind would only hang up when it is asked, as with the next ones.
     #[serde(default)]
     pub tells_steps: bool,
@@ -266,7 +270,14 @@ pub trait Handler: Send + Sync + 'static {
     fn lead(&self, _session: &str, _by: &str, _act: &Act, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-
+    /// See `Ask::Suggestions`. This and the next one are only asked for a computer that this one `trusts`.
+    fn suggestions(&self, _session: &str, _open: &[String]) -> Result<Vec<Suggestion>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Starts it, or puts it away. Does nothing when that was done before. Can take half a minute.
+    fn suggested(&self, _session: &str, _id: &str, _start: bool) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// Returns `Live::wish_lists` after it. Only asked for a computer that this one `trusts`.
     fn wish(&self, _wish: &Wish, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())

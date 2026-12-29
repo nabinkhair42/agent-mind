@@ -44,6 +44,7 @@ impl Transcript {
                         this.drawn.borrow_mut().jumped = None;
                     }
                 }
+                this.look_for_tasks(cx);
                 if std::mem::take(&mut this.again) {
                     this.refresh(cx);
                 }

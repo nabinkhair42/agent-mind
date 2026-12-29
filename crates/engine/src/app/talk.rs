@@ -2,7 +2,7 @@ use super::work::shown_path;
 use super::{App, Reply, Steps, text};
 use crate::agents::bare;
 use crate::graph::{self, Own, Page, Place, Question};
-use crate::wanted::Starts;
+use crate::wanted::{NOT_NOW, Starts};
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Exchange, Party, Store, held};
@@ -358,9 +358,7 @@ impl App {
             messaging::allow(&self.folders.data, &approval.session, &approval.program, since).map_err(text)
         };
         let answer = match (&approval.what, &approval.plan) {
-            _ if said == Answered::No => {
-                Err("Your person said not now, so nothing was done. Do not ask again without a new reason.".into())
-            }
+            _ if said == Answered::No => Err(NOT_NOW.into()),
             (Wants::Lead { .. }, _) => allow().map(|()| String::new()),
             (Wants::Start(_), None) => return Ok(()),
             (Wants::Start(_), Some(plan)) => {
@@ -371,13 +369,13 @@ impl App {
                         allow()?;
                     }
                 }
-                return self.starter().start(approval, plan);
+                return self.starter().allow(approval, plan);
             }
         };
         messaging::answer_approval(&store, approval.id, &answer).map_err(text)
     }
 
-    fn starter(&self) -> Starts {
+    pub(super) fn starter(&self) -> Starts {
         Starts { folders: self.folders.clone(), agents: self.agents.clone(), team: self.team.clone() }
     }
 

@@ -5,6 +5,7 @@ use crate::files;
 use crate::graph;
 use crate::shell::Start;
 use crate::states::Works;
+use crate::wanted::Starts;
 use crate::wishes::Told;
 use agentmind::attached::{self, Attached};
 use agentmind::background::{State, Tasks};
@@ -15,6 +16,7 @@ use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::steps::{Output, Step, record, stretch};
 use agentmind::store::{Act, Store, Wish, held};
+use agentmind::suggested::Suggestion;
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
@@ -33,6 +35,7 @@ pub(super) struct Here {
     pub(super) agents: Arc<Agents>,
     pub(super) choices: Arc<Choices>,
     pub(super) wishes: Arc<Told>,
+    pub(super) starts: Starts,
     pub(super) offer: Mutex<Option<Offer>>,
     pub(super) works: Works,
     pub(super) answering: Semaphore,
@@ -142,6 +145,16 @@ impl Handler for Here {
     fn lead(&self, session: &str, by: &str, act: &Act, sender: &Peer) -> Reply<String> {
         let by = held(&self.store).theirs(&sender.id, by).map_err(text)?;
         crate::lead::act(&self.folders, &self.store, &self.agents, &by, session, act)
+    }
+
+    fn suggestions(&self, session: &str, open: &[String]) -> Reply<Vec<Suggestion>> {
+        row(&held(&self.store), &own(session), ["session", "session"])?;
+        self.starts.suggestions(session, open)
+    }
+
+    fn suggested(&self, session: &str, id: &str, start: bool) -> Reply<()> {
+        row(&held(&self.store), &own(session), ["session", "session"])?;
+        if start { self.starts.start_suggestion(session, id) } else { self.starts.drop_suggestion(session, id) }
     }
 
     fn wish(&self, wish: &Wish, sender: &Peer) -> Reply<i64> {
@@ -272,6 +285,7 @@ impl Handler for Here {
             switches: true,
             modes: true,
             leads: Some(store.own_leads().unwrap_or_default()),
+            suggests: true,
             coming: Some(coming),
             choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
             wish_lists: store.wishes_at().ok(),

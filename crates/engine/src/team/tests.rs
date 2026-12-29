@@ -91,7 +91,9 @@ fn ben(live: Live) -> Near {
 #[test]
 fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
     let agents = Arc::new(Agents::default());
+    let team = Arc::new(Others::new(sync::internet(), Default::default()));
     let here = Here {
+        starts: Starts { folders: Folders::default(), agents: agents.clone(), team },
         choices: Default::default(),
         wishes: Default::default(),
         folders: Folders::default(),

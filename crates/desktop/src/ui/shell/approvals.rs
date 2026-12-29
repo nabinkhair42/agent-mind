@@ -2,10 +2,10 @@ use super::Shell;
 use crate::theme;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::secret;
+use crate::ui::transcript::facts;
 use agentmind_desktop::app::{Answered, Approval, Plan, Wants, hide, unchecked};
 use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl Shell {
@@ -77,14 +77,6 @@ impl Shell {
 /// All that the person says yes to.
 fn drawn(plan: &Plan, free: bool, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let facts = words::plan(plan).into_iter().map(|(name, value)| {
-        let red = free && name == "Mode";
-        h_flex()
-            .items_start()
-            .gap(theme::NEAR)
-            .child(div().flex_none().w(theme::FACT).text_color(theme.muted_foreground).child(name))
-            .child(div().flex_1().min_w_0().when(red, |d| d.text_color(theme.danger)).child(value))
-    });
     let task = div()
         .id("task")
         .max_h(theme::PRINTED)
@@ -93,10 +85,5 @@ fn drawn(plan: &Plan, free: bool, cx: &App) -> impl IntoElement + use<> {
         .rounded(theme::ROW_RADIUS)
         .bg(theme.muted)
         .child(secret::whole("task", &hide(&plan.task), cx));
-    v_flex()
-        .w_full()
-        .gap(theme::NEAR)
-        .text_size(theme::BODY)
-        .child(task)
-        .child(v_flex().gap(theme::TIGHT).children(facts))
+    v_flex().w_full().gap(theme::NEAR).text_size(theme::BODY).child(task).child(facts(plan, free, cx))
 }

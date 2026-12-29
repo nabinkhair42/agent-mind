@@ -21,6 +21,7 @@ pub mod secrets;
 pub mod steps;
 pub mod store;
 pub mod subagents;
+pub mod suggested;
 pub mod team;
 pub mod todo;
 pub mod turns;
