@@ -98,3 +98,31 @@ echo '{"additions":59,"author":{"login":"ana"},"changedFiles":5,"createdAt":1798
     assert_eq!(ask(pull, "echo nothing"), Err(Refused::This));
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// A stand-in for a site that sends the request on, here on this computer only.
+#[test]
+fn an_icon_follows_no_redirect() {
+    use std::io::{Read as _, Write as _};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let site = format!("http://{}", server.local_addr().unwrap());
+    let there = format!("{site}/there");
+    std::thread::spawn(move || {
+        for mut client in server.incoming().map_while(Result::ok) {
+            let mut asked = [0; 1024];
+            let n = client.read(&mut asked).unwrap_or(0);
+            let answer = if asked[..n].starts_with(b"GET /there ") {
+                "200 OK\r\nContent-Length: 4\r\n\r\nicon".into()
+            } else {
+                format!("302 Found\r\nLocation: {there}\r\nContent-Length: 0\r\n\r\n")
+            };
+            let _ = client.write_all(format!("HTTP/1.1 {answer}").as_bytes());
+        }
+    });
+    let get = |redirects| {
+        let mut ask = curl(&format!("{site}/favicon.ico"), redirects);
+        // Without TLS and past any proxy of this computer, only for the stand-in.
+        ask.args(["--proto", "=http", "--proto-redir", "=http", "--noproxy", "*"]).output().unwrap()
+    };
+    assert!(!get(ICON_REDIRECTS).status.success());
+    assert_eq!(get(FACE_REDIRECTS).stdout, b"icon");
+}

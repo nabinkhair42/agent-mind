@@ -11,6 +11,8 @@ use std::time::Duration;
 /// Of a person or a site.
 const FACE_BYTES: usize = 200_000;
 const FACE_TIME: Duration = Duration::from_secs(5);
+const FACE_REDIRECTS: u8 = 2;
+const ICON_REDIRECTS: u8 = 0;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Address {
@@ -120,13 +122,15 @@ fn item(json: &str) -> Option<Item> {
 }
 
 pub fn face(login: &str) -> Option<Vec<u8>> {
-    is_login(login).then(|| load(&format!("https://github.com/{login}.png?size=64")))?
+    // GitHub sends the request on to where the pictures are.
+    is_login(login).then(|| load(&format!("https://github.com/{login}.png?size=64"), FACE_REDIRECTS))?
 }
 
 /// The one place where most sites have it. The site learns that somebody asked, and nothing of the address or the
-/// conversation.
+/// conversation. A site that sends the request on gets no icon, because that could lead to a name that `is_public` keeps
+/// out.
 pub fn icon(site: &str) -> Option<Vec<u8>> {
-    is_public(site).then(|| load(&format!("https://{site}/favicon.ico")))?
+    is_public(site).then(|| load(&format!("https://{site}/favicon.ico"), ICON_REDIRECTS))?
 }
 
 /// No number, no port, and nothing that only a network at home or at work knows.
@@ -160,14 +164,19 @@ fn is_public(site: &str) -> bool {
         && !own.contains(&last.as_str())
 }
 
-fn load(url: &str) -> Option<Vec<u8>> {
+/// With more `redirects` than allowed curl fails, also when none is.
+fn curl(url: &str, redirects: u8) -> Command {
     let mut curl = Command::new("curl");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // No console window.
     // `-q` first: it leaves out what the person's own settings for curl would add.
-    curl.args(["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "2", "--max-time", "5"]);
-    curl.args(["--max-filesize", &FACE_BYTES.to_string(), url]);
-    let got = agentmind::ingest::output(&mut curl, FACE_TIME).ok()?;
+    curl.args(["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "5"]);
+    curl.args(["--max-redirs", &redirects.to_string(), "--max-filesize", &FACE_BYTES.to_string(), url]);
+    curl
+}
+
+fn load(url: &str, redirects: u8) -> Option<Vec<u8>> {
+    let got = agentmind::ingest::output(&mut curl(url, redirects), FACE_TIME).ok()?;
     (got.status.success() && got.stdout.len() <= FACE_BYTES).then_some(got.stdout)
 }
 
