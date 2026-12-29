@@ -218,7 +218,7 @@ impl Column {
             .child(
                 panel::tray(cx)
                     .child(panel::surface(cx).p(theme::CLOSE).child(text))
-                    .children(to)
+                    .children(to.map(|to| h_flex().pt(theme::TIGHT).child(to)))
                     .child(h_flex().pt(theme::TIGHT).gap(theme::TIGHT).justify_end().child(cancel).child(add)),
             )
     }

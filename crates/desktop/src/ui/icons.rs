@@ -68,6 +68,7 @@ gpui_kit::assets::icon_assets!(
         GitPullRequestDraft,
         Image,
         Laptop,
+        Lightbulb,
         ListEnd,
         ListTree,
         LogIn,
@@ -213,4 +214,50 @@ pub fn named(of: Option<Agent>, icon: Icon) -> impl IntoElement + use<> {
         .aria_label(name.clone())
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .child(icon)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use std::path::Path;
+
+    fn sources(folder: &Path, all: &mut String) {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            match entry.path() {
+                path if path.is_dir() => sources(&path, all),
+                path if path.extension().is_some_and(|kind| kind == "rs") => {
+                    *all += &std::fs::read_to_string(path).unwrap();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn every_icon_that_the_window_names_is_in_the_program() {
+        let mut all = String::new();
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        let mut missing = Vec::new();
+        for after in all.split("IconName::").skip(1) {
+            let name: String = after.chars().take_while(char::is_ascii_alphanumeric).collect();
+            if name.is_empty() {
+                continue; // The line above.
+            }
+            // `FolderGit2` is `folder-git-2.svg`.
+            let mut file = String::new();
+            for letter in name.chars() {
+                if !file.is_empty() && !letter.is_ascii_lowercase() {
+                    file.push('-');
+                }
+                file.push(letter.to_ascii_lowercase());
+            }
+            if !matches!(Icons.load(&format!("icons/{file}.svg")), Ok(Some(icon)) if !icon.is_empty()) {
+                missing.push(name);
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "add them to `More`: {missing:?}");
+    }
 }
