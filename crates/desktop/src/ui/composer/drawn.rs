@@ -487,7 +487,7 @@ impl Render for Composer {
             .min_w_0()
             .overflow_hidden()
             // The icon of the model's button stands where that of the words does, and its left edge is not cut off.
-            .ml(-theme::CLOSE)
+            .when(open, |d| d.ml(-theme::CLOSE))
             .pl(theme::CLOSE)
             .gap(theme::APART)
             .text_size(theme::SMALL)
