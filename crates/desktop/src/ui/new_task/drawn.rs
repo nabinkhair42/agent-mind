@@ -50,24 +50,19 @@ impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let from = self.from.now.clone().map(|from| self.origin(&from, cx));
         let agent = self.with(cx);
-        let target = |computer: String, project: &str, folder: String| Target::Task {
-            agent,
-            computer,
-            project: words::project(project).into(),
-            folder,
-        };
+        let target = |computer: String, folder: String| Target::Task { agent, computer, folder };
         let target = match &self.from.now {
             Some(task::Source { session, .. }) => session
                 .folder
                 .as_ref()
-                .map(|folder| target(HERE.into(), &session.project, folder.to_string_lossy().to_string())),
+                .map(|folder| target(HERE.into(), folder.to_string_lossy().to_string())),
             None => self
                 .computer
                 .read(cx)
                 .chosen(cx)
                 .cloned()
                 .zip(self.folder(cx))
-                .map(|(computer, folder)| target(computer, &folder.project, folder.path.clone())),
+                .map(|(computer, folder)| target(computer, folder.path.clone())),
         };
         let copies = self.forks();
         self.chooser.update(cx, |chooser, cx| {

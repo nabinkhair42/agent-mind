@@ -32,9 +32,6 @@ impl Chooser {
         };
         match self.lines.get(at) {
             None => div().into_any_element(),
-            Some(Line::Heading(words)) => {
-                h_flex().h(theme::PALETTE_ROW).items_end().child(command::heading(words.clone(), cx)).into_any_element()
-            }
             Some(Line::Note(words, error)) => {
                 let color = if *error { theme::danger(theme) } else { quiet };
                 let note = h_flex().h(theme::PALETTE_ROW).px(theme::CLOSE).text_size(theme::READING).text_color(color);
@@ -164,9 +161,6 @@ impl Render for Chooser {
         let below = window.viewport_size().height - self.around.bottom() - theme::CLOSE * 2. - around;
         let under = above < theme::PALETTE_ROW * 4. && below > above;
         let room = if under { below } else { above };
-        let rows = !matches!(self.lines[..], [Line::Note(..)]);
-        let keys = !menu && rows && room > theme::PALETTE_KEYS + theme::TIGHT + theme::PALETTE_ROW * 3.;
-        let room = if keys { room - theme::PALETTE_KEYS - theme::TIGHT } else { room };
         let high = ((room / theme::PALETTE_ROW) as usize).clamp(1, theme::CHOICES).min(self.lines.len());
         let list = uniform_list(
             "choices",
@@ -178,7 +172,6 @@ impl Render for Chooser {
         .track_scroll(&self.scroll);
         let fades = parts::fades(&self.scroll, theme.popover, px(0.));
         let list = div().relative().child(list).child(fades);
-        let goes_on = (self.searching && !self.rows.is_empty()).then_some("Searching…");
         let floating = v_flex()
             .id("chooser")
             .occlude()
@@ -205,7 +198,6 @@ impl Render for Chooser {
                     .p(theme::TIGHT)
                     .child(div().id("list").role(Role::ListBox).aria_label(label).w_full().child(list)),
             )
-            .children(keys.then(|| command::keys(goes_on, cx)))
             .child(LiveRegion::new("chosen", said).absolute().size_0().overflow_hidden());
         deferred(floating).into_any_element()
     }

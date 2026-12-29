@@ -34,7 +34,7 @@ use std::sync::Arc;
 #[derive(Clone, PartialEq)]
 pub enum Target {
     Session { id: String, agent: Option<Agent>, project: String, folder: Option<String>, computer: Option<String> },
-    Task { agent: Option<Agent>, computer: String, project: String, folder: String },
+    Task { agent: Option<Agent>, computer: String, folder: String },
 }
 
 impl Target {
@@ -46,11 +46,6 @@ impl Target {
             folder: session.folder.as_ref().map(|folder| folder.to_string_lossy().into()),
             computer: session.computer.clone(),
         }
-    }
-
-    fn project(&self) -> &str {
-        let (Self::Session { project, .. } | Self::Task { project, .. }) = self;
-        project
     }
 
     fn agent(&self) -> Option<Agent> {
@@ -67,10 +62,7 @@ impl Target {
         match self {
             Self::Session { id, .. } => {
                 // AgentMind takes this one itself.
-                let wish = Command {
-                    name: "wish".into(),
-                    about: "For later: it goes to this session once that is done.".into(),
-                };
+                let wish = Command { name: "wish".into(), about: "For this session, once it is done".into() };
                 let mut all = backend.commands(id)?;
                 all.retain(|command| command.name != wish.name);
                 all.push(wish);
@@ -128,7 +120,6 @@ enum Row {
 /// The lines of the list have one height, so that it always ends with a whole one.
 #[derive(Clone)]
 enum Line {
-    Heading(SharedString),
     Row(usize),
     /// What was said in the session of this row, below it.
     Said(usize),

@@ -198,21 +198,8 @@ impl Chooser {
     }
 
     fn arrange(&mut self) {
-        let (mut lines, mut group) = (Vec::new(), None);
+        let mut lines = Vec::new();
         for (ix, row) in self.rows.iter().enumerate() {
-            let heading: Option<SharedString> = match (row, &self.open, &self.target) {
-                (Row::File(_), _, Some(target)) => Some(format!("Files in {}", target.project()).into()),
-                (Row::Command(_), _, Some(target)) => Some(format!("Commands of {}", target.agent_name()).into()),
-                (Row::Session(_, Some(_)), ..) => Some("More sessions".into()),
-                (Row::Session(..), Some(Open::Fitting(_, _, words)), _) => {
-                    Some(if words.is_empty() { "Latest sessions" } else { "Sessions" }.into())
-                }
-                _ => None,
-            };
-            if heading != group {
-                lines.extend(heading.clone().map(Line::Heading));
-                group = heading;
-            }
             lines.push(Line::Row(ix));
             if matches!(row, Row::Session(_, Some(_))) {
                 lines.push(Line::Said(ix));
