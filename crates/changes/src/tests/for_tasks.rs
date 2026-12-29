@@ -121,6 +121,28 @@ fn work_comes_back_whole_or_not_at_all() {
 }
 
 #[test]
+fn a_change_of_the_same_size_right_after_a_commit_comes_back() {
+    let (_t, main, root) = shop();
+    let tree = at(&root);
+    make(&main, "refs/heads/dev", &root, "agentmind/cart").unwrap();
+    // The time of an inode cannot be set.
+    tree.git(&["config", "core.trustctime", "false"]);
+    // The commit, its index and the change after it, all in one second.
+    let at_once = |path: PathBuf| {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap()
+    };
+    tree.put("dev.rs", "one\n");
+    at_once(root.join("dev.rs"));
+    tree.commit();
+    tree.put("dev.rs", "two\n");
+    at_once(root.join("dev.rs"));
+    at_once(root.join(tree.git(&["rev-parse", "--git-path", "index"])));
+    assert_eq!(bring_back(&root, &main).unwrap(), 1);
+    assert_eq!(read(main.join("dev.rs")), "two\n");
+}
+
+#[test]
 fn only_what_the_person_was_told_of_is_removed() {
     let (_t, main, root) = shop();
     let (shop, tree) = (at(&main), at(&root));

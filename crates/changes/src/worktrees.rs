@@ -221,7 +221,11 @@ impl Repo {
     fn snapshot(&self) -> Res<String> {
         let (index, own) = (self.passing("index")?, self.own_folder()?.join("index"));
         if own.is_file() {
-            std::fs::copy(own, &index.0)?; // It knows which files did not change.
+            // It knows which files did not change. Git reads one again only when that is not older than the index, and on
+            // Linux a copy would be new.
+            let written = own.metadata()?.modified()?;
+            std::fs::copy(own, &index.0)?;
+            std::fs::File::options().write(true).open(&index.0)?.set_modified(written)?;
         }
         let aside = Repo { index: Some(index.0.clone()), prefix: String::new(), ..self.clone() };
         aside.act(&["-c", "core.safecrlf=false", "add", "--all", "--", "."])?;
