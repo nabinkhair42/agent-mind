@@ -10,7 +10,7 @@ A page is one calm column of panels. A row says what it is, its state, and has o
 
 The most important page: people connect, name and remove their computers here.
 
-- One blue button connects another device. It first offers to look on this network, and below that the invite. The name that others will see stands there before the click.
+- One blue button connects another device. It first offers to look on this network, and below that the invite. The name that others will see stands there before the click, and beside the invite who will see whose sessions.
 - **A found device has its name in quotes, because nothing has proved it.** After Connect the other one shows six digits, and they are typed here. Nothing that the other side wrote stands beside the code ([decision 0004](../adr/0004-direct-team-sync.md)).
 - Remove asks first. Disconnect does not, because Reconnect undoes it.
 - "My device" asks before it is on, because agents here then take what that device sends as typed here.

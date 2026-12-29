@@ -77,7 +77,6 @@ impl Page {
     /// Only where the name does not say what it is for.
     fn about(self) -> Option<&'static str> {
         match self {
-            Self::Computers => Some("Your devices, and those of your team, share their sessions with each other."),
             Self::Shortcuts => Some("Click keys to change them. Esc stops, Backspace removes them."),
             _ => None,
         }

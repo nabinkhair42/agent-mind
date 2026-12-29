@@ -45,7 +45,7 @@ impl Computers {
                 let rename = Opens::new("more-here", "This device", &cx.entity(), rows, more("more-here", name, cx))
                     .focus(&self.rename)
                     .anchor(Anchor::TopRight);
-                let note = if self.team.is_empty() { "Your team will see this name." } else { THIS_COMPUTER };
+                let note = if self.team.is_empty() { "" } else { THIS_COMPUTER }; // Alone its panel says that.
                 shown(name, Ok(note.into()), Some(rename.into_any_element()))
             }
             Some(Err(why)) => {
@@ -199,17 +199,14 @@ impl Computers {
                     (Some(limit), _) => limit,
                     // Sooner it may only not be connected yet.
                     (None, Reach::Nearby) if age > CONNECTED => "Without internet, it only works on this network.",
-                    _ => "Paste it on the other device. It works once.",
+                    _ => "Paste it on the other device.",
                 };
                 (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
             }
-            _ => (
-                self.invite_note.clone().unwrap_or(Ok("For a device on another network. Paste it there.".into())),
-                None,
-            ),
+            _ => (self.invite_note.clone().unwrap_or(Ok("It will see your sessions, and you see its.".into())), None),
         };
         let invite = v_flex()
-            .child(row("invite-note", "Invite another device", note, button, cx))
+            .child(row("invite-note", "Invite a device on another network", note, button, cx))
             .children(shown.map(|shown| shown.pb(theme::NEAR)));
 
         let empty = self.code.read(cx).value().trim().is_empty();
@@ -233,16 +230,14 @@ impl Computers {
             );
         let note = match self.joining {
             true => Ok("Connecting to the other device.".into()),
-            false => self.join_note.clone().unwrap_or(Ok("Paste the invite that was made on the other device.".into())),
+            false => self.join_note.clone().unwrap_or(Ok("Its whole team will see your sessions.".into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
-        let shares =
-            "Connected devices see all of each other's sessions, and each keeps its copy. The connection is encrypted.";
         card(
             "Connect a device",
             None,
             [self.finder.clone().into_any_element(), invite.into_any_element(), join.into_any_element()],
-            Some(shares),
+            None,
             cx,
         )
     }

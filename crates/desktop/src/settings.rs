@@ -171,7 +171,7 @@ pub struct Search {
 
 pub fn searching(Search { found, waited, blocked }: Search) -> &'static str {
     match blocked {
-        _ if found => "Press Connect. The other device then shows a code to type here.",
+        _ if found => "",
         _ if waited < Duration::from_secs(15) => r#"Press "Look for devices" on the other device too."#,
         true if cfg!(target_os = "macos") => {
             "Allow AgentMind in System Settings > Privacy & Security > Local Network, or use an invite."

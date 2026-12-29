@@ -337,7 +337,7 @@ impl Computers {
         let name = computer.name.clone();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (this, id) = (this.clone(), id.clone());
-            let about = "It can then run commands on this device, in a terminal. Agents here take its prompts as if you typed them here, and the files of their sessions open there. Do the same on the other device, so that it works both ways.";
+            let about = "It can then run commands here, open files of your sessions, and send prompts that count as typed by you. For both ways, do the same there.";
             parts::asking(alert, format!("Is {name} your own device?"), about, "It is mine", cx).on_ok(move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Mine(true), window, cx));
                 true
