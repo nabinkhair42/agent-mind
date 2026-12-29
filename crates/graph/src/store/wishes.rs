@@ -255,7 +255,8 @@ impl Store {
     pub fn keep_files_of_wishes(&self, data: &Path) -> Result<()> {
         for wish in self.wishes()? {
             for (_, copy) in attached::pack(data, &wish.text).map(|(_, files)| files).unwrap_or_default() {
-                let _ = std::fs::File::options().write(true).open(copy).map(|file| file.set_modified(SystemTime::now()));
+                let _ =
+                    std::fs::File::options().write(true).open(copy).map(|file| file.set_modified(SystemTime::now()));
             }
         }
         Ok(())

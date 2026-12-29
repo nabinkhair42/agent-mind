@@ -6,7 +6,7 @@ use agentmind::live::{Answer, Doing, Live as Picture};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::store::Does;
+use agentmind::store::{Does, Wish};
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -75,6 +75,9 @@ pub struct Live {
     /// and can change it. None also from an older AgentMind.
     #[serde(default)]
     pub choices: Option<Choices>,
+    /// `Store::wishes_at`, for a computer of the same person. None also from an older AgentMind, which has no wishes.
+    #[serde(default)]
+    pub wishes: Option<i64>,
     /// It tells what its agents do and did, step by step. An older AgentMind cannot, and would only hang up when asked.
     #[serde(default)]
     pub tells_steps: bool,
@@ -242,6 +245,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// See `Ask::Choose`. Returns `Choices::at` after it. Only asked for a computer that this one `trusts`.
     fn choose(&self, _session: &str, _pick: Pick, _on: bool, _ago: u64, _sender: &Peer) -> Result<i64, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Returns `Live::wishes` after it. Only asked for a computer that this one `trusts`.
+    fn wish(&self, _wish: &Wish, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.

@@ -4,6 +4,7 @@ use crate::choices::{Choices, tidy};
 use crate::files;
 use crate::graph;
 use crate::states::Works;
+use crate::wishes::Told;
 use agentmind::attached::{self, Attached};
 use agentmind::background::{State, Tasks};
 use agentmind::live::Answer;
@@ -12,7 +13,7 @@ use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::steps::{Output, Step, record, stretch};
-use agentmind::store::{Store, held};
+use agentmind::store::{Store, Wish, held};
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
@@ -29,6 +30,7 @@ pub(super) struct Here {
     pub(super) store: Arc<Mutex<Store>>,
     pub(super) agents: Arc<Agents>,
     pub(super) choices: Arc<Choices>,
+    pub(super) wishes: Arc<Told>,
     pub(super) offer: Mutex<Option<Offer>>,
     pub(super) works: Works,
     pub(super) answering: Semaphore,
@@ -133,6 +135,14 @@ impl Handler for Here {
         Ok(self.choices.pick(&self.folders, session, pick, on, ago, Some(&sender.id)))
     }
 
+    fn wish(&self, wish: &Wish, sender: &Peer) -> Reply<i64> {
+        let text = attached::unpack(&self.folders.data, &sender.id, &wish.text).map_err(app::text)?;
+        let store = held(&self.store);
+        store.merge_wish(&Wish { text, ..wish.clone() }).map_err(app::text)?;
+        self.wishes.note(&sender.id, wish);
+        store.wishes_at().map_err(app::text)
+    }
+
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {
         self.agents.keeper.stop(&own(session), || stop(&self.folders, session, turn))?;
         self.agents.wake();
@@ -231,6 +241,7 @@ impl Handler for Here {
             switches: true,
             modes: true,
             choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
+            wishes: store.wishes_at().ok(),
             takes_files: true,
             limits,
             version: crate::start::VERSION.into(),

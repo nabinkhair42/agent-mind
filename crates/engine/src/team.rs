@@ -6,6 +6,7 @@ use crate::choices::Choices;
 use crate::error::Res;
 use crate::graph;
 use crate::states::{Works, note_states};
+use crate::wishes::Told;
 use agentmind::attached::{self};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
@@ -41,6 +42,7 @@ pub struct Others {
     /// The ids of requests that may have arrived although the answer was lost. With the same id they are not done twice.
     unsure: Mutex<HashMap<[String; 3], String>>,
     choices: Arc<Choices>,
+    pub(crate) wishes: Arc<Told>,
 }
 
 impl Others {
@@ -55,6 +57,7 @@ impl Others {
             news: AtomicBool::default(),
             unsure: Mutex::default(),
             choices,
+            wishes: Arc::default(),
         }
     }
 
@@ -70,6 +73,7 @@ impl Others {
         self.choices.load(&held(&store));
         let here = Here {
             choices: self.choices.clone(),
+            wishes: self.wishes.clone(),
             folders: folders.clone(),
             store: store.clone(),
             agents: agents.clone(),
@@ -89,6 +93,7 @@ impl Others {
         let sending =
             runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let choosing = runtime.spawn(self.clone().share_choices(team.clone(), store.clone(), changed.clone()));
+        let wishing = runtime.spawn(self.clone().share_wishes(team.clone(), store.clone(), folders.data.clone()));
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?));
         let mut noted = None;
         let end = loop {
@@ -98,14 +103,14 @@ impl Others {
             if let Err(e) = note_states(&held(&store), agents, &self.near(), &mut noted) {
                 eprintln!("agentmind: the states of the sessions were not noted: {e}");
             }
-            if [&syncing, &watching, &sending, &choosing, &asking].iter().any(|task| task.is_finished()) {
+            if [&syncing, &watching, &sending, &choosing, &wishing, &asking].iter().any(|task| task.is_finished()) {
                 break Err("the connection to the team ended".into());
             }
         };
         *held(&self.running) = None;
         let _ = runtime.block_on(async { timeout(WAIT, team.close()).await });
         // One that is busy with the graph would go on after the runtime is gone, and panic at its next pause.
-        for task in [syncing, watching, sending, choosing, asking] {
+        for task in [syncing, watching, sending, choosing, wishing, asking] {
             task.abort();
             let _ = runtime.block_on(task);
         }

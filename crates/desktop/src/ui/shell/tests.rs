@@ -36,7 +36,7 @@ fn window<'a>(name: &str, high: f32, cx: &'a mut TestAppContext) -> (Entity<Shel
     let finished = session("session:b", "Coupon");
     let open = Arc::new(Session { state: State::Ready, at: now(), ..(*session("session:a", "Cart")).clone() });
     let sessions = vec![open, finished];
-    let all = Overview { sessions, apart: vec![], projects: vec![], today: "2026-01-31".into(), own: vec![] };
+    let all = Overview { sessions, today: "2026-01-31".into(), ..Overview::default() };
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             // The store of this test has none of these sessions, and would take them away again.

@@ -203,6 +203,7 @@ fn computers_connect_and_come_back_by_themselves() {
     own_device::its_words_join_the_running_turn(&root.join("own"));
     own_device::a_choice_is_the_same_on_both(&root.join("choice"));
     own_device::what_runs_behind_is_shown_and_ended(&root.join("behind"));
+    own_device::the_wish_list_is_the_same_on_both(&root.join("wishes"));
     fs::remove_dir_all(root).unwrap();
 }
 

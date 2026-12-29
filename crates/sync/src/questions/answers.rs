@@ -211,6 +211,7 @@ fn look_up(
                     limits,
                     modes: mine && live.modes,
                     choices: live.choices.filter(|_| mine),
+                    wishes: live.wishes.filter(|_| mine),
                     joined: Some(joined),
                     ..live
                 },
@@ -230,7 +231,8 @@ fn look_up(
             return Err("that agent is not available there".into());
         }
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
-        Ask::Choose { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Choose { .. } | Ask::Wish { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Wish { wish } => serde_json::to_value(handler.wish(&wish, peer)?),
         Ask::Choose { session, pick, on, ago } => serde_json::to_value(handler.choose(&session, pick, on, ago, peer)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),
         Ask::Permit { .. } | Ask::Answer { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),

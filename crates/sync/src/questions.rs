@@ -11,6 +11,7 @@ use crate::{ANSWER_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Pick};
+use agentmind::store::Wish;
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, Scope, is_id};
 use iroh::endpoint::{Connection, VarInt};
@@ -180,6 +181,11 @@ pub(crate) enum Ask {
         on: bool,
         ago: u64,
     },
+    /// One wish of the person as it is on the device that tells it, also when it is gone. Only for a computer whose `Live`
+    /// has `wishes`.
+    Wish {
+        wish: Wish,
+    },
     /// Only for a turn that a picture of `Follow` named, and an older AgentMind names none.
     Stop {
         session: String,
@@ -313,6 +319,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             return Ok(());
         }
         Ask::Give { file } if file.id.len() + file.name.len() <= MAX_ID => return Ok(()),
+        Ask::Wish { wish } if wish.is_sound() => return Ok(()),
         Ask::Choose { session, pick, .. } if session.len() <= MAX_ID => return Ok(pick.choice().check()?),
         Ask::FindFile { session, from, path } if session.len() <= MAX_ID && from.len() + path.len() <= MAX_ID => {
             return Ok(());

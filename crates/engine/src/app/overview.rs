@@ -1,4 +1,5 @@
 use super::begin::starts_there;
+use super::wishes::{Wishes, wishes};
 use super::work::shown_path;
 use super::{App, Followup, Reply, text};
 use crate::graph::{self, Agent, Paused, Session, State, Worktree};
@@ -27,6 +28,7 @@ pub struct Overview {
     pub today: String,
     /// The numbers of the person's own other computers.
     pub own: Vec<i64>,
+    pub wishes: Wishes,
 }
 
 impl Overview {
@@ -143,7 +145,7 @@ impl App {
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
         let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
         let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
-        let overview = Overview { sessions, apart, projects, today, own };
+        let overview = Overview { sessions, apart, projects, today, own, wishes: wishes(&store)? };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }
