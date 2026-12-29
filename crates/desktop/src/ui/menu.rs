@@ -24,6 +24,7 @@ actions!(
         About,
         AskToQuit,
         CheckForUpdates,
+        ShowUpdates,
         RestartToUpdate,
         HideApp,
         HideOthers,
@@ -241,13 +242,23 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
     let open = ask.clone();
     cx.on_action(move |_: &OpenSettings, cx| open(to(Go::Settings(Page::General)), cx));
     let open = ask.clone();
+    let all = updates.clone();
+    // The new version is put in place at the end of this one, in `main`.
+    cx.on_action(move |_: &RestartToUpdate, cx| all.update(cx, |all, cx| all.restart(cx)));
+    let show = move |cx: &mut App| {
+        let ask: Ask = Box::new(|shell, window, cx| {
+            window.close_all_dialogs(cx);
+            shell.show_updates(window, cx)
+        });
+        open(ask, cx)
+    };
+    let look = show.clone();
     cx.on_action(move |_: &CheckForUpdates, cx| {
         updates.update(cx, |updates, cx| updates.look(false, cx));
-        open(to(Go::Settings(Page::General)), cx)
+        look(cx)
     });
+    cx.on_action(move |_: &ShowUpdates, cx| show(cx));
     cx.on_action(move |_: &Shortcuts, cx| ask(Box::new(|_, window, cx| shortcuts(window, cx)), cx));
-    // The new version is put in place at the end of this one, in `main`.
-    cx.on_action(|_: &RestartToUpdate, cx| cx.restart());
 }
 
 /// The key is beside others, and the agents that AgentMind runs end with it. So it is pressed twice, as in Chrome.

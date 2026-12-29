@@ -504,3 +504,31 @@ fn left_and_right_fold_what_a_session_began(cx: &mut TestAppContext) {
     press("up left", cx);
     assert_eq!(order(cx), "");
 }
+
+/// What `main` does with the menu of the app.
+fn with_menu(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        menu::handle(cx);
+        let (handle, all, front) = (window.window_handle(), shell.read(cx).shared.updates.clone(), shell.clone());
+        let ask = move |ask: menu::Ask, cx: &mut App| {
+            let front = front.clone();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| front.update(cx, |shell, cx| ask(shell, window, cx)));
+            });
+        };
+        menu::handle_asks(all, ask, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_look_for_updates_shows_its_answer_also_in_a_low_window(cx: &mut TestAppContext) {
+    let (shell, cx) = window("updates", 400., cx);
+    with_menu(&shell, cx);
+    // The switch above the row with the version.
+    let top = |cx: &mut VisualTestContext| cx.update(|window, _| window.find_all("needs-you")[0].bounds().top());
+    go(Go::Settings(Page::General), &shell, cx);
+    assert!(top(cx) > px(400.), "it is out of sight at first");
+    cx.update(|window, cx| window.dispatch_action(Box::new(menu::CheckForUpdates), cx));
+    wait(cx);
+    assert!(top(cx) < px(300.));
+}

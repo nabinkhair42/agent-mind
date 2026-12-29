@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::{Arc, Mutex};
@@ -75,9 +75,12 @@ fn a_signed_newer_version_takes_the_place_of_the_old_one_and_nothing_else_does()
     let nothing_changed = || says(&installed).contains("0.1.0");
     let good = pack(&folder, "0.2.0");
 
-    assert!(look().unwrap_err().contains("could not be loaded"));
+    assert_eq!(look().unwrap_err(), NO_RELEASE, "the server is there, the list is not");
     release(&[8; 32], "0.2.0", &good);
-    assert_eq!(look().unwrap_err(), "The list of versions is not signed by AgentMind.");
+    assert_eq!(
+        look().unwrap_err(),
+        "The list of versions is not signed by AgentMind, so it was not used. Try again later."
+    );
     for old in ["0.1.0", "0.0.9"] {
         release(&SECRET, old, &good);
         assert_eq!(look(), Ok(None), "{old} is not newer");
@@ -109,6 +112,83 @@ fn a_signed_newer_version_takes_the_place_of_the_old_one_and_nothing_else_does()
     program.1 = fs::metadata(&program.0).unwrap().modified().unwrap();
     assert_eq!(program.replaced(), None, "the same file");
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn each_fault_says_what_to_do() {
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let source = |address: String| Source::new(&address, &public(&SECRET)).unwrap();
+    assert_eq!(source(format!("http://{nobody}/list")).look().unwrap_err(), OFFLINE);
+
+    // The connection stays open and nothing comes any more, as when a laptop leaves its network.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/list", silent.local_addr().unwrap());
+    let holds = std::thread::spawn(move || {
+        let (mut stream, _) = silent.accept().unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf").unwrap();
+        let _ = stream.read_to_end(&mut Vec::new());
+    });
+    let begun = Instant::now();
+    let got = source(address.clone()).fetch(&address, 1000, PACKAGE_TIME, |_| {});
+    assert_eq!(got.unwrap_err(), OFFLINE);
+    assert!(begun.elapsed() < Duration::from_secs(15));
+    holds.join().unwrap();
+
+    assert_eq!(refused(std::io::ErrorKind::StorageFull.into()), FULL);
+    assert_eq!(refused(std::io::ErrorKind::ReadOnlyFilesystem.into()), NOT_HERE);
+}
+
+#[test]
+fn what_lies_ready_is_installed_at_the_end_or_the_next_start_says_why_not() {
+    let folder = std::env::temp_dir().join(format!("agentmind-update-why-{}", std::process::id()));
+    let (installed, stage) = (folder.join("AgentMind.app"), folder.join(".agentmind-update"));
+    app(&installed, "0.1.0");
+    let ready = || {
+        app(&stage.join("new/AgentMind.app"), "0.2.0");
+        Ready { version: "0.2.0".into(), stage: stage.clone(), app: installed.clone() }
+    };
+    let path = installed.join(INSIDE).join(PROGRAM);
+    let program = |at| Program(path.clone(), at);
+    let same = || program(fs::metadata(&path).unwrap().modified().unwrap());
+
+    ready().at_the_end(Some(&same()), false);
+    assert_eq!(left(&stage).unwrap(), "AgentMind 0.2.0 was not installed, because a message was still being sent.");
+    assert!(says(&installed).contains("0.1.0") && !stage.exists());
+
+    ready().at_the_end(Some(&program(SystemTime::UNIX_EPOCH)), true);
+    assert_eq!(left(&stage), None);
+    assert!(says(&installed).contains("0.1.0"), "what somebody installed by hand stays");
+
+    ready().at_the_end(Some(&same()), true);
+    assert_eq!(left(&stage), None);
+    assert!(says(&installed).contains("0.2.0"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_linux_package_is_updated_the_way_it_came() {
+    let how = |arch, program: &str, there: &'static [&str]| {
+        how("linux", arch, Path::new(program), "0.9.0", |path| there.contains(&path))
+    };
+    let system = "/usr/bin/agentmind-desktop";
+    for (said, command) in [
+        (how("x86_64", system, &["/var/lib/dpkg/info/agentmind.list"]), "sudo apt install ./agentmind_0.9.0_amd64.deb"),
+        (
+            how("aarch64", system, &["/var/lib/dpkg/info/agentmind.list"]),
+            "sudo apt install ./agentmind_0.9.0_arm64.deb",
+        ),
+        (how("x86_64", system, &[]), "sudo dnf install ./agentmind-0.9.0-1.x86_64.rpm"),
+        (
+            how("aarch64", system, &["/usr/bin/zypper"]),
+            "sudo zypper install --allow-unsigned-rpm ./agentmind-0.9.0-1.aarch64.rpm",
+        ),
+        (
+            how("x86_64", "/home/ana/.local/bin/agentmind-desktop", &["/var/lib/dpkg/info/agentmind.list"]),
+            "./agentmind-0.9.0-linux-x86_64/install.sh",
+        ),
+    ] {
+        assert!(said.ends_with(command), "{said}");
+    }
 }
 
 #[test]

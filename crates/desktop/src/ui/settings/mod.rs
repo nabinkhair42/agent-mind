@@ -176,6 +176,12 @@ impl Settings {
         cx.notify();
     }
 
+    /// Of General, where what there is about updates stands last.
+    pub fn scroll_to_end(&self, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     pub fn happened(&mut self, id: &str, cx: &mut Context<Self>) {
         if let View::Diagnostics(page) = &self.view {
             page.update(cx, |page, cx| page.of_session(Some(id.into()), cx));

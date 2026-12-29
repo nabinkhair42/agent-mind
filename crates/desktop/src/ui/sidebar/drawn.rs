@@ -1,6 +1,6 @@
 use super::{BESIDE, BUTTON, Go, OF_PROJECT, PAD, Sidebar};
 use crate::theme;
-use crate::ui::menu::{RestartToUpdate, Shortcuts};
+use crate::ui::menu::{CheckForUpdates, RestartToUpdate, Shortcuts, ShowUpdates};
 use crate::ui::parts::{self, Tone, sign};
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::preview::{card, here};
@@ -320,16 +320,22 @@ impl Sidebar {
             .accessibility_label(format!("{name}, menu"))
             .child(words);
         let rows = |this: &Entity<Self>, cx: &mut App| {
-            let (this, archived) = (this.clone(), Page::Archived);
+            let updates = this.read(cx).shared.updates.clone();
+            let (this, archived, updates) = (this.clone(), Page::Archived, updates.read(cx));
             let archive = Item::new(archived.name(), archived.icon(), move |_, cx| {
                 this.update(cx, |this, cx| this.press(Go::Settings(archived), cx))
             });
-            vec![
+            let look = assets::IconName::CircleArrowDown;
+            // Once one is out, the button beside this menu is for it.
+            let look = (updates.can_look() && updates.out().is_none())
+                .then(|| Row::Item(Item::of("Check for updates", look, CheckForUpdates, cx)));
+            let rows = [
                 Row::Line(format!("AgentMind {}", updates::VERSION).into()),
                 Row::Item(Item::of("Settings", IconName::Settings, OpenSettings, cx)),
                 Row::Item(archive),
                 Row::Item(Item::of("Keyboard shortcuts", assets::IconName::Keyboard, Shortcuts, cx)),
-            ]
+            ];
+            rows.into_iter().chain(look).collect()
         };
         let wide = self.shared.sidebar() - theme::CLOSE * 2. - px(1.);
         let user =
@@ -350,23 +356,41 @@ impl Sidebar {
     }
 
     fn update_button(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let (updates, quiet) = (self.shared.updates.read(cx), theme::label(cx.theme()));
-        if !updates.is_out() {
+        let (all, quiet) = (self.shared.updates.clone(), theme::label(cx.theme()));
+        let updates = all.read(cx);
+        if !updates.matters() {
             return None;
         }
         let ready = updates.waiting().map(|version| format!("Restart to update to AgentMind {version}"));
-        let (running, restart) = (matches!(updates.state, State::Loading(..)), ready.is_some());
-        let words = ready.unwrap_or_else(|| updates.words().unwrap_or_default());
-        let button = parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), words)
-            .loading(running);
-        let button = button.when(running, |button| button.icon(parts::spinner(theme::ICON, quiet))).on_click(
-            move |_, window, cx| {
-                let act: Box<dyn Action> = if restart { Box::new(RestartToUpdate) } else { Box::new(OpenSettings) };
-                window.dispatch_action(act, cx)
-            },
-        );
-        let dot = (!running).then(|| div().absolute().top(px(4.)).right(px(4.)).child(sign(Tone::You, cx)));
-        Some(div().relative().flex_none().child(button).children(dot))
+        let words = ready.unwrap_or_else(|| updates.words().unwrap_or_else(|why| why));
+        let button = parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), words);
+        let tone = match &updates.state {
+            State::Loading(..) => None,
+            State::Failed(..) => Some(Tone::Bad),
+            _ => Some(Tone::You),
+        };
+        let button = match &updates.state {
+            State::Loading(..) => button.loading(true).icon(parts::spinner(theme::ICON, quiet)),
+            State::Found(new) if !new.by_hand() => {
+                let (all, new) = (all.clone(), new.clone());
+                button.on_click(move |_, _, cx| all.update(cx, |all, cx| all.load(new.clone(), cx)))
+            }
+            // Settings say what the person can do.
+            State::Found(_) | State::Failed(..) => {
+                button.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowUpdates), cx))
+            }
+            _ => button.on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx)),
+        };
+        let dot = tone.map(|tone| div().absolute().top(px(4.)).right(px(4.)).child(sign(tone, cx)));
+        let percent = match &updates.state {
+            State::Loading(_, percent) => Some(percent),
+            _ => None,
+        };
+        let far = percent.map(|percent| {
+            let number = div().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers());
+            number.child(format!("{percent}%"))
+        });
+        Some(h_flex().flex_none().children(far).child(div().relative().child(button).children(dot)))
     }
 }
 

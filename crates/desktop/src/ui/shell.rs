@@ -270,7 +270,7 @@ impl Shell {
                 if let Some(version) = waiting.filter(|version| !there && told.as_ref() != Some(version)) {
                     let shell = cx.weak_entity();
                     let show = move |window: &mut Window, cx: &mut App| {
-                        let _ = shell.update(cx, |this, cx| this.go(Go::Settings(Page::General), window, cx));
+                        let _ = shell.update(cx, |this, cx| this.show_updates(window, cx));
                     };
                     Toast::new("update", Tone::You, format!("AgentMind {version} is ready"))
                         .about("It starts when AgentMind starts again.")

@@ -10,6 +10,7 @@ use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{LastTask, Layout, Place, Shortcuts};
+use agentmind_desktop::update::{self, Source};
 use agentmind_engine::Folders;
 use agentmind_engine::start::{Start, VERSION, start};
 use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
@@ -120,12 +121,12 @@ impl Main {
         });
         let (tell, told) = async_channel::unbounded();
         engine.on_start(move |newer| tell.try_send(newer).is_ok());
-        agentmind_desktop::update::clean();
+        let failed = update::clean();
 
         let layout = Rc::new(Cell::new(Layout::load()));
         engine.stay_awake(layout.get().awake);
         engine.go_on_after_reset(layout.get().after_reset);
-        let updates = cx.new(|cx| Updates::new(layout.clone(), cx));
+        let updates = cx.new(|cx| Updates::new(Source::find(), layout.clone(), failed, cx));
         let shared = ui::Shared {
             backend: engine,
             drafts: Arc::new(Mutex::new(Drafts::load())),
@@ -164,9 +165,8 @@ impl Main {
         cx.on_app_quit(move |cx| {
             Drafts::save(&drafts);
             // Never while a follow-up is being sent.
-            if backend.stop() {
-                updates.read(cx).install();
-            }
+            let stopped = backend.stop();
+            updates.read(cx).install(stopped);
             async {}
         })
         .detach();

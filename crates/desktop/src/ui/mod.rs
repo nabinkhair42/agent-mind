@@ -235,7 +235,7 @@ impl Shared {
             terminals: Rc::default(),
             runs: cx.new(|_| runs::Runs::default()),
             wishes: cx.new(|_| Default::default()),
-            updates: cx.new(|cx| updates::Updates::new(Rc::default(), cx)),
+            updates: cx.new(|cx| updates::Updates::new(None, Rc::default(), None, cx)),
         }
     }
 

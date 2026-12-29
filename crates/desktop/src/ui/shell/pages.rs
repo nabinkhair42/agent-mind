@@ -215,6 +215,11 @@ impl Shell {
         cx.notify();
     }
 
+    pub(in crate::ui) fn show_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Go::Settings(Page::General), window, cx);
+        self.settings.iter().for_each(|settings| settings.update(cx, |settings, cx| settings.scroll_to_end(cx)));
+    }
+
     /// Whether they were open.
     fn close_settings(&mut self) -> bool {
         self.shared.listed.set(None);

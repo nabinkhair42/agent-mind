@@ -5,10 +5,10 @@ use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::{Accent, Look, Tell};
 use agentmind_desktop::settings::closing;
-use agentmind_desktop::update::RELEASES;
-use gpui_kit::component::button::{Toggle, ToggleGroup};
+use agentmind_desktop::update::{New, RELEASES, news};
+use gpui_kit::component::button::{Button, Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -75,13 +75,7 @@ fn sessions(shared: Shared, cx: &App) -> Div {
             kept.backend.go_on_after_reset(since);
             window.refresh();
         });
-    let after = row(
-        "after-reset-note",
-        AFTER_RESET,
-        Ok("Sessions that ran out of credit go on by themselves. This uses your credit.".into()),
-        switch,
-        cx,
-    );
+    let after = row("after-reset-note", AFTER_RESET, Ok("Sessions that ran out of credit go on by themselves. This uses your credit.".into()), switch, cx);
     let kept = shared.clone();
     let switch = Switch::new("tell-runs").accessibility_label(TELL_RUNS).checked(now.tell_runs).on_click(
         move |on, window, cx| {
@@ -101,13 +95,8 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         shared.backend.stay_awake(*on);
         window.refresh();
     });
-    let awake = row(
-        "awake-note",
-        AWAKE,
-        Ok("Only while an agent works or is about to continue. Closing the lid still puts it to sleep.".into()),
-        switch,
-        cx,
-    );
+    let awake =
+        row("awake-note", AWAKE, Ok("Only while an agent works or is about to continue. Closing the lid still puts it to sleep.".into()), switch, cx);
     card("Sessions", None, [after, runs, awake].map(IntoElement::into_any_element), None, cx)
 }
 
@@ -151,46 +140,48 @@ fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
 fn versions(shared: Shared, cx: &App) -> Div {
     let all = shared.updates.clone();
     let now = all.read(cx);
-    // Without a newer version there is nothing to press. It looks for one by itself, and from the menu.
+    let look = |id: &'static str, label: &'static str| {
+        let all = all.clone();
+        parts::small(parts::normal(id, label)).on_click(move |_, _, cx| all.update(cx, |all, cx| all.look(false, cx)))
+    };
+    let load = |button: Button, new: &New| {
+        let (all, new) = (all.clone(), new.clone());
+        parts::small(button).on_click(move |_, _, cx| all.update(cx, |all, cx| all.load(new.clone(), cx)))
+    };
+    let arrow = assets::IconName::CircleArrowDown;
     let button = match &now.state {
         _ if now.waiting().is_some() => Some(
             parts::small(parts::main("restart", "Restart to update"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx)),
         ),
-        State::Loading(..) => Some(parts::starts(
-            parts::small(parts::normal("loading", "Update")),
-            assets::IconName::CircleArrowDown,
-            true,
-        )),
-        State::Failed(_) if now.can_look() => {
-            let all = all.clone();
-            Some(
-                parts::small(parts::normal("look-again", "Try again"))
-                    .on_click(move |_, _, cx| all.update(cx, |all, cx| all.look(false, cx))),
-            )
+        _ if !now.can_look() => None,
+        State::Loading(..) => Some(parts::starts(parts::small(parts::normal("loading", "Update")), arrow, true)),
+        State::Checking => {
+            Some(parts::starts(parts::small(parts::normal("checking", "Check for updates")), arrow, true))
         }
         State::Found(new) if new.by_hand() => {
             Some(parts::small(parts::normal("download", "Download")).on_click(|_, _, cx| cx.open_url(RELEASES)))
         }
-        State::Found(new) => {
-            let (all, new) = (all.clone(), new.clone());
-            Some(
-                parts::small(parts::main("update", "Update"))
-                    .on_click(move |_, _, cx| all.update(cx, |all, cx| all.load(new.clone(), cx))),
-            )
-        }
-        _ => None,
+        State::Found(new) => Some(load(parts::main("update", "Update"), new)),
+        State::Failed(Some(new), _) => Some(load(parts::normal("load-again", "Try again"), new)),
+        State::Failed(None, _) => Some(look("look-again", "Try again")),
+        _ => Some(parts::starts(look("look", "Check for updates"), arrow, false)),
     };
+    let news = now.out().filter(|_| now.can_look()).map(|version| {
+        let page = news(version);
+        parts::small(parts::quiet("news", "What is new")).on_click(move |_, _, cx| cx.open_url(&page))
+    });
     let note = now.words().map(Into::into).map_err(Into::into);
-    let version = row("version-note", updates::name(), note, div().children(button), cx);
+    let buttons = h_flex().flex_none().gap(theme::CLOSE).children(news).children(button);
+    // As high without the line below the name, which comes and goes.
+    let version = row("version-note", updates::name(), note, buttons, cx).min_h(theme::SETTING_ROW + theme::CLOSE);
     let by_itself = now.can_look().then(|| {
         let on = shared.layout.get().updates;
-        let switch = Switch::new("updates").accessibility_label("Look for new versions").checked(on).on_click(
-            move |on, window, cx| {
+        let switch =
+            Switch::new("updates").accessibility_label("Look for new versions").checked(on).on_click(move |on, window, cx| {
                 shared.keep_layout(|layout| layout.updates = *on, cx);
                 window.refresh();
-            },
-        );
+            });
         row(
             "updates-note",
             "Look for new versions",

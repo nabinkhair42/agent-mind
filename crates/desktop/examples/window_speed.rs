@@ -102,7 +102,7 @@ impl Seen {
                 said: Rc::default(),
                 saving: Rc::default(),
                 busy: Rc::default(),
-                updates: cx.new(|cx| Updates::new(layout.clone(), cx)),
+                updates: cx.new(|cx| Updates::new(None, layout.clone(), None, cx)),
                 layout,
                 listed: Rc::default(),
                 name: Rc::default(),
