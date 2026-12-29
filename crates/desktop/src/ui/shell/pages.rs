@@ -179,6 +179,8 @@ impl Shell {
         }
         let seen = !self.writing && self.settings.is_none();
         self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, window, cx)));
+        // The question of the page that they left.
+        cx.defer_in(window, |this, window, cx| this.ask_approvals(window, cx));
     }
 
     fn seen(&self, id: &str, cx: &App) {

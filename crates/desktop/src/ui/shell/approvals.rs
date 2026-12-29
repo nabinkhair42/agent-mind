@@ -11,17 +11,23 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 impl Shell {
-    /// Asks the person for what an agent wants, one after the other. Nothing of it happens before their click.
+    /// Asks the person for what an agent wants, one after the other. Nothing of it happens before their click. A start that
+    /// the page of its session shows is asked for once the person leaves that page.
     pub(super) fn ask_approvals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
         self.asked_already.retain(|id| overview.approvals.iter().any(|approval| approval.id == *id));
         if window.has_active_dialog(cx) {
             return;
         }
+        let page = self.session.as_ref().filter(|page| self.on_screen(cx).is_some() && page.read(cx).reads(window));
+        // The same question stands there as a card (ADR 0042).
+        let shown = |approval: &Approval| {
+            page.is_some_and(|page| page.read(cx).session().is(&format!("session:{}", approval.session)))
+        };
         // The engine still looks up the names of a start without a plan.
         let new = |approval: &&Approval| {
             !self.asked_already.contains(&approval.id)
-                && (matches!(approval.what, Wants::Lead { .. }) || approval.plan.is_some())
+                && (matches!(approval.what, Wants::Lead { .. }) || approval.plan.is_some() && !shown(approval))
         };
         let Some(approval) = overview.approvals.iter().find(new).cloned() else { return };
         self.asked_already.push(approval.id);

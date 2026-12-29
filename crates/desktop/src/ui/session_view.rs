@@ -494,6 +494,11 @@ impl SessionView {
         }
     }
 
+    /// The conversation can be read, and nothing lies over it.
+    pub fn reads(&self, window: &Window) -> bool {
+        self.task.is_none() && !self.covered(window)
+    }
+
     fn covered(&self, window: &Window) -> bool {
         self.changes_seen(window) && (self.whole || self.narrow(window))
     }

@@ -14,7 +14,7 @@ An agent can begin a new session: `agentmind start "<task>"`, or the tool `start
 
 - **Every agent may start sessions, as it may start sub-agents:** rejected. A sub-agent lives in the rights and the sight of its session. A new session has its own.
 - **Only the control room:** rejected. A person may well say yes once.
-- **The question only in the conversation of the session that asks:** rejected. Nobody may have that page open. It stands there too since [decision 0042](0042-suggested-tasks.md).
+- **The question only in the conversation of the session that asks:** rejected. Nobody may have that page open. Since [decision 0042](0042-suggested-tasks.md) it stands there too, and while that page is on the screen the dialog does not come.
 
 ## Consequences
 

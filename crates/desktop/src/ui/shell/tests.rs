@@ -359,3 +359,30 @@ fn a_question_that_comes_by_itself_takes_no_key_for_a_yes(cx: &mut TestAppContex
     assert!(!asked(cx));
     assert_eq!(field(cx), Some(before));
 }
+
+#[gpui_kit::test]
+fn the_page_with_the_card_has_no_dialog_until_the_person_leaves_it(cx: &mut TestAppContext) {
+    const STARTS: &str = r#"{"Start":{"task":"Draw a page"}}"#;
+    let (shell, cx) = window("no-dialog", 800., cx);
+    asks(1, STARTS, &shell, cx);
+    assert!(asked(cx), "on the board");
+    press("escape", cx);
+    wait(cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    asks(2, STARTS, &shell, cx);
+    assert!(!asked(cx), "its card stands on this page");
+    for away in [Go::Settings(Page::General), Go::Session("session:b".into()), Go::Board, Go::NewTask] {
+        go(Go::Session("session:a".into()), &shell, cx);
+        assert!(!asked(cx));
+        go(away, &shell, cx);
+        assert!(asked(cx));
+        cx.update(|window, cx| {
+            window.close_dialog(cx);
+            shell.update(cx, |shell, _| shell.asked_already.clear())
+        });
+        wait(cx);
+    }
+    go(Go::Session("session:a".into()), &shell, cx);
+    asks(3, LEADS, &shell, cx);
+    assert!(asked(cx), "a control room has no card");
+}
