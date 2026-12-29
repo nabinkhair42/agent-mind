@@ -48,6 +48,7 @@ struct Codex {
     turns: u32,
     model: String,
     mode: String,
+    behind: bool,
 }
 
 impl Codex {
@@ -130,6 +131,13 @@ impl Codex {
             "waits" => {}
             "crash" => exit(1),
             "runs" => self.runs("npm test"),
+            // Nobody waits for it any more, and the turn ends before it does.
+            "behind" => {
+                self.runs("npm run dev");
+                self.tell("item/commandExecution/outputDelta", json!({ "itemId": "c", "delta": "It serves\n" }));
+                self.behind = true;
+                self.answers();
+            }
             "blocked" => {
                 self.runs("git push");
                 let item =
@@ -180,6 +188,7 @@ pub fn app_server(args: &[String], home: PathBuf) {
         turns: 0,
         model: String::new(),
         mode: String::new(),
+        behind: false,
     };
     println!("not JSON");
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -204,6 +213,10 @@ pub fn app_server(args: &[String], home: PathBuf) {
                 continue;
             }
             Some("initialize") => Ok(json!({})),
+            Some("model/list") => {
+                let model = |id: &str| json!({ "model": id, "hidden": false, "supportedReasoningEfforts": [{ "reasoningEffort": "high" }], "defaultReasoningEffort": "high" });
+                Ok(json!({ "data": [model("small"), model("big")] }))
+            }
             Some("thread/start" | "thread/fork") => {
                 let id = format!("77777777-0000-7000-8000-{:012}", std::process::id());
                 let opened = codex.open(&id);
@@ -219,6 +232,14 @@ pub fn app_server(args: &[String], home: PathBuf) {
                 set(&mut codex.model, &params["model"]);
                 set(&mut codex.mode, &params["permissions"]);
                 Ok(json!({}))
+            }
+            Some("thread/backgroundTerminals/list") => {
+                let row = json!({ "itemId": "c", "processId": "7", "command": "npm run dev" });
+                Ok(json!({ "data": if codex.behind { vec![row] } else { vec![] } }))
+            }
+            Some("thread/backgroundTerminals/terminate") if params["processId"] == "7" => {
+                codex.behind = false;
+                Ok(json!({ "terminated": true }))
             }
             Some("skills/list") => Ok(json!({ "data": [{ "skills": [{ "name": "ship", "enabled": true }] }] })),
             Some("turn/start") => {

@@ -25,6 +25,19 @@ fn say(message: Value) {
     out.flush().unwrap();
 }
 
+/// Copilot tells of it in the transcript only.
+fn copilot_serves(session: &str) {
+    let events = root().join("home/.copilot/session-state").join(session).join("events.jsonl");
+    fs::create_dir_all(events.parent().unwrap()).unwrap();
+    let time = "2026-01-01T10:00:00.000Z";
+    let input = json!({ "command": "npm run dev", "description": "Serve", "mode": "async", "shellId": "serve" });
+    let rows = [
+        json!({ "type": "tool.execution_start", "timestamp": time, "data": { "toolCallId": "t4", "toolName": "bash", "arguments": input } }),
+        json!({ "type": "tool.execution_complete", "timestamp": time, "data": { "toolCallId": "t4", "success": true, "result": { "content": "<command started in background with shellId: serve>" } } }),
+    ];
+    fs::write(events, rows.map(|row| format!("{row}\n")).concat()).unwrap();
+}
+
 pub fn agent(name: &str, args: &[String]) {
     let args = args.join(" ");
     match (name, args.as_str()) {
@@ -49,8 +62,12 @@ pub fn agent(name: &str, args: &[String]) {
         "grok" => ("made-grok", ["default", "plan"]),
         _ => ("made-copilot", ["https://x.test/session-modes#agent", "https://x.test/session-modes#autopilot"]),
     };
-    // Copilot has a third one.
-    let more = (name == "copilot").then_some("https://x.test/session-modes#plan");
+    // These have a third one.
+    let more = match name {
+        "copilot" => Some("https://x.test/session-modes#plan"),
+        "kiro-cli" => Some("plan"),
+        _ => None,
+    };
     let session = std::cell::Cell::new(first);
     // Antigravity has the older form here.
     let switch = match name {
@@ -71,8 +88,10 @@ pub fn agent(name: &str, args: &[String]) {
             { "id": switch, "type": "select", "currentValue": if all_allowed.get() { "on" } else { "off" }, "options": all(&["on", "off"]) },
         ] })
     };
-    let older = json!({ "modes": { "currentModeId": modes[0], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
-        "models": { "currentModelId": "small", "availableModels": [{ "modelId": "small", "name": "Small" }, { "modelId": "big", "name": "Big" }] } });
+    let older = |old: bool| {
+        json!({ "modes": { "currentModeId": modes[old as usize], "availableModes": modes.map(|id| json!({ "id": id, "name": id })) },
+        "models": { "currentModelId": "small", "availableModels": [{ "modelId": "small", "name": "Small" }, { "modelId": "big", "name": "Big" }] } })
+    };
     // As Grok Build 2.0.25 named the first three. The last two are made up: new ones, and nobody would stop a mistake in one.
     let grok = [
         ("default", "Agent"),
@@ -83,7 +102,7 @@ pub fn agent(name: &str, args: &[String]) {
     ];
     let grok = grok.map(|(id, name)| json!({ "id": id, "name": name }));
     let opened = |old: bool| match name {
-        "agy" => older.clone(),
+        "agy" => older(old),
         "grok" => {
             let mut result = options("", "small");
             result["modes"] = json!({ "currentModeId": modes[old as usize], "availableModes": grok });
@@ -99,7 +118,7 @@ pub fn agent(name: &str, args: &[String]) {
     let says = |text: &str| {
         update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }))
     };
-    let (mut signed_in, mut deaf) = (name != "grok", false);
+    let (mut signed_in, mut deaf, mut serves) = (name != "grok", false, false);
     let (mut now, mut turn) = ((modes[0].to_string(), "small".to_string()), Value::Null);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let got: Value = serde_json::from_str(&line).unwrap();
@@ -197,6 +216,22 @@ pub fn agent(name: &str, args: &[String]) {
                         update(
                             json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Test", "kind": "execute", "status": "in_progress", "rawInput": { "command": "npm test" } }),
                         );
+                    }
+                    "behind" => {
+                        let uses = |state: &str| json!({ "sessionUpdate": "tool_call", "toolCallId": "t4", "title": "Serve", "kind": "execute", "status": state, "rawInput": { "command": "npm run dev", "mode": "async" } });
+                        update(uses(if name == "agy" { "in_progress" } else { "completed" }));
+                        if name == "grok" {
+                            serves = true;
+                            let began = json!({ "sessionUpdate": "task_backgrounded", "task_id": "b1", "command": "npm run dev", "description": "Serve" });
+                            say(
+                                json!({ "jsonrpc": "2.0", "method": "_x.ai/task_backgrounded", "params": { "sessionId": session.get(), "update": began } }),
+                            );
+                        }
+                        if name == "copilot" {
+                            copilot_serves(session.get());
+                        }
+                        says("It runs");
+                        answer(json!({ "stopReason": "end_turn" }));
                     }
                     "blocked" => {
                         update(
@@ -312,6 +347,16 @@ pub fn agent(name: &str, args: &[String]) {
             "_session/steering" => {
                 note(name, &format!("steer {}", params["prompt"][0]["text"].as_str().unwrap()));
                 answer(json!({ "outcome": "injected" }));
+            }
+            "_x.ai/task/list" => {
+                let began = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+                let task = json!({ "task_id": "b1", "command": "npm run dev", "description": "Serve", "start_time": { "secs_since_epoch": began }, "end_time": if serves { Value::Null } else { json!({ "secs_since_epoch": began }) }, "output": "It serves\n", "exit_code": null, "completed": !serves, "explicitly_killed": !serves });
+                answer(json!({ "result": { "tasks": [task] } }));
+            }
+            "_x.ai/task/kill" => {
+                assert_eq!(params["taskId"], "b1");
+                serves = false;
+                answer(json!({ "result": { "outcome": "killed" } }));
             }
             // As Grok Build 2.0.25 did it.
             "_x.ai/interject" => {
