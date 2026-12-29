@@ -15,10 +15,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub const RELEASES: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest";
 /// A file of the newest release.
+#[cfg_attr(feature = "driver", allow(dead_code))]
 const LIST: &str = "https://github.com/nabinkhair42/agent-mind/releases/latest/download/versions";
-/// The public half of the key that signs the list and the packages, as 64 hex digits: packaging/README.md. While it is
-/// empty nothing goes to the network, and a newer version comes as a package.
-const KEY: &str = "";
+/// The public half of the key that signs the list and the packages, as 64 hex digits: packaging/README.md.
+#[cfg_attr(feature = "driver", allow(dead_code))]
+const KEY: &str = "465ccc059f1dc75f33b33405fdbbdd29f2035a34fed575972ffcf6f5fed3198d";
 
 const LIST_BYTES: u64 = 1 << 20;
 /// More than any package, because it is kept in memory until its signature is checked.
@@ -109,7 +110,7 @@ fn system() -> String {
 }
 
 impl Source {
-    /// None while there is no public place for new versions.
+    /// None for a key that is none, and in an app for a test without a list of its own.
     pub fn find() -> Option<Self> {
         // An app for a test never asks the real one, and a published app is built without this feature.
         #[cfg(feature = "driver")]

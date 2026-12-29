@@ -22,19 +22,20 @@ The version stands in one place: `version` below `[workspace.package]` in `Cargo
 
 1. Change it, and run `cargo update --workspace`, because the scripts want a `Cargo.lock` that fits. Give the add-on the same version, in `crates/messaging/claude-mod/.claude-plugin/plugin.json`; a test fails until you do.
 2. Build the packages with the scripts above, on their systems. Besides what a person installs, `build.sh` and `on-mac.sh` make `AgentMind-<version>-<system>-<processor>.tar.gz`. That is what a running AgentMind downloads. `build.ps1` does not make one yet, so the Windows package of a release comes from `on-mac.sh`.
-3. Push `main`, put the packages of all systems into one folder, and run `packaging/release.sh <key file> <that folder>`. It signs the list and makes a draft of a release on GitHub, which only the maintainers see.
+3. Push `main`, put the packages of all systems into one folder with the names that the scripts gave them, and run `packaging/release.sh <key file> <that folder>`. These are ten files: the two for updates, the disk image, the installer, and the `.deb`, `.rpm` and `.tar.gz` for both processors. It stops when one is missing, and when one for updates or a `.tar.gz` was built without the key or for a test. Then it signs the list of the two for updates and makes a draft of a release on GitHub, which only the maintainers see.
 4. Look at the draft, then make it public with the command that the script prints. The packages and the list appear in the same moment. A running AgentMind looks 20 seconds after it starts and then every 6 hours.
 
 A computer takes a version only when it is newer. So a bad release is repaired with a higher number, never by going back.
 
-### Before the first release with updates
+### The key
 
-`KEY` in `crates/desktop/src/update.rs` is empty, so AgentMind asks nobody. Two steps switch it on:
+`KEY` in `crates/desktop/src/update.rs` is the public half of the owner's key. `cargo run --example release -p agentmind-desktop -- agentmind.key` prints the public half of a key, and `release.sh` stops when the two do not fit. Never put the private half into the repository or on GitHub, also not as a secret of an action. Keep a second copy elsewhere: without it, no update can be sent any more. A new one is made with `head -c 32 /dev/urandom > agentmind.key`, and then everybody installs one package by hand.
 
-1. Make the key on a computer that is safe: `head -c 32 /dev/urandom > agentmind.key`. Never put it into the repository or on GitHub, also not as a secret of an action. Keep a second copy elsewhere: without it, no update can be sent any more. `cargo run --example release -p agentmind-desktop -- agentmind.key` prints the public half. Put that into `KEY`.
-2. Make the repository public. The releases of a private one can be read only by people who are signed in, so a running AgentMind does not find them.
+Updates begin with the first public release. The releases of a private repository can be read only by people who are signed in, so a running AgentMind does not find them. People who have 0.8.7 or older, which know no key, install one more package by hand.
 
-People who have an AgentMind from before that install one more package by hand.
+### Trying an update
+
+Build an old and a new version with `--features agentmind-desktop/driver`. Such an app never asks GitHub. `AGENTMIND_TEST_LIST` is the address of a list, also without https, and `AGENTMIND_TEST_KEY` the public half of a key made for the test. `release.sh` refuses packages of that kind.
 
 ### Installing over an old one
 

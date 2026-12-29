@@ -95,7 +95,9 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 ### Updates
 
-AgentMind [finds, downloads and installs new versions](adr/0009-updates.md) by itself. *Switched off until the owner has made the key and the repository is public. Not tried on a Windows PC.* On Linux it only says that one is out.
+AgentMind [finds, downloads and installs new versions](adr/0009-updates.md) by itself, from the menu of the user control, and from Settings > General. **It begins with the first public release**: until then a click says that there is none. Whoever has 0.8.7 or older installs one more package by hand. On Linux it only says that a version is out, and with which command the package is updated.
+
+Tried on 30 December 2026 with two real packages, a key for the test and a list on the same computer. On a Mac with the packaged app, from both places, by itself, and with what can go wrong: no list, a wrong signature, another version, a lost connection, a full disk, a folder that cannot be changed, Quit during the download, and a package installed by hand meanwhile. For Windows in Wine, with the installer and the same code but without the window, because that needs graphics which Wine on a Mac does not have. *Never tried with GitHub itself, nor on a Windows PC, where the restart from the window is new too.*
 
 ### Website
 
