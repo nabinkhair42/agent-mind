@@ -507,6 +507,15 @@ pub fn runs_itself(store: &Store, session: &str) -> Res<bool> {
     Ok(source(store, session)?.is_some_and(|(path, _)| acp::takes(&path)))
 }
 
+/// Whether the commands of its agent say which session they come from. Without that it can have no role.
+pub fn says_who(store: &Store, session: &str) -> Res<bool> {
+    Ok(source(store, session)?.is_some_and(|(path, _)| match Agent::of_source(&path) {
+        Agent::Cline => false,
+        Agent::Copilot => acp::takes(&path), // VS Code tells it to nobody.
+        _ => true,
+    }))
+}
+
 pub fn program(agent: Agent) -> &'static str {
     acp::program(agent).unwrap_or(agent.name())
 }

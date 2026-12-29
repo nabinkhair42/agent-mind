@@ -371,6 +371,8 @@ fn finished_sessions_go_on_where_their_agent_can() {
         [(true, false), (true, true), (true, true), (false, false), (false, false)],
         "VS Code needs no program of ours"
     );
+    let says = ["editor", "terminal", "old", "codex", "never read"].map(|session| says_who(&store, session).unwrap());
+    assert_eq!(says, [false, true, true, true, false], "VS Code does not say which session calls");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

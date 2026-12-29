@@ -297,9 +297,14 @@ impl App {
         if from_computer(session).is_some() {
             return Err("This can only be done on the device with the session.".into());
         }
-        if !self.graph()?.store().make_lead(bare(session), all, frees).map_err(text)? {
+        let store = self.graph()?.store();
+        if !messaging::says_who(&store, bare(session)).map_err(text)? {
+            return Err("Its agent does not say which session gives an order, so this one cannot lead. A Copilot session can when it runs in a terminal or in AgentMind.".into());
+        }
+        if !store.make_lead(bare(session), all, frees).map_err(text)? {
             return Err("This session has no project, so it can only lead in all projects.".into());
         }
+        drop(store);
         self.team.tell();
         Ok(())
     }
