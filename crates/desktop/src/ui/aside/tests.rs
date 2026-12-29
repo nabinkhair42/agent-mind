@@ -19,6 +19,7 @@ fn until(thread: &Entity<Thread>, cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_question_has_those_that_were_answered_before_it_and_can_be_stopped(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let (thread, got) = (cx.new(|_| Thread::default()), Arc::new(Mutex::new(Vec::new())));
     let ask = |question: &str, hangs: bool, cx: &mut TestAppContext| {
         let got = got.clone();
@@ -60,6 +61,7 @@ fn a_question_has_those_that_were_answered_before_it_and_can_be_stopped(cx: &mut
 
 #[gpui_kit::test]
 fn the_command_in_the_prompt_box_never_reaches_the_agent(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let data = std::env::temp_dir().join(format!("agentmind-aside-{}", std::process::id()));
     let shared = Shared::made_up(data.clone(), cx);
     cx.update(|cx| {
