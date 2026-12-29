@@ -111,7 +111,9 @@ fn up_goes_back_and_down_brings_the_draft_again(cx: &mut TestAppContext) {
     assert_eq!(press(&composer, "up", cx), at("Third"));
     assert_eq!(press(&composer, "up", cx), at("Second\nin two lines"));
     // From within an earlier message the keys only move the caret.
-    assert_eq!(press(&composer, "right up", cx), at("Second\nin two lines"));
+    // On a Mac, Up in the first line also goes to its start.
+    let caret = if cfg!(target_os = "macos") { 0 } else { 1 };
+    assert_eq!(press(&composer, "right up", cx), ("Second\nin two lines".into(), caret));
     assert_eq!(press(&composer, "right down", cx).0, "Second\nin two lines");
     composer.update(cx, |composer, cx| composer.input.update(cx, |input, cx| input.set_selected_range(0..0, cx)));
     assert_eq!(shop.shared.drafts().text("session:a"), long, "it waits");

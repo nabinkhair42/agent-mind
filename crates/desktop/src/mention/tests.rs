@@ -232,7 +232,7 @@ fn fifty_thousand_files_are_searched_at_once() {
     let search = || ["", "v", "view_49999", "pcv9", "zzz"].map(|query| files.find(query));
     let look =
         || (0..30).map(|_| paths.iter().filter(|path| path.to_lowercase().contains("zzz")).count()).sum::<usize>();
-    let times = times(|| drop(search()), || drop(std::hint::black_box(look())));
+    let times = times(|| drop(search()), || _ = std::hint::black_box(look()));
     // It was 0.5 in December 2026.
     assert!(times < 3., "{times:.1} times as long as looking at all paths thirty times");
 }
