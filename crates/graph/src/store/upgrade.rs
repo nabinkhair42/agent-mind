@@ -1,4 +1,5 @@
 use super::names::clean_names;
+use super::wishes::clean_wishes;
 use super::{clean_body, triggers};
 use crate::ingest::{Agent, parent_session};
 use crate::store::LATEST_TIME;
@@ -192,6 +193,7 @@ pub(super) fn clean_again(conn: &mut Connection) -> Result<()> {
         }
         tx.execute("DELETE FROM shown", [])?;
         clean_names(&tx)?; // After the titles: the old ones have come into it.
+        clean_wishes(&tx)?;
         let mut thoughts = tx.prepare("SELECT rowid, title FROM thought WHERE title <> ''")?;
         let thoughts =
             thoughts.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>>>()?;

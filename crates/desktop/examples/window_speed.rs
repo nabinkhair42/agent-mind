@@ -113,6 +113,7 @@ impl Seen {
                 tab_row: Default::default(),
                 kept: Arc::default(),
                 gone: Rc::default(),
+                wishes: cx.new(|_| Default::default()),
                 terminals: Rc::default(),
                 runs: cx.new(|_| Default::default()),
             }

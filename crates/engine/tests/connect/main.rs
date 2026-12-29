@@ -209,6 +209,7 @@ fn computers_connect_and_come_back_by_themselves() {
     own_device::what_runs_behind_is_shown_and_ended(&root.join("behind"));
     #[cfg(unix)] // The shell of the test is `sh`.
     terminal::a_shell_on_the_other_device(&root.join("terminal"));
+    own_device::the_wish_list_is_the_same_on_both(&root.join("wishes"));
     fs::remove_dir_all(root).unwrap();
 }
 

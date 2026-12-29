@@ -42,6 +42,10 @@ _Avoid_: Undo, recreate
 The first message that starts a new session on a chosen computer.
 _Avoid_: Job, ticket
 
+**Wish**:
+An idea for a project that a person or an agent put down for later. It starts nothing and has no agent until the person makes a task of it. All of them in their order are the wish list, and only the person's own devices have it.
+_Avoid_: Backlog item, draft, to-do
+
 **Model**:
 The language model that an agent uses for a session, such as Claude Opus. Whoever starts a task can choose it, or leave it to the agent, and where the agent allows it another one for the next follow-up.
 _Avoid_: Engine, agent, provider

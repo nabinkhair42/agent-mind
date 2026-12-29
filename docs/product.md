@@ -22,6 +22,7 @@ People run several agents at once, on several computers. They lose track of whic
 |---|---|
 | One card for each session, in the columns Needs you, Working, Ready and Finished | Built on macOS |
 | Cards move by themselves when the session's state changes; they cannot be dragged | Built on macOS |
+| [Wishes](adr/0037-wishes.md): ideas for later by project, in a column of their own, from the board, New task, `/wish` in a session, or an agent. The same on each "My device"; teammates do not see them | Built, tested with made-up data; not yet looked at in the window |
 | Finished shows the last 7 days | Built on macOS |
 | The first start says how far the reading of old sessions is, and the board fills meanwhile | Built; looked at on macOS |
 | Cards grouped by project, with a project filter | Built on macOS |

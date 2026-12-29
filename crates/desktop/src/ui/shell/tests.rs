@@ -36,14 +36,7 @@ fn window<'a>(name: &str, high: f32, cx: &'a mut TestAppContext) -> (Entity<Shel
     let finished = session("session:b", "Coupon");
     let open = Arc::new(Session { state: State::Ready, at: now(), ..(*session("session:a", "Cart")).clone() });
     let sessions = vec![open, finished];
-    let all = Overview {
-        sessions,
-        apart: vec![],
-        projects: vec![],
-        today: "2026-01-31".into(),
-        own: vec![],
-        approvals: vec![],
-    };
+    let all = Overview { sessions, today: "2026-01-31".into(), ..Overview::default() };
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             // The store of this test has none of these sessions, and would take them away again.
@@ -201,4 +194,35 @@ fn page_down_moves_settings_from_the_list_beside_them(cx: &mut TestAppContext) {
     });
     press("pagedown", cx);
     assert!(did.get());
+}
+
+#[gpui_kit::test]
+fn a_wish_is_put_down_on_the_board_and_opens_with_its_words(cx: &mut TestAppContext) {
+    let (shell, cx) = window("wish", 800., cx);
+    let shared = shell.read_with(cx, |shell, _| shell.shared.clone());
+    shared.drafts().write(crate::ui::new_task::DRAFT, "Fix the cart".into());
+    let there =
+        |what: &'static str, cx: &mut VisualTestContext| cx.update(|window, _| !window.find_all(what).is_empty());
+    assert!(!there("add-wish", cx), "without a wish there is no column");
+    for words in ["Dark icons", "Light icons"] {
+        tab_to(if there("add-wish", cx) { "add-wish" } else { "first-wish" }, cx);
+        press("enter", cx);
+        cx.simulate_input(words);
+        press("enter", cx);
+    }
+    let words = |cx: &mut VisualTestContext| {
+        let all = shared.wishes.read_with(cx, |list, _| list.of(None));
+        all.iter().map(|entry| entry.wish.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(words(cx), ["Dark icons", "Light icons"]);
+    assert!(there("add-wish", cx) && !there("first-wish", cx));
+    // The last one has the keyboard. It goes up, and the arrows go to the other cards and back.
+    press("alt-up", cx);
+    assert_eq!(words(cx), ["Light icons", "Dark icons"]);
+    press("right left enter", cx);
+    let box_text = |cx: &mut VisualTestContext| shell.read_with(cx, |shell, cx| shell.task.read(cx).words(cx));
+    assert!(shell.read_with(cx, |shell, _| shell.writing));
+    assert_eq!(box_text(cx), "Light icons");
+    go(Go::NewTask, &shell, cx);
+    assert_eq!(box_text(cx), "Fix the cart", "the draft waited");
 }

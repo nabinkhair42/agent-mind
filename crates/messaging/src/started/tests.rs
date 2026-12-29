@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 #[test]
-fn an_agent_leaves_a_approval_and_nothing_starts_before_the_answer() {
+fn an_agent_asks_for_an_approval_and_nothing_starts_before_the_answer() {
     let dir = std::env::temp_dir().join(format!("agentmind-started-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = device(&dir.join("graph.db"), &["a"], "pc", &[]);

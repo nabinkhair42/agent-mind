@@ -6,7 +6,7 @@ use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::store::Act;
+use agentmind::store::{Act, Wish};
 use agentmind::usage::Breakdown;
 use agentmind_changes::{Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
@@ -154,6 +154,11 @@ impl Team {
             return Err(format!("{name} has an older AgentMind, or does not call this device its own.").into());
         }
         self.ask(computer, &Ask::Lead { session: session.into(), by: by.into(), act: act.clone() }).await
+    }
+
+    /// Returns `Live::wishes` there.
+    pub async fn wish(&self, computer: &str, wish: Wish) -> Res<i64> {
+        self.ask(computer, &Ask::Wish { wish }).await
     }
 
     /// It counts only now, so nothing is kept for one that cannot be reached.

@@ -2,7 +2,7 @@ use super::{Ingester, Pass, Res};
 use crate::alone;
 use crate::models::Choice;
 use crate::secrets::clean;
-use crate::store::{Store, local_id, put_edge, put_node};
+use crate::store::{Store, local_id, moved, put_edge, put_node};
 use crate::worktree;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::HashMap;
@@ -181,6 +181,8 @@ fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: imp
     if old == new {
         return Ok(());
     }
+    let label: Option<String> =
+        tx.prepare_cached("SELECT label FROM node WHERE id = ?1")?.query_row([old], |r| r.get(0)).optional()?;
     let mut sessions = tx.prepare_cached("SELECT src, at FROM edge WHERE dst = ?1 AND rel = 'in'")?;
     for (session, at) in sessions
         .query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -195,7 +197,7 @@ fn move_sessions(tx: &Transaction, old: &str, project: &Project, mut wanted: imp
                 .execute([old])?;
         }
     }
-    Ok(())
+    Ok(label.map_or(Ok(()), |label| moved(tx, &label, &project.label))?)
 }
 
 /// As it was noted while the worktree was there. `folder` is in it.

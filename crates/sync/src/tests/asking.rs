@@ -2,6 +2,7 @@ use super::*;
 use agentmind::background::Task;
 use agentmind::live::{Answer, AskedQuestion, Doing, Said};
 use agentmind::steps::Output;
+use agentmind::store::Wish;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_reach_one_computer_once() {
@@ -33,6 +34,7 @@ async fn requests_reach_one_computer_once() {
             limits: Vec::new(),
             choices: None,
             leads: None,
+            wishes: None,
             shows: Some(false),
             system: Some(String::new()),
             coming: None,
@@ -180,6 +182,10 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
 
     let pick = || Pick::Mode(known(Agent::Claude, "plan").unwrap());
     assert_eq!(cat.choose(&ana.id(), "s", &pick(), true, 5).await.unwrap(), 7);
+    let wish = Wish { id: "0".repeat(32), text: "made up".into(), ..Wish::default() };
+    assert_eq!(cat.wish(&ana.id(), wish.clone()).await.unwrap(), 9);
+    assert!(cat.wish(&ana.id(), Wish { id: "short".into(), ..wish.clone() }).await.is_err());
+    assert!(dan.wish(&ana.id(), wish).await.is_err());
     let refused = dan.choose(&ana.id(), "s", &pick(), true, 5).await.unwrap_err();
     assert!(refused.to_string().contains("does not accept requests"), "{refused}");
     assert_eq!(
@@ -190,6 +196,7 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     assert_eq!(leads.map(|leads| leads.is_some()), [true, false], "only for the person's own device");
     let act = agentmind::store::Act::Stop;
     assert!(dan.lead(&ana.id(), "done", "s", &act).await.is_err());
+    assert_eq!((cat.live(&ana.id()).await.unwrap().wishes, dan.live(&ana.id()).await.unwrap().wishes), (Some(9), None));
 
     // What runs in the background: the outputs of those that are asked for, and never where they lie.
     let open = ["one".to_string()];
@@ -275,6 +282,9 @@ impl Handler for Models {
     }
     fn permit(&self, session: &str, id: &str, answer: &Answer) -> Result<(), String> {
         if (session, id) == ("s", "p1") && *answer != Answer::Deny { Ok(()) } else { Err("another question".into()) }
+    }
+    fn wish(&self, _: &Wish, _: &Peer) -> Result<i64, String> {
+        Ok(9)
     }
     fn choose(&self, _: &str, _: Pick, _: bool, _: u64, _: &Peer) -> Result<i64, String> {
         Ok(7)

@@ -93,6 +93,7 @@ fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
     let agents = Arc::new(Agents::default());
     let here = Here {
         choices: Default::default(),
+        wishes: Default::default(),
         folders: Folders::default(),
         store: Arc::new(Mutex::new(Store::open(Path::new(":memory:")).unwrap())),
         agents: agents.clone(),

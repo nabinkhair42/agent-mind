@@ -143,6 +143,7 @@ impl Main {
             tab_row: Default::default(),
             kept: Arc::new(Mutex::new(Kept::load())),
             gone: Rc::default(),
+            wishes: cx.new(|_| Default::default()),
             terminals: Rc::default(),
             runs: cx.new(|_| ui::runs::Runs::default()),
             updates: updates.clone(),

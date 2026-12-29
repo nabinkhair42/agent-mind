@@ -63,7 +63,15 @@ impl Target {
     /// Asks the agent.
     fn commands(&self, backend: &Backend) -> Reply<Vec<Command>> {
         match self {
-            Self::Session { id, .. } => backend.commands(id),
+            Self::Session { id, .. } => {
+                // AgentMind takes this one itself.
+                let wish =
+                    Command { name: "wish".into(), about: "Add to the wish list. The agent does not get it.".into() };
+                let mut all = backend.commands(id)?;
+                all.retain(|command| command.name != wish.name);
+                all.push(wish);
+                Ok(all)
+            }
             Self::Task { agent: Some(agent), computer, folder, .. } if computer == HERE => {
                 // The folder that the task gets does not exist yet, so only what the person has everywhere counts.
                 let home = || std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();

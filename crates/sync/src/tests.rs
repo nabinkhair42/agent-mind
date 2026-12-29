@@ -94,6 +94,7 @@ impl Handler for App {
             chooses: true,
             switches: true,
             modes: true,
+            wishes: Some(9),
             choices: Some(Choices {
                 at: 7,
                 all: vec![("done".into(), Pick::Mode(known(Agent::Claude, "plan").unwrap()))],

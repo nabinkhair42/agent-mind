@@ -13,6 +13,7 @@ mod pictured;
 mod queue;
 mod subscriptions;
 mod talk;
+mod wishes;
 mod work;
 mod wrote;
 
@@ -32,6 +33,7 @@ pub use pictured::Pictured;
 pub use subscriptions::{Allowance, Other, Span};
 pub use talk::{Answered, Talk};
 pub(crate) use talk::{no_steps, note_old_work};
+pub use wishes::{Wish, Wishes};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{branches, changed_files, folder};
 
@@ -49,6 +51,7 @@ pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::clean as hide;
 pub use agentmind::steps::Output;
+use agentmind::store::Store;
 pub use agentmind::store::{Done, Exchange, Lead, Party, Said};
 pub use agentmind::store::{FILLERS, GOES_ON, QUOTED, clip, own_words};
 pub use agentmind::team::from_computer;
@@ -273,8 +276,13 @@ impl App {
     /// `changed` is called from background threads whenever a new `overview` is worth reading.
     pub fn start(&self, changed: impl Fn() + Clone + Send + 'static) {
         self.agents.start(&self.folders, &self.team, changed);
-        let data = self.folders.data.clone();
-        std::thread::spawn(move || pictures::clean_up(&data));
+        let folders = self.folders.clone();
+        std::thread::spawn(move || {
+            match Store::open(&folders.graph()).and_then(|store| store.keep_files_of_wishes(&folders.data)) {
+                Ok(()) => pictures::clean_up(&folders.data),
+                Err(e) => eprintln!("agentmind: old pictures were not cleaned up: {e}"),
+            }
+        });
     }
 
     /// Where AgentMind keeps what is its own.

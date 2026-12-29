@@ -1,4 +1,5 @@
 use super::{Computer, direct, open, session, until, work};
+use agentmind::pictures;
 use agentmind::store::Store;
 use agentmind_engine::app::{Choice, Given, Link, Mode, Model, Pick};
 use agentmind_messaging::{claude_done, claude_next};
@@ -128,6 +129,44 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     assert!(is(&ben, &here, &[]), "what a device chose ends with \"My device\"");
     let kept = Store::open(&folders.graph()).unwrap().meta("choices").unwrap().unwrap();
     assert!(!kept.contains("bypassPermissions"), "{kept}");
+}
+
+/// Each writes and changes while the other is away.
+pub fn the_wish_list_is_the_same_on_both(root: &Path) {
+    println!("The wish list:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("they are connected", 20, || [&ana, &ben].iter().all(|one| one.link() == Some(Link::Online)));
+    let mine = |one: &Computer| one.app.set_mine(&one.app.computers()[1].id.clone(), true).unwrap();
+    let wishes = |one: &Computer| one.app.overview().unwrap().wishes;
+    let list = |one: &Computer| wishes(one).all.into_iter().map(|wish| wish.text).collect::<Vec<_>>();
+    let png = &b"\x89PNG\r\n\x1a\n"[..];
+
+    let picture = ana.app.keep_picture(png).unwrap().unwrap();
+    let (first, _) = ana.app.add_wish("local/shop", &pictures::with("Like this", &[picture])).unwrap();
+    let (second, _) = ana.app.add_wish("local/shop", "Sort by price").unwrap();
+    mine(&ana);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(list(&ben).is_empty(), "a teammate hears nothing");
+    mine(&ben);
+    until("ben has both, in the same order", 40, || list(&ben).len() == 2 && list(&ben)[1] == "Sort by price");
+    let copies = ben.app.copies(&list(&ben)[0]);
+    assert_eq!(fs::read(copies[0].1.as_ref().unwrap()).unwrap(), png);
+    assert_eq!(wishes(&ana).at, wishes(&ben).at);
+
+    drop(ben);
+    until("ben is offline", 5, || ana.link() == Some(Link::Offline));
+    ana.app.drop_wish(&first).unwrap();
+    ana.app.keep_wish(&second, "local/shop", "Sort by price and name").unwrap();
+    ana.app.add_wish("local/site", "from ana").unwrap();
+    drop(ana);
+    let ben = open(root, "ben", &network);
+    ben.app.add_wish("local/shop", "from ben").unwrap();
+    ben.app.move_wish(&second, None).unwrap();
+    let ana = open(root, "ana", &network);
+    let all = ["from ana", "from ben", "Sort by price and name"];
+    until("nothing is lost", 40, || list(&ana) == all && list(&ben) == all);
 }
 
 /// Ben's session has a command that failed and one that goes on. Ana sees both and ends the second one.

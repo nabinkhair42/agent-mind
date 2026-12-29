@@ -223,6 +223,7 @@ fn look_up(
                     coming: live.coming.filter(|_| mine),
                     system: Some(if mine { std::env::consts::OS.into() } else { String::new() }),
                     leads: live.leads.filter(|_| mine),
+                    wishes: live.wishes.filter(|_| mine),
                     joined: Some(joined),
                     ..live
                 },
@@ -242,7 +243,8 @@ fn look_up(
             return Err("that agent is not available there".into());
         }
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
-        Ask::Choose { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Choose { .. } | Ask::Wish { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Wish { wish } => serde_json::to_value(handler.wish(&wish, peer)?),
         Ask::Choose { session, pick, on, ago } => serde_json::to_value(handler.choose(&session, pick, on, ago, peer)?),
         Ask::Lead { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
         Ask::Lead { session, by, act } => serde_json::to_value(handler.lead(&session, &by, &act, peer)?),

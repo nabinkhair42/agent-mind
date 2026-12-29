@@ -4,7 +4,7 @@ use agentmind_desktop::app::{Choice, from_computer};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
-use agentmind_desktop::{queue, task, words};
+use agentmind_desktop::{queue, task, wishes, words};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::*;
@@ -135,6 +135,9 @@ impl Composer {
         else {
             return;
         };
+        if let Some(words) = wishes::asked(&text).map(String::from) {
+            return self.wish(id, text, words, window, cx);
+        }
         let named = self.chooser.read(cx).named(cx);
         let edit = self.shared.drafts().edits.get(&id).cloned();
         if let Some(edit) = edit {

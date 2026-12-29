@@ -1,4 +1,5 @@
 use super::begin::starts_there;
+use super::wishes::{Wishes, wishes};
 use super::work::shown_path;
 use super::{App, Followup, Reply, hide, text};
 use crate::graph::{self, Agent, Coming, Paused, Session, State, Waits, Worktree};
@@ -28,6 +29,7 @@ pub struct Overview {
     pub own: Vec<i64>,
     /// What agents want and only the person can allow, the oldest first.
     pub approvals: Vec<Approval>,
+    pub wishes: Wishes,
 }
 
 impl Overview {
@@ -164,7 +166,7 @@ impl App {
         let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
         let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
         let approvals = messaging::approvals(&store).map_err(text)?;
-        let overview = Overview { sessions, apart, projects, today, own, approvals };
+        let overview = Overview { sessions, apart, projects, today, own, approvals, wishes: wishes(&store)? };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }

@@ -5,6 +5,7 @@ use crate::files;
 use crate::graph;
 use crate::shell::Start;
 use crate::states::Works;
+use crate::wishes::Told;
 use agentmind::attached::{self, Attached};
 use agentmind::background::{State, Tasks};
 use agentmind::live::Answer;
@@ -13,7 +14,7 @@ use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::steps::{Output, Step, record, stretch};
-use agentmind::store::{Act, Store, held};
+use agentmind::store::{Act, Store, Wish, held};
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Diff, FileChange, Scope};
@@ -31,6 +32,7 @@ pub(super) struct Here {
     pub(super) store: Arc<Mutex<Store>>,
     pub(super) agents: Arc<Agents>,
     pub(super) choices: Arc<Choices>,
+    pub(super) wishes: Arc<Told>,
     pub(super) offer: Mutex<Option<Offer>>,
     pub(super) works: Works,
     pub(super) answering: Semaphore,
@@ -140,6 +142,14 @@ impl Handler for Here {
     fn lead(&self, session: &str, by: &str, act: &Act, sender: &Peer) -> Reply<String> {
         let by = held(&self.store).theirs(&sender.id, by).map_err(text)?;
         crate::lead::act(&self.folders, &self.store, &self.agents, &by, session, act)
+    }
+
+    fn wish(&self, wish: &Wish, sender: &Peer) -> Reply<i64> {
+        let text = attached::unpack(&self.folders.data, &sender.id, &wish.text).map_err(app::text)?;
+        let store = held(&self.store);
+        store.merge_wish(&Wish { text, ..wish.clone() }).map_err(app::text)?;
+        self.wishes.note(&sender.id, wish);
+        store.wishes_at().map_err(app::text)
     }
 
     fn stop(&self, session: &str, turn: &str) -> Reply<()> {
@@ -264,6 +274,7 @@ impl Handler for Here {
             leads: Some(store.own_leads().unwrap_or_default()),
             coming: Some(coming),
             choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
+            wishes: store.wishes_at().ok(),
             takes_files: true,
             limits,
             version: crate::start::VERSION.into(),

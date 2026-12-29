@@ -7,7 +7,7 @@ use agentmind::live::{Answer, Doing, Live as Picture};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::store::{Act, Does, Lead};
+use agentmind::store::{Act, Does, Lead, Wish};
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Diff, FileChange, Scope};
@@ -72,6 +72,9 @@ pub struct Live {
     /// For the next messages, also of finished sessions. Only the person's own computers hear it. An older one: None.
     #[serde(default)]
     pub choices: Option<Choices>,
+    /// `Store::wishes_at`, for a computer of the same person. None also from an older AgentMind, which has no wishes.
+    #[serde(default)]
+    pub wishes: Option<i64>,
     /// Its sessions that are a control room. Only the person's own computers hear it. None from an older AgentMind, which
     /// would only hang up when a control room wants something of a session there.
     #[serde(default)]
@@ -260,6 +263,11 @@ pub trait Handler: Send + Sync + 'static {
     /// What the control room `by`, a session of the sender, wants of a session here. Only asked for a computer that this one
     /// `trusts`. Can take half a minute.
     fn lead(&self, _session: &str, _by: &str, _act: &Act, _sender: &Peer) -> Result<String, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+
+    /// Returns `Live::wishes` after it. Only asked for a computer that this one `trusts`.
+    fn wish(&self, _wish: &Wish, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.

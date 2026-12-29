@@ -23,5 +23,6 @@ pub mod talk;
 pub mod task;
 pub mod tree;
 pub mod update;
+pub mod wishes;
 pub mod words;
 pub mod working;
