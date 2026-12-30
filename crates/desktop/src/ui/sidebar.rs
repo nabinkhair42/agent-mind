@@ -287,8 +287,10 @@ impl Sidebar {
         if self.button.is_none() && self.folded() == Some(step > 0) {
             return self.fold(self.cursor.clone(), cx);
         }
+        let done = |line: &Line| matches!(line, Line::Rest { of, open: false, done: Some(_), .. } if self.cursor == Go::Rest(of.clone()));
         let all = match (&self.cursor, self.chosen()) {
             (Go::Project(_), _) => &OF_PROJECT[..],
+            (Go::Rest(_), _) if self.lines.iter().any(done) => &[What::ArchiveDone][..],
             (_, Some(session)) => buttons(session),
             _ => return,
         };
@@ -302,10 +304,10 @@ impl Sidebar {
     }
 
     fn enter(&mut self, cx: &mut Context<Self>) {
-        let id = if let Go::Project(name) = &self.cursor {
-            Some(project_pin(name))
-        } else {
-            self.chosen().map(|session| session.id.clone())
+        let id = match &self.cursor {
+            Go::Project(name) => Some(project_pin(name)),
+            Go::Rest(of) => Some(of.clone()),
+            _ => self.chosen().map(|session| session.id.clone()),
         };
         match (self.button, id) {
             (Some(what), Some(id)) => self.ask(id, what, cx),

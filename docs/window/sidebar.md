@@ -12,7 +12,7 @@ From the top: New task, Search, Board, the pinned projects, the other projects, 
 - A click on a project opens its board and folds its sessions, and the next click brings them back. A folded project shows only the mark of the hidden session that matters most: needs the person, failed, unread, working.
 - At least five projects are listed, and always those with an open session, a pin or the page on screen. Three or more others stand behind "14 more projects". No project changes its place when it is clicked.
 - With the keyboard, right unfolds a row and then goes to its buttons, and left goes back and folds it.
-- The buttons of a row show only on the row under the pointer. The plus of a project begins a new task there.
+- The buttons of a row stand at its right edge, and only on the row under the pointer or with the keyboard. The plus of a project begins a new task there.
 - Resting on a session opens a card: the whole title, the last message or what it needs, project, worktree, device and agent. What is not known has no line.
 - Closed, the sidebar is gone completely. Its button never moves, and has a blue dot when a session that the page does not show needs the person.
 - **The user control has the name of this computer**, because AgentMind has no accounts of its own. Beside it stand Settings and, only while there is one, the newer version. A click on that opens [the window for updates](settings.md#the-window-for-updates). It has a ring and the percent while the version loads, and a red dot when it could not be installed. "Check for updates" is in the menu of the control.

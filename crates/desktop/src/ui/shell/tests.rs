@@ -598,6 +598,32 @@ fn left_and_right_fold_what_a_session_began(cx: &mut TestAppContext) {
     assert_eq!(order(cx), "");
 }
 
+#[gpui_kit::test]
+fn the_archive_button_of_the_done_ones_stands_in_their_row(cx: &mut TestAppContext) {
+    use agentmind_desktop::graph::Starter;
+    let (shell, cx) = window("done", 800., cx);
+    let lead = Arc::new(Session { lead: Some(Default::default()), ..(*at("a", 5, State::Ready)).clone() });
+    let done = |id: &str| {
+        let started_by = Some(Starter { id: "session:a".into(), title: "Cart".into() });
+        Arc::new(Session { started_by, ..(*at(id, 3, State::Closed)).clone() })
+    };
+    told(&[lead, done("b"), done("c")], &shell, cx);
+    let bounds = |id: &str, cx: &mut VisualTestContext| {
+        let id = SharedString::from(id.to_string());
+        cx.update(|window, _| window.find_all(id).first().map(|found| found.bounds()))
+    };
+    let row = bounds("rest:session:a", cx).unwrap();
+    assert_eq!(bounds("Archive the done ones", cx), None, "only below the pointer");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    let button = bounds("Archive the done ones", cx).unwrap();
+    assert!(row.contains(&button.origin) && row.contains(&button.bottom_right()), "{button:?} in {row:?}");
+    assert!(button.right() > row.center().x, "at its right edge");
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.shared.kept().archived.contains_key("session:b")));
+    assert_eq!((place("b", cx), bounds("rest:session:a", cx)), (None, None), "archived, not shown");
+}
+
 /// What `main` does with the menu of the app.
 fn with_menu(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {

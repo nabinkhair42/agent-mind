@@ -164,19 +164,23 @@ impl Sidebar {
                     .into_any_element()
             }
             Line::Rest { of, title, open, child, done } => {
+                let go = Go::Rest(of.clone());
                 let folded = done.filter(|_| !*open).map(|done| format!("{} done", words::number(done)));
                 let text = folded.clone().unwrap_or_else(|| (if *open { "Show less" } else { "Show more" }).into());
-                let (id, label) = (
-                    ElementId::Name(format!("rest:{of}").into()),
+                let (key, label) = (
+                    format!("rest:{of}"),
                     format!("{text} of {}", if *child { title.as_str() } else { words::project(title) }),
                 );
+                let (lit, over) = (self.lit(&go, window), self.over(&key, window));
+                let archive = folded.filter(|_| lit || over).map(|_| self.buttons(of, &[What::ArchiveDone], lit, cx));
                 let button = self
-                    .button(id, Go::Rest(of.clone()), label, false, window, cx)
+                    .button(ElementId::Name(key.clone().into()), go, label, over, window, cx)
                     .aria_expanded(*open)
                     .pl(if *child { theme::INDENT_BELOW } else { theme::INDENT })
-                    .text_color(theme::label(cx.theme()));
-                let archive = folded.map(|_| self.buttons(of, &[What::ArchiveDone], false, cx));
-                row.child(button.child(text).test_support()).children(archive).into_any_element()
+                    .text_color(theme::label(cx.theme()))
+                    .child(div().flex_1().min_w_0().truncate().child(text))
+                    .children(archive.map(|archive| div().flex_none().child(archive)));
+                self.follow(row, key, false, cx).child(button.test_support()).into_any_element()
             }
             Line::Session(session, place) => {
                 let go = Go::Session(session.id.clone());

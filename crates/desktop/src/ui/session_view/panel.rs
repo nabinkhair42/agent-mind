@@ -15,7 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// More rows of one kind stand behind "Show more".
+/// More rows of one kind stand behind "Show more", and "Show less" folds them again.
 const FEW: usize = 3;
 
 type Act = fn(&mut SessionView, &mut Window, &mut Context<SessionView>);
@@ -143,20 +143,28 @@ impl SessionView {
         })
     }
 
-    /// The first ones of a kind, and the button that shows the others.
+    /// The first ones of a kind, and the button that shows the others or hides them again.
     fn few(&self, kind: &'static str, lines: Vec<Line>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let all = lines.len() <= FEW || self.unfolded.contains(&kind);
-        let most = if all { lines.len() } else { FEW };
+        let (many, open) = (lines.len() > FEW, self.unfolded.contains(&kind));
+        let most = if many && !open { FEW } else { lines.len() };
         let mut rows: Vec<_> = lines.into_iter().take(most).map(|line| line.draw(cx)).collect();
-        rows.extend((!all).then(|| {
-            let more = parts::quiet(kind, "Show more").px(theme::CLOSE).text_color(cx.theme().muted_foreground);
-            let more = more.on_click(cx.listener(move |this, _, _, cx| {
-                this.unfolded.push(kind);
+        rows.extend(many.then(|| {
+            let words = if open { "Show less" } else { "Show more" };
+            let more = parts::quiet(kind, words).px(theme::CLOSE).text_color(cx.theme().muted_foreground);
+            let more = more.aria_expanded(open).on_click(cx.listener(move |this, _, _, cx| {
+                this.unfold(kind);
                 cx.notify();
             }));
             h_flex().child(more).into_any_element()
         }));
         rows
+    }
+
+    fn unfold(&mut self, kind: &'static str) {
+        match self.unfolded.iter().position(|open| *open == kind) {
+            Some(at) => drop(self.unfolded.remove(at)),
+            None => self.unfolded.push(kind),
+        }
     }
 
     fn where_it_runs(&self, cx: &mut Context<Self>) -> Vec<Line> {
@@ -229,7 +237,7 @@ impl SessionView {
                 drawn: Some(drawn),
                 second: exchanges::last(one),
                 value: state.into(),
-                about: [state.to_string(), exchanges::why(one)].join("\n").trim().into(),
+                about: [name.clone(), exchanges::why(one)].join("\n").trim().into(),
                 opens: known.map(|known| known.id.clone()),
                 ..Line::new(format!("panel-task-{}", one.key), assets::IconName::ArrowLeftRight, name)
             }
@@ -435,7 +443,14 @@ mod tests {
                 view.few("made-up", lines, cx).len()
             })
         };
-        assert_eq!([rows(3, false), rows(5, false), rows(5, true)], [3, 4, 5], "three and the button");
+        assert_eq!([rows(3, false), rows(5, false), rows(5, true)], [3, 4, 6], "three or all, and the button");
+        view.update(cx, |view, _| {
+            view.unfolded.clear();
+            view.unfold("made-up");
+            assert_eq!(view.unfolded, ["made-up"], "Show more");
+            view.unfold("made-up");
+            assert!(view.unfolded.is_empty(), "Show less folds them again");
+        });
         let _ = std::fs::remove_dir_all(data);
     }
 }
