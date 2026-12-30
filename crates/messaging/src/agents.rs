@@ -108,7 +108,8 @@ pub(crate) fn last_commands(store: &Store, data: &Path, folder: &Path) -> Res<Ve
     let mut files: Vec<_> = files
         .filter_map(|file| {
             let elsewhere = !here.contains(file.file_name().to_str()?.strip_suffix(".commands")?);
-            Some((elsewhere, Reverse(file.metadata().ok()?.modified().ok()?), file.path()))
+            // The file itself, see `signs`.
+            Some((elsewhere, Reverse(file.path().symlink_metadata().ok()?.modified().ok()?), file.path()))
         })
         .collect();
     files.sort();

@@ -25,7 +25,8 @@ pub fn closing_quits() -> bool {
 pub fn folder_size(folder: &Path) -> std::io::Result<u64> {
     let sizes = fs::read_dir(folder)?.map(|entry| {
         let entry = entry?;
-        let about = entry.metadata()?;
+        // Not `entry.metadata()`: on Windows that can have the size from before the open database grew.
+        let about = entry.path().symlink_metadata()?;
         if about.is_dir() { folder_size(&entry.path()) } else { Ok(about.len()) }
     });
     // A file can be gone since its folder was read.

@@ -151,7 +151,8 @@ pub fn claude_done(store: &Store, id: i64, outcome: &str, reason: &str) -> Res<b
 pub fn signs(data: &Path) -> (usize, Option<SystemTime>) {
     let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
     files.fold((0, None), |(count, last), file| match file.path().extension().and_then(|end| end.to_str()) {
-        Some("state") => (count + 1, last.max(file.metadata().and_then(|file| file.modified()).ok())),
+        // Not `file.metadata()`: on Windows that is what the folder lists, which can be older than the file itself.
+        Some("state") => (count + 1, last.max(std::fs::metadata(file.path()).and_then(|file| file.modified()).ok())),
         // It is written every ten seconds, so only that it is there says something: the plugin has started.
         Some("alive") => (count + 1, last),
         _ => (count, last),

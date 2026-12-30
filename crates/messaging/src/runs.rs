@@ -119,7 +119,9 @@ pub fn tidy(data: &Path, runs: impl Fn(&str) -> Option<Option<i64>>) {
         let said = std::fs::read_to_string(file.path()).unwrap_or_default();
         let began = said.lines().nth(1).unwrap_or_default();
         let holds = if began.is_empty() {
-            let age = file.metadata().and_then(|file| file.modified()).ok().and_then(|at| at.elapsed().ok());
+            // The file itself, see `signs`: a yes that was just given again would end.
+            let written = file.path().symlink_metadata().and_then(|file| file.modified());
+            let age = written.ok().and_then(|at| at.elapsed().ok());
             age.is_none_or(|age| age < UNSEEN)
         } else {
             runs(session).is_some_and(|now| began == since(now))

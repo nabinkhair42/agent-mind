@@ -152,7 +152,8 @@ pub fn clean_up(data: &Path) {
         let theirs = named(&file, attached::is_theirs) && file.file_type().is_ok_and(|kind| kind.is_dir());
         let inside = theirs.then(|| list(file.path())).into_iter().flatten();
         for file in inside.chain([file]) {
-            let old = file.metadata().is_ok_and(|about| {
+            // Not `file.metadata()`: on Windows that can still have the time from before `keep_files_of_wishes`.
+            let old = file.path().symlink_metadata().is_ok_and(|about| {
                 about.is_file() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT))
             });
             if old && named(&file, |name| given(name) || attached::shown(name).is_some()) {
