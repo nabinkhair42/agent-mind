@@ -120,6 +120,10 @@ impl Agents {
         Some(self.found.agents.len()).filter(|count| *count > 0 || !self.found.complete)
     }
 
+    pub fn working(&self) -> impl Iterator<Item = &SubAgent> {
+        self.found.agents.iter().filter(|agent| agent.state == SubAgentState::Working)
+    }
+
     fn agent(&self, line: &Line) -> Option<&SubAgent> {
         match line {
             Line::Agent { ix, .. } => self.found.agents.get(*ix),

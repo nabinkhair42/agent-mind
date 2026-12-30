@@ -78,8 +78,24 @@ pub fn no_instructions(agent: Agent) -> String {
     format!("Your personal instructions from ~/.{} do not go along.", agent.name())
 }
 
-/// Beside "Switch account", where `one_account` has the reason.
-pub const ONE_ACCOUNT: &str = "One account at a time";
+/// Whose account a session has, or why nobody can say, and what else there is to know. `usual` is the login that its agent
+/// has anyway. `several`: the agent has more of them here.
+pub fn account(session: &Session, usual: Option<&Login>, several: bool) -> (String, Option<String>) {
+    let login = match &session.account {
+        None if session.computer.is_some() => {
+            let on = computer(session).unwrap_or_default();
+            return (format!("Account known only on {on}"), Some("Whose login it is never leaves its device.".into()));
+        }
+        None if several => return ("Account removed from AgentMind".into(), None),
+        own => own.as_ref().or(usual),
+    };
+    match login {
+        Some(login) if login.whose == Whose::NotAsked => {
+            ("Account not looked up yet".into(), Some("Providers in Settings shows whose login it is.".into()))
+        }
+        login => (login.map_or(UNSAID.into(), whose), session.agent.and_then(one_account)),
+    }
+}
 
 /// Why an agent has no second account here, and what works instead. `docs/providers/` has the source of each.
 pub fn one_account(agent: Agent) -> Option<String> {

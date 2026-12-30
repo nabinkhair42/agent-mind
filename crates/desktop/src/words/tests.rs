@@ -542,6 +542,23 @@ fn another_account_is_named_and_the_person_hears_what_it_gets() {
 }
 
 #[test]
+fn a_session_says_whose_account_it_has_or_why_nobody_can_tell() {
+    let who = Who { name: "Ana Lee".into(), ..Who::default() };
+    let ana = Login { name: "Ana Lee".into(), who, whose: Whose::Said, ..Login::default() };
+    let of = |whose| Login { whose, ..Login::default() };
+    let session = |agent| Session { agent: Some(agent), ..Session::default() };
+    let (claude, kiro) = (session(Agent::Claude), session(Agent::Kiro));
+    let there = Session { computer: Some("Studio".into()), ..claude.clone() };
+    let own = Session { account: Some(ana.clone()), ..claude.clone() };
+    assert_eq!(account(&own, None, true), ("Ana Lee".into(), None));
+    assert_eq!(account(&claude, Some(&ana), false).0, "Ana Lee");
+    assert_eq!(account(&claude, Some(&ana), true).0, "Account removed from AgentMind", "not the usual one");
+    assert_eq!(account(&there, Some(&ana), false).0, "Account known only on Studio", "nor that of this device");
+    assert_eq!(account(&claude, Some(&of(Whose::NotAsked)), false).0, "Account not looked up yet");
+    assert_eq!(account(&kiro, Some(&of(Whose::Unsaid)), false), (UNSAID.into(), one_account(Agent::Kiro)));
+}
+
+#[test]
 fn the_box_says_when_another_one_can_go_on_and_who_gets_what_waits() {
     let session = |agent, state| Session { agent: Some(agent), state, ..Session::default() };
     let says = |session: &Session, next: &str, account: Option<(&str, bool)>, waiting| {

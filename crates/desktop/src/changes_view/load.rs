@@ -24,7 +24,7 @@ impl Changes {
     pub(super) fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(of) = self.of() else { return cx.notify() };
         if !self.front {
-            return self.read_number(of, window, cx);
+            return self.read_size(of, window, cx);
         }
         let backend = self.backend.clone();
         let compare = self.compare.clone();
@@ -64,15 +64,23 @@ impl Changes {
         cx.notify();
     }
 
-    fn read_number(&mut self, of: Of, window: &mut Window, cx: &mut Context<Self>) {
+    fn read_size(&mut self, of: Of, window: &mut Window, cx: &mut Context<Self>) {
         let (backend, compare) = (self.backend.clone(), self.compare.clone());
         (self.reading, self.again) = (true, false);
         (self.asked, self.later) = (Some(Instant::now()), Task::ready(()));
         self.read_task = cx.spawn_in(window, async move |this, cx| {
-            let found = cx.background_spawn(async move { read::changed(&backend, &of, &compare) }).await;
+            let read = cx.background_spawn(async move {
+                let branches = match &of {
+                    Of::Session(session) => backend.branches(session).ok().flatten(),
+                    Of::Folder(_) => None,
+                };
+                (read::changed(&backend, &of, &compare), branches)
+            });
+            let (found, branches) = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.reading = false;
-                this.number = found.ok().map(|(files, _)| files.len()).or(this.number);
+                this.branches = branches;
+                this.size = found.ok().map(|(files, _)| read::size(&files)).or(this.size);
                 if this.again {
                     this.read(window, cx);
                 }
@@ -187,7 +195,7 @@ impl Changes {
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.colored, self.next_task) = (None, Task::ready(()));
         self.failed = None;
-        self.number = None;
+        self.size = None;
         self.outdated = false;
         self.slow = false;
         self.slow_task = Task::ready(());

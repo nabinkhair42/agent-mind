@@ -35,6 +35,15 @@ pub fn card(cx: &App) -> Div {
 
 /// "6 files +214 −18".
 pub fn size(files: usize, added: usize, removed: usize, cx: &App) -> Div {
+    h_flex()
+        .gap(theme::CLOSE)
+        .font_features(theme::numbers())
+        .child(div().flex_none().child(words::count(files, "file")))
+        .children((added + removed > 0).then(|| lines(added, removed, cx)))
+}
+
+/// "+214 −18".
+pub fn lines(added: usize, removed: usize, cx: &App) -> Div {
     let theme = cx.theme();
     let lines = |sign: &str, n: usize, color| {
         (n > 0).then(|| div().flex_none().text_color(color).child(format!("{sign}{}", words::number(n))))
@@ -42,7 +51,6 @@ pub fn size(files: usize, added: usize, removed: usize, cx: &App) -> Div {
     h_flex()
         .gap(theme::CLOSE)
         .font_features(theme::numbers())
-        .child(div().flex_none().child(words::count(files, "file")))
         .children(lines("+", added, theme::added(theme)))
         .children(lines("−", removed, theme::danger(theme)))
 }

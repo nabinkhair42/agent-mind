@@ -90,15 +90,16 @@ impl SessionView {
 
     /// Git is only asked while somebody looks at the answer.
     pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.unread = !self.changes_seen(window);
-        if self.tab == Tab::Files && !self.unread {
+        let (seen, panel) = (self.changes_seen(window), self.panel_seen(window));
+        self.unread = !seen && !panel;
+        if self.tab == Tab::Files && seen {
             self.files.update(cx, |files, cx| files.refresh(window, cx));
         }
-        if self.tab == Tab::Context && !self.unread {
+        if self.tab == Tab::Context && seen {
             self.in_context.update(cx, |page, cx| page.show(&self.session, cx));
         }
         // Of what stands in front of another tab only its number is read.
-        let front = self.shown(cx) == Some(Tab::Changes);
+        let front = seen && self.shown(cx) == Some(Tab::Changes);
         self.changes.update(cx, |changes, _| changes.turn(front));
         if self.task.is_some() {
             let Some(folder) = self.session.folder.clone().filter(|_| !self.unread) else { return };
@@ -111,7 +112,8 @@ impl SessionView {
         let list = (detail.commits.clone(), detail.more_commits);
         let today = detail.today.clone();
         let (edited, committed) = (detail.files.clone(), !detail.commits.is_empty());
-        let looks = (self.shown(cx) == Some(Tab::Commits)).then(|| words::computer(&self.session).map(String::from));
+        let looks = panel || self.shown(cx) == Some(Tab::Commits);
+        let looks = looks.then(|| words::computer(&self.session).map(String::from));
         self.commits.update(cx, |commits, cx| {
             commits.show(session.clone(), place.clone(), list, today, window, cx);
             looks.into_iter().for_each(|on| commits.look(on, cx));

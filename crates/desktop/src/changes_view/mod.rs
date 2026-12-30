@@ -17,7 +17,7 @@ pub use words::{Line, lines};
 
 use crate::theme;
 use crate::ui::parts;
-use agentmind_desktop::app::{self, Compare, shown_path};
+use agentmind_desktop::app::{self, Compare, Size, shown_path};
 use agentmind_desktop::layout::Layout;
 use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::list::ListState;
@@ -100,9 +100,9 @@ pub struct Changes {
     edited: Vec<String>,
     committed: bool,
     compare: Compare,
-    /// Its lines can be seen. Else only the number of files is read, for the name of its tab.
+    /// Its lines can be seen. Else only its size is read, for the name of its tab and the session panel.
     front: bool,
-    number: Option<usize>,
+    size: Option<Size>,
     /// None until the first answer.
     shown: Option<Result<Rc<Shown>, SharedString>>,
     /// What was read before it stays.
@@ -178,7 +178,7 @@ impl Changes {
             committed: false,
             compare: Compare::Branch,
             front: true,
-            number: None,
+            size: None,
             shown: None,
             failed: None,
             wanted: None,
@@ -238,7 +238,7 @@ impl Changes {
         self.wanted.take_if(|_| self.source.is_some());
         (self.source, self.reconnecting) = (Some(source), None);
         self.shown = None;
-        self.number = None;
+        self.size = None;
         self.next = None;
         self.failed = None;
         self.jump = None;
@@ -304,7 +304,17 @@ impl Changes {
     }
 
     pub fn count(&self) -> usize {
-        self.number.unwrap_or(self.files().len())
+        self.size().files
+    }
+
+    pub fn size(&self) -> Size {
+        let of = |shown: &Rc<Shown>| Size { files: shown.files.len(), added: shown.added, removed: shown.removed };
+        self.size.or_else(|| self.content().map(of)).unwrap_or(Size { files: 0, added: 0, removed: 0 })
+    }
+
+    /// The one that is checked out, or a commit without one.
+    pub fn branch(&self) -> Option<&str> {
+        self.branches.as_ref().map(|(current, _)| current.as_str())
     }
 
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {

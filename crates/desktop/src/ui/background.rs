@@ -72,8 +72,26 @@ impl Tasks {
         matches!(self.all, Some(Ok(_)))
     }
 
-    fn runs(&self) -> bool {
-        self.all.iter().flatten().flatten().any(|task| task.state == State::Runs)
+    fn tasks(&self) -> impl Iterator<Item = &Task> {
+        self.all.iter().flatten().flatten()
+    }
+
+    pub fn running(&self) -> impl Iterator<Item = &Task> {
+        self.tasks().filter(|task| task.state == State::Runs)
+    }
+
+    pub fn finished(&self) -> usize {
+        self.tasks().filter(|task| task.state != State::Runs).count()
+    }
+
+    /// Whoever draws it or a part of it says so each time, because it is read only then.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        // Without its device, only what was not read yet says why.
+        let asks = !(self.away && self.holds()) || self.open.values().any(Option::is_none);
+        if self.reading.is_none() && asks && (self.stale || self.running().next().is_some()) {
+            let look = if from_computer(&self.session).is_some() { LOOK_THERE } else { LOOK };
+            self.read(if self.stale { Duration::ZERO } else { look }, cx);
+        }
     }
 
     fn read(&mut self, wait: Duration, cx: &mut Context<Self>) {
@@ -115,7 +133,7 @@ impl Tasks {
     /// Those that are open and can have printed more than was read.
     fn unprinted(&self) -> Vec<String> {
         let over = |id: &String| {
-            let task = self.all.iter().flatten().flatten().find(|task| task.id == *id);
+            let task = self.tasks().find(|task| task.id == *id);
             task.is_some_and(|task| task.state != State::Runs)
         };
         let whole = |(id, output): &(&String, &Option<Reply<Output>>)| matches!(output, Some(Ok(_))) && over(id);
@@ -151,11 +169,27 @@ impl Tasks {
         cx.notify();
     }
 
+    /// None for one that cannot be ended alone.
+    pub fn ends(&self, task: &Task, this: &Entity<Self>) -> Option<Button> {
+        let (this, id) = (this.clone(), task.id.clone());
+        (task.state == State::Runs && task.stays.is_empty()).then(|| {
+            parts::icon(SharedString::from(format!("end-{id}")), Icon::empty().path("stop.svg"), "Stop it")
+                .loading(self.ending.contains(&id))
+                .on_click(move |_, _, cx| this.update(cx, |this, cx| this.end(id.clone(), cx)))
+        })
+    }
+
+    /// Why the last one was not ended.
+    pub fn not_ended(&self, cx: &App) -> Option<Stateful<Div>> {
+        let why = self.failed.clone()?;
+        let red = theme::danger(cx.theme());
+        Some(div().id("not-ended").role(Role::Alert).text_size(theme::BODY).text_color(red).child(why))
+    }
+
     fn card(&self, task: &Task, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (quiet, open) = (theme.muted_foreground, self.open.get(&task.id));
-        let runs = task.state == State::Runs;
-        let time = words::took(task.ended.or(runs.then(now)).map(|end| (end - task.began).max(1) * 1000));
+        let time = time(task);
         let says = match (task.state, task.code) {
             (State::Runs | State::Done, _) => None,
             (State::Failed, Some(code)) => Some(format!("Exit code {code}")),
@@ -196,13 +230,7 @@ impl Tasks {
             .aria_expanded(open.is_some())
             .child(words)
             .on_click(cx.listener(move |this, _, _, cx| this.press(id.clone(), cx)));
-        let id = task.id.clone();
-        let ends = (runs && task.stays.is_empty()).then(|| {
-            parts::icon(SharedString::from(format!("end-{id}")), Icon::empty().path("stop.svg"), "Stop it")
-                .loading(self.ending.contains(&id))
-                .mr(theme::TIGHT)
-                .on_click(cx.listener(move |this, _, _, cx| this.end(id.clone(), cx)))
-        });
+        let ends = self.ends(task, &cx.entity()).map(|button| button.mr(theme::TIGHT));
         v_flex()
             .w_full()
             .rounded(theme::SURFACE_RADIUS)
@@ -257,15 +285,16 @@ impl Tasks {
     }
 }
 
+/// How long it ran, or runs already.
+pub fn time(task: &Task) -> String {
+    let end = task.ended.or((task.state == State::Runs).then(now));
+    words::took(end.map(|end| (end - task.began).max(1) * 1000))
+}
+
 impl Render for Tasks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Only a page that is seen is drawn, so it looks only then.
-        // Without its device, only what was not read yet says why.
-        let asks = !(self.away && self.holds()) || self.open.values().any(Option::is_none);
-        if self.reading.is_none() && asks && (self.stale || self.runs()) {
-            let look = if from_computer(&self.session).is_some() { LOOK_THERE } else { LOOK };
-            self.read(if self.stale { Duration::ZERO } else { look }, cx);
-        }
+        // Only a page that is seen is drawn.
+        self.look(cx);
         let all = match &self.all {
             None => return note(None, "What runs in the background is being read.", cx).into_any_element(),
             // Another device says why in a whole sentence, such as that it has to be updated.
@@ -284,14 +313,7 @@ impl Render for Tasks {
             Some(Ok(all)) => all.clone(),
         };
         let (running, over): (Vec<_>, Vec<_>) = all.into_iter().partition(|task| task.state == State::Runs);
-        let failed = self.failed.clone().map(|why| {
-            div()
-                .id("not-ended")
-                .role(Role::Alert)
-                .text_size(theme::BODY)
-                .text_color(theme::danger(cx.theme()))
-                .child(why)
-        });
+        let failed = self.not_ended(cx);
         let section = || v_flex().w_full().gap(theme::CLOSE);
         let now = (!running.is_empty()).then(|| {
             let cards = running.iter().map(|task| self.card(task, cx)).collect::<Vec<_>>();

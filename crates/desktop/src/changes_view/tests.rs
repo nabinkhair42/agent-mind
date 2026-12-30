@@ -54,9 +54,9 @@ fn what_was_read_stays_while_its_device_is_away(cx: &mut TestAppContext) {
         assert!(changes.holds() && changes.compare == Compare::Branch);
         changes.show(source(Place::Here), window, cx);
         assert!(changes.holds() && changes.reading, "it is read again");
-        // Behind another tab only the number is read.
+        // Behind another tab only the size is read.
         changes.turn(false);
-        changes.number = Some(7);
+        changes.size = Some(Size { files: 7, added: 9, removed: 2 });
         changes.read(window, cx);
         assert_eq!(changes.count(), 7);
     });

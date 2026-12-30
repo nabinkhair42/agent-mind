@@ -110,6 +110,8 @@ pub struct Layout {
     pub sidebar_width: f32,
     /// The side panel. Its old name, `changes_shown`, said yes for people who had never chosen.
     pub panel_open: bool,
+    /// What matters about a session, as a column or as a card over the conversation.
+    pub session_panel: bool,
     /// Its open tabs, by the number of `Tab` in `ui/session_view.rs`.
     #[serde(deserialize_with = "tabs")]
     pub tabs: [bool; TABS],
@@ -140,6 +142,7 @@ impl Default for Layout {
             sidebar_open: true,
             sidebar_width: 257.,
             panel_open: false,
+            session_panel: false,
             tabs: std::array::from_fn(|ix| ix == 0),
             changes_width: 480.,
             side_by_side: false,

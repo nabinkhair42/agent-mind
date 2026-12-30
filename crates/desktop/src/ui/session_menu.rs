@@ -177,7 +177,6 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     let no_folder = (session.computer.is_none() && folder.is_none()).then_some("No folder");
     rows.push(Row::Rule);
     rows.extend(session.copies.then(|| item(What::Fork, None, no_folder)));
-    rows.extend(switch(from, session, shared).filter(|_| no_folder.is_none()));
     rows.push(match folder {
         Some(path) => beside("Open in", IconName::ArrowUpRight, places(path)),
         None => Row::Item(Item {
@@ -202,7 +201,6 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     }
     rows.extend(session.starts.then(|| item(What::AskStarts, None, None)));
     rows.extend([
-        item(What::Happened, None, None),
         item(What::Archive, Some("A"), stays(session).filter(|_| !archived)),
         Row::Rule,
         item(What::Delete, None, busy(session).then_some("Stop it first")),
@@ -210,8 +208,8 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     rows
 }
 
-/// None when its agent has one account here, but could have several.
-fn switch<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: &Shared) -> Option<Row> {
+/// Every other account that can go on with it.
+pub fn accounts<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: &Shared) -> Vec<Row> {
     let account = |Other { login, full }: Other| {
         let (from, id) = (from.clone(), session.id.clone());
         let asked = Asked { id, what: What::SwitchAccount, at: login.id.clone() };
@@ -219,21 +217,7 @@ fn switch<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: &
         let note = full.map(|until| words::full_until(&until).into());
         Row::Item(Item { note, ..Item::new(login.full(), IconName::User, take) })
     };
-    let accounts: Vec<Row> = shared.other_accounts(session).into_iter().map(account).collect();
-    let one = accounts.is_empty();
-    if one {
-        session.agent.and_then(words::one_account)?;
-    }
-    let (name, icon) = face(What::SwitchAccount, &session.id, shared);
-    let note = one.then(|| words::ONE_ACCOUNT.into());
-    Some(Row::Item(Item {
-        name: name.into(),
-        icon: Some(Box::new(icon)),
-        note,
-        off: one,
-        beside: accounts,
-        ..Item::default()
-    }))
+    shared.other_accounts(session).into_iter().map(account).collect()
 }
 
 /// The projects that the sidebar shows, by their names there, and "No project" last. A moved one can go back first.
@@ -431,8 +415,7 @@ mod tests {
         let (lead, open) = (words::LEADS, "Open in");
         let menu = |open: &str| {
             format!(
-                "Rename, Pin, Move to project, Copy, Export, Mark as unread, -, Fork, (Switch account), {open}, {lead}, \
-                 What happened here, Archive, -, Delete"
+                "Rename, Pin, Move to project, Copy, Export, Mark as unread, -, Fork, {open}, {lead}, Archive, -, Delete"
             )
         };
         assert_eq!(names(&here, cx), menu(open));

@@ -145,6 +145,13 @@ impl Commits {
         self.list.as_ref().map_or(0, Vec::len)
     }
 
+    /// "3 commits not on GitHub". None when all went there, and while nobody knows.
+    pub fn unpushed(&self) -> Option<String> {
+        let left = || self.went.values().filter(|went| matches!(went, Went::OnlyHere | Went::NotPushed));
+        let to = if left().any(|went| *went == Went::OnlyHere) { "on GitHub" } else { "pushed" };
+        (left().next().is_some()).then(|| format!("{} not {to}", words::count(left().count(), "commit")))
+    }
+
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.selected = ix.min(self.count().saturating_sub(1));
         self.scroll.scroll_to_item(self.selected, ScrollStrategy::Nearest);
@@ -365,6 +372,15 @@ mod tests {
             })
         };
         assert_eq!([look(away, true), look(Place::Here, false)], [false, true]);
+        let mut left = |went: &[Went]| {
+            commits.update(cx, |commits, _| {
+                commits.went = went.iter().enumerate().map(|(ix, went)| (ix.to_string(), *went)).collect();
+                commits.unpushed().unwrap_or_default()
+            })
+        };
+        assert_eq!(left(&[Went::GitHub, Went::Pushed]), "");
+        assert_eq!(left(&[Went::GitHub, Went::OnlyHere, Went::OnlyHere]), "2 commits not on GitHub");
+        assert_eq!(left(&[Went::NotPushed]), "1 commit not pushed", "it has no remote there");
         let _ = std::fs::remove_dir_all(data);
     }
 }

@@ -220,6 +220,10 @@ pub const CLOSED: Pixels = px(52.);
 /// Below this width, without the sidebar, the session view shows the conversation or the changes, not both.
 pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
+/// The session panel: as a column, and as a card with the space around it.
+pub const SESSION_COLUMN: Pixels = px(320.);
+pub const SESSION_CARD: Pixels = px(306.);
+pub const SESSION_CARD_EDGE: Pixels = px(10.);
 /// From this width up the state of an agent that is open in the right panel stands in words beside its title.
 pub const WITH_AGENT_STATE: Pixels = px(440.);
 pub const RING: Pixels = px(18.);

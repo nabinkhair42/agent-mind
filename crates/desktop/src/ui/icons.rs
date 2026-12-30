@@ -71,6 +71,7 @@ gpui_kit::assets::icon_assets!(
         Image,
         Laptop,
         Lightbulb,
+        List,
         ListEnd,
         ListTree,
         LogIn,

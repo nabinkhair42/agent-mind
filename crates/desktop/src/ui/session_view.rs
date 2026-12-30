@@ -1,4 +1,5 @@
 mod header;
+mod panel;
 mod side;
 mod tabs;
 
@@ -17,7 +18,7 @@ use super::talks::{ShowTalk, Talks};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
 use super::wishes::{self, OpenWish};
-use super::{OpenSession, Shared, buttons_at_right, now, still};
+use super::{Back, OpenSession, Shared, buttons_at_right, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
@@ -28,6 +29,7 @@ use agentmind_desktop::layout::TABS;
 use agentmind_desktop::words;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -83,6 +85,9 @@ pub struct SessionView {
     /// Beside a new task the panel is open. It begins closed there, whatever the sessions have.
     beside_task: bool,
     whole: bool,
+    /// The kinds of rows in the session panel of which all are shown.
+    unfolded: Vec<&'static str>,
+    panel_scroll: ScrollHandle,
     /// The one in front, unless it is closed.
     tab: Tab,
     tab_scroll: ScrollHandle,
@@ -206,6 +211,7 @@ impl SessionView {
             cx.observe(&in_context, |_, _, cx| cx.notify()),
             cx.observe(&changes, |_, _, cx| cx.notify()),
             cx.observe(&commits, |_, _, cx| cx.notify()),
+            cx.observe(&background, |_, _, cx| cx.notify()),
             cx.observe(&agents, |this, agents, cx| {
                 if this.tab == Tab::Agents && agents.read(cx).count().is_none() {
                     (this.tab, this.unread) = (Tab::Changes, true);
@@ -242,6 +248,8 @@ impl SessionView {
             on_changes: false,
             beside_task: false,
             whole: false,
+            unfolded: Vec::new(),
+            panel_scroll: ScrollHandle::new(),
             tab: Tab::Changes,
             tab_scroll: ScrollHandle::new(),
             room: Default::default(),
@@ -278,6 +286,7 @@ impl SessionView {
         self.detail = None;
         self.tab = Tab::Changes;
         self.whole = false;
+        (self.unfolded, self.panel_scroll) = (Vec::new(), ScrollHandle::new());
         self.commits.update(cx, |commits, cx| commits.clear(cx));
         let agent = words::speaker(session.agent);
         self.transcript.update(cx, |t, cx| t.open(session.id.clone(), agent, message, cx));
@@ -507,10 +516,13 @@ impl SessionView {
         self.shared.page_width(window) < theme::NARROW
     }
 
-    fn conversation(&self, window: &Window, cx: &App) -> Div {
+    fn conversation(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         if let Some(task) = &self.task {
             return div().size_full().child(task.clone());
         }
+        // Not over the prompt box, where the person writes.
+        let card = (self.panel_seen(window) && self.panel_floats(window)).then(|| self.panel_card(cx));
+        let above = div().relative().flex_1().min_h_0().child(still(&self.transcript, window)).children(card);
         self.composer
             .read(cx)
             .takes_files(v_flex())
@@ -518,7 +530,7 @@ impl SessionView {
             .size_full()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(div().flex_1().min_h_0().child(still(&self.transcript, window)))
+            .child(above)
             .child(div().absolute().inset_0().child(still(&self.marks, window)))
             .child(self.composer.clone())
     }
@@ -535,7 +547,8 @@ impl Render for SessionView {
         let layout = self.shared.layout.get();
         let narrow = self.narrow(window);
         let seen = self.changes_seen(window);
-        if seen && self.unread {
+        let panel = self.panel_seen(window);
+        if (seen || panel) && self.unread {
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
         }
         if !seen
@@ -556,10 +569,22 @@ impl Render for SessionView {
             // The window became too narrow for the panel. Without a focus on the page no key would work.
             cx.on_next_frame(window, |this, window, cx| this.focus(window, cx));
         }
+        if panel && self.has_tab(Tab::Background, cx) {
+            self.background.update(cx, |background, cx| background.look(cx));
+        }
         let header = self.header(window, cx);
-        let page = v_flex().id("session-view").track_focus(&self.focus).size_full().child(self.rich.card.clone());
+        let page = v_flex()
+            .id("session-view")
+            .track_focus(&self.focus)
+            .size_full()
+            .when(panel && self.panel_floats(window), |d| {
+                d.on_action(cx.listener(|this, _: &Back, window, cx| this.toggle_panel(window, cx)))
+            })
+            .child(self.rich.card.clone());
         if !seen || narrow || self.whole {
             let body = if seen { self.side(window, cx) } else { self.conversation(window, cx) };
+            let column = (panel && !self.panel_floats(window)).then(|| self.panel_column(cx));
+            let body = div().flex().size_full().child(div().flex_1().min_w_0().h_full().child(body)).children(column);
             return page.child(header).child(div().flex_1().min_h_0().child(body));
         }
         let side = self.side(window, cx);

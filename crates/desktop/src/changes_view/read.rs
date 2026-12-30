@@ -2,7 +2,7 @@
 
 use super::words::{self, Changed, Group, Row};
 use crate::ui::secret::{self, Cover};
-use agentmind_desktop::app::{App, Compare, Diff, FileChange};
+use agentmind_desktop::app::{App, Compare, Diff, FileChange, Size};
 use gpui_kit::SharedString;
 use gpui_kit::component::diff::{DiffFile, DiffParseOptions};
 use std::collections::{HashMap, HashSet};
@@ -99,6 +99,11 @@ pub fn changed(backend: &App, of: &Of, compare: &Compare) -> Result<(Vec<FileCha
         return Ok((own, Some(why.clone())));
     }
     Ok((found?, None))
+}
+
+pub fn size(files: &[FileChange]) -> Size {
+    let sum = |count: fn(&FileChange) -> u32| files.iter().map(|file| count(file) as usize).sum();
+    Size { files: files.len(), added: sum(|file| file.added), removed: sum(|file| file.removed) }
 }
 
 /// The changed files without their lines, and which of them are to be read. `open` has those that a person opened.

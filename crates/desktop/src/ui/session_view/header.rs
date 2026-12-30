@@ -189,15 +189,12 @@ impl SessionView {
     }
 
     pub(super) fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let account = self.session.account.as_ref();
-        let muted = div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground);
         let content = h_flex().flex_1().min_w_0().gap(px(10.)).text_size(theme::SMALL);
         let content = if self.task.is_some() {
             content
         } else {
             content
                 .child(self.sessions(window, cx))
-                .children(account.map(|account| muted.child(account.name.clone())))
                 .children(icons::control_room(&self.session, cx))
                 .children(words::started_by(&self.session).map(|by| {
                     div().min_w_0().max_w(theme::BRANCH).truncate().text_color(cx.theme().muted_foreground).child(by)
@@ -205,8 +202,12 @@ impl SessionView {
                 .children(self.earlier(cx))
                 .children(self.worktree(cx))
         };
+        let toggles = [self.panel_toggle(window, cx), (!self.changes_seen(window)).then(|| self.toggle(window, cx))];
+        let toggles: Vec<_> = toggles.into_iter().flatten().collect();
         let content = content
-            .when(!self.changes_seen(window), |d| d.child(div().flex_1()).child(in_bar(self.toggle(window, cx))))
+            .when(!toggles.is_empty(), |d| {
+                d.child(div().flex_1()).child(in_bar(h_flex().gap(theme::TIGHT).children(toggles)))
+            })
             .when(self.in_one_row(window), |d| d.child(self.tabs(window, cx).pl(theme::CLOSE)));
         header(content, &self.shared, window, cx).into_any_element()
     }

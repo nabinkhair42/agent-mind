@@ -162,6 +162,40 @@ fn a_click_on_another_tab_does_not_leave_the_keyboard_in_the_list_that_went(cx: 
 }
 
 #[gpui_kit::test]
+fn the_session_panel_is_a_column_and_a_card_beside_the_right_panel(cx: &mut TestAppContext) {
+    let (shell, cx) = window("session-panel", 800., cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    // Where its rows begin and end.
+    let stands = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let row = window.find_all("panel-device").first().map(|row| row.bounds());
+            row.map(|row| (row.left().as_f32(), row.right().as_f32()))
+        })
+    };
+    assert_eq!(stands(cx), None);
+    click("toggle-session-panel", cx);
+    let column = stands(cx).expect("a column");
+    assert!(column.0 > 1200. - 320. && column.1 < 1200., "{column:?}");
+    click("toggle-changes", cx);
+    let card = stands(cx).expect("a card");
+    let edge = 1200. - Layout::default().changes_width;
+    assert!(card.0 > edge - 320. && card.1 < edge, "left of the right panel: {card:?}");
+    press("escape", cx);
+    assert_eq!(stands(cx), None);
+    assert!(shell.read_with(cx, |shell, _| shell.session.is_some()), "Escape closes only the card");
+    click("toggle-session-panel", cx);
+    cx.simulate_resize(size(px(700.), px(800.)));
+    cx.run_until_parked();
+    assert!(stands(cx).is_some(), "a card over the conversation in a narrow window");
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    cx.run_until_parked();
+    click("toggle-changes", cx);
+    assert_eq!(stands(cx), Some(column), "remembered");
+    click("panel-happened", cx);
+    assert!(shell.read_with(cx, |shell, _| shell.settings.is_some()));
+}
+
+#[gpui_kit::test]
 fn a_session_has_its_card_also_for_the_arrow_keys(cx: &mut TestAppContext) {
     let (shell, cx) = window("card", 800., cx);
     let sidebar = shell.read_with(cx, |shell, _| shell.sidebar.clone());
