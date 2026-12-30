@@ -169,3 +169,44 @@ fn a_device_that_keeps_time_less_exactly_does_not_get_a_file_again() {
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!((again.stamp, again.what), (known, What::Same));
 }
+
+#[test]
+fn every_value_is_covered_in_a_file_that_can_hold_keys() {
+    let root = std::env::temp_dir().join(format!("agentmind-covered-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let shown = |path: &str, words: &str| {
+        std::fs::write(root.join(path), words).unwrap();
+        let whole = |diff: Diff| diff.text.lines().skip(3).map(|line| line[1..].to_string()).collect::<Vec<_>>();
+        let raw = whole(uncovered(&root, path).unwrap());
+        assert_eq!(raw, words.lines().collect::<Vec<_>>(), "{path}");
+        let once = text(&root, path).unwrap();
+        assert_eq!(covered(path, once.clone()), once, "covering it again changes nothing");
+        whole(once)
+    };
+    const GONE: &str = "[secret removed: value]";
+    assert_eq!(
+        shown(".env.local", "PORT=3000\nexport COLOR = \"red\"\n\nEMPTY=\n# OLD=blue\n# plain words\nabCd=\nabCd==\n"),
+        [
+            &*format!("PORT={GONE}"),
+            &*format!("export COLOR = {GONE}"),
+            "",
+            "EMPTY=",
+            &*format!("# OLD={GONE}"),
+            GONE,
+            GONE,
+            GONE,
+        ]
+    );
+    assert_eq!(
+        shown("credentials.json", "{\n  \"shop\": {\n    \"color\": \"red\",\n    \"a b\": 1\n  }\n}\n"),
+        ["{", "  \"shop\": {", &*format!("    \"color\": {GONE}"), &*format!("    {GONE}"), "  }", "}"]
+    );
+    assert_eq!(shown("key.pem", "made up\nPORT=3000\n"), [GONE, GONE]);
+    assert_eq!(shown("notes.txt", "PORT=3000\n"), ["PORT=3000"], "only by its name");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("key.pem", root.join("link.md")).unwrap();
+        assert!(!text(&root, "link.md").unwrap().text.contains("made up"), "a link to one");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

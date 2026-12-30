@@ -439,6 +439,10 @@ impl Handler for Here {
         }
     }
 
+    fn ignored(&self, session: &str, open: &[String]) -> Reply<Vec<String>> {
+        changes::ignored(&app::folder(&self.store, &own(session))?, open).map_err(text)
+    }
+
     fn find_file(&self, session: &str, from: &str, path: &str, sender: &Peer) -> Reply<Option<String>> {
         let folder = app::folder(&self.store, &own(session))?;
         let find = if self.trusts(sender) { files::find_from } else { files::find_shared };

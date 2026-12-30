@@ -50,6 +50,21 @@ impl App {
         }
     }
 
+    /// What `files` leaves out in a folder here, to show it to this person alone. A folder ends with a slash, and only of
+    /// those in `open` it says what lies directly in them.
+    pub fn ignored(&self, folder: &Path, open: &[String]) -> Reply<Vec<String>> {
+        changes::ignored(folder, open).map(showable).map_err(text)
+    }
+
+    /// The same for a session elsewhere. Nothing for one of a teammate, and from an older AgentMind.
+    pub fn session_ignored(&self, session: &str, open: &[String]) -> Reply<Vec<String>> {
+        let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
+        if !self.team.one(&computer).is_some_and(|near| near.live.lists_ignored) {
+            return Ok(Vec::new());
+        }
+        self.team.ask(&computer, async |team| team.ignored(&computer, &there, open).await).map(showable)
+    }
+
     /// The path below the folder of the session that `path` means in the file `from`.
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;

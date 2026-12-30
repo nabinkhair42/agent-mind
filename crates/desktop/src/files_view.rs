@@ -53,6 +53,8 @@ pub struct FilesView {
     /// The tree stands in place of the file, where there is no room beside it.
     browsing: bool,
     source: bool,
+    /// The person wants to see the values of the file that is wanted, until they leave it.
+    uncovered: bool,
     talk: Entity<Transcript>,
     pub rich: Rich,
     width: Pixels,
@@ -102,6 +104,7 @@ impl FilesView {
             colored: None,
             browsing: false,
             source: false,
+            uncovered: false,
             talk,
             rich,
             width: px(0.),
@@ -121,7 +124,7 @@ impl FilesView {
         self.list_again = false;
         self.wanted = None;
         self.browsing = false;
-        self.source = false;
+        (self.source, self.uncovered) = (false, false);
         (self.file_task, self.reading) = (Task::ready(()), None);
         cx.notify();
     }
@@ -137,6 +140,7 @@ impl FilesView {
 
     pub fn open(&mut self, path: String, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         (self.browsing, self.source) = (false, line.is_some());
+        self.uncovered &= self.wanted.as_ref().is_some_and(|(before, _)| *before == path);
         self.wanted = Some((path.clone(), line));
         if let Some(Shown { path: shown, body: Body::Lines(lines), .. }) = &self.shown
             && *shown == path
@@ -145,8 +149,18 @@ impl FilesView {
             lines.diff.update(cx, |diff, cx| go_to(diff, line as usize, cx));
         }
         self.reveal(window, cx);
-        self.read(window, cx);
+        if self.unread(cx) {
+            self.refresh(window, cx);
+        } else {
+            self.read(window, cx);
+        }
         cx.notify();
+    }
+
+    /// An ignored folder is open, and nobody has looked yet what lies in it.
+    fn unread(&self, cx: &App) -> bool {
+        let rows = self.list.0.read(cx).delegate();
+        rows.to_read().iter().any(|folder| !rows.tree.read.contains(folder))
     }
 
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,6 +169,7 @@ impl FilesView {
         if at.folder().is_none()
             && self.listed == Some(Ok(()))
             && self.asked.is_some_and(|asked| asked.elapsed() < AGAIN)
+            && !self.unread(cx)
         {
             return;
         }
@@ -165,16 +180,19 @@ impl FilesView {
             return;
         }
         (self.listing, self.list_again) = (true, false);
-        let (backend, before) = (self.shared.backend.clone(), self.list.0.read(cx).delegate().tree.clone());
+        let rows = self.list.0.read(cx).delegate();
+        let (backend, before, open) = (self.shared.backend.clone(), rows.tree.clone(), rows.to_read());
         self.list_task = cx.spawn_in(window, async move |this, cx| {
             let list = async move {
                 let paths = at.list(&backend)?;
-                Ok::<_, String>((paths != before.paths).then(|| (is_full(&paths), Arc::new(Tree::new(paths)))))
+                let ignored = at.ignored(&backend, &open).unwrap_or_else(|_| before.ignored.clone());
+                let same = (&paths, &ignored, &open) == (&before.paths, &before.ignored, &before.read);
+                Ok::<_, String>((!same).then(|| (is_full(&paths), Arc::new(Tree::new(paths, ignored, open)))))
             };
             let list = cx.background_spawn(list).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.listing = false;
-                let first = this.listed.is_none();
+                let (first, worked) = (this.listed.is_none(), list.is_ok());
                 match list {
                     Ok(tree) => {
                         this.listed = Some(Ok(()));
@@ -196,7 +214,8 @@ impl FilesView {
                     }
                     Err(_) => {}
                 }
-                if this.list_again {
+                // After an error it would ask without end.
+                if this.list_again || worked && this.unread(cx) {
                     this.refresh(window, cx);
                 }
                 cx.notify();
@@ -280,6 +299,12 @@ impl FilesView {
                 .detach();
             }))
         });
+        let values = lines.is_some_and(|lines| lines.can_uncover).then(|| {
+            parts::icon("values", Lucide::Eye, if self.uncovered { "Cover the values" } else { "Show the values" })
+                .selected(self.uncovered)
+                .toggled(self.uncovered)
+                .on_click(cx.listener(|this, _, window, cx| this.uncover(!this.uncovered, window, cx)))
+        });
         let wide = self.width >= theme::WITH_FILE_LIST;
         let list = wide.then(|| {
             let says = if layout.file_list { "Hide the list of files" } else { "Show the list of files" };
@@ -295,14 +320,15 @@ impl FilesView {
         let back = (!wide)
             .then(|| parts::back("Back to the files", cx.listener(|this, _, window, cx| this.browse(window, cx))))
             .flatten();
-        let buttons = h_flex().gap(px(2.)).children(wrap).children(list).children(source).children(out);
+        let buttons =
+            h_flex().gap(px(2.)).children(wrap).children(list).children(values).children(source).children(out);
         parts::opened(back, name, at.clone(), Some(folder(within.into(), cx).flex_shrink(1000.)), buttons, cx)
     }
 
     /// The player of the file, which lives only as long as this is asked for with each picture of the window. Another file,
     /// and the same one after it changed, has another player.
     fn player(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Player>> {
-        let Some(Shown { path, stamp, body: Body::Plays(file) }) = &self.shown else { return None };
+        let Some(Shown { path, stamp, body: Body::Plays(file), .. }) = &self.shown else { return None };
         let id = SharedString::from(format!("{path} {stamp:?}"));
         Some(window.use_keyed_state(id, cx, |window, cx| Player::new(file.clone(), window, cx)))
     }
@@ -407,6 +433,9 @@ impl FilesView {
     }
 }
 
+/// Stands for a file whose values can be seen.
+struct Uncovered;
+
 impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = v_flex().size_full().text_color(cx.theme().foreground);
@@ -416,6 +445,17 @@ impl Render for FilesView {
         }
         if self.in_place() {
             return page.child(self.tree(window, cx));
+        }
+        if self.uncovered {
+            // It is gone once this no longer draws the file, whatever stands in its place.
+            let view = cx.weak_entity();
+            window.use_keyed_state("uncovered", cx, |window, cx: &mut Context<Uncovered>| {
+                let covers = move |_: &mut Uncovered, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| this.uncover(false, window, cx));
+                };
+                cx.on_release_in(window, covers).detach();
+                Uncovered
+            });
         }
         let side = self.beside().then(|| {
             div()
@@ -516,8 +556,12 @@ mod tests {
         let mut show = |path: Option<&str>| {
             page.update(cx, |page, cx| {
                 page.0.update(cx, |files, _| {
-                    let shown =
-                        |path: &str| Shown { path: path.into(), stamp: None, body: Body::Plays(root.join(path)) };
+                    let shown = |path: &str| Shown {
+                        path: path.into(),
+                        stamp: None,
+                        uncovered: false,
+                        body: Body::Plays(root.join(path)),
+                    };
                     files.shown = path.map(shown);
                 });
                 cx.notify();
@@ -530,6 +574,55 @@ mod tests {
         let second = show(Some("b.mp3")).unwrap();
         assert!(first.upgrade().is_none() && second.upgrade().is_some());
         assert!(show(None).is_none() && second.upgrade().is_none());
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    struct Front(Entity<FilesView>, bool);
+
+    impl Render for Front {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().children(self.1.then(|| self.0.clone()))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_values_of_a_file_are_covered_again_once_it_is_out_of_sight(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-values-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(".env"), "PORT=3000\n").unwrap();
+        cx.update(gpui_kit::init);
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            Front(cx.new(|cx| FilesView::new(shared, talk, window, cx)), true)
+        });
+        let files = page.read_with(cx, |page, _| page.0.clone());
+        let covers = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.executor().advance_clock(Duration::from_secs(1));
+                cx.update(|_, _| ());
+            }
+            files.read_with(cx, |files, _| match &files.shown {
+                Some(Shown { body: Body::Lines(lines), uncovered, .. }) => Some((lines.covers.len(), *uncovered)),
+                _ => None,
+            })
+        };
+        files.update_in(cx, |files, window, cx| {
+            files.show(Some(Root::Here(folder)), window, cx);
+            files.refresh(window, cx);
+            files.open(".env".into(), None, window, cx);
+        });
+        assert_eq!(covers(cx), Some((1, false)));
+        files.update_in(cx, |files, window, cx| files.uncover(true, window, cx));
+        assert_eq!(covers(cx), Some((0, true)));
+        page.update(cx, |page, cx| {
+            page.1 = false;
+            cx.notify();
+        });
+        assert_eq!(covers(cx), Some((1, false)));
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }
 }

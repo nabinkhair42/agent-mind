@@ -131,10 +131,19 @@ pub fn files_open(root: &Path) {
         assert!(matches!(opened(not).what, What::Nothing(why) if why.contains("Not shared")), "{not}");
     }
 
+    fs::create_dir_all(shop.join(".tool")).unwrap();
+    fs::write(shop.join(".tool/plan"), "made up").unwrap();
+    let ignored = |open: &[String]| ana.app.session_ignored(&there, open).unwrap();
+    assert!(ignored(&[]).is_empty(), "a teammate gets no name of them");
+
     ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
     assert_eq!((ben.app.overview().unwrap().own, ana.app.overview().unwrap().own), (vec![1], vec![]));
     until("ben's other files open", 20, || find("", "../outside.rs").is_some());
     assert_eq!(list().unwrap(), [".env", "cart.rs", "docs/guide.md", "shop.png"]);
+    until("ben's hidden folders are named", 20, || ignored(&[]) == [".tool/"]);
+    assert_eq!(ignored(&[".tool".into()]), [".tool/", ".tool/plan"]);
+    let keys = String::from_utf8(opened(".env").bytes).unwrap();
+    assert!(keys.contains("[secret removed: value]") && !keys.contains("made up"), "{keys}");
     assert_eq!(find("", &shop.join("cart.rs").to_string_lossy()).as_deref(), Some("cart.rs"));
     assert_eq!(find("docs/guide.md", "../shop.png").as_deref(), Some("shop.png"));
     fs::write(root.join("key.pem"), "made up").unwrap();

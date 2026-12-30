@@ -211,6 +211,7 @@ fn look_up(
                     lists_and_moves: true,
                     tells_steps: true,
                     tells_context: true,
+                    lists_ignored: mine,
                     answers: true,
                     replies: true,
                     hands_over: true,
@@ -294,9 +295,12 @@ fn look_up(
         Ask::Work { id, from } => serde_json::to_value(handler.work(&id, &from)?),
         Ask::Output { id, step } => serde_json::to_value(handler.output(&id, &step)?),
         Ask::Context { session } => serde_json::to_value(handler.context(&session)?),
-        Ask::Background { .. } | Ask::EndBackground { .. } | Ask::Branches { .. } if !handler.trusts(peer) => {
+        Ask::Background { .. } | Ask::EndBackground { .. } | Ask::Branches { .. } | Ask::Ignored { .. }
+            if !handler.trusts(peer) =>
+        {
             return Err(NOT_ACCEPTED.into());
         }
+        Ask::Ignored { session, open } => serde_json::to_value(handler.ignored(&session, &open)?),
         Ask::Background { session, open } => serde_json::to_value(handler.background(&session, &open)?),
         Ask::EndBackground { session, task } => serde_json::to_value(handler.end_background(&session, &task)?),
         Ask::Branches { session } => serde_json::to_value(handler.branches(&session)?),

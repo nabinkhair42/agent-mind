@@ -2,7 +2,7 @@
 
 use crate::app::{self, App, Diff, What};
 use crate::pictures::{self, Sent};
-use agentmind_engine::files::{BINARY, TOO_LARGE, plain, stamp, text};
+use agentmind_engine::files::{BINARY, TOO_LARGE, covered, of_keys, plain, stamp, text, uncovered};
 pub use agentmind_engine::files::{find, find_from};
 use agentmind_engine::folder::decoded;
 use gpui_kit::RenderImage;
@@ -149,6 +149,27 @@ impl Root {
         }
     }
 
+    /// What `list` leaves out. A folder ends with a slash, and only of those in `open` it says what lies directly in them.
+    pub fn ignored(&self, app: &App, open: &[String]) -> Result<Vec<String>, String> {
+        match self {
+            Self::Here(folder) => app.ignored(folder, open),
+            Self::There(app, session) => app.session_ignored(session, open),
+        }
+    }
+
+    /// Whether the values in this file are covered until the person wants to see them. Another device never sends them.
+    pub fn can_uncover(&self, path: &str) -> bool {
+        self.folder().is_some_and(|folder| of_keys(folder, path).is_some())
+    }
+
+    /// Like `read`, with every value to see.
+    pub fn read_uncovered(&self, path: &str, known: Option<Stamp>) -> Option<(Stamp, Shown)> {
+        let folder = self.folder()?;
+        let stamp = stamp(folder, path);
+        let read = || uncovered(folder, path).map_or_else(|why| Shown::Nothing(why.into()), Shown::Text);
+        (known != Some(stamp)).then(|| (stamp, read()))
+    }
+
     /// What a text in the file `from` names, as the path of a file below the folder. An error says why nobody can know.
     pub fn find(&self, from: &str, path: &str) -> Result<Option<String>, String> {
         match self {
@@ -176,7 +197,10 @@ impl Root {
             What::Nothing(why) => Shown::Nothing(not_sent(path, why)),
             What::Picture => pictures::decode(&file.bytes, LONGEST)
                 .map_or(Shown::Nothing("This file cannot be shown.".into()), Shown::Picture),
-            What::Text { cut } => Shown::Text(Diff { text: String::from_utf8_lossy(&file.bytes).into_owned(), cut }),
+            // An older AgentMind there covers only what the filter knows.
+            What::Text { cut } => {
+                Shown::Text(covered(path, Diff { text: String::from_utf8_lossy(&file.bytes).into_owned(), cut }))
+            }
         };
         Some((file.stamp, shown))
     }

@@ -374,6 +374,30 @@ fn files_without_git_are_found_near_first_and_links_are_not_followed() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&other.0, t.0.join("link")).unwrap();
     assert_eq!(files(&t.0).unwrap(), ["z.md", "b/y.md", "b/deep/x.md"]);
+    assert_eq!(ignored(&t.0, &[]).unwrap(), [".hidden/"]);
+    assert_eq!(ignored(&t.0, &[".hidden".into()]).unwrap(), [".hidden/", ".hidden/secret"]);
+    #[cfg(unix)]
+    assert_eq!(ignored(&t.0, &["link".into()]).unwrap(), [".hidden/"], "a link that leads out");
+}
+
+#[test]
+fn an_ignored_folder_is_one_row_until_it_is_open() {
+    let t = Temp::repo();
+    t.put(".gitignore", "target/\n*.log\n");
+    t.put("src/cart.rs", "x");
+    t.commit();
+    for path in ["src/a.log", "src/new.rs", "target/out", "target/deep/x", "target/.git/config"] {
+        t.put(path, "x");
+    }
+    let listed = |open: &[&str]| {
+        let open: Vec<String> = open.iter().map(|path| path.to_string()).collect();
+        ignored(&t.0, &open).unwrap()
+    };
+    assert_eq!(listed(&[]), ["src/a.log", "target/"]);
+    assert_eq!(listed(&["target"]), ["src/a.log", "target/", "target/deep/", "target/out"]);
+    assert_eq!(listed(&["target/deep"]), ["src/a.log", "target/", "target/deep/x"]);
+    assert_eq!(listed(&["..", "gone", "target/.git", ".git"]), ["src/a.log", "target/"]);
+    assert_eq!(ignored(&t.0.join("target"), &[]).unwrap(), ["deep/", "out"], "the folder itself is ignored");
 }
 
 #[test]

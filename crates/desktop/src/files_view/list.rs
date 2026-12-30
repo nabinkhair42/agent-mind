@@ -27,6 +27,8 @@ impl FilesView {
                 if let Some(path) = file {
                     this.focus.focus(window, cx);
                     this.open(path, None, window, cx);
+                } else if this.unread(cx) {
+                    this.refresh(window, cx);
                 }
             }
             ListEvent::Cancel if this.wanted.is_some() => {
@@ -134,6 +136,11 @@ impl Rows {
         None
     }
 
+    /// What the next list has to say of the ignored folders.
+    pub(super) fn to_read(&self) -> Vec<String> {
+        self.tree.to_read(&self.open)
+    }
+
     pub(super) fn mark(&mut self, path: &str, cx: &mut Context<ListState<Self>>) -> Option<IndexPath> {
         self.marked = Some(path.into());
         self.open.extend(above(path).map(String::from));
@@ -182,7 +189,7 @@ impl ListDelegate for Rows {
             .gap(theme::CLOSE)
             .when(!flat, |d| d.pl(theme::APART * node.depth as f32))
             .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
-            .child(div().min_w_0().truncate().child(name.to_string()))
+            .child(div().min_w_0().truncate().when(node.ignored, |d| d.text_color(quiet)).child(name.to_string()))
             .when(flat, |d| d.child(folder(within.into(), cx).flex_shrink(1000.)));
         let item = ListItem::new(at)
             .h(theme::FILE_ROW)
@@ -204,7 +211,8 @@ impl ListDelegate for Rows {
         } else {
             ", closed folder"
         };
-        Some(format!("{}{state}", node.path).into())
+        let ignored = if node.ignored { ", ignored" } else { "" };
+        Some(format!("{}{state}{ignored}", node.path).into())
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {

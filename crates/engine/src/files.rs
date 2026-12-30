@@ -97,6 +97,57 @@ pub(crate) fn has_keys(path: &str) -> bool {
             && ["credential", "secret", "token", "password", "auth"].iter().any(|word| stem.contains(word))
 }
 
+/// The name that says that a file can hold keys: its own, or that of the file to which it links.
+pub fn of_keys(folder: &Path, path: &str) -> Option<String> {
+    let real = || Some(find(folder, path)?.canonicalize().ok()?.to_string_lossy().into_owned());
+    Some(path.to_string()).filter(|path| has_keys(path)).or_else(|| real().filter(|real| has_keys(real)))
+}
+
+/// In a file whose name says that it can hold keys every value is covered, because the filter knows only some secrets.
+pub fn covered(path: &str, diff: Diff) -> Diff {
+    if !has_keys(path) {
+        return diff;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
+    let end = name.rsplit_once('.').map_or("", |(_, end)| end);
+    let named = name.starts_with(".env") || matches!(end, "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "env");
+    let line = |(ix, line): (usize, &str)| match line.strip_prefix(' ') {
+        // Behind the three lines at the top of a diff.
+        Some(line) if ix > 2 => format!(" {}\n", cover(line.trim_end_matches('\n'), named)),
+        _ => line.into(),
+    };
+    Diff { text: diff.text.split_inclusive('\n').enumerate().map(line).collect(), ..diff }
+}
+
+/// Leaves the name before a value when lines have one, and signs such as brackets. All else goes.
+fn cover(line: &str, named: bool) -> String {
+    let signs = |text: &str| text.chars().all(|c| c.is_whitespace() || "{}[](),|>-".contains(c));
+    let name = |text: &str| {
+        let text = text.trim().trim_start_matches(['#', '-', ' ']);
+        let text = text.strip_prefix("export ").unwrap_or(text).trim().trim_matches(['"', '\'']);
+        let fits = !text.is_empty() && text.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c));
+        fits.then(|| text.to_string())
+    };
+    let first = line.find(['=', ':']).filter(|_| named).and_then(|at| Some((at, name(&line[..at])?)));
+    let from = match first {
+        Some((at, name)) => {
+            let (sign, value) = line[at..].split_at(1);
+            // The last line of a key in Base64 looks like a name in small letters without a value.
+            let part = sign == "="
+                && name.contains(|c: char| c.is_ascii_lowercase())
+                && value.trim().trim_matches('=').is_empty();
+            if !part && signs(value) {
+                return line.into();
+            }
+            if part { 0 } else { at + 1 }
+        }
+        None if signs(line) => return line.into(),
+        None => 0,
+    };
+    let space = line[from..].len() - line[from..].trim_start().len();
+    format!("{}[secret removed: value]", &line[..from + space])
+}
+
 /// Whether a file outside of the folder is none that holds keys. What else is in it goes through the filter for secrets.
 fn is_open(folder: &Path, real: &Path) -> bool {
     if has_keys(&real.to_string_lossy()) {
@@ -219,6 +270,30 @@ pub fn stamp(folder: &Path, path: &str) -> Option<(SystemTime, u64)> {
 
 /// Reads the disk, and the filter for secrets takes its time.
 pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
+    let diff = app::whole(&plain_name(path), &bytes(folder, path)?).ok_or(BINARY)?;
+    Ok(covered(&of_keys(folder, path).unwrap_or_default(), diff))
+}
+
+/// Like `text`, with all secrets in it. Only for the window of this computer, after a click of the person, and never to keep
+/// or to send.
+pub fn uncovered(folder: &Path, path: &str) -> Result<Diff, &'static str> {
+    let whole = changes::whole(&bytes(folder, path)?).ok_or(BINARY)?;
+    let name = plain_name(path);
+    let mut text = format!("--- a/{name}\n+++ b/{name}\n");
+    for hunk in &whole.hunks {
+        text += &format!("{}\n", hunk.heading);
+        hunk.lines.iter().for_each(|line| text += &format!(" {}\n", line.text));
+    }
+    Ok(Diff { text, cut: whole.cut })
+}
+
+/// Only its ending says something in a diff, which cannot name every file.
+fn plain_name(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect()
+}
+
+fn bytes(folder: &Path, path: &str) -> Result<Vec<u8>, &'static str> {
     let Some(file) = find(folder, path) else {
         let there = below(folder, path).is_some_and(|path| folder.join(path).symlink_metadata().is_ok());
         return Err(match () {
@@ -231,17 +306,12 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
     };
     let mut bytes = Vec::new();
     match std::fs::File::open(file).and_then(|file| file.take(LARGEST + 1).read_to_end(&mut bytes)) {
-        Err(_) => return Err("This file cannot be read."),
-        Ok(0) => return Err("This file is empty."),
-        Ok(_) if heic::is(&bytes) => return Err(heic::CANNOT),
-        Ok(_) if bytes.len() as u64 > LARGEST => return Err(TOO_LARGE),
-        Ok(_) => {}
+        Err(_) => Err("This file cannot be read."),
+        Ok(0) => Err("This file is empty."),
+        Ok(_) if heic::is(&bytes) => Err(heic::CANNOT),
+        Ok(_) if bytes.len() as u64 > LARGEST => Err(TOO_LARGE),
+        Ok(_) => Ok(bytes),
     }
-    // Only its ending says something here, and a diff cannot name every file.
-    let name = path.rsplit('/').next().unwrap_or_default();
-    let plain: String =
-        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    app::whole(&plain, &bytes).ok_or(BINARY)
 }
 
 /// `known` is what the other computer has of it.

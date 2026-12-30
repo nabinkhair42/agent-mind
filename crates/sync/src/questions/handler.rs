@@ -91,6 +91,9 @@ pub struct Live {
     pub tells_context: bool,
     #[serde(default)]
     pub takes_files: bool,
+    /// It names what git ignores. False for a computer that it does not call its own.
+    #[serde(default)]
+    pub lists_ignored: bool,
     #[serde(default)]
     pub answers: bool,
     /// Its sessions can write in an exchange with one of another device.
@@ -367,9 +370,13 @@ pub trait Handler: Send + Sync + 'static {
     fn step_pictures(&self, _id: &str, _step: &str) -> Pictures {
         Err(NOT_ACCEPTED.into())
     }
-    /// The files below a session's folder, like `files`. Here and in the next two, a computer that it does not trust gets
-    /// only what is shared with a team.
+    /// The files below a session's folder, like `files`. A computer that it does not trust gets only what is
+    /// shared with a team, as in `find_file` and `open_file`.
     fn session_files(&self, _session: &str, _sender: &Peer) -> Result<Vec<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// What `session_files` leaves out, for a computer that it trusts. A folder ends with a slash.
+    fn ignored(&self, _session: &str, _open: &[String]) -> Result<Vec<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What a text in the file `from`, or in the session when that is empty, names: the path of a file below the folder.

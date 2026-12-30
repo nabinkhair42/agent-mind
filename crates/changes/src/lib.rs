@@ -175,8 +175,46 @@ pub fn files(folder: &Path) -> Res<Vec<String>> {
     }
     match Repo::open(folder) {
         Ok(repo) => repo.files(folder, None),
-        Err(_) => Ok(short_enough(walk(folder), HashSet::new())),
+        Err(_) => Ok(short_enough(walk(folder).0)),
     }
+}
+
+/// What `files` leaves out: what git ignores, and without git the hidden folders. A folder ends with a slash. Only of those
+/// in `open` it says what lies in them, and not what lies deeper. Never what is in `.git`.
+pub fn ignored(folder: &Path, open: &[String]) -> Res<Vec<String>> {
+    let mut found = match Repo::open(folder) {
+        Ok(repo) => {
+            let here = Repo { root: folder.to_path_buf(), ..repo };
+            let args = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--"];
+            names(&here.need(&args, LIST_BYTES)?)
+        }
+        Err(_) => walk(folder).1,
+    };
+    // So git says that it ignores this folder itself.
+    let itself = found.iter().any(|path| path == "./").then(String::new);
+    for within in itself.iter().chain(open) {
+        found.extend(directly_in(folder, within));
+    }
+    found.retain(|path| !path.split('/').any(|part| part.eq_ignore_ascii_case(".git")));
+    found.sort_unstable();
+    found.dedup();
+    Ok(short_enough(found))
+}
+
+fn directly_in(folder: &Path, within: &str) -> Vec<String> {
+    let place = folder.join(within);
+    let real = |path: &Path| path.canonicalize().ok();
+    let inside = real(&place).zip(real(folder)).is_some_and(|(place, folder)| place.starts_with(folder));
+    if !inside || !within.is_empty() && !is_inside(within) {
+        return Vec::new();
+    }
+    let above = if within.is_empty() { String::new() } else { format!("{within}/") };
+    let entries = std::fs::read_dir(place).into_iter().flatten().flatten();
+    let named = entries.filter_map(|entry| {
+        let end = if entry.file_type().ok()?.is_dir() { "/" } else { "" };
+        Some(format!("{above}{}{end}", entry.file_name().into_string().ok()?))
+    });
+    named.collect()
 }
 
 /// Fails where git cannot say it. With `only` just that file, by its name in the list, or nothing.
@@ -184,12 +222,16 @@ pub fn git_files(folder: &Path, only: Option<&str>) -> Res<Vec<String>> {
     Repo::open(folder)?.files(folder, only)
 }
 
-fn short_enough(listed: Vec<String>, gone: HashSet<String>) -> Vec<String> {
+/// What was cut off can end in the middle of a name.
+fn names(listed: &Out) -> Vec<String> {
+    split(&listed.out[..listed.out.iter().rposition(|b| *b == 0).unwrap_or(0)])
+}
+
+fn short_enough(listed: Vec<String>) -> Vec<String> {
     let mut room = NAME_BYTES;
-    let named = listed
+    listed
         .into_iter()
-        .filter(|path| is_inside(path) && !path.ends_with('/') && !gone.contains(path) && visible(path) == *path);
-    named
+        .filter(|path| is_inside(path) && visible(path) == *path)
         .take(LIST_FILES)
         .take_while(|path| {
             room = room.saturating_sub(path.len() + 3);
@@ -210,9 +252,10 @@ impl Repo {
         };
         let (listed, gone) =
             (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
-        // What was cut off can end in the middle of a name.
-        let whole = listed.out.iter().rposition(|b| *b == 0).unwrap_or(0);
-        let mut files = short_enough(split(&listed.out[..whole]), split(&gone.out).into_iter().collect());
+        let gone: HashSet<String> = split(&gone.out).into_iter().collect();
+        let mut files = names(&listed);
+        files.retain(|path| !path.ends_with('/') && !gone.contains(path));
+        let mut files = short_enough(files);
         // The name of a folder fits all that is in it.
         files.retain(|path| only.is_none_or(|only| path == only));
         Ok(files)
@@ -224,28 +267,29 @@ pub fn is_full(files: &[String]) -> bool {
     files.len() >= LIST_FILES || files.iter().map(|path| path.len() + 3).sum::<usize>() + 1024 > NAME_BYTES
 }
 
-/// The nearest first. Follows no links and leaves out hidden folders.
-fn walk(folder: &Path) -> Vec<String> {
+/// The files, the nearest first, and the hidden folders, which it does not go into. Follows no links.
+fn walk(folder: &Path) -> (Vec<String>, Vec<String>) {
     let begun = Instant::now();
     // A folder that holds the person's whole home is no project, and macOS asks the person about some folders in there.
     let whole_home = std::env::home_dir().is_some_and(|home| home.starts_with(folder));
-    let (mut found, mut next) = (Vec::new(), VecDeque::from([String::new()]));
+    let (mut found, mut hidden, mut next) = (Vec::new(), Vec::new(), VecDeque::from([String::new()]));
     while let Some(within) = next.pop_front() {
         let mut entries: Vec<_> = std::fs::read_dir(folder.join(&within)).into_iter().flatten().flatten().collect();
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             if found.len() >= LIST_FILES || begun.elapsed() > WALK {
-                return found;
+                return (found, hidden);
             }
             let (Ok(name), Ok(kind)) = (entry.file_name().into_string(), entry.file_type()) else { continue };
             if kind.is_file() {
                 found.push(format!("{within}{name}"));
-            } else if kind.is_dir() && !whole_home && !name.starts_with('.') {
-                next.push_back(format!("{within}{name}/"));
+            } else if kind.is_dir() && !whole_home {
+                let path = format!("{within}{name}/");
+                if name.starts_with('.') { hidden.push(path) } else { next.push_back(path) }
             }
         }
     }
-    found
+    (found, hidden)
 }
 
 pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {

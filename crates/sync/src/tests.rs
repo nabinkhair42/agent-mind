@@ -105,6 +105,7 @@ impl Handler for App {
             tells_steps: true,
             tells_context: true,
             takes_files: true,
+            lists_ignored: false,
             hands_over: true,
             goes_on: vec!["codex".into()],
             looks: Vec::new(),

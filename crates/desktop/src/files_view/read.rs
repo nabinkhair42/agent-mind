@@ -17,6 +17,8 @@ const ABOVE: usize = 5;
 pub(super) struct Shown {
     pub(super) path: String,
     pub(super) stamp: Stamp,
+    /// With the values that are covered at first.
+    pub(super) uncovered: bool,
     pub(super) body: Body,
 }
 
@@ -33,6 +35,7 @@ pub(super) struct Lines {
     pub(super) covers: Vec<Cover>,
     pub(super) digits: usize,
     pub(super) cut: bool,
+    pub(super) can_uncover: bool,
     /// The same as text, when it is Markdown.
     pub(super) prose: Option<(Entity<TextViewState>, SharedString)>,
     /// The kit learns the width and the colors only while it draws, and then has to be drawn again.
@@ -40,7 +43,7 @@ pub(super) struct Lines {
 }
 
 pub(super) enum Ready {
-    Lines { file: DiffFile, covers: Vec<Cover>, digits: usize, cut: bool, prose: Option<String> },
+    Lines { file: DiffFile, covers: Vec<Cover>, digits: usize, cut: bool, can_uncover: bool, prose: Option<String> },
     Picture(Arc<RenderImage>),
     Plays(PathBuf),
     Nothing(String),
@@ -57,14 +60,17 @@ impl FilesView {
             return;
         }
         self.reading = Some((path.clone(), false));
-        let known =
-            self.next.as_ref().or(self.shown.as_ref()).filter(|shown| shown.path == path).map(|shown| shown.stamp);
+        let uncovered = self.uncovered;
+        let same = |shown: &&Shown| shown.path == path && shown.uncovered == uncovered;
+        let known = self.next.as_ref().or(self.shown.as_ref()).filter(same).map(|shown| shown.stamp);
         self.file_task = cx.spawn_in(window, async move |this, cx| {
             let of = path.clone();
-            let ready = cx.background_spawn(async move { ready(&at, &of, known) }).await;
+            let ready = cx.background_spawn(async move { ready(&at, &of, known, uncovered) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let again = this.reading.take().is_some_and(|(_, again)| again);
                 match ready {
+                    // It was covered or uncovered since, and `again` says so too.
+                    _ if this.uncovered != uncovered => {}
                     Some((stamp, ready)) => this.prepare(path, stamp, ready, window, cx),
                     // The person came back to it before another one was there.
                     None if this.next.as_ref().is_some_and(|next| next.path != path) => {
@@ -93,7 +99,7 @@ impl FilesView {
             Ready::Nothing(why) => Body::Nothing(why.into()),
             Ready::Picture(picture) => Body::Picture(picture),
             Ready::Plays(file) => Body::Plays(file),
-            Ready::Lines { file, covers, digits, cut, prose } => {
+            Ready::Lines { file, covers, digits, cut, can_uncover, prose } => {
                 let diff = cx.new(|cx| {
                     let mut diff = DiffState::new([], cx).with_context_lines(None);
                     diff.set_files([file], cx);
@@ -113,11 +119,11 @@ impl FilesView {
                 });
                 self.colored = Some(cx.observe_in(&diff, window, |this, _, window, cx| this.arrive(window, cx)));
                 let _drawn = cx.observe(&diff, |_, _, cx| cx.notify());
-                Body::Lines(Lines { diff, covers, digits, cut, prose, _drawn })
+                Body::Lines(Lines { diff, covers, digits, cut, can_uncover, prose, _drawn })
             }
         };
         let waits = matches!(body, Body::Lines(_));
-        self.next = Some(Shown { path, stamp, body });
+        self.next = Some(Shown { path, stamp, uncovered: self.uncovered, body });
         if !waits {
             return self.arrive(window, cx);
         }
@@ -134,6 +140,19 @@ impl FilesView {
         if focused {
             self.focus_handle(cx).focus(window, cx);
         }
+        cx.notify();
+    }
+
+    /// Shows the values of a file that can hold keys, or covers them again.
+    pub(super) fn uncover(&mut self, uncovered: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.uncovered == uncovered {
+            return;
+        }
+        self.uncovered = uncovered;
+        if !uncovered {
+            self.put(None, cx);
+        }
+        self.read(window, cx);
         cx.notify();
     }
 
@@ -154,8 +173,8 @@ pub(super) fn go_to(diff: &mut DiffState, line: usize, cx: &mut Context<DiffStat
 }
 
 /// None when it is as it was. Not on the window's thread.
-pub(super) fn ready(at: &Root, path: &str, known: Option<Stamp>) -> Option<(Stamp, Ready)> {
-    let (stamp, shown) = at.read(path, known)?;
+pub(super) fn ready(at: &Root, path: &str, known: Option<Stamp>, uncovered: bool) -> Option<(Stamp, Ready)> {
+    let (stamp, shown) = if uncovered { at.read_uncovered(path, known)? } else { at.read(path, known)? };
     let ready = match shown {
         agentmind_desktop::files::Shown::Nothing(why) => Ready::Nothing(why),
         agentmind_desktop::files::Shown::Picture(picture) => Ready::Picture(picture),
@@ -175,7 +194,7 @@ pub(super) fn ready(at: &Root, path: &str, known: Option<Stamp>) -> Option<(Stam
             let words = words(&text);
             let file = DiffFile::unchanged(name.to_string(), &words);
             let digits = words.lines().count().max(1).ilog10() as usize + 1;
-            Ready::Lines { file, covers, digits, cut: diff.cut, prose }
+            Ready::Lines { file, covers, digits, cut: diff.cut, can_uncover: at.can_uncover(path), prose }
         }
     };
     Some((stamp, ready))

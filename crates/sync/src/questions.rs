@@ -155,6 +155,11 @@ pub(crate) enum Ask {
     SessionFiles {
         session: String,
     },
+    /// Only for a computer that `lists_ignored`. `open` has the ignored folders whose files are wanted too.
+    Ignored {
+        session: String,
+        open: Vec<String>,
+    },
     FindFile {
         session: String,
         from: String,
@@ -334,7 +339,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             fits(&[session, id]) && serde_json::to_string(answer).is_ok_and(|answer| answer.len() <= MAX_TEXT)
         }
         Ask::Suggested { session, id, .. } => fits(&[session, id]),
-        Ask::Background { session, open } | Ask::Suggestions { session, open } => {
+        Ask::Background { session, open } | Ask::Suggestions { session, open } | Ask::Ignored { session, open } => {
             open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID
         }
         Ask::Shell(wanted) => wanted.fits(),

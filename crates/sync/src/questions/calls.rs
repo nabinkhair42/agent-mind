@@ -225,6 +225,11 @@ impl Team {
         self.ask(computer, &Ask::SessionFiles { session: session.into() }).await
     }
 
+    // shortcut: with more than 50 ignored folders open the list stays as it was, ask in parts when somebody opens so many.
+    pub async fn ignored(&self, computer: &str, session: &str, open: &[String]) -> Res<Vec<String>> {
+        self.ask(computer, &Ask::Ignored { session: session.into(), open: open.to_vec() }).await
+    }
+
     pub async fn find_file(&self, computer: &str, session: &str, from: &str, path: &str) -> Res<Option<String>> {
         self.ask(computer, &Ask::FindFile { session: session.into(), from: from.into(), path: path.into() }).await
     }

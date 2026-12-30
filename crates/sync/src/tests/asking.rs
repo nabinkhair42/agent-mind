@@ -228,14 +228,16 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         dan.background(&ana.id(), "s", &open).await.err(),
         dan.end_background(&ana.id(), "s", "one").await.err(),
         dan.branches(&ana.id(), "s").await.err(),
+        dan.ignored(&ana.id(), "s", &[]).await.err(),
     ] {
         assert!(refused.unwrap().to_string().contains("does not accept requests"));
     }
     let (own, theirs) = (cat.live(&ana.id()).await.unwrap(), dan.live(&ana.id()).await.unwrap());
     assert_eq!((own.shows, theirs.shows), (Some(true), Some(false)));
+    assert_eq!((own.lists_ignored, theirs.lists_ignored), (true, false));
     assert_eq!((own.sessions[0].helpers.len(), theirs.sessions[0].helpers.len()), (1, 0));
     let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
-    assert_eq!(older.shows, None);
+    assert_eq!((older.shows, older.lists_ignored), (None, false));
 
     for answer in [Answer::Allow, Answer::AllowSession, says("Red")] {
         assert!(dan.permit(&ana.id(), "s", "p1", &answer).await.is_err());
