@@ -2,7 +2,7 @@
 
 use crate::app::{self, App, Diff, What};
 use crate::pictures::{self, Sent};
-use agentmind_engine::files::{BINARY, TOO_LARGE, stamp, text};
+use agentmind_engine::files::{BINARY, TOO_LARGE, plain, stamp, text};
 pub use agentmind_engine::files::{find, find_from};
 use agentmind_engine::folder::decoded;
 use gpui_kit::RenderImage;
@@ -228,7 +228,7 @@ pub fn playable(file: &Path) -> Option<PathBuf> {
     let start = start.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&start);
     let is_text = start.iter().take(4).all(|byte| byte.is_ascii_graphic() || byte.is_ascii_whitespace())
         && !LETTERS.iter().any(|letters| start.starts_with(letters));
-    (plays(file) && plays(&real) && !is_text).then_some(real)
+    (plays(file) && plays(&real) && !is_text).then(|| plain(real))
 }
 
 fn read(folder: &Path, path: &str) -> Shown {

@@ -63,7 +63,7 @@ fn spelled(path: &str) -> Cow<'_, str> {
 }
 
 /// Windows writes `\\?\` before a path that it looked up, which no person does.
-fn plain(real: PathBuf) -> PathBuf {
+pub fn plain(real: PathBuf) -> PathBuf {
     match real.to_str().and_then(|text| text.strip_prefix(r"\\?\")).filter(|text| !text.starts_with("UNC")) {
         Some(text) => text.into(),
         None => real,
