@@ -2,9 +2,9 @@
 //! `tell:<its number>` in the line above its words finds it again in the conversation, on whatever device that is.
 
 use super::facts::{ago, short};
-use crate::background::{State, Tasks};
 use super::find::States;
 use super::{Store, clip, line, quote};
+use crate::background::{State, Tasks};
 use crate::ingest::Agent;
 use crate::live::{now, seconds};
 use crate::secrets::clean;
@@ -484,14 +484,27 @@ impl Store {
             } else if stand.state == "Needs its person"
                 && !self.conn.prepare_cached(heard)?.exists([&key, &stand.why])?
             {
-                let says = format!("{named} needs its person: {}. Only they can answer it there. Tell your own person.", stand.why);
+                let says = format!(
+                    "{named} needs its person: {}. Only they can answer it there. Tell your own person.",
+                    stand.why
+                );
                 (says, Some(stand.why.clone()))
             } else if row.at < now() - PATIENCE * 3600 {
-                (format!("{named} is not over after {PATIENCE} hours, and you hear no more of it by itself: {}.", stand.says()), None)
+                (
+                    format!(
+                        "{named} is not over after {PATIENCE} hours, and you hear no more of it by itself: {}.",
+                        stand.says()
+                    ),
+                    None,
+                )
             } else {
                 continue;
             };
-            let says = if needs.is_some() { begins } else { format!("{begins}\n{}", self.heard(&key, &row, &stand, program)?) };
+            let says = if needs.is_some() {
+                begins
+            } else {
+                format!("{begins}\n{}", self.heard(&key, &row, &stand, program)?)
+            };
             let mark = Mark::write(Way::Ends, &key, &number.to_string());
             reports.push(Report {
                 number,
@@ -529,7 +542,10 @@ impl Store {
                 facts.extend(self.since(&node, rel, (began, ended), 20)?.map(|all| format!("{what}: {all}")));
             }
             let took = seconds(ended).unwrap_or(since) - since;
-            facts.push(format!("it took {}", if took < 120 { format!("{took} seconds") } else { format!("{} minutes", took / 60) }));
+            facts.push(format!(
+                "it took {}",
+                if took < 120 { format!("{took} seconds") } else { format!("{} minutes", took / 60) }
+            ));
             out += &quote(&facts.join(" · "));
             let others = "SELECT 1 FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2 AND e.at < ?3 LIMIT 1";
             if self.conn.prepare_cached(others)?.exists([&node, began, ended])? {
@@ -627,7 +643,9 @@ impl Store {
         if let Some(began) = &stand.began {
             let ended = stand.ended.clone().unwrap_or_else(|| "~".into());
             for (what, rel) in [("Its commits", "committed"), ("The files it changed", "edited")] {
-                out += &self.since(&node, rel, (began, &ended), 40)?.map_or(String::new(), |all| format!("{what}: {all}\n"));
+                out += &self
+                    .since(&node, rel, (began, &ended), 40)?
+                    .map_or(String::new(), |all| format!("{what}: {all}\n"));
             }
             if let Some(said) = self.said_last(&node, (began, &ended))? {
                 out += &format!("Its last words:\n{}\n", quote(&clip(&clean(said.trim()), RESULT.0)));

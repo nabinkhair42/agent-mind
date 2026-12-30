@@ -129,7 +129,9 @@ fn at_once(shared: Shared, page: &Entity<Settings>) -> Div {
         };
         (1..=agentmind_engine::AT_ONCE.1).map(row).collect()
     };
-    let button = parts::small(parts::normal("at-once", now.to_string())).dropdown_caret(true).accessibility_label(format!("{AT_ONCE}: {now}"));
+    let button = parts::small(parts::normal("at-once", now.to_string()))
+        .dropdown_caret(true)
+        .accessibility_label(format!("{AT_ONCE}: {now}"));
     line(AT_ONCE, div(), Opens::new("at-once", AT_ONCE, page, rows, button).anchor(Anchor::TopRight))
 }
 

@@ -172,11 +172,9 @@ fn run() -> Res<()> {
             let text = handed(&store, &caller, &text, &from)?;
             println!("{}", tell(&store, &folders, &caller, arg(at), &text, back, &choice)?)
         }
-        "tasks" => println!(
-            "{}\n\n{}",
-            mcp::QUOTES,
-            store.tasks(me.as_deref().unwrap_or_default(), &messaging::in_shell())?
-        ),
+        "tasks" => {
+            println!("{}\n\n{}", mcp::QUOTES, store.tasks(me.as_deref().unwrap_or_default(), &messaging::in_shell())?)
+        }
         "start" => {
             let (mut at, mut wanted) = (1, Wanted::default());
             while let Some(option) = arg(at).strip_prefix("--") {

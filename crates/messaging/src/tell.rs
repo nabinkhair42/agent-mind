@@ -118,7 +118,9 @@ pub(crate) fn report(store: &Store) -> Res<()> {
                         let sql = "INSERT OR REPLACE INTO meta(key, value) VALUES ('needs ' || ?1, ?2)";
                         db.execute(sql, [&one.key, why])? > 0
                     }
-                    None => db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0,
+                    None => {
+                        db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0
+                    }
                 };
             }
             if news {

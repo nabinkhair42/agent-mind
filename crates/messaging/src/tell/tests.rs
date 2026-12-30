@@ -336,7 +336,8 @@ fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_me
     let _ = std::fs::remove_file(&transcript);
     let mut store = Store::open(Path::new(":memory:")).unwrap();
     let tx = store.conn.transaction().unwrap();
-    for (id, path) in [("a", "/x/a.jsonl".into()), ("b", transcript.to_string_lossy().into_owned()), ("c", "/x/c.jsonl".into())]
+    for (id, path) in
+        [("a", "/x/a.jsonl".into()), ("b", transcript.to_string_lossy().into_owned()), ("c", "/x/c.jsonl".into())]
     {
         put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
         let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
@@ -396,10 +397,14 @@ fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_me
     assert!(first.len() == 1 && first[0].contains("needs its person: Wants to run ls."), "at once: {first:?}");
     assert_eq!(heard().len(), 1, "once for each question");
 
-    let call = serde_json::json!({ "type": "tool_use", "id": "c1", "name": "Bash", "input": { "command": "cargo test" } });
+    let call =
+        serde_json::json!({ "type": "tool_use", "id": "c1", "name": "Bash", "input": { "command": "cargo test" } });
     row(250, serde_json::json!({ "type": "assistant", "message": { "content": [call] } }));
     let result = serde_json::json!({ "type": "tool_result", "tool_use_id": "c1", "content": "Running" });
-    row(249, serde_json::json!({ "type": "user", "message": { "content": [result] }, "toolUseResult": { "backgroundTaskId": "t1" } }));
+    row(
+        249,
+        serde_json::json!({ "type": "user", "message": { "content": [result] }, "toolUseResult": { "backgroundTaskId": "t1" } }),
+    );
     says("b", "assistant", "The tests run", 240);
     ends("b", 230);
     open(&[("a", "Ready"), ("b", "Ready"), ("c", "Working")]);
@@ -407,7 +412,10 @@ fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_me
     assert_eq!(heard().len(), 1, "it is not over");
 
     let words = "<task-notification><task-id>t1</task-id><status>completed</status></task-notification>";
-    row(100, serde_json::json!({ "type": "user", "origin": { "kind": "task-notification" }, "message": { "content": words } }));
+    row(
+        100,
+        serde_json::json!({ "type": "user", "origin": { "kind": "task-notification" }, "message": { "content": words } }),
+    );
     says("b", "assistant", "All tests pass, and it is pushed.", 90);
     ends("b", 80);
     let reply = "INSERT INTO follow_up(session, text, told, thread, mark, at) VALUES ('a', 'All tests pass', 'session:b', ?1, ?2, unixepoch())";
@@ -442,7 +450,10 @@ fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_me
     assert!(tasks.contains("> last: word word"), "{tasks}");
     assert_eq!(store.borrow().tasks("b", "agentmind").unwrap(), "You gave no session work in the last 7 days.");
     let handed = store.borrow().task_so_far(&format!("tell:{two}"), "a").unwrap().unwrap();
-    assert!(handed.starts_with(&format!("This goes on with tell:{two}, which Work c (session:c) in the project")) && handed.contains("Its last words:\n> word"));
+    assert!(
+        handed.starts_with(&format!("This goes on with tell:{two}, which Work c (session:c) in the project"))
+            && handed.contains("Its last words:\n> word")
+    );
     assert!(store.borrow().task_so_far(&format!("tell:{two}"), "b").unwrap().is_err(), "only the one that gave it");
     let _ = std::fs::remove_dir_all(&dir);
 }

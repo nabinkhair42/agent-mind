@@ -189,7 +189,8 @@ fn handle(store: &Store, program: &str, act: &Act, req: &Value) -> Result<Value,
             if ACTS.contains(&name) {
                 return Ok(acted(act, req, me.as_deref()));
             }
-            if !["recent_work", FIND, "search_knowledge", "read_session", EXCHANGE, WISH, WISHES, TASKS].contains(&name) {
+            if !["recent_work", FIND, "search_knowledge", "read_session", EXCHANGE, WISH, WISHES, TASKS].contains(&name)
+            {
                 return Err((-32602, format!("Unknown tool: {name}")));
             }
             Ok(told(call(store, program, name, &params["arguments"], &me.unwrap_or_default())))
