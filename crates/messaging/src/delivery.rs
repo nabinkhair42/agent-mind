@@ -166,7 +166,14 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
             let (text, pictures) = with_pictures(&homes.data, text, followup.sender.as_deref())?;
             let words = Words { key, text: &text, now: *now, pictures: &pictures, choice };
             let sent = match session.agent {
-                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, &words),
+                Agent::OpenCode => opencode::send(&homes.opencode, &session.session, &words, &|| {
+                    // It can end after `cut_off::go_on` has looked. A new one would go on with the turn, and nobody would
+                    // be told.
+                    if cut_off::unfinished(&homes.data, Agent::OpenCode, &session.session) {
+                        return Err(Error::CutOff);
+                    }
+                    crate::agents::start_opencode()
+                }),
                 _ => vscode::send(
                     &homes.vscode,
                     &session.session,
@@ -339,7 +346,8 @@ pub(super) fn deliver_to(
         // A panic must not keep the follow-ups to other agents waiting.
         let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
         let sure = |e: &Error| {
-            !matches!(e, Error::LastTurnFailed | Error::OtherAccount | Error::IdTaken) && !unsure(&e.to_string())
+            !matches!(e, Error::LastTurnFailed | Error::OtherAccount | Error::CutOff | Error::IdTaken)
+                && !unsure(&e.to_string())
         };
         if let Err(e) = &result
             && followup.chosen_by_agent()
@@ -359,7 +367,7 @@ pub(super) fn deliver_to(
                 change(store, &session.session, |db| turns::stops(db, &session.session, Why::Error))?;
                 "waiting".into()
             }
-            Err(Error::OtherAccount) => "waiting".into(),
+            Err(Error::OtherAccount | Error::CutOff) => "waiting".into(),
             Err(e) => format!("failed: {e}"),
         };
         if matches!(result, Err(Error::IdTaken)) {

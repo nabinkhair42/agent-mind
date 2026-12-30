@@ -8,7 +8,7 @@ use std::net::TcpListener;
 use std::sync::Arc;
 
 fn send(folder: &Path, session: &str, key: &str, text: &str, now: bool, pictures: &[Sent], choice: &Choice) -> Res<()> {
-    super::send(folder, session, &Words { key, text, now, pictures, choice })
+    super::send(folder, session, &Words { key, text, now, pictures, choice }, &|| Err("it runs".into()))
 }
 
 #[test]

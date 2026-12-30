@@ -36,6 +36,9 @@ const RECENT: Duration = Duration::from_secs(24 * 3600);
 /// waits in its queue.
 static COPIES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// Starts the server, or says why not.
+type Start<'a> = &'a dyn Fn() -> Res<()>;
+
 const OFF: &str = "OpenCode's background server is not running on this computer.";
 
 fn plain(why: Error) -> Error {
@@ -251,11 +254,10 @@ fn listed_modes(listed: &Value) -> Vec<Mode> {
 
 const NO_MODE: &str = "OpenCode does not offer this mode here now, so nothing was sent.";
 
-fn switch(state: &Path, session: &str, choice: &Choice) -> Res<()> {
+fn switch(state: &Path, session: &str, choice: &Choice, start: Start) -> Res<()> {
     let change = |what: &str, body: Value| -> Res<()> {
-        let (status, answer) =
-            post(state, &format!("/api/session/{session}/{what}"), body, crate::agents::start_opencode)?
-                .map_err(|e| format!("OpenCode did not say whether it changed the {what}, so nothing was sent: {e}"))?;
+        let (status, answer) = post(state, &format!("/api/session/{session}/{what}"), body, start)?
+            .map_err(|e| format!("OpenCode did not say whether it changed the {what}, so nothing was sent: {e}"))?;
         match status {
             200..=299 => Ok(()),
             _ => Err(refused(&format!("OpenCode did not change the {what}, so nothing was sent"), status, &answer)),
@@ -280,7 +282,7 @@ pub fn turn_model(state: &Path, session: &str, choice: &Choice) -> Res<bool> {
     if server.get("/api/session/active").map_err(plain)?["data"][session].is_null() {
         return Ok(false);
     }
-    switch(state, session, choice).map(|()| true)
+    switch(state, session, choice, &|| Err(OFF.into())).map(|()| true)
 }
 
 fn model(choice: &Choice) -> Res<Value> {
@@ -316,9 +318,9 @@ fn post(state: &Path, path: &str, body: Value, start: impl FnOnce() -> Res<()>) 
 }
 
 /// OpenCode takes no id with a command, so it could arrive twice.
-fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
+fn run(state: &Path, session: &str, name: &str, args: &str, start: Start) -> Res<()> {
     let body = json!({ "name": name, "text": args, "delivery": "queue" });
-    let answer = post(state, &format!("/api/session/{session}/command"), body, crate::agents::start_opencode)?;
+    let answer = post(state, &format!("/api/session/{session}/command"), body, start)?;
     let (status, answer) = answer.map_err(|e| {
         format!("OpenCode did not answer: {e}. This may have arrived. Check the session before you send it again.")
     })?;
@@ -330,14 +332,14 @@ fn run(state: &Path, session: &str, name: &str, args: &str) -> Res<()> {
 
 /// With `now` the running turn reads it after its present step; without one, that begins a turn too. OpenCode takes one
 /// message id only once, so the same `key` never arrives twice.
-pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
+pub fn send(state: &Path, session: &str, words: &Words, start: Start) -> Res<()> {
     let Words { key, text, now, pictures, choice } = *words;
     if *choice != Choice::default() {
-        switch(state, session, choice)?;
+        switch(state, session, choice, start)?;
     }
     // Here a command is a request of its own: in a prompt it would be plain text.
     if let Some((name, args)) = crate::command(text) {
-        return run(state, session, name, args);
+        return run(state, session, name, args, start);
     }
     let now = now || held(&COPIES).remove(session);
     let mut body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": if now { "steer" } else { "queue" } });
@@ -347,12 +349,9 @@ pub fn send(state: &Path, session: &str, words: &Words) -> Res<()> {
             .map(|(mime, data)| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" }))
             .collect();
     }
-    let (status, answer) = post(state, &format!("/api/session/{session}/prompt"), body, crate::agents::start_opencode)?
-        .map_err(|e| {
-            format!(
-                "OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice."
-            )
-        })?;
+    let (status, answer) = post(state, &format!("/api/session/{session}/prompt"), body, start)?.map_err(|e| {
+        format!("OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice.")
+    })?;
     match status {
         200 => Ok(()),
         409 => Err(Error::IdTaken),

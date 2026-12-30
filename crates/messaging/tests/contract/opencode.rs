@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, exit};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use std::{env, fs};
 
 pub const ID: &str = "ses_1";
@@ -42,6 +43,10 @@ struct Server {
     jobs: Vec<Value>,
     mode: String,
     model: Value,
+    /// "crash": once somebody saw that it works, it dies between two questions of one round: the one whether it runs at
+    /// all, and the one for its sessions.
+    dies: Option<Instant>,
+    listed: bool,
 }
 
 fn serve(root: &Path, service: &Path) {
@@ -65,6 +70,8 @@ fn serve(root: &Path, service: &Path) {
         jobs: Vec::new(),
         mode: "build".into(),
         model: json!({ "id": "small", "providerID": "made" }),
+        dies: None,
+        listed: false,
     }));
     let url = format!("http://{}", listener.local_addr().unwrap());
     let new = service.with_extension("new");
@@ -82,8 +89,14 @@ fn serve(root: &Path, service: &Path) {
                 server.lock().unwrap().streams.push(asked.stream);
                 return;
             }
-            let (status, answer) = server.lock().unwrap().answer(&asked);
+            let mut server = server.lock().unwrap();
+            let (status, answer) = server.answer(&asked);
             asked.answer(status, &answer);
+            let whether = asked.path == "/api/session/active" && !server.listed;
+            if whether && server.dies.is_some_and(|at| at < Instant::now()) {
+                exit(1);
+            }
+            server.listed = asked.path.starts_with("/api/session?");
         });
     }
 }
@@ -201,7 +214,7 @@ impl Server {
         let id = id.map_or_else(|| format!("msg_{seq:04}"), String::from);
         let sql = "INSERT INTO session_message VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)";
         // So that no two rows have one time.
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(2));
         self.db.execute(sql, (&id, ID, kind, seq, now(), data.to_string())).unwrap();
         self.db.execute("UPDATE session_v2 SET time_updated = ?1", [now()]).unwrap();
         id
@@ -259,11 +272,7 @@ impl Server {
         self.tell("session.execution.started", json!({}));
         let error = |kind: &str| json!({ "outcome": "failed", "error": { "type": kind, "message": "The made-up model broke." } });
         match text.as_str() {
-            // Once somebody saw that it works.
-            "crash" => drop(std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                exit(1)
-            })),
+            "crash" => self.dies = Some(Instant::now() + Duration::from_millis(500)),
             "waits" => {}
             // After its own limit of five minutes it says so.
             "hush" => self.tell("session.retry.scheduled", json!({ "attempt": 2 })),

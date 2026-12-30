@@ -120,7 +120,8 @@ pub(super) fn start_with(
         }
     };
     let key = uuid()?;
-    let first = || send(state, id, &Words { key: &key, text, now: false, pictures, choice: &Choice::default() });
+    let first =
+        || send(state, id, &Words { key: &key, text, now: false, pictures, choice: &Choice::default() }, &start);
     // With one key the words arrive once, also when only the answer was lost. When nobody knows it after that either, the
     // person sees in the session what became of them.
     match first().or_else(|_| first()) {

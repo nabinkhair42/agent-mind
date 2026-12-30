@@ -18,6 +18,9 @@ pub enum Error {
     /// The session asks its person about the account first, so nothing was sent.
     #[error("This session was started with another Claude account.")]
     OtherAccount,
+    /// OpenCode's server ended in the middle of a turn, and nobody has told the person yet. Nothing was sent.
+    #[error("OpenCode's background server ended in the middle of a turn.")]
+    CutOff,
     #[error("{0} does not say who is signed in.")]
     Unsaid(&'static str),
     /// The person removed its account from AgentMind. With another one nothing may be sent.

@@ -37,6 +37,11 @@ pub fn runs(data: &Path, agent: Agent, session: &str, answered: bool) {
     }
 }
 
+/// Whether a turn ran there of which nobody has seen the end.
+pub fn unfinished(data: &Path, agent: Agent, session: &str) -> bool {
+    folder(data, agent).join(session).exists()
+}
+
 pub fn over(data: &Path, agent: Agent, session: &str) {
     let _ = std::fs::remove_file(folder(data, agent).join(session));
 }
@@ -44,7 +49,7 @@ pub fn over(data: &Path, agent: Agent, session: &str) {
 /// Like `runs`, for a server that is not ours. When it works again after a turn was cut off, nobody has to hear of that any
 /// more.
 pub fn works(store: &Store, data: &Path, agent: Agent, session: &str) {
-    if !is_id(session) || folder(data, agent).join(session).exists() {
+    if !is_id(session) || unfinished(data, agent, session) {
         return;
     }
     runs(data, agent, session, false);
@@ -89,7 +94,7 @@ pub fn go_on(
             continue;
         }
         // A turn that ended since the folder was listed took its file with it.
-        if !folder(data, agent).join(&session).exists() {
+        if !unfinished(data, agent, &session) {
             continue;
         }
         let server = server(&session)?;
