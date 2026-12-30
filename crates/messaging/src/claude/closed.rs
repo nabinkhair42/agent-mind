@@ -45,7 +45,8 @@ mod tests {
     fn only_a_stop_of_the_person_holds_the_queue_and_not_a_program_that_closes() {
         let file = std::env::temp_dir().join(format!("agentmind-closed-{}.jsonl", std::process::id()));
         let store = Store::open(Path::new(":memory:")).unwrap();
-        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/w', '', 0)";
+        let sql =
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/w', '', 0)";
         store.conn.execute(sql, [file.to_str().unwrap()]).unwrap();
         let ends = |row: serde_json::Value| {
             let asks = json!({ "type": "user", "message": { "content": "Fix the cart" } });
