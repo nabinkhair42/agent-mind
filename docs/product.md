@@ -19,6 +19,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
 - Sessions in worktrees stand under their project with the branch, also when the worktree is gone.
 - Search over sessions, messages, commits and files, and commands such as New task.
+- [Export](window/sidebar.md#what-a-person-does-with-a-session) a conversation as a Markdown file, without keys. *The dialog was tried on no system yet.*
 - [Delete a session](adr/0021-delete-a-session.md) from AgentMind, here and for the team.
 - Light, dark and system looks, and six accents.
 - Menus of the app on macOS and Windows. Linux has none on purpose.
@@ -32,8 +33,8 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - The agent's list of things to do.
 - Sub-agents with their task, state, conversation and files, for all but Antigravity.
 - Commands in the background, with a button that ends one, for every provider that tells of them, also on the person's other device.
-- All changed files in one scroll: this session, uncommitted, or the whole branch. Also after a merge, and from the conversation when git finds nothing.
-- The session's commits, and its folder as a tree with each file to read, also on another computer, and with what git ignores on the person's own devices. [What a teammate gets](adr/0024-files-for-teammates.md).
+- All changed files in one scroll: since the branch left the default one, uncommitted, or against another branch. When the folder is gone or has no git, the changes of the session alone. *"Compare against" was not tried between two real devices.*
+- The session's commits, with whether each is on GitHub, and its folder as a tree with each file to read, also on another computer, and with what git ignores on the person's own devices. [What a teammate gets](adr/0024-files-for-teammates.md).
 - Videos and sound files of this device play in Files, [with the player of the system](adr/0043-the-players-of-the-systems.md). *Tried on a Mac with an MP4, a video filmed sideways and an MP3. Never played on Windows and Linux.*
 - [A terminal](adr/0023-terminal.md) with the person's own shell, also [on their other device](adr/0035-a-terminal-on-my-other-device.md). *Not tried on Windows and Linux, nor between two real devices.*
 - Run at a block of shell code in an answer: it runs in that terminal, and the agent hears the result. *Tried with zsh and bash 3.2; fish, PowerShell and newer bash were not run.*

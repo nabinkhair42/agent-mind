@@ -34,7 +34,7 @@
 
 - **Edit** is a pencil below the person's own message. A box takes the place of the bubble and says: "The chat goes on from here in a new session. This one keeps its later messages." What was typed stays until Cancel. It is dimmed for a message with a hidden secret and for one that the graph has only in part. A teammate's words have none.
 - **Branch in new chat** stands in "…" below an answer, only for an agent whose sessions can be forked.
-- Fork, branch and "Continue in another agent" open New task and send nothing before the person does.
+- Fork and branch open New task and send nothing before the person does.
 
 ## Links, files and tables
 

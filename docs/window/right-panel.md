@@ -5,14 +5,16 @@
 ## Changes
 
 - All files stand below each other in one scroll. From 680 px on, a list of the changed files stands beside them. It never shows other files of the project.
-- The menu chooses the session's files, everything uncommitted, or the whole branch. **"This session" shows the files it edited from the state before its first commit**, also when that work is already on the default branch. So others' later work in these files is part of it, and the menu says so.
-- **When git finds nothing, the panel never claims that a session changed nothing** if AgentMind knows of its edits. It takes them from the conversation and says so.
-- When the folder is gone, commits and changes are read from the main checkout, if that is known.
+- The menu has three rows. **All changes** is everything since the branch left the default one, committed or not, and on the default branch what its remote does not have yet. **Uncommitted changes** is what came after the last commit. **Compare against** opens the branches, those here and those of the remote as git knows them, the default one first and then the latest. Nothing is fetched. The choice stays while the session has its tab.
+- So two sessions in one folder show the same changes. The tab Commits says what each one committed.
+- **When the folder is gone or has no git, there is nothing to compare.** Then the changes of the session itself stand there, from its commits in the main checkout or else from the conversation, and one line says why. The panel never claims that a session changed nothing.
+- The size on a card and the line "Worked for 4 min · 3 files" speak of the session alone.
 - Long and generated files are closed at first and say so.
 - Keys: J and K for files, N and P for changes, T to find a file, X to close one, Shift X to close all, W to wrap, S for side by side.
 
 ## Commits, agents and files
 
+- **Each commit says how far it went**, as git knows it without the network: "On GitHub" or "Only on this device", and without a remote on GitHub "Pushed" or "Not pushed". One that git does not find any more says nothing.
 - An open commit, agent or file has the same row on top: back, its title, and what is short and matters.
 - **Files** is the session's folder as a tree, to read only. What git ignores is dimmed, never `.git`: an ignored folder is read once it is open, and the filter finds such a file only by its whole name. In a file whose name says that it can hold keys, such as `.env`, every value is covered. "Show the values" uncovers them on this device only, until the file is out of sight ([decision 0044](../adr/0044-covered-values-can-be-seen.md)). Markdown shows as in the conversation, but at a named line the source comes first. On a teammate's device neither what git ignores nor files that can hold keys are there.
 - **A video or a sound file plays there** with the player of the system ([decision 0043](../adr/0043-the-players-of-the-systems.md)), and never by itself. Space plays and pauses, and the left and right arrows go five seconds. It ends when another file, the list in place of the file, another tab or another session is shown. Where it cannot play, one line says why, with "Open in your usual app". One on another device plays only there, and one line says so.

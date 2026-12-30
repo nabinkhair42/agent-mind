@@ -10,7 +10,7 @@
 | Finished | one panel with a row for each session: its commits, or how many follow-ups wait | "Older sessions", beyond 7 days |
 
 - As soon as a session of another device is there, every card names its device, this one too.
-- **Out of credit** stands in the footer in quiet grey, with the time that the agent named, and the way out below it: "Continue with" another account that has something left, and "Continue in another agent".
+- **Out of credit** stands in the footer in quiet grey, with the time that the agent named, and below it "Continue with" for each other account that has something left. A click on the card opens the session, where the menu of the prompt box also has the other agents.
 - **"Stopped with an error"** is red, and goes as soon as the session works again.
 - A session that waits while its agents still work stands in Working, because nobody has to do anything yet. It still takes a follow-up. When it asks something, it stands in Needs you.
 - A command in the background is a quiet line on the card, which stays in Ready. So is "Waits for Speed up search" or "Awaited by Fix the cart", when two sessions talk. There is never more than one such line.

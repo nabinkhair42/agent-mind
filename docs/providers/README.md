@@ -53,6 +53,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Its commands in the background | yes | yes² | yes | yes | yes²² | no¹⁵ | yes² | no¹⁵ | yes² | no¹⁵ |
 | End one of these commands | yes | yes | yes | yes | no¹⁶ | no¹⁵ | no¹⁶ | no¹⁵ | yes | no¹⁵ |
 | Tokens | yes | yes | yes | yes | yes | no¹⁷ | no¹⁷ | no¹⁷ | yes | yes |
+| Export its conversation | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | How full its context window is | yes | yes | while it is open | while it is open | yes² | yes² | yes² | yes² | yes² | no¹⁷ |
 | What is left of the subscription | yes | yes | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ |
 

@@ -75,4 +75,3 @@ One small button with the same words wherever only the program that has the sess
 - With git, "This folder" is chosen at every start, and "New worktree" asks for the branch to begin at.
 - While the agent starts, nothing can be sent twice. When it fails, the text stays with the reason. Leaving the page keeps the text.
 - Its right panel has what needs no session: uncommitted changes, files and a terminal. A shell goes on in the session when the task starts in the same folder.
-- "Continue in another agent" fills this page and starts nothing.

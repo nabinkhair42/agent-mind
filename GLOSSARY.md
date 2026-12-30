@@ -200,9 +200,13 @@ _Avoid_: Rewind, checkpoint
 To send other words in place of something the person wrote. The work goes on in a new session, without that message and all that came after it.
 _Avoid_: Rewrite, revert
 
-**Continue in another agent**:
-To start a new task in which another agent goes on with the work of a session, in the same folder. Both are one chat from then on.
+**Go on with another agent**:
+To send the next message of a session to an agent of another provider, which is chosen in the prompt box and works in the same folder. Both are one chat from then on.
 _Avoid_: Hand-over, migrate, transfer, switch
+
+**Export**:
+To save the conversation of a session as a file.
+_Avoid_: Download, save as, share
 
 ### What an agent does with another session
 
