@@ -1,4 +1,5 @@
 mod list;
+mod player;
 mod read;
 
 use crate::changes_view::{FindFile, Wrap, folder, note, strip};
@@ -19,6 +20,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, h_flex, v
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use list::Rows;
+use player::Player;
 use read::{Body, Lines, Shown, go_to};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -297,8 +299,23 @@ impl FilesView {
         parts::opened(back, name, at.clone(), Some(folder(within.into(), cx).flex_shrink(1000.)), buttons, cx)
     }
 
-    fn body(&self, shown: &Shown, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The player of the file, which lives only as long as this is asked for with each picture of the window. Another file,
+    /// and the same one after it changed, has another player.
+    fn player(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Player>> {
+        let Some(Shown { path, stamp, body: Body::Plays(file) }) = &self.shown else { return None };
+        let id = SharedString::from(format!("{path} {stamp:?}"));
+        Some(window.use_keyed_state(id, cx, |window, cx| Player::new(file.clone(), window, cx)))
+    }
+
+    fn body(
+        &self,
+        shown: &Shown,
+        player: Option<Entity<Player>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match &shown.body {
+            Body::Plays(_) => div().size_full().children(player).into_any_element(),
             Body::Nothing(why) => note(None, why.clone(), cx).into_any_element(),
             Body::Picture(picture) => {
                 let picture = img(picture.clone())
@@ -424,10 +441,21 @@ impl Render for FilesView {
             .when(self.width < theme::WITH_FILE_LIST, |d| {
                 d.on_action(cx.listener(|this, _: &Back, window, cx| this.browse(window, cx)))
             });
+        let player = self.player(window, cx);
+        let file = file.when_some(player.clone(), |d, player| {
+            d.on_key_down(cx.listener(move |this, event, window, cx| {
+                if this.focus.is_focused(window) {
+                    player.update(cx, |player, cx| {
+                        player.arrow(event, window, cx);
+                        player.space(event, window, cx);
+                    });
+                }
+            }))
+        });
         let file = match &self.shown {
-            Some(shown) => {
-                file.child(self.toolbar(shown, cx)).child(div().flex_1().min_h_0().child(self.body(shown, window, cx)))
-            }
+            Some(shown) => file
+                .child(self.toolbar(shown, cx))
+                .child(div().flex_1().min_h_0().child(self.body(shown, player, window, cx))),
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),
             None => file,
         };
@@ -461,6 +489,47 @@ mod tests {
         });
         cx.run_until_parked();
         view.read_with(cx, |view, _| assert!(view.listed == Some(Ok(())) && !view.full));
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    /// Draws the player alone, and knows the last one.
+    struct Page(Entity<FilesView>, Option<WeakEntity<Player>>);
+
+    impl Render for Page {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let player = self.0.update(cx, |files, cx| files.player(window, cx));
+            self.1 = player.as_ref().map(Entity::downgrade);
+            div().children(player)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_player_is_gone_once_another_file_or_none_is_shown(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-player-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        cx.update(gpui_kit::init);
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            Page(cx.new(|cx| FilesView::new(shared, talk, window, cx)), None)
+        });
+        let mut show = |path: Option<&str>| {
+            page.update(cx, |page, cx| {
+                page.0.update(cx, |files, _| {
+                    let shown =
+                        |path: &str| Shown { path: path.into(), stamp: None, body: Body::Plays(root.join(path)) };
+                    files.shown = path.map(shown);
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            page.read_with(cx, |page, _| page.1.clone())
+        };
+        let first = show(Some("a.mp4")).unwrap();
+        assert!(first.upgrade().is_some());
+        let second = show(Some("b.mp3")).unwrap();
+        assert!(first.upgrade().is_none() && second.upgrade().is_some());
+        assert!(show(None).is_none() && second.upgrade().is_none());
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }
 }

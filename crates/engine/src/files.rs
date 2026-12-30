@@ -13,6 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LARGEST: u64 = 4 << 20;
 
+pub const TOO_LARGE: &str = "This file is too large to show.";
+pub const BINARY: &str = "This file is binary.";
+
 /// The path below the folder, by its words alone. Nothing outside may even be looked at: on Windows a path can name
 /// another computer, and looking connects to it.
 pub fn below(folder: &Path, path: &str) -> Option<PathBuf> {
@@ -231,14 +234,14 @@ pub fn text(folder: &Path, path: &str) -> Result<Diff, &'static str> {
         Err(_) => return Err("This file cannot be read."),
         Ok(0) => return Err("This file is empty."),
         Ok(_) if heic::is(&bytes) => return Err(heic::CANNOT),
-        Ok(_) if bytes.len() as u64 > LARGEST => return Err("This file is too large to show."),
+        Ok(_) if bytes.len() as u64 > LARGEST => return Err(TOO_LARGE),
         Ok(_) => {}
     }
     // Only its ending says something here, and a diff cannot name every file.
     let name = path.rsplit('/').next().unwrap_or_default();
     let plain: String =
         name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    app::whole(&plain, &bytes).ok_or("This file is binary.")
+    app::whole(&plain, &bytes).ok_or(BINARY)
 }
 
 /// `known` is what the other computer has of it.

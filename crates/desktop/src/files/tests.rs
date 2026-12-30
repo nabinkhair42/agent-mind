@@ -61,6 +61,7 @@ fn a_file_is_read_with_limits_and_without_its_secrets() {
     let text = |path: &str| match read(&folder, path) {
         Shown::Text(diff) => diff.text,
         Shown::Picture(picture) => format!("{} wide", picture.size(0).width.0),
+        Shown::Plays(_) => "plays".into(),
         Shown::Nothing(why) => why,
     };
     assert_eq!(
@@ -88,6 +89,37 @@ fn a_file_is_read_with_limits_and_without_its_secrets() {
         assert_eq!(text("link.rs"), "This file cannot be shown.", "a link leads out of the folder");
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_video_or_a_sound_plays_and_nothing_else_with_such_a_name() {
+    let folder = std::env::temp_dir().join(format!("agentmind-plays-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let plays = |path: &str, bytes: &[u8]| {
+        std::fs::write(folder.join(path), bytes).unwrap();
+        matches!(read(&folder, path), Shown::Plays(_))
+    };
+    assert!(plays("a.mp4", b"\0\0\0\x18ftypisom"));
+    assert!(plays("A.WAV", b"RIFF\x24\0\0\0WAVEfmt "));
+    assert!(!plays("a.bin", b"\0\0\0\x18ftypisom"));
+    assert!(!plays("none.mp4", b""));
+    let address = "#EXTM3U\nhttps://a.example/a.mp4\n\0";
+    assert!(!plays("list.mp4", address.as_bytes()));
+    assert!(!plays("marked.mp3", format!("\u{feff}{address}").as_bytes()));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(folder.join("a.bin"), folder.join("link.mp4")).unwrap();
+        assert!(playable(&folder.join("link.mp4")).is_none(), "a link leads to something else");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_video_on_another_device_says_where_it_plays() {
+    let says = |path: &str, why: &str| not_sent(path, why.into());
+    assert_eq!(says("docs/a.mov", TOO_LARGE), "This video plays only on the device where it is.");
+    assert_eq!(says("a.mp3", BINARY), "This sound plays only on the device where it is.");
+    assert_eq!([says("a.bin", BINARY), says("a.mp4", "It is away.")], [BINARY, "It is away."]);
 }
 
 #[test]

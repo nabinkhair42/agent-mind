@@ -15,6 +15,7 @@ pub mod mention;
 pub mod notify;
 pub mod paste;
 pub mod pictures;
+pub mod player;
 pub mod queue;
 pub mod ran;
 pub mod settings;

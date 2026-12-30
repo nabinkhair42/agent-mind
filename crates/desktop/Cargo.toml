@@ -32,15 +32,26 @@ serde_json.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSPanel", "NSResponder"] }
+# The player of the system, and the frames that the window takes from it.
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-media", "AVAsset", "AVAssetTrack", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVPlayerItemTrack", "AVVideoComposition", "AVVideoSettings", "objc2-core-video"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFCGTypes"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["CMTime"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["CVPixelBuffer"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
 
 # The icon beside the clock, behind which AgentMind goes on without a window.
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.21", default-features = false }
+# The player of the system. The window library brings both.
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
+windows-core = "0.62"
 # The version in the list of installed apps.
 windows-registry = "0.6.1"
 
 # The same for the tray of a Linux desktop, over D-Bus and without GTK. Its zbus comes with the window library anyway.
 [target.'cfg(target_os = "linux")'.dependencies]
+# Finds GStreamer, which may not be there. The window library brings it.
+libloading = "0.8"
 ksni = { version = "0.3.9", default-features = false, features = ["async-io"] }
 
 [build-dependencies]

@@ -507,6 +507,8 @@ pub fn icon(kind: Option<Kind>) -> Icon {
         Some(Kind::Data) => assets::IconName::FileBraces,
         Some(Kind::Text) => assets::IconName::FileText,
         Some(Kind::Picture) => assets::IconName::Image,
+        Some(Kind::Video) => assets::IconName::FilePlay,
+        Some(Kind::Sound) => assets::IconName::FileMusic,
         None => assets::IconName::File,
     })
 }

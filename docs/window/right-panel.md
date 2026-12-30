@@ -15,6 +15,7 @@
 
 - An open commit, agent or file has the same row on top: back, its title, and what is short and matters.
 - **Files** is the session's folder as a tree, to read only. It leaves out what git ignores. Markdown shows as in the conversation, but at a named line the source comes first. On a teammate's device files that can hold keys are not there.
+- **A video or a sound file plays there** with the player of the system ([decision 0043](../adr/0043-the-players-of-the-systems.md)), and never by itself. Space plays and pauses, and the left and right arrows go five seconds. It ends when another file, the list in place of the file, another tab or another session is shown. Where it cannot play, one line says why, with "Open in your usual app". One on another device plays only there, and one line says so.
 - **Agents** lists those that work on top, with what they do now. Finished ones are one row that opens. One without a recorded end is "unfinished", never "unknown". An agent's instructions stand in a grey box, "From the session", because no person wrote them. It takes no follow-ups.
 
 ## Terminal

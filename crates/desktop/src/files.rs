@@ -2,10 +2,11 @@
 
 use crate::app::{self, App, Diff, What};
 use crate::pictures::{self, Sent};
+use agentmind_engine::files::{BINARY, TOO_LARGE, stamp, text};
 pub use agentmind_engine::files::{find, find_from};
-use agentmind_engine::files::{stamp, text};
 use agentmind_engine::folder::decoded;
 use gpui_kit::RenderImage;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -22,6 +23,8 @@ pub enum Kind {
     Data,
     Text,
     Picture,
+    Video,
+    Sound,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -100,6 +103,8 @@ pub fn kind(name: &str) -> Option<Kind> {
         | "conf" => Kind::Data,
         "md" | "mdx" | "txt" | "log" | "pdf" => Kind::Text,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "svg" | "ico" => Kind::Picture,
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "ogv" | "wmv" => Kind::Video,
+        "mp3" | "m4a" | "aac" | "wav" | "flac" | "ogg" | "oga" | "opus" | "aif" | "aiff" | "wma" => Kind::Sound,
         _ => return None,
     };
     (!stem.is_empty()).then_some(kind)
@@ -108,6 +113,8 @@ pub fn kind(name: &str) -> Option<Kind> {
 pub enum Shown {
     Text(Diff),
     Picture(Arc<RenderImage>),
+    /// A video or a sound, with its whole path.
+    Plays(PathBuf),
     Nothing(String),
 }
 
@@ -166,7 +173,7 @@ impl Root {
         };
         let shown = match file.what {
             What::Same => return None,
-            What::Nothing(why) => Shown::Nothing(why),
+            What::Nothing(why) => Shown::Nothing(not_sent(path, why)),
             What::Picture => pictures::decode(&file.bytes, LONGEST)
                 .map_or(Shown::Nothing("This file cannot be shown.".into()), Shown::Picture),
             What::Text { cut } => Shown::Text(Diff { text: String::from_utf8_lossy(&file.bytes).into_owned(), cut }),
@@ -191,8 +198,44 @@ impl Root {
     }
 }
 
+/// How a sound or a video starts when it starts with letters.
+const LETTERS: [&[u8]; 5] = [b"RIFF", b"FORM", b"OggS", b"fLaC", b"ID3"];
+
+/// Videos and sounds are not sent. The other device says about them only what it says about every such file.
+fn not_sent(path: &str, why: String) -> String {
+    let what = match kind_of(path) {
+        Some(Kind::Video) => "video",
+        Some(Kind::Sound) => "sound",
+        _ => return why,
+    };
+    if ![BINARY, TOO_LARGE].contains(&&*why) {
+        return why;
+    }
+    format!("This {what} plays only on the device where it is.")
+}
+
+fn kind_of(path: &str) -> Option<Kind> {
+    kind(path.rsplit('/').next().unwrap_or_default())
+}
+
+/// Where a video or a sound really is. A link with such a name can lead to a program. And a text with such a name can be
+/// a list of addresses, which the player of a system would ask the internet for.
+pub fn playable(file: &Path) -> Option<PathBuf> {
+    let real = file.canonicalize().ok()?;
+    let plays = |file: &Path| matches!(kind_of(&file.to_string_lossy()), Some(Kind::Video | Kind::Sound));
+    let mut start = Vec::new();
+    std::fs::File::open(&real).ok()?.take(7).read_to_end(&mut start).ok()?;
+    let start = start.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&start);
+    let is_text = start.iter().take(4).all(|byte| byte.is_ascii_graphic() || byte.is_ascii_whitespace())
+        && !LETTERS.iter().any(|letters| start.starts_with(letters));
+    (plays(file) && plays(&real) && !is_text).then_some(real)
+}
+
 fn read(folder: &Path, path: &str) -> Shown {
-    let named = kind(path.rsplit('/').next().unwrap_or_default()) == Some(Kind::Picture);
+    if let Some(file) = find(folder, path).and_then(|file| playable(&file)) {
+        return Shown::Plays(file);
+    }
+    let named = kind_of(path) == Some(Kind::Picture);
     let picture = find(folder, path).filter(|_| named).and_then(|file| pictures::read(&file, LONGEST));
     picture
         .map(Shown::Picture)

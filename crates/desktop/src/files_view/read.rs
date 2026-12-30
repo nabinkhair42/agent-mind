@@ -4,6 +4,7 @@ use agentmind_desktop::files::{Root, Stamp};
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,13 +16,14 @@ const ABOVE: usize = 5;
 
 pub(super) struct Shown {
     pub(super) path: String,
-    stamp: Stamp,
+    pub(super) stamp: Stamp,
     pub(super) body: Body,
 }
 
 pub(super) enum Body {
     Lines(Lines),
     Picture(Arc<RenderImage>),
+    Plays(PathBuf),
     Nothing(SharedString),
 }
 
@@ -40,6 +42,7 @@ pub(super) struct Lines {
 pub(super) enum Ready {
     Lines { file: DiffFile, covers: Vec<Cover>, digits: usize, cut: bool, prose: Option<String> },
     Picture(Arc<RenderImage>),
+    Plays(PathBuf),
     Nothing(String),
 }
 
@@ -89,6 +92,7 @@ impl FilesView {
         let body = match ready {
             Ready::Nothing(why) => Body::Nothing(why.into()),
             Ready::Picture(picture) => Body::Picture(picture),
+            Ready::Plays(file) => Body::Plays(file),
             Ready::Lines { file, covers, digits, cut, prose } => {
                 let diff = cx.new(|cx| {
                     let mut diff = DiffState::new([], cx).with_context_lines(None);
@@ -155,6 +159,7 @@ pub(super) fn ready(at: &Root, path: &str, known: Option<Stamp>) -> Option<(Stam
     let ready = match shown {
         agentmind_desktop::files::Shown::Nothing(why) => Ready::Nothing(why),
         agentmind_desktop::files::Shown::Picture(picture) => Ready::Picture(picture),
+        agentmind_desktop::files::Shown::Plays(file) => Ready::Plays(file),
         agentmind_desktop::files::Shown::Text(diff) => {
             let markdown = [".md", ".mdx", ".markdown"].iter().any(|end| path.to_ascii_lowercase().ends_with(end))
                 && diff.text.len() <= PROSE

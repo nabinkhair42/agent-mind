@@ -34,6 +34,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - Commands in the background, with a button that ends one, for every provider that tells of them, also on the person's other device.
 - All changed files in one scroll: this session, uncommitted, or the whole branch. Also after a merge, and from the conversation when git finds nothing.
 - The session's commits, and its folder as a tree with each file to read, also on another computer. [What a teammate gets](adr/0024-files-for-teammates.md).
+- Videos and sound files of this device play in Files, [with the player of the system](adr/0043-the-players-of-the-systems.md). *Never tried: no file was played yet on macOS, Windows or Linux, the code for Windows and Linux was never compiled as a whole, and the tests were not run.*
 - [A terminal](adr/0023-terminal.md) with the person's own shell, also [on their other device](adr/0035-a-terminal-on-my-other-device.md). *Not tried on Windows and Linux, nor between two real devices.*
 - Run at a block of shell code in an answer: it runs in that terminal, and the agent hears the result. *Tried with zsh and bash 3.2; fish, PowerShell and newer bash were not run.*
 - How full the context window is, and with what.
