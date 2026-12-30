@@ -102,7 +102,7 @@ Tried on 30 December 2026 with two real packages, a key for the test and a list 
 
 ### Website
 
-`site/` has one download page and a privacy page, built into plain files with Astro. The page picks the Mac (Apple chip) or Windows (64 bit) download for the visitor's system, names the requirement before the click and shows the first-launch steps after it. Linux, phones, unknown systems and browsers without JavaScript go to the install part of the README. The early-access form is gone; `https://api.hitchai.chat/api/early-access` stays as it is and keeps the addresses that were asked for. `am.hitchai.chat` still shows the page for early access from 29 December 2026: the new one goes online after 0.8.9 is public, because its two downloads begin with that version.
+`site/` has one download page and a privacy page, built into plain files with Astro. The page picks the Mac (Apple chip) or Windows (64 bit) download for the visitor's system, names the requirement before the click and shows the first-launch steps after it. Linux, phones, unknown systems and browsers without JavaScript go to the install part of the README. The early-access form is gone; `https://api.hitchai.chat/api/early-access` stays as it is and keeps the addresses that were asked for. `am.hitchai.chat` still shows the page for early access from 29 December 2026: the new one can go online now, because version 0.8.9 is public and has its two downloads.
 
 ## Platforms
 
