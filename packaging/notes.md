@@ -19,6 +19,7 @@
 - Copy in the menu of a session has the session ID, the title and the project ID.
 
 **Fixed**
+- On Linux the packages bring GStreamer along, so videos play without a second step.
 - A message reaches a session that is open in another app under another login. It failed with "open somewhere else".
 - A file can be dropped right after a key was pressed.
 

@@ -28,7 +28,8 @@ cp -R crates/messaging/claude-mod/.claude-plugin crates/messaging/claude-mod/hoo
 touch "$out/debian/control"
 programs=$(cd "$root/usr/bin" && pwd)
 linked=$(cd "$out" && dpkg-shlibdeps -O "$programs/agentmind-desktop" "$programs/agentmind")
-# Loaded while running, so dpkg-shlibdeps cannot see it.
+# Loaded while running, so dpkg-shlibdeps cannot see them: Vulkan, and GStreamer with the plugins that play the usual
+# videos (crates/desktop/src/player/linux.rs). Ubuntu has the same names.
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: agentmind
 Version: $version
@@ -38,7 +39,8 @@ Section: devel
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: ${linked#shlibs:Depends=}, libvulkan1
-Recommends: mesa-vulkan-drivers, git
+Recommends: mesa-vulkan-drivers, git, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base,
+ gstreamer1.0-plugins-good, gstreamer1.0-libav
 Description: Every coding agent session on one screen
 CONTROL
 
@@ -58,6 +60,11 @@ Summary: Every coding agent session on one screen
 License: MIT
 Requires: libvulkan.so.1()(64bit)
 Recommends: git
+Recommends: libgstreamer-1.0.so.0()(64bit), libgstapp-1.0.so.0()(64bit)
+# Fedora's names, or openSUSE's.
+Recommends: (gstreamer1-plugins-base or gstreamer-plugins-base)
+Recommends: (gstreamer1-plugins-good or gstreamer-plugins-good)
+Recommends: (gstreamer1-plugin-libav or gstreamer-plugins-libav)
 %description
 Every coding agent session on one screen.
 %install
