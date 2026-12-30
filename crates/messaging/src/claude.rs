@@ -349,7 +349,8 @@ fn quiet(store: &Store, data: &Path) -> Res<Vec<Quiet>> {
 /// With the last follow-up that each had then.
 static ASKED: Mutex<Option<HashMap<String, (i64, Instant)>>> = Mutex::new(None);
 
-/// The engine looks at the time of these files, see `signs`. Windows keeps the old one when an empty file is emptied again.
+/// The engine looks at the time of these files, see `signs`. Windows takes it from a clock that moves in steps of up to
+/// 16 ms, so without an exact one two signs could have the same.
 fn wake(data: &Path, session: &str) {
     let file = signal(data, session, "state");
     let _ = std::fs::create_dir_all(data.join("claude"))
