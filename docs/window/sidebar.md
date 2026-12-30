@@ -50,6 +50,7 @@ One menu, below its title, on a right click and by keyboard: Rename, Pin, Move t
 - Every session that is opened gets a tab, in the order in which they were opened. Only those of one project stand there. Each keeps its page, the text in its box and its right panel.
 - A cross closes the tab, never the session. Cmd+W or Ctrl+W closes what is in front, and on the board the window.
 - At most twelve, and none after a restart.
+- An archived session loses its tab, also when an agent or another device put it away. The one on screen keeps it until the person leaves it.
 - The title of a session is a button with the session menu. Neither provider nor state stand beside it. One that an agent began says "Started by" and the title of that session. Only when an earlier session of the chat still wants something, a quiet button leads to it.
 
 ## Search

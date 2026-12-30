@@ -825,3 +825,29 @@ fn a_session_moves_to_another_project_with_undo_and_back(cx: &mut TestAppContext
     assert_eq!(shown(cx).0, "shop", "back to its own");
     assert!(shell.read_with(cx, |shell, _| shell.shared.kept().projects.is_empty()));
 }
+
+#[gpui_kit::test]
+fn tabs_of_sessions_that_an_agent_put_away_close_except_the_one_on_screen(cx: &mut TestAppContext) {
+    let (shell, cx) = window("put-away", 800., cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    go(Go::Session("session:b".into()), &shell, cx);
+    let tabs = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.tabs.iter().map(|tab| tab.read(cx).session().id.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(tabs(cx), ["session:a", "session:b"]);
+    let sort = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.sort(false, window, cx)));
+        cx.run_until_parked();
+    };
+    shell.update(cx, |shell, _| {
+        let mut kept = shell.shared.kept();
+        for id in ["session:a", "session:b"] {
+            kept.archived.insert(id.into(), now() + 3600);
+        }
+    });
+    sort(cx);
+    assert_eq!(tabs(cx), ["session:b"]);
+    go(Go::Board, &shell, cx);
+    sort(cx);
+    assert!(tabs(cx).is_empty(), "it closes once the person left it");
+}

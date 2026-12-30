@@ -458,6 +458,11 @@ impl Shell {
                 self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
             }
         }
+        // Put away by an agent or on another device. The one on screen stays until the person leaves it.
+        let kept = self.shared.kept();
+        let gone = |tab: &Entity<SessionView>| kept.archived.contains_key(&tab.read(cx).session().id);
+        self.tabs.retain(|tab| Some(tab) == self.session.as_ref() || !gone(tab));
+        drop(kept);
         self.list_tabs(cx);
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.show(self.sessions.clone(), cx));
