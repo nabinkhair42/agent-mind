@@ -57,7 +57,7 @@ impl Column {
             div().w_full().flex_none().pb(theme::NEAR).child(card).on_prepaint(see).into_any_element()
         };
         if edited {
-            return placed(self.field(cx).into_any_element(), cx);
+            return placed(self.field(window, cx).into_any_element(), cx);
         }
         let state = match () {
             _ if starts => "Starting",

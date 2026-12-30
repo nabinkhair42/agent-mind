@@ -130,6 +130,15 @@ fn a_question_on_the_side_stands_in_the_list_where_the_session_can_answer(cx: &m
 }
 
 #[gpui_kit::test]
+fn a_wish_offers_the_commands_of_the_agent_and_not_our_own(cx: &mut TestAppContext) {
+    let (page, cx) = page("wish-commands", cx);
+    page.update(cx, |page, cx| page.chooser.update(cx, |chooser, _| chooser.wish = Some("session:a wish".into())));
+    typed(&page, session(Agent::Claude), "/", cx);
+    answer(&page, Some(["btw", "wish", "compact", "c", "d"]), cx);
+    assert_eq!(rows(&page, cx), ["compact", "c", "d"]);
+}
+
+#[gpui_kit::test]
 fn a_known_skill_is_a_chip_also_when_it_was_typed_pasted_or_kept(cx: &mut TestAppContext) {
     let (page, cx) = page("known", cx);
     let data = std::env::temp_dir().join(format!("agentmind-known-{}", std::process::id()));

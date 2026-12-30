@@ -12,6 +12,8 @@ pub use before::{Before, with_before};
 use chips::token;
 pub use chips::with_chips;
 pub use drawn::{add_button, with_list};
+#[cfg(test)]
+pub use pictures::Source;
 pub use pictures::{boxed, page, pasted, row as pictures_row};
 
 use super::looks;
@@ -172,6 +174,9 @@ pub struct Chooser {
     target: Option<Target>,
     /// The text goes into a copy of a session, which cannot begin with a command. A skill can be named in it.
     pub copies: bool,
+    /// The key of the draft of a wish, for the box in which one is written. Copies that come late go there, and
+    /// AgentMind's own commands are not offered, because the box of the session takes those.
+    pub wish: Option<String>,
     /// None until they have been read.
     files: Option<Reply<Arc<Files>>>,
     commands: Option<Reply<Vec<Command>>>,
@@ -230,6 +235,7 @@ impl Chooser {
             text: text.clone(),
             target: None,
             copies: false,
+            wish: None,
             files: None,
             commands: None,
             reading: [Task::ready(()), Task::ready(())],

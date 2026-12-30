@@ -115,6 +115,8 @@ impl Main {
     /// Reads what the person left only now, because the AgentMind before this one may just have saved it.
     fn begin(self: &Rc<Self>, engine: Arc<Backend>, cx: &mut App) {
         let changed = self.changes.0.clone();
+        let drafts = Drafts::load();
+        drafts.keep_files_of_wishes(&engine.data());
         engine.start(move || {
             // A full channel means the window already knows it is out of date.
             let _ = changed.try_send(());
@@ -129,7 +131,7 @@ impl Main {
         let updates = cx.new(|cx| Updates::new(Source::find(), layout.clone(), failed, cx));
         let shared = ui::Shared {
             backend: engine,
-            drafts: Arc::new(Mutex::new(Drafts::load())),
+            drafts: Arc::new(Mutex::new(drafts)),
             said: Default::default(),
             saving: Rc::default(),
             busy: Rc::default(),

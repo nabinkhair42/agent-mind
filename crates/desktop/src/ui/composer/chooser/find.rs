@@ -166,13 +166,15 @@ impl Chooser {
         // An agent's own one never reaches it from here.
         let (btw, ours) = (self.btw(), !skill);
         let theirs = self.commands.iter().flatten().flatten();
-        let theirs = theirs.filter(move |command| !refused && !(skill && own(&command.name)));
+        let wish = self.wish.is_some();
+        let theirs = theirs
+            .filter(move |command| !refused && !(skill && own(&command.name)) && !(wish && command.name == "wish"));
         btw.into_iter().chain(theirs.filter(move |command| !(ours && command.name == BTW.name)))
     }
 
     fn btw(&self) -> Option<&'static Command> {
         let Some(Target::Session { agent, computer, .. }) = &self.target else { return None };
-        (!self.names_skill() && can(*agent, computer.is_some())).then_some(&*BTW)
+        (!self.names_skill() && self.wish.is_none() && can(*agent, computer.is_some())).then_some(&*BTW)
     }
 
     pub(super) fn sessions(&self, words: &str) -> Vec<Arc<Session>> {

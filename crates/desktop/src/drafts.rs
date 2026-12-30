@@ -10,14 +10,16 @@ use crate::graph::Agent;
 use crate::kept;
 use crate::mention;
 use crate::pictures::{cleaned, noted, split};
-use agentmind_engine::Folders;
+use agentmind_engine::{Folders, attached};
 pub use before::before;
 use choices::{Chosen, ChosenMode};
 use sent::Sent;
 pub use sent::{Another, Look, Next, Pending};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 const FILE: &str = "drafts.json";
 /// Behind the id of a session: the key of the wish that is being written there.
@@ -192,6 +194,17 @@ impl Drafts {
             chosen: self.chosen.clone(),
             modes,
             ..Self::default()
+        }
+    }
+
+    /// Before the engine cleans up old copies: a wish that is still being written keeps its pictures and files, as a
+    /// saved one does.
+    pub fn keep_files_of_wishes(&self, data: &Path) {
+        let wishes = self.texts.iter().filter(|(key, _)| key.ends_with(WISH));
+        for (_, copy) in
+            wishes.flat_map(|(_, text)| attached::pack(data, text).map(|(_, files)| files).unwrap_or_default())
+        {
+            let _ = std::fs::File::options().write(true).open(copy).map(|file| file.set_modified(SystemTime::now()));
         }
     }
 

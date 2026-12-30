@@ -167,9 +167,9 @@ impl Chooser {
         }
     }
 
-    /// The session that the text is for. None for a new task, which has a box of its own.
+    /// The draft that the text is for. None for a new task, which has a box of its own.
     fn session(&self) -> Option<String> {
-        if let Some(Target::Session { id, .. }) = &self.target { Some(id.clone()) } else { None }
+        if let Some(Target::Session { id, .. }) = &self.target { self.wish.clone().or(Some(id.clone())) } else { None }
     }
 
     pub(super) fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -249,7 +249,7 @@ impl Chooser {
         let names: Vec<String> = files.iter().map(|path| mention::mention(path)).collect();
         self.shared.drafts().named.extend(names.iter().cloned().zip(files.into_iter().map(Named::File)));
         if let Some(to) = to.filter(|to| self.session().as_ref() != Some(to)) {
-            // Another session is in the box now, so they wait in the box of theirs.
+            // Another session or wish is in the box now, so they wait in the box of theirs.
             let paths: Vec<String> = held.into_iter().map(|held| held.path).collect();
             self.shared.drafts().add_later(&to, &with(&names.join(" "), &paths));
             return self.shared.save_drafts(cx);
@@ -295,7 +295,7 @@ impl Chooser {
         })
     }
 
-    fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix < self.pictures.held.len()
             && let Some(image) = self.pictures.held.remove(ix).image
         {

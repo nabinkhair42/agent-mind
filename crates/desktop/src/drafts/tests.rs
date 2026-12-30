@@ -25,6 +25,26 @@ fn a_draft_keeps_its_pictures_over_a_restart_and_the_conversation_finds_it_by_it
     assert_eq!(drafts.sentence(&below), text);
 }
 
+#[test]
+fn the_draft_of_a_wish_keeps_its_pictures_from_being_cleaned_up() {
+    let data = std::env::temp_dir().join(format!("agentmind-wish-draft-{}", std::process::id()));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let keep = || agentmind_engine::pictures::keep(&data, &png.get_ref()[..]).unwrap().unwrap();
+    let (wished, sent) = (keep(), keep());
+    let old = SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 60 * 60);
+    for copy in [&wished, &sent] {
+        std::fs::File::options().write(true).open(copy).unwrap().set_modified(old).unwrap();
+    }
+    let mut drafts = Drafts::default();
+    drafts.write(&format!("a{WISH}"), crate::pictures::with("Later", std::slice::from_ref(&wished)));
+    drafts.write("a", crate::pictures::with("Now", std::slice::from_ref(&sent)));
+    drafts.keep_files_of_wishes(&data);
+    let changed = |copy: &String| std::fs::metadata(copy).unwrap().modified().unwrap();
+    assert!(changed(&wished) > old && changed(&sent) == old);
+    let _ = std::fs::remove_dir_all(data);
+}
+
 fn row(id: i64, text: &str) -> Followup {
     Followup { id, text: text.into(), editable: true, at: Some(0), ..Followup::default() }
 }
