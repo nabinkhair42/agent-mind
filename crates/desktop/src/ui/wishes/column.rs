@@ -101,9 +101,9 @@ impl Column {
     pub fn show(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let target = Some(Target::session(&session));
         self.session = session;
-        let draft = Some(self.draft());
+        let key = Some(self.key());
         self.chooser.update(cx, |chooser, cx| {
-            chooser.wish = draft;
+            chooser.wish = key;
             chooser.aim(target, window, cx);
         });
         self.recall(window, cx);
@@ -113,6 +113,21 @@ impl Column {
     /// The same one for the whole chat.
     fn draft(&self) -> String {
         self.session.earlier.last().unwrap_or(&self.session.id).clone() + WISH
+    }
+
+    /// Where a picture that is copied goes when the person has gone on meanwhile: an old one has its own, so that the
+    /// picture never lands in another wish.
+    fn key(&self) -> String {
+        match &self.writes {
+            Some(Writes::Old(wish, _)) => format!("{}#{}", self.draft(), wish.id),
+            _ => self.draft(),
+        }
+    }
+
+    fn writes(&mut self, writes: Option<Writes>, cx: &mut Context<Self>) {
+        self.writes = writes;
+        let key = Some(self.key());
+        self.chooser.update(cx, |chooser, _| chooser.wish = key);
     }
 
     /// Another page can have changed the draft.
@@ -142,7 +157,7 @@ impl Column {
         let text = self.chooser.read(cx).whole(cx);
         let changed = text != *was;
         self.let_go();
-        self.writes = changed.then_some(Writes::New);
+        self.writes(changed.then_some(Writes::New), cx);
         if changed {
             self.shared.drafts().give_back(&self.draft(), &text);
             self.shared.save_drafts(cx);
@@ -191,7 +206,7 @@ impl Column {
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.writes, Some(Writes::New)) {
             self.let_go();
-            self.writes = Some(Writes::New);
+            self.writes(Some(Writes::New), cx);
             self.recall(window, cx);
             // The new one comes after the last.
             self.scroll.scroll_to_bottom();
@@ -208,8 +223,11 @@ impl Column {
             self.let_go();
             self.shared.backend.hold_wish(id, true);
             let sentence = self.shared.drafts().sentence(&wish.text);
+            self.writes(Some(Writes::Old(wish, String::new())), cx);
             self.fill(&sentence, window, cx);
-            self.writes = Some(Writes::Old(wish, self.chooser.read(cx).whole(cx)));
+            if let Some(Writes::Old(_, was)) = &mut self.writes {
+                *was = self.chooser.read(cx).whole(cx);
+            }
             // Its files have no chips after a restart, as a pasted text has none.
             self.chooser.update(cx, |chooser, cx| chooser.recognize(window, cx));
         }
@@ -272,7 +290,7 @@ impl Column {
     /// What was typed for a new one stays among the drafts, for the next time.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go();
-        self.writes = None;
+        self.writes(None, cx);
         cx.notify();
         if self.text.focus_handle(cx).is_focused(window) {
             self.focus.focus(window, cx);
@@ -558,6 +576,16 @@ mod tests {
         });
         let all = wishes(cx);
         assert_eq!(all.iter().map(|(_, text)| noted(text)).collect::<Vec<_>>(), ["[Picture]\n@plan.pdf", "[Picture]"]);
+
+        // A picture that is still copied for a new one stays there when the person begins to edit an old one.
+        let before = wishes(cx)[0].1.clone();
+        run(cx, &|column, window, cx| {
+            column.add(window, cx);
+            add(vec![picture()], column, window, cx);
+            column.edit(first, window, cx);
+        });
+        run(cx, &|column, window, cx| column.save(window, cx));
+        assert_eq!((wishes(cx)[0].1.clone(), noted(shared.drafts().text(&draft))), (before, "[Picture]".into()));
 
         // Editing shows its picture. Kept with new words, then taken out.
         run(cx, &|column, window, cx| {
