@@ -145,7 +145,7 @@ pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
                 }
             } else if who == "assistant" && row["message"]["model"] != "<synthetic>" {
                 pass.last.answers(at);
-            } else if who == "user" && texts(content).any(|text| text.starts_with("[Request interrupted")) {
+            } else if cut_by_person(row) == Some(true) {
                 pass.last.stops(at, Why::Stopped, None);
             }
             // It writes this alone when a copy goes on that ends with something else than an answer.
@@ -194,6 +194,18 @@ pub(crate) fn claude_events(row: &Value, pass: &mut Pass) -> Vec<Event> {
         _ => {}
     }
     out
+}
+
+/// None unless this row of Claude Code ends a turn before its end. When the program closes it writes the same words as
+/// after a stop, and marks the row.
+pub fn cut_by_person(row: &Value) -> Option<bool> {
+    if row["type"] != "user" {
+        return None;
+    }
+    if row["interruptedByShutdown"] == true {
+        return Some(false);
+    }
+    texts(&row["message"]["content"]).any(|text| text.starts_with("[Request interrupted")).then_some(true)
 }
 
 /// How many tools a sub-agent waits for after this row, or None once it ended.

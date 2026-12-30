@@ -437,6 +437,33 @@ fn a_session_without_checks_refuses_and_a_closed_one_is_not_opened_by_a_notice()
 }
 
 #[test]
+fn an_account_at_its_limit_gets_no_work_and_the_other_agent_hears_until_when() {
+    let dir = std::env::temp_dir().join(format!("agentmind-full-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let other = crate::accounts::add(&dir, Agent::Claude).unwrap();
+    let homes = Homes { data: dir.clone(), ..Homes::default() };
+    let mut store = sessions(Path::new(":memory:"), &["a", "b", "c"]);
+    let theirs = other.folder.join("projects").join("w").join("c.jsonl");
+    store.conn.execute("UPDATE source SET path = ?1 WHERE session = 'c'", [theirs.to_str().unwrap()]).unwrap();
+    agentmind::usage::claude_limits(&mut store.conn, None, &["five_hour", "100", "-"].map(String::from)).unwrap();
+    let tell = |to: &str| {
+        tell(&store, &homes, Some("a"), "shop", to, "Round once", false).map(drop).map_err(|why| why.to_string())
+    };
+
+    let why = tell("b").unwrap_err();
+    assert!(why.starts_with("Its account is at its limit until 2") && why.contains("Nothing was sent."), "{why}");
+    assert!(queued(&store, "b").unwrap().is_empty());
+    tell("c").expect("the other account has something left");
+
+    // As with an agent that tells no limits and names no time.
+    turns::stops(&store.conn, "c", Why::Credit).unwrap();
+    let why = tell("c").unwrap_err();
+    assert!(why.starts_with("Its account is at its limit, and its agent did not say until when."), "{why}");
+    assert_eq!(queued(&store, "c").unwrap().len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn two_sessions_that_answer_each_other_end_at_the_limit() {
     let homes = Homes::default();
     // Each is on a device of the same person, and each device counts what its own sessions told.

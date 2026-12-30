@@ -30,9 +30,12 @@ pub struct Limit {
 
 impl Limit {
     pub fn is_over(&self, now: i64) -> bool {
-        self.until
-            .or((self.minutes > 0).then(|| self.at.saturating_add(self.minutes * 60)))
-            .is_some_and(|until| until <= now)
+        self.ends().is_some_and(|until| until <= now)
+    }
+
+    /// At the latest, when nobody said it.
+    fn ends(&self) -> Option<i64> {
+        self.until.or((self.minutes > 0).then(|| self.at.saturating_add(self.minutes * 60)))
     }
 
     fn new(agent: Agent, minutes: i64, used: f64, until: Option<i64>, at: i64) -> Self {
@@ -76,6 +79,17 @@ pub fn limits(conn: &Connection) -> Result<Vec<Limit>> {
             Ok(Limit { agent: r.get(0)?, minutes: r.get(1)?, used: r.get(2)?, until: r.get(3)?, at: r.get(4)? })
         })?
         .collect()
+}
+
+/// Until when an account has nothing left, in seconds since 1970. `key` is as in `Limit::agent`. None also when nobody
+/// told it, and when there is money to go on with.
+pub fn used_up(conn: &Connection, key: &str) -> Result<Option<i64>> {
+    let now = live::now();
+    let runs: Vec<_> = limits(conn)?.into_iter().filter(|limit| limit.agent == key && !limit.is_over(now)).collect();
+    if runs.iter().any(|limit| limit.minutes == 0 && limit.used < 100.) {
+        return Ok(None);
+    }
+    Ok(runs.iter().filter(|limit| limit.minutes > 0 && limit.used >= 100.).filter_map(Limit::ends).max())
 }
 
 /// A window that still runs cannot end at another time, so `limits` are of another login. A session of Claude Code
@@ -219,6 +233,28 @@ mod tests {
         assert_eq!(answer(Agent::Claude, json!({ "rate_limits": null })), both, "nobody is signed in now");
         let codex = json!({ "rateLimits": { "primary": { "usedPercent": 7, "windowDurationMins": 300, "resetsAt": 1_767_355_200 }, "secondary": null } });
         assert_eq!(answer(Agent::Codex, codex), [(300, 7., Some(1_767_355_200))]);
+    }
+
+    #[test]
+    fn an_account_is_used_up_until_its_last_full_window_ends() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let now = live::now();
+        let mut until = |windows: &[(i64, f64, i64)]| {
+            let limit = |&(minutes, used, ends): &(i64, f64, i64)| {
+                Limit::new(Agent::Codex, minutes, used, Some(now + ends), now)
+            };
+            let tx = store.conn.transaction().unwrap();
+            keep(&tx, windows.iter().map(limit).collect(), None).unwrap();
+            tx.commit().unwrap();
+            assert_eq!(used_up(&store.conn, "claude").unwrap(), None, "that is another account");
+            used_up(&store.conn, "codex").unwrap().map(|until| until - now)
+        };
+        assert_eq!(until(&[(300, 99., 60), (10_080, 40., 900)]), None);
+        assert_eq!(until(&[(300, 100., 60), (10_080, 40., 900)]), Some(60));
+        assert_eq!(until(&[(300, 100., 60), (10_080, 100., 900)]), Some(900));
+        assert_eq!(until(&[(300, 100., -60)]), None, "it began anew");
+        assert_eq!(until(&[(300, 100., 60), (0, 20., 900)]), None, "money is left");
+        assert_eq!(until(&[(300, 100., 60), (0, 100., 900)]), Some(60));
     }
 
     #[test]

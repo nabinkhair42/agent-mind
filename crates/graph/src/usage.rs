@@ -12,7 +12,7 @@ use crate::secrets::clean;
 use crate::store::Store;
 use crate::{live, rollout, steps};
 pub use context::{Bar, Breakdown, Part, Written, sized, written};
-pub use limits::{Limit, answered, claude as claude_limits, forget_limits, limits};
+pub use limits::{Limit, answered, claude as claude_limits, forget_limits, limits, used_up};
 pub(crate) use meter::Meter;
 use meter::sane;
 pub use price::Cost;

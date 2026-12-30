@@ -3,8 +3,8 @@
 use super::delivery::{change, confirm, fail_abandoned, goes, joins, signal, source, waiting};
 use super::outgoing::fail_old;
 use super::{
-    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, codex, data_folder, is_id, log, modes,
-    opencode, tell, vscode,
+    Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, claude, codex, data_folder, is_id, log,
+    modes, opencode, tell, vscode,
 };
 use crate::exchange::{NUMBER, Told, arrives, runs_here};
 use crate::outgoing::LONGEST;
@@ -520,12 +520,13 @@ pub fn go_on(store: &Store, session: &str) -> Res<()> {
 
 /// `reason` is Claude Code's own word.
 pub fn claude_ended(store: &Store, session: &str, reason: &str) -> Res<()> {
+    check_session(session)?;
     let why = match reason {
+        "aborted" if source(store, session)?.is_some_and(|(path, _)| claude::closes(Path::new(&path))) => return Ok(()),
         "aborted" => Why::Stopped,
         "error" | "refusal" => Why::Error,
         _ => return Ok(()), // Its transcript shows the answer.
     };
-    check_session(session)?;
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| turns::stops(db, session, why))
 }

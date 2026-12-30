@@ -4,6 +4,7 @@
 pub mod account;
 mod asked;
 mod background;
+mod closed;
 pub mod line;
 mod live;
 mod mode;
@@ -31,6 +32,7 @@ use agentmind::store::{Store, clip, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use background::carried;
+pub(crate) use closed::closes;
 use line::{Opens, Rights, Session, in_mode};
 pub(crate) use mode::{last_mode, present};
 use mode::{mode, modes};

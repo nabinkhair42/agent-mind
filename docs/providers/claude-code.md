@@ -96,6 +96,7 @@ The names of the requests are in the types of the Agent SDK 0.3.358 (`sdk.d.ts`)
 ## Stop
 
 - **`$.turn.abort` of the add-on does not end a running command.** It goes on in the background, and Claude works again by itself when it is done. Escape ends it. So the add-on ends exactly these with `TaskStop`, after the turn, because Claude Code refuses that call before. Such a stop leaves no row in the transcript, so only the add-on says that it happened.
+- **A program that closes in a turn writes `[Request interrupted by user]` too**, as after Escape. Then the row has `interruptedByShutdown: true`, and the add-on hears `aborted` for both. So only a row without that mark holds the queue, and AgentMind waits up to two seconds for the row before it takes the word of the add-on for a stop. Read in the program of 2.1.311, and the name is also in 2.1.352. Never seen in a real transcript, and not known: whether Claude's app always closes it that way. Without the mark the queue waits.
 - A session in the background that still works after five seconds is put down with `claude stop`. The next follow-up starts it again.
 
 ## Questions, plans and commands

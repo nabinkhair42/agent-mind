@@ -61,6 +61,9 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     assert_eq!(read_claude(user("", "[Request interrupted by user]")), Some((Stopped, None)));
     assert_eq!(read_claude(user("", "Go on")), Some((Stopped, None)), "nothing was answered yet");
     assert_eq!(read_claude(said("Done")), None);
+    let mut closes = user("", "[Request interrupted by user]");
+    closes["interruptedByShutdown"] = json!(true);
+    assert_eq!(read_claude(closes), None, "its program closed, and nobody stopped it");
     assert_eq!(
         read_claude(failed("rate_limit", json!({"status":"rejected","resetsAt":4102444800_i64}))),
         Some((Credit, Some(4102444800)))

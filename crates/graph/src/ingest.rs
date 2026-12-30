@@ -19,6 +19,7 @@ pub(crate) use pass::{Pass, iso, said_in};
 pub(crate) use project::Project;
 pub use project::main_of_removed;
 use read::Transcript;
+pub use rows::cut_by_person;
 pub(crate) use rows::{
     Event, calls, claude_events, claude_running, edited, last_used, letter, patched, said, texts, unescape_patch,
 };

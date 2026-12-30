@@ -17,6 +17,8 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 
 **The running turn takes the words of another session of the same person** in Claude Code (with the add-on or run by AgentMind), Codex (in its shared server or run by AgentMind), OpenCode, Copilot in VS Code, and Antigravity, Kiro and Grok Build that AgentMind runs. Copilot in a terminal takes them when its hello offers steering. In Cursor and in a Codex program of its own they stand first in the queue. A teammate's words always wait. [What a control room can do with each provider](adr/0038-the-control-room.md#what-it-can-do-with-each-provider).
 
+**`tell` sends nothing to an account at its limit**, and says at once until when. It never chooses another account. Claude Code and Codex tell the limits of the whole account. With every other provider only the session that was refused is known, and mostly without a time. Neither is known of a session on another device, so there the words go. While there is money left beside the subscription, a full window refuses nothing.
+
 ## A session named with `#`
 
 - Nothing tells AgentMind whether a session has its MCP server. So the text is useful without it: a short quote of what `agentmind read` knows, with the time and how to ask.

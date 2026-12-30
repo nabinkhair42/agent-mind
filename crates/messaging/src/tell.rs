@@ -6,11 +6,14 @@ use crate::free::{KEPT, is_free};
 use crate::lead::{HOW, NO_ROLE, leads_any, mode_id};
 use crate::queue::agents_first;
 use crate::runs::{Caller, is_known, may_lead};
-use crate::{Agent, Homes, Res, change, in_shell, signed, source};
+use crate::{Agent, Homes, Res, accounts, change, in_shell, signed, source};
 use agentmind::models::Choice;
 use agentmind::secrets;
 use agentmind::store::{Store, TELL};
 use agentmind::team::Way;
+use agentmind::turns::{self, Why};
+use agentmind::usage;
+use std::path::Path;
 
 /// `to` is an id or a name. Returns the number of this piece of work, by which `Store::read` says how far it is, and
 /// the id of the session. `teller` is the session that gives it, when its agent tells that to the commands it runs, and
@@ -58,9 +61,33 @@ pub fn tell_with(
     if leads && (free || choice != Choice::default() || store.owner(&node)?.is_some()) {
         may_lead(store, caller, &node)?;
     }
+    if let Some(until) = used_up(store, homes, &node)? {
+        return Err(format!("Its account is at its limit{until}. Nothing was sent. Give it the work after that, or ask your person: only they can choose another account.").into());
+    }
     let led = leads && is_known(store, caller);
     let (number, by) = begin(store, (teller, folder), &node, TELL, text, (&choice, led))?;
     hears(store, homes, &by, number, back).map(|()| (number, node))
+}
+
+/// Until when the session has no credit, as words, when that is known on this device. Only Claude Code and Codex tell it of
+/// the whole account. The others say it in the session that was refused.
+fn used_up(store: &Store, homes: &Homes, node: &str) -> Res<Option<String>> {
+    let bare = node.trim_start_matches("session:");
+    let Some((path, _)) = source(store, bare)? else { return Ok(None) };
+    let account = match accounts::of(&homes.data, Path::new(&path)) {
+        Ok(Some(account)) => usage::used_up(&store.conn, &account.id)?,
+        Ok(None) => usage::used_up(&store.conn, Agent::of_source(&path).name())?,
+        Err(_) => None, // It was removed.
+    };
+    let pause = turns::paused(&store.conn)?.remove(bare).filter(|pause| pause.why == Why::Credit);
+    if account.is_none() && pause.is_none() {
+        return Ok(None);
+    }
+    let Some(until) = account.max(pause.and_then(|pause| pause.until)) else {
+        return Ok(Some(", and its agent did not say until when".into()));
+    };
+    let sql = "SELECT ' until ' || strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')";
+    Ok(Some(store.conn.query_row(sql, [until], |r| r.get(0))?))
 }
 
 fn hears(store: &Store, homes: &Homes, teller: &str, number: i64, back: bool) -> Res<()> {
