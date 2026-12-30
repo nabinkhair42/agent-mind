@@ -34,8 +34,15 @@ The most important page: people connect, name and remove their computers here.
 
 ## The other pages
 
-- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, and what goes on by itself. A new version is said once in a toast, never in a dialog, and is installed at a restart that the person chooses. The row AgentMind says the same as the button in the sidebar, has one button for the next step, and "What is new" opens the page of that version.
+- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, and what goes on by itself. The row AgentMind says the state of the updates, and its buttons open [the window for updates](#the-window-for-updates).
 - **Keyboard shortcuts:** a click on the keys records new ones, and Backspace leaves none. Keys that another feature has, that a text box needs or that belong to the system are refused.
 - **Import:** what came from each agent, which files could not be read and why, and where the data is.
 - **Archived sessions:** the latest first, with Unarchive.
 - **Diagnostics:** what AgentMind did for each session, the problems first. It holds no words of a conversation, a command or a file. "Copy report" leaves out titles, folders and names.
+
+## The window for updates
+
+- One window, from the button at the bottom of the sidebar, from "Check for updates" in both menus, and from General. It has the version that is out, the one that runs, the size, what is new, and one button for the next step: Update, the percent, Restart to update, or Try again. A new version is installed only at a restart that the person chooses. A toast says once that it is ready, and leads here.
+- **It opens by itself once after an update**, with what came in the version that runs now. Only over the board, without a waiting question of an agent and while no field has the keyboard. Until then it waits. Never on a first installation: that is when there was no graph before the start.
+- The words of the version that runs are in the program, and those of a newer one come with the signed list. Both are from `packaging/notes.md`. Links go only to `https`, and no picture is fetched.
+- Without words it leads to the page of that version. On Linux it says how the package is updated.

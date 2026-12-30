@@ -1,6 +1,7 @@
 //! The parts of every page, on top of the controls of the kit. What each color means stands in
 //! docs/design.md.
 
+mod dialog;
 mod toast;
 
 use super::{Back, icons, secret};
@@ -9,22 +10,30 @@ use agentmind_desktop::app::Tokens;
 use agentmind_desktop::board::Column;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::words;
+pub use dialog::{Content, ask_for_name, asking, asking_to_lose};
 use gpui_kit::base::ElementExt;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::dialog::{AlertDialog, DialogEntrance};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 pub use toast::{Toast, keep_clear};
+
+/// How far Page Down goes, so that the last lines stay in view.
+pub const PAGE: f32 = 0.8;
+
+/// `pages` are heights of the page, down when that is more than nothing.
+pub fn scroll(page: &ScrollHandle, pages: f32) {
+    let (at, most) = (page.offset(), page.max_offset().y);
+    page.set_offset(point(at.x, (at.y - page.bounds().size.height * pages).clamp(-most, px(0.))));
+}
 
 fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     let button =
@@ -44,6 +53,24 @@ pub fn normal(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 /// For a way to another page, not for an action.
 pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button(id, label).ghost().font_weight(FontWeight::NORMAL)
+}
+
+/// For what takes something away.
+pub fn danger(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    // The kit fills a button at rest with a fifth of this color.
+    let light = theme::danger(cx.theme()).opacity(theme::RED_LIGHT * 5.);
+    button(id, label).custom(red(cx).color(light))
+}
+
+/// The same for a small button that has only an icon.
+pub fn takes_away(button: Button, cx: &App) -> Button {
+    button.custom(red(cx))
+}
+
+fn red(cx: &App) -> ButtonCustomVariant {
+    let red = theme::danger(cx.theme());
+    let lit = red.opacity(theme::RED_POINTED);
+    ButtonCustomVariant::new(cx).foreground(theme::on_tint(red, cx.theme())).hover(lit).active(lit)
 }
 
 pub fn fade_sides(left: Pixels, right: Pixels, ground: Hsla) -> impl Iterator<Item = Div> {
@@ -287,67 +314,6 @@ pub fn back(
     back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Option<(&'static str, Button)> {
     Some((words, untold("back", IconName::ChevronLeft, words).on_click(back)))
-}
-
-/// A question before something happens, with `verb` on its button. It comes in the middle of the window and does not
-/// move.
-pub fn asking(
-    alert: AlertDialog,
-    title: impl Into<SharedString>,
-    about: impl Into<SharedString>,
-    verb: &'static str,
-    cx: &App,
-) -> AlertDialog {
-    alert
-        .title(title.into())
-        .description(about.into())
-        .confirm()
-        .ok_text(verb)
-        .width(theme::QUESTION)
-        .centered()
-        .entrance(DialogEntrance::Fade)
-        .p(theme::PAGE)
-        .rounded(theme::CARD_RADIUS)
-        .bg(cx.theme().popover)
-}
-
-pub fn ask_for_name(
-    title: &'static str,
-    about: &'static str,
-    (now, hint): (String, SharedString),
-    window: &mut Window,
-    cx: &mut App,
-    done: impl Fn(String, &mut Window, &mut App) + 'static,
-) {
-    let name = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(now));
-    let (first, done) = (Cell::new(true), Rc::new(done));
-    window.open_alert_dialog(cx, move |alert, window, cx| {
-        if first.replace(false) {
-            name.update(cx, |name, cx| {
-                name.focus(window, cx);
-                name.select_all(window, cx);
-            });
-        }
-        let (written, done) = (name.clone(), done.clone());
-        asking(alert, title, about, "Rename", cx).child(Input::new(&name).aria_label("Name")).on_ok(
-            move |_, window, cx| {
-                let name = written.read(cx).value().to_string();
-                done(name, window, cx);
-                true
-            },
-        )
-    });
-}
-
-/// Before something is gone for good.
-pub fn asking_to_lose(
-    alert: AlertDialog,
-    title: impl Into<SharedString>,
-    about: impl Into<SharedString>,
-    verb: &'static str,
-    cx: &App,
-) -> AlertDialog {
-    asking(alert, title, about, verb, cx).ok_variant(ButtonVariant::Danger)
 }
 
 pub fn small(button: Button) -> Button {

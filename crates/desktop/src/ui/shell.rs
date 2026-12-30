@@ -16,6 +16,7 @@ use super::session_menu::Asked;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
+use super::update_window::UpdateWindow;
 use super::{OpenSession, Shared, folded, notify, now};
 use crate::theme;
 use agentmind_desktop::app::Overview;
@@ -85,6 +86,7 @@ pub struct Shell {
     changed: async_channel::Sender<()>,
     /// The version of a waiting update that the person was told about.
     told: Option<String>,
+    update_window: WeakEntity<UpdateWindow>,
     /// The approvals for which the person was asked.
     asked_already: Vec<i64>,
     /// Ends with the window, so it takes no message from the next one.
@@ -178,6 +180,7 @@ impl Shell {
             search,
             changed,
             told: None,
+            update_window: WeakEntity::new_invalid(),
             asked_already: Vec::new(),
             _reading: reading,
             placing: Task::ready(()),
@@ -212,6 +215,7 @@ impl Shell {
                     this.show(overview, window, cx);
                     // Not in `show`, which also runs before the window can have a dialog.
                     this.ask_approvals(window, cx);
+                    this.show_news(window, cx);
                 });
                 if shown.is_err() {
                     return;
@@ -265,12 +269,13 @@ impl Shell {
             cx.observe_in(&shared.updates, window, |this, updates, window, cx| {
                 let waiting = updates.read(cx).waiting().map(str::to_string);
                 let told = std::mem::replace(&mut this.told, waiting.clone());
-                // General says it already.
-                let there = this.settings.as_ref().is_some_and(|settings| settings.read(cx).page == Page::General);
+                // Where it is said already.
+                let there = this.update_window.upgrade().is_some()
+                    || this.settings.as_ref().is_some_and(|settings| settings.read(cx).page == Page::General);
                 if let Some(version) = waiting.filter(|version| !there && told.as_ref() != Some(version)) {
                     let shell = cx.weak_entity();
                     let show = move |window: &mut Window, cx: &mut App| {
-                        let _ = shell.update(cx, |this, cx| this.show_updates(window, cx));
+                        let _ = shell.update(cx, |this, cx| this.show_updates(false, window, cx));
                     };
                     Toast::new("update", Tone::You, format!("AgentMind {version} is ready"))
                         .about("It starts when AgentMind starts again.")

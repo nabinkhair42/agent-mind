@@ -280,7 +280,8 @@ impl Composer {
                 .on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
         });
         let remove = removable.then(|| {
-            act("remove", assets::IconName::Trash, "Remove the follow-up")
+            let icon = Icon::new(assets::IconName::Trash).with_size(theme::SMALL_ICON);
+            parts::takes_away(act("remove", assets::IconName::Trash, "Remove the follow-up").icon(icon), cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(id, window, cx)))
         });
         actions

@@ -44,6 +44,8 @@ pub fn apply(cx: &mut App) {
     }
     paint(Accent::default(), cx);
     Theme::update(cx, |theme| {
+        // The kit has this one time for its dialogs, and shares it only with what fills a ring.
+        theme.motion.duration_normal = DIALOG_MOVE;
         let toasts = &mut theme.notification;
         toasts.placement = Anchor::BottomRight;
         toasts.max_items = 3;

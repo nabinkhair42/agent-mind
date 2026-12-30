@@ -4,10 +4,9 @@ mod nearby;
 use super::super::Shared;
 use super::super::parts::{self};
 use super::{Note, finish};
-use agentmind_desktop::app::{Computer, HERE, Invited};
+use agentmind_desktop::app::{Computer, HERE, Invited, Reply};
 use agentmind_desktop::settings::{name_problem, time_left};
 use drawn::{computer, drawing};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use nearby::Finder;
@@ -318,16 +317,15 @@ impl Computers {
         let this = cx.entity().downgrade();
         let id = computer.id.clone();
         let name = computer.name.clone();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, id) = (this.clone(), id.clone());
-            let about = "It leaves the whole team for good, and keeps what it already has.";
-            parts::asking_to_lose(alert, format!("Remove {name} from the team?"), about, "Remove", cx).on_ok(
-                move |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Remove, window, cx));
-                    true
-                },
-            )
-        });
+        let about = "It leaves the whole team for good, and keeps what it already has. It can only come back with a new invite.";
+        parts::asking_to_lose(format!("Remove {name} from the team?"), about, "Remove device").open(
+            window,
+            cx,
+            move |_, cx| {
+                this.update(cx, |this, cx| this.work(id.clone(), Act::Remove, cx))
+                    .unwrap_or_else(|_| Task::ready(Ok(())))
+            },
+        );
     }
 
     /// Agents then do what comes from there without a second thought, so the person says so on purpose.
@@ -335,45 +333,56 @@ impl Computers {
         let this = cx.entity().downgrade();
         let id = computer.id.clone();
         let name = computer.name.clone();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, id) = (this.clone(), id.clone());
-            let about = "It can then run commands here, open files of your sessions, and send prompts that count as typed by you. For both ways, do the same there.";
-            parts::asking(alert, format!("Is {name} your own device?"), about, "It is mine", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.act(id.clone(), Act::Mine(true), window, cx));
-                true
-            })
+        let about = "It can then run commands here, open files of your sessions, and send prompts that count as typed by you. For both ways, do the same there.";
+        parts::asking(format!("Is {name} your own device?"), about, "It is mine").open(window, cx, move |_, cx| {
+            this.update(cx, |this, cx| this.work(id.clone(), Act::Mine(true), cx))
+                .unwrap_or_else(|_| Task::ready(Ok(())))
         });
     }
 
     fn act(&mut self, id: String, act: Act, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.shared.backend.clone();
-        self.doing = Some(Doing { id: id.clone(), act, failed: None });
-        cx.notify();
+        let working = self.work(id.clone(), act, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let asked = id.clone();
-            let done = cx.background_spawn(async move {
-                match act {
-                    Act::Disconnect => backend.disconnect(&asked),
-                    Act::Reconnect => backend.reconnect(&asked),
-                    Act::Mine(mine) => backend.set_mine(&asked, mine),
-                    Act::Remove => backend.remove(&asked),
-                }
-            });
-            let not = match act {
-                Act::Disconnect => "It was not disconnected.",
-                Act::Reconnect => "It was not connected.",
-                Act::Mine(_) => "Nothing was changed.",
-                Act::Remove => "It was not removed.",
-            };
-            let failed = done.await.err().map(|e| format!("{not} {e}"));
-            finish(&this, failed.clone(), cx, |this, _, cx| {
+            let Err(why) = working.await else { return };
+            finish(&this, Some(why.clone()), cx, |this, _, cx| {
                 // The person may have begun something with another one since.
-                if this.doing.as_ref().is_some_and(|now| now.id == id) {
-                    this.doing = failed.map(|why| Doing { id, act, failed: Some(why) });
+                if this.doing.is_none() {
+                    this.doing = Some(Doing { id, act, failed: Some(why) });
                 }
-                this.look(cx);
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    fn work(&mut self, id: String, act: Act, cx: &mut Context<Self>) -> Task<Reply<()>> {
+        let backend = self.shared.backend.clone();
+        self.doing = Some(Doing { id: id.clone(), act, failed: None });
+        cx.notify();
+        let asked = id.clone();
+        let doing = cx.background_spawn(async move {
+            match act {
+                Act::Disconnect => backend.disconnect(&asked),
+                Act::Reconnect => backend.reconnect(&asked),
+                Act::Mine(mine) => backend.set_mine(&asked, mine),
+                Act::Remove => backend.remove(&asked),
+            }
+        });
+        let not = match act {
+            Act::Disconnect => "It was not disconnected.",
+            Act::Reconnect => "It was not connected.",
+            Act::Mine(_) => "Nothing was changed.",
+            Act::Remove => "It was not removed.",
+        };
+        cx.spawn(async move |this, cx| {
+            let done = doing.await.map_err(|e| format!("{not} {e}"));
+            let _ = this.update(cx, |this, cx| {
+                if this.doing.as_ref().is_some_and(|now| now.id == id) {
+                    this.doing = None;
+                }
+                this.look(cx);
+            });
+            done
+        })
     }
 }

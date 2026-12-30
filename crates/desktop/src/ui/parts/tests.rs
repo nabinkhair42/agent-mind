@@ -1,6 +1,7 @@
 use super::toast::Toasts;
 use super::*;
 use core::prelude::v1::test;
+use gpui_kit::component::WindowExt as _;
 
 struct Page;
 

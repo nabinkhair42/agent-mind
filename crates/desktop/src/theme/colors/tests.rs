@@ -61,7 +61,7 @@ fn text_can_be_read_wherever_it_stands() {
             [c.canvas, c.composer, c.raised].iter().all(|below| contrast(amber, parse(below)) >= 3.),
             "{look}: the amber ring"
         );
-        // The word for a state, on its tint.
+        // The word for a state, on its tint, and that of a button that takes something away.
         for (color, below) in [c.accent, c.added, c.danger, c.quiet]
             .iter()
             .flat_map(|color| [c.canvas, c.side, c.tray, c.raised, c.composer].map(|below| (*color, below)))
@@ -70,8 +70,12 @@ fn text_can_be_read_wherever_it_stands() {
                 let [r, g, b, _] = parse(color);
                 [r, g, b, strength]
             };
-            let found = contrast(over(strong(c.ink, CLOSER), parse(color)), over(strong(color, TINT), parse(below)));
-            assert!(found >= 4.5, "{look}: {color} on its tint on {below} is {found:.2}");
+            let strengths = if color == c.danger { vec![0., RED_LIGHT, TINT, RED_POINTED] } else { vec![TINT] };
+            for strength in strengths {
+                let tint = over(strong(color, strength), parse(below));
+                let found = contrast(over(strong(c.ink, CLOSER), parse(color)), tint);
+                assert!(found >= 4.5, "{look}: {color} on {strength} of itself on {below} is {found:.2}");
+            }
         }
         // The kit's own strengths: 0.12 for a changed line, 0.3 more for a changed word.
         for tint in [c.removed_tint, c.added_tint] {

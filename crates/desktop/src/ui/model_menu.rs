@@ -7,7 +7,7 @@ use crate::theme;
 use agentmind_desktop::app::{Mode, Model, unchecked};
 use agentmind_desktop::task::{self, Picked};
 use agentmind_desktop::words;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -72,13 +72,10 @@ pub fn modes(
             let Some(asks) = asks.clone() else { return pick(picked.clone(), cx) };
             let pick = pick.clone();
             let picked = picked.clone();
-            let risk = risk.clone();
-            window.open_alert_dialog(cx, move |alert, _, cx| {
-                let (pick, picked) = (pick.clone(), picked.clone());
-                parts::asking_to_lose(alert, asks.clone(), risk.clone(), "Turn on", cx).on_ok(move |_, _, cx| {
-                    pick(picked.clone(), cx);
-                    true
-                })
+            let verb = asks.trim_end_matches('?').to_string();
+            parts::asking_to_lose(asks, risk.clone(), verb).open(window, cx, move |_, cx| {
+                pick(picked.clone(), cx);
+                Task::ready(Ok(()))
             });
         };
         let about = Some(about.to_string().into()).filter(|about: &SharedString| !about.is_empty());

@@ -23,6 +23,7 @@ pub const SECRET_HEIGHT: Pixels = px(9.);
 
 /// No time at all when the system asks for less motion.
 pub const MOVE: Duration = Duration::from_millis(120);
+pub const DIALOG_MOVE: Duration = Duration::from_millis(100);
 
 pub const RADIUS: Pixels = px(8.);
 pub const SMALL_RADIUS: Pixels = px(4.);
@@ -72,10 +73,17 @@ pub const BRANCH: Pixels = px(180.);
 pub const CARD: Pixels = px(300.);
 pub const NOTE_WIDTH: Pixels = px(280.);
 pub const DIALOG_WIDTH: Pixels = px(520.);
-pub const QUESTION: Pixels = px(400.);
+pub const DIALOG: Pixels = px(448.);
+/// Also a dialog whose content needs more.
+pub const QUESTION: Pixels = px(512.);
+pub const DIALOG_RADIUS: Pixels = px(12.);
+pub const DIALOG_TITLE: Pixels = px(16.);
+/// In a window narrower than this, its buttons stand below each other.
+pub const DIALOG_NARROW: Pixels = px(640.);
+/// The button that shows how much is loaded, wide enough for "100%" and its ring.
+pub const PERCENT: Pixels = px(76.);
 /// The names beside what an agent wants to begin.
 pub const FACT: Pixels = px(72.);
-pub const SHORTCUTS: Pixels = px(400.);
 pub const PALETTE: Pixels = px(576.);
 pub const PALETTE_TOP: Pixels = px(80.);
 pub const PALETTE_FIELD: Pixels = px(40.);

@@ -14,7 +14,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
@@ -194,45 +194,37 @@ impl Talks {
         &mut self,
         does: impl FnOnce(&agentmind_desktop::app::App) -> Reply<()> + Send + 'static,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<Reply<()>> {
         let (backend, id) = (self.shared.backend.clone(), self.session.id.clone());
-        self.failed = None;
         cx.spawn(async move |this, cx| {
             let done = cx.background_spawn(async move { does(&backend) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.session.id == id {
-                    (this.failed, this.reading) = (done.err(), None);
+                    this.reading = None;
                     this.read(Duration::ZERO, cx);
-                    cx.notify();
                 }
             });
+            done
         })
-        .detach();
     }
 
     fn ask_to_remove(&self, one: &Exchange, said: &Said, window: &mut Window, cx: &mut Context<Self>) {
         let (this, to, id) = (cx.weak_entity(), one.to(said).session.clone(), said.id);
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, to) = (this.clone(), to.clone());
-            let about = "Its text is gone for good, and the other session never reads it.";
-            parts::asking_to_lose(alert, "Remove this message?", about, "Remove", cx).on_ok(move |_, _, cx| {
-                let to = to.clone();
-                let _ = this.update(cx, |this, cx| this.act(move |backend| backend.remove_followup(&to, id), cx));
-                true
-            })
+        let about = "Its text is gone for good, and the other session never reads it.";
+        parts::asking_to_lose("Remove this message?", about, "Remove message").open(window, cx, move |_, cx| {
+            let to = to.clone();
+            this.update(cx, |this, cx| this.act(move |backend| backend.remove_followup(&to, id), cx))
+                .unwrap_or_else(|_| Task::ready(Ok(())))
         });
     }
 
     fn ask_to_end(&self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (this, key) = (cx.weak_entity(), key.to_string());
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, key) = (this.clone(), key.clone());
-            let about = "Neither session can write in it any more, and what still waits in it is removed. Work that runs goes on.";
-            parts::asking_to_lose(alert, "End this exchange?", about, "End", cx).on_ok(move |_, _, cx| {
-                let key = key.clone();
-                let _ = this.update(cx, |this, cx| this.act(move |backend| backend.end_exchange(&key), cx));
-                true
-            })
+        let about = "Neither session can write in it any more, and what still waits in it is removed. It cannot be taken back. Work that runs goes on.";
+        parts::asking_to_lose("End this exchange?", about, "End exchange").open(window, cx, move |_, cx| {
+            let key = key.clone();
+            this.update(cx, |this, cx| this.act(move |backend| backend.end_exchange(&key), cx))
+                .unwrap_or_else(|_| Task::ready(Ok(())))
         });
     }
 
@@ -374,7 +366,7 @@ impl Talks {
         let how = exchanges::how(said);
         let remove = said.queued.then(|| {
             let (one, said) = (one.clone(), said.clone());
-            let button = parts::small(parts::quiet("remove", "Remove")).text_color(cx.theme().muted_foreground);
+            let button = parts::small(parts::danger("remove", "Remove", cx));
             button.on_click(cx.listener(move |this, _, window, cx| this.ask_to_remove(&one, &said, window, cx)))
         });
         let color =
@@ -464,7 +456,7 @@ impl Talks {
             .children(failed);
         let foot = one.open.then(|| {
             let key = one.key.clone();
-            let end = parts::small(parts::normal("end", "End"))
+            let end = parts::small(parts::danger("end", "End", cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.ask_to_end(&key, window, cx)));
             h_flex()
                 .flex_none()

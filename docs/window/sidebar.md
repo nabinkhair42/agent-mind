@@ -15,7 +15,7 @@ From the top: New task, Search, Board, the pinned projects, the other projects, 
 - The buttons of a row show only on the row under the pointer. The plus of a project begins a new task there.
 - Resting on a session opens a card: the whole title, the last message or what it needs, project, worktree, device and agent. What is not known has no line.
 - Closed, the sidebar is gone completely. Its button never moves, and has a blue dot when a session that the page does not show needs the person.
-- **The user control has the name of this computer**, because AgentMind has no accounts of its own. Beside it stand Settings and, only while there is one, the newer version. A click on that gets it, with a ring and the percent meanwhile, and the next click restarts AgentMind. A red dot means that it could not be installed, and leads to General, which says why. "Check for updates" is in the menu of the control.
+- **The user control has the name of this computer**, because AgentMind has no accounts of its own. Beside it stand Settings and, only while there is one, the newer version. A click on that opens [the window for updates](settings.md#the-window-for-updates). It has a ring and the percent while the version loads, and a red dot when it could not be installed. "Check for updates" is in the menu of the control.
 
 ## Sessions that another one began
 

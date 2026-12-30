@@ -11,7 +11,7 @@ use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -129,13 +129,23 @@ impl Agents {
 
     fn ask_to_remove(&self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let this = this.clone();
-            let about = "Follow-ups then wait until a Claude Code session is closed.";
-            parts::asking_to_lose(alert, "Remove the add-on?", about, "Remove", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.change(AddOn::Remove, window, cx));
-                true
+        let about = "Follow-ups then wait until a Claude Code session is closed. You can add it again here.";
+        parts::asking_to_lose("Remove the add-on?", about, "Remove add-on").open(window, cx, move |_, cx| {
+            this.update(cx, |this, cx| {
+                this.changing = true;
+                cx.notify();
+                let backend = this.shared.backend.clone();
+                let removing = cx.background_spawn(async move { change_add_on(&backend, AddOn::Remove) });
+                cx.spawn(async move |this, cx| {
+                    let done = removing.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.changing = false;
+                        this.check(cx);
+                    });
+                    done
+                })
             })
+            .unwrap_or_else(|_| Task::ready(Ok(())))
         });
     }
 

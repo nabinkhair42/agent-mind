@@ -10,7 +10,7 @@ use agentmind_desktop::settings::{add_on_here, same_login};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::BTreeMap;
@@ -151,25 +151,6 @@ impl Accounts {
         }
     }
 
-    fn change(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&Backend) -> Reply<()> + Send + 'static,
-    ) {
-        self.failed = None;
-        cx.notify();
-        let backend = self.shared.backend.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let failed = cx.background_spawn(async move { change(&backend) }).await.err();
-            finish(&this, failed.clone(), cx, |this, _, cx| {
-                this.failed = failed;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn remove(&mut self, id: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let (backend, agent, asked) = (self.shared.backend.clone(), self.agent, id.clone());
         let folder = cx.background_spawn(async move { backend.account_folder(agent, &asked) });
@@ -177,23 +158,26 @@ impl Accounts {
             let folder = folder.await.map(|folder| shown_path(&folder.to_string_lossy())).unwrap_or_default();
             let about =
                 format!("AgentMind only forgets it. Its login and its sessions stay on this device, in {folder}");
-            let ask = move |alert, _: &mut Window, cx: &mut App| {
-                let (this, id) = (this.clone(), id.clone());
-                parts::asking_to_lose(alert, format!("Remove {name}?"), about.clone(), "Remove", cx).on_ok(
-                    move |_, window, cx| {
-                        let id = id.clone();
-                        let _ = this.update(cx, |this, cx| {
-                            if this.signing.as_ref().is_some_and(|(signing, ..)| signing.as_ref() == Some(&id)) {
-                                this.close(cx);
-                            }
-                            this.signed.remove(&Some(id.clone()));
-                            this.change(window, cx, move |backend| backend.remove_account(&id));
-                        });
-                        true
-                    },
-                )
+            let act = move |_: &mut Window, cx: &mut App| {
+                let id = id.clone();
+                this.update(cx, |this, cx| {
+                    if this.signing.as_ref().is_some_and(|(signing, ..)| signing.as_ref() == Some(&id)) {
+                        this.close(cx);
+                    }
+                    this.signed.remove(&Some(id.clone()));
+                    let backend = this.shared.backend.clone();
+                    let removing = cx.background_spawn(async move { backend.remove_account(&id) });
+                    cx.spawn(async move |this, cx| {
+                        let done = removing.await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                        done
+                    })
+                })
+                .unwrap_or_else(|_| Task::ready(Ok(())))
             };
-            let _ = cx.update(|window, cx| window.open_alert_dialog(cx, ask));
+            let _ = cx.update(|window, cx| {
+                parts::asking_to_lose(format!("Remove {name}?"), about, "Remove account").open(window, cx, act)
+            });
         })
         .detach();
     }
@@ -298,7 +282,7 @@ impl Render for Accounts {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-    use gpui_kit::component::Root;
+    use gpui_kit::component::{Root, WindowExt as _};
 
     #[gpui_kit::test]
     fn a_change_that_failed_is_told_also_when_its_page_was_left(cx: &mut TestAppContext) {
@@ -315,7 +299,13 @@ mod tests {
         let mut told = |leaves: bool| {
             let page = cx.update(|_, cx| cx.new(|_| Accounts::new(shared.clone(), Agent::Codex)));
             cx.update(|window, cx| {
-                page.update(cx, |page, cx| page.change(window, cx, |_| Err("The disk is full.".into())))
+                page.update(cx, |_, cx| {
+                    let why = Some("The disk is full.".to_string());
+                    let ends = async move |this: WeakEntity<Accounts>, cx: &mut AsyncWindowContext| {
+                        finish(&this, why.clone(), cx, |this, _, _| this.failed = why)
+                    };
+                    cx.spawn_in(window, ends).detach();
+                })
             });
             let stays = (!leaves).then_some(page);
             cx.run_until_parked();

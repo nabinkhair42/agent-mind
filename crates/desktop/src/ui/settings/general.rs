@@ -1,11 +1,11 @@
+use super::super::menu::{CheckForUpdates, ShowUpdates};
 use super::super::popup::{Item, Opens, Row};
 use super::super::updates::State;
-use super::super::{RestartToUpdate, Shared, parts, updates};
+use super::super::{Shared, parts, updates};
 use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::{Accent, Look, Tell};
 use agentmind_desktop::settings::closing_quits;
-use agentmind_desktop::update::{New, RELEASES, news};
 use gpui_kit::component::button::{Button, Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -128,41 +128,21 @@ fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
 }
 
 fn versions(shared: Shared, cx: &App) -> Div {
-    let all = shared.updates.clone();
-    let now = all.read(cx);
-    let look = |id: &'static str, label: &'static str| {
-        let all = all.clone();
-        parts::small(parts::normal(id, label)).on_click(move |_, _, cx| all.update(cx, |all, cx| all.look(false, cx)))
+    let now = shared.updates.read(cx);
+    let see = |button: Button| {
+        parts::small(button).on_click(|_, window, cx| window.dispatch_action(Box::new(ShowUpdates), cx))
     };
-    let load = |button: Button, new: &New| {
-        let (all, new) = (all.clone(), new.clone());
-        parts::small(button).on_click(move |_, _, cx| all.update(cx, |all, cx| all.load(new.clone(), cx)))
+    let news = match now.out() {
+        Some(_) => see(parts::main("update", "Show update")),
+        None => see(parts::quiet("news", "What is new")),
     };
-    let arrow = assets::IconName::CircleArrowDown;
-    let button = match &now.state {
-        _ if now.waiting().is_some() => Some(
-            parts::small(parts::main("restart", "Restart to update"))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx)),
-        ),
-        _ if !now.can_look() => None,
-        State::Loading(..) => Some(parts::starts(parts::small(parts::normal("loading", "Update")), arrow, true)),
-        State::Checking => {
-            Some(parts::starts(parts::small(parts::normal("checking", "Check for updates")), arrow, true))
-        }
-        State::Found(new) if new.by_hand() => {
-            Some(parts::small(parts::normal("download", "Download")).on_click(|_, _, cx| cx.open_url(RELEASES)))
-        }
-        State::Found(new) => Some(load(parts::main("update", "Update"), new)),
-        State::Failed(Some(new), _) => Some(load(parts::normal("load-again", "Try again"), new)),
-        State::Failed(None, _) => Some(look("look-again", "Try again")),
-        _ => Some(parts::starts(look("look", "Check for updates"), arrow, false)),
-    };
-    let news = now.out().filter(|_| now.can_look()).map(|version| {
-        let page = news(version);
-        parts::small(parts::quiet("news", "What is new")).on_click(move |_, _, cx| cx.open_url(&page))
+    let look = (now.can_look() && now.out().is_none()).then(|| {
+        let button = parts::small(parts::normal("look", "Check for updates"));
+        parts::starts(button, assets::IconName::CircleArrowDown, matches!(now.state, State::Checking))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(CheckForUpdates), cx))
     });
     let note = now.words().map(Into::into).map_err(Into::into);
-    let buttons = h_flex().flex_none().gap(theme::CLOSE).children(news).children(button);
+    let buttons = h_flex().flex_none().gap(theme::CLOSE).child(news).children(look);
     // As high without the line below the name, which comes and goes.
     let version = row("version-note", updates::name(), note, buttons, cx).min_h(theme::SETTING_ROW + theme::CLOSE);
     let by_itself = now.can_look().then(|| {

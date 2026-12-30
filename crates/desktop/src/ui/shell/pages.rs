@@ -4,6 +4,8 @@ use crate::ui::session_menu::Asked;
 use crate::ui::session_view::{CloseTab, SessionView};
 use crate::ui::settings::Settings;
 use crate::ui::sidebar::Go;
+use crate::ui::update_window::UpdateWindow;
+use crate::ui::updates::VERSION;
 use crate::ui::wishes::OpenWish;
 use crate::ui::{OpenSession, folded};
 use agentmind_desktop::graph::Session;
@@ -215,9 +217,26 @@ impl Shell {
         cx.notify();
     }
 
-    pub(in crate::ui) fn show_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.go(Go::Settings(Page::General), window, cx);
-        self.settings.iter().for_each(|settings| settings.update(cx, |settings, cx| settings.scroll_to_end(cx)));
+    /// `after` is about the version that runs, after an update.
+    pub(in crate::ui) fn show_updates(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            self.update_window = UpdateWindow::open(&self.shared, after, window, cx);
+        }
+    }
+
+    /// Once after an update, by itself. Only over the board and while no field has the keyboard, so it hides no question
+    /// of an agent and takes no key from somebody who writes. Until then it waits.
+    pub(super) fn show_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = !matches!(&self.overview, Some(Ok(overview)) if overview.approvals.is_empty());
+        let away = self.session.is_some() || self.writing || self.settings.is_some();
+        if asked || away || !self.shared.kept().has_news() || window.has_active_dialog(cx) {
+            return;
+        }
+        if window.focused_input(cx).is_none() {
+            self.shared.kept().news = VERSION.into();
+            self.shared.save_kept(cx);
+            self.show_updates(true, window, cx);
+        }
     }
 
     /// Whether they were open.

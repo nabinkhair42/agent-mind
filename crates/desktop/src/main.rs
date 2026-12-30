@@ -34,6 +34,8 @@ fn main() {
         return println!("{VERSION}");
     }
     let folders = Folders::find().map_err(|e| e.to_string());
+    // Before the start, which makes the graph.
+    let first = folders.as_ref().is_ok_and(|folders| !folders.graph().exists());
     let started = folders.as_ref().map_err(String::clone).and_then(|folders| start(folders, SOON));
     let started = match started {
         Ok(Start::Theirs) => return,
@@ -51,6 +53,7 @@ fn main() {
         changes: async_channel::bounded(1),
         front: RefCell::default(),
         alone: RefCell::new(Task::ready(())),
+        first,
     });
     let again = main.clone();
     app.on_reopen(move |cx| again.show(None, cx));
@@ -109,6 +112,8 @@ struct Main {
     /// The window, also while it is closed.
     front: RefCell<Option<(AnyWindowHandle, WeakEntity<ui::Shell>)>>,
     alone: RefCell<Task<()>>,
+    /// No AgentMind ran on this device before.
+    first: bool,
 }
 
 impl Main {
@@ -124,6 +129,8 @@ impl Main {
         let (tell, told) = async_channel::unbounded();
         engine.on_start(move |newer| tell.try_send(newer).is_ok());
         let failed = update::clean();
+        let mut kept = Kept::load();
+        kept.begin(self.first);
 
         let layout = Rc::new(Cell::new(Layout::load()));
         engine.stay_awake(layout.get().awake);
@@ -144,13 +151,16 @@ impl Main {
             sessions: Rc::default(),
             tabs: Rc::default(),
             tab_row: Default::default(),
-            kept: Arc::new(Mutex::new(Kept::load())),
+            kept: Arc::new(Mutex::new(kept)),
             gone: Rc::default(),
             wishes: cx.new(|_| Default::default()),
             terminals: Rc::default(),
             runs: cx.new(|_| ui::runs::Runs::default()),
             updates: updates.clone(),
         };
+        if self.first {
+            shared.save_kept(cx);
+        }
         let (kept, changed) = (shared.kept.clone(), self.changes.0.clone());
         shared.backend.on_archive(move |session| {
             kept.lock().unwrap_or_else(PoisonError::into_inner).put_away(session, ui::now())?;

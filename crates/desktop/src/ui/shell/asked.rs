@@ -14,7 +14,7 @@ use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::task::Source;
 use agentmind_desktop::words;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -168,16 +168,17 @@ impl Shell {
     fn let_go(&self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let (shared, changed) = (self.shared.clone(), self.changed.clone());
         if !session.works() && session.agents_working == 0 && session.behind.is_empty() {
-            return let_go_now(&shared, session, false, changed, window, cx);
+            let letting = let_go_now(&shared, session, false, changed, window, cx);
+            let told = async move |cx: &mut AsyncWindowContext| {
+                let Err(why) = letting.await else { return };
+                let toast = Toast::new("let-go", Tone::Bad, "It was not let go").about(words::plainly(&why));
+                let _ = cx.update(|window, cx| toast.show(window, cx));
+            };
+            return window.spawn(cx, told).detach();
         }
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (shared, session, changed) = (shared.clone(), session.clone(), changed.clone());
-            parts::asking(alert, "Let go of the session?", words::letting_go(&session), "Let go", cx).on_ok(
-                move |_, window, cx| {
-                    let_go_now(&shared, session.clone(), true, changed.clone(), window, cx);
-                    true
-                },
-            )
+        let about = words::letting_go(&session);
+        parts::asking("Let go of this session?", about, "Let go of session").open(window, cx, move |window, cx| {
+            let_go_now(&shared, session.clone(), true, changed.clone(), window, cx)
         });
     }
 
@@ -208,17 +209,14 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let (whole, lacks) = asked.await;
             let _ = cx.update(|window, cx| {
-                window.open_alert_dialog(cx, move |alert, _, cx| {
-                    let (this, session, login) = (this.clone(), session.clone(), login.clone());
-                    let mut about = words::other_account(&login.full(), whole);
-                    if let Some(agent) = lacks {
-                        about = format!("{about} {}", words::no_instructions(agent));
-                    }
-                    let asks = words::go_on_as(&login) + "?";
-                    parts::asking(alert, asks, about, "Continue", cx).on_ok(move |_, window, cx| {
-                        let _ = this.update(cx, |this, cx| this.go_on_as(&session, login.clone(), window, cx));
-                        true
-                    })
+                let mut about = words::other_account(&login.full(), whole);
+                if let Some(agent) = lacks {
+                    about = format!("{about} {}", words::no_instructions(agent));
+                }
+                let asks = words::go_on_as(&login) + "?";
+                parts::asking(asks, about, "Continue").open(window, cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.go_on_as(&session, login.clone(), window, cx));
+                    Task::ready(Ok(()))
                 });
             });
         })
@@ -252,13 +250,13 @@ impl Shell {
 
     /// No agent gets here: only a click gives the role, and only after this question.
     fn lead(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
         if session.lead.is_some() {
             let work = move |backend: &Backend| backend.end_lead(&session.id);
             return self.set_lead(work, "It is no control room any more", window, cx);
         }
         let (all, frees) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
-        window.open_alert_dialog(cx, move |alert, _, cx| {
+        let (chosen, changed) = ((all.clone(), frees.clone()), self.changed.clone());
+        let choices = move |_: &App| {
             let choose = |id: &'static str, words: &'static str, on: &Rc<Cell<bool>>| {
                 let (now, on) = (on.get(), on.clone());
                 let switch = Switch::new(id).accessibility_label(words).checked(now).on_click(move |now, window, _| {
@@ -267,22 +265,24 @@ impl Shell {
                 });
                 h_flex().w_full().gap(theme::NEAR).child(div().flex_1().min_w_0().child(words)).child(switch)
             };
-            let choices = v_flex()
+            v_flex()
                 .w_full()
                 .gap(theme::NEAR)
                 .text_size(theme::BODY)
                 .child(choose("leads-all", "In all projects, not only in its own", &all))
-                .child(choose("leads-free", "It may turn on modes without checks", &frees));
-            let (this, session, all, frees) = (this.clone(), session.clone(), all.clone(), frees.clone());
-            parts::asking(alert, "Make this the control room?", words::ABOUT_LEADS, "Make control room", cx)
-                .child(choices)
-                .on_ok(move |_, window, cx| {
-                    let (id, all, frees) = (session.id.clone(), all.get(), frees.get());
-                    let work = move |backend: &Backend| backend.make_lead(&id, all, frees);
-                    let _ = this.update(cx, |this, cx| this.set_lead(work, "It is the control room now", window, cx));
-                    true
-                })
-        });
+                .child(choose("leads-free", "It may turn on modes without checks", &frees))
+                .into_any_element()
+        };
+        let backend = self.shared.backend.clone();
+        parts::asking("Make this the control room?", words::ABOUT_LEADS, "Make control room").body(choices).open(
+            window,
+            cx,
+            move |window, cx| {
+                let (backend, id, all, frees) = (backend.clone(), session.id.clone(), chosen.0.get(), chosen.1.get());
+                let work = move || backend.make_lead(&id, all, frees).map(|()| String::new());
+                agreed(work, "It is the control room now", changed.clone(), window, cx)
+            },
+        );
     }
 
     fn set_lead(
@@ -364,12 +364,9 @@ impl Shell {
         let wishes = self.shared.wishes.read(cx).of(&session).len();
         let about = words::deleting(&session, self.shared.backend.computers().len() > 1, wishes);
         let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, session) = (this.clone(), session.clone());
-            parts::asking_to_lose(alert, "Delete session?", about.clone(), "Delete", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.delete_now(std::slice::from_ref(&session), window, cx));
-                true
-            })
+        parts::asking_to_lose("Delete this session?", about, "Delete session").open(window, cx, move |window, cx| {
+            this.update(cx, |this, cx| this.delete_now(std::slice::from_ref(&session), window, cx))
+                .unwrap_or_else(|_| Task::ready(Ok(())))
         });
     }
 
@@ -380,14 +377,10 @@ impl Shell {
         let wishes = sessions.iter().map(|session| list.of(session).len()).sum();
         let moved = sessions.iter().filter(|s| s.moved_from.is_some()).count();
         let about = words::deleting_all(project, left, moved, self.shared.backend.computers().len() > 1, wishes);
-        let title = format!("Delete {}?", words::count(sessions.len(), "session"));
+        let verb = format!("Delete {}", words::count(sessions.len(), "session"));
         let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, sessions) = (this.clone(), sessions.clone());
-            parts::asking_to_lose(alert, title.clone(), about.clone(), "Delete", cx).on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.delete_now(&sessions, window, cx));
-                true
-            })
+        parts::asking_to_lose(format!("{verb}?"), about, verb).open(window, cx, move |window, cx| {
+            this.update(cx, |this, cx| this.delete_now(&sessions, window, cx)).unwrap_or_else(|_| Task::ready(Ok(())))
         });
     }
 
@@ -417,19 +410,19 @@ impl Shell {
         cx.notify();
     }
 
-    fn delete_now(&mut self, sessions: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
+    /// The rows are gone from the page then, which says enough.
+    fn delete_now(
+        &mut self,
+        sessions: &[Arc<Session>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Reply<()>> {
         let ids = with_earlier(sessions);
-        let many = (sessions.len() > 1).then(|| words::count(sessions.len(), "session"));
         let (backend, all) = (self.shared.backend.clone(), ids.clone());
         let deleting = cx.background_spawn(async move { backend.delete(&all) });
         cx.spawn_in(window, async move |this, cx| {
-            let done = deleting.await;
+            deleting.await?;
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Err(why) = done {
-                    let what =
-                        if many.is_some() { "The sessions were not deleted" } else { "The session was not deleted" };
-                    return Toast::new("deleted", Tone::Bad, what).about(words::plainly(&why)).show(window, cx);
-                }
                 ids.iter().for_each(|id| this.shared.end_terminals(id, cx));
                 this.shared.kept().forget(&ids);
                 this.shared.drafts().drop_all(&ids);
@@ -443,27 +436,25 @@ impl Shell {
                         false => this.show_board(this.project.clone(), window, cx),
                     }
                 }
-                let done = many.map_or("Session deleted".into(), |many| format!("{many} deleted"));
-                Toast::new("deleted", Tone::Good, done).show(window, cx);
                 this.refresh();
             });
+            Ok(())
         })
-        .detach();
     }
 
     fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(main) = session.worktree.as_ref().and_then(|tree| tree.main.as_ref()) else { return };
         let (backend, name) = (self.shared.backend.clone(), shown_path(&main.to_string_lossy()));
         let changed = self.changed.clone();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (backend, session, name, changed) = (backend.clone(), session.clone(), name.clone(), changed.clone());
-            let what = format!("All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens.");
-            parts::asking(alert, "Bring work back?", what, "Bring back", cx).on_ok(move |_, window, cx| {
-                let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
-                let work = move || backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")));
-                report(work, ["Bringing work back", "Work brought back", "The work was not brought back"], changed.clone(), window, cx);
-                true
-            })
+        let about = format!(
+            "All work of this worktree goes into {name}, where you can look at it and commit it. If you changed the same places there, nothing happens."
+        );
+        parts::asking("Bring this work back?", about, "Bring work back").open(window, cx, move |window, cx| {
+            let (backend, id, name) = (backend.clone(), session.id.clone(), name.clone());
+            let work = move || {
+                backend.bring_back(&id).map(|files| format!("{} changed in {name}.", words::count(files, "file")))
+            };
+            agreed(work, "Work brought back", changed.clone(), window, cx)
         });
     }
 
@@ -483,31 +474,19 @@ impl Shell {
                     }
                 };
                 let (shared, changed) = (this.shared.clone(), this.changed.clone());
-                window.open_alert_dialog(cx, move |alert, _, cx| {
-                    let (shared, changed) = (shared.clone(), changed.clone());
-                    let id = session.id.clone();
-                    let left = left.clone();
-                    parts::asking_to_lose(alert, "Remove worktree?", words::removing(&left), "Remove", cx).on_ok(
-                        move |_, window, cx| {
-                            let backend = shared.backend.clone();
-                            let id = id.clone();
-                            let left = left.clone();
-                            // Windows removes no folder that a program is in.
-                            shared.end_terminals(&id, cx);
-                            let work = move || {
-                                backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into())
-                            };
-                            report(
-                                work,
-                                ["Removing the worktree", "Worktree removed", "The worktree was not removed"],
-                                changed.clone(),
-                                window,
-                                cx,
-                            );
-                            true
-                        },
-                    )
-                });
+                let about = words::removing(&left);
+                parts::asking_to_lose("Remove this worktree?", about, "Remove worktree").open(
+                    window,
+                    cx,
+                    move |window, cx| {
+                        let (backend, id, left) = (shared.backend.clone(), session.id.clone(), left.clone());
+                        // Windows removes no folder that a program is in.
+                        shared.end_terminals(&id, cx);
+                        let work =
+                            move || backend.remove_worktree(&id, &left).map(|_| "Its session is still here.".into());
+                        agreed(work, "Worktree removed", changed.clone(), window, cx)
+                    },
+                );
             });
         })
         .detach();
@@ -521,27 +500,24 @@ fn let_go_now(
     changed: async_channel::Sender<()>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Task<Reply<()>> {
     let (backend, id) = (shared.backend.clone(), session.id.clone());
     let letting = cx.background_spawn(async move { backend.let_go(&id, sure) });
     let backend = shared.backend.clone();
     let told = async move |cx: &mut AsyncWindowContext| {
         let done = letting.await;
         let _ = changed.try_send(());
+        done?;
         let _ = cx.update(|window, cx| {
-            if let Err(why) = done {
-                return Toast::new("let-go", Tone::Bad, "It was not let go")
-                    .about(words::plainly(&why))
-                    .show(window, cx);
-            }
             let toast = Toast::new("let-go", Tone::Good, "Free to open elsewhere");
             // Only that app has a documented way to open one session.
             let app = session.agent == Some(Agent::Claude) && session.computer.is_none();
             let open = move |window: &mut Window, cx: &mut App| open_in_claude(&backend, &session.id, window, cx);
             if app { toast.act("Open in Claude", open) } else { toast }.show(window, cx);
         });
+        Ok(())
     };
-    window.spawn(cx, told).detach();
+    window.spawn(cx, told)
 }
 
 fn open_in_claude(backend: &Arc<Backend>, id: &str, window: &mut Window, cx: &mut App) {
@@ -553,6 +529,25 @@ fn open_in_claude(backend: &Arc<Backend>, id: &str, window: &mut Window, cx: &mu
         let _ = cx.update(|window, cx| toast.show(window, cx));
     };
     window.spawn(cx, told).detach();
+}
+
+/// After a yes. The question shows that it runs and why it failed, so only a good end has a toast.
+fn agreed(
+    work: impl FnOnce() -> Reply<String> + Send + 'static,
+    good: &'static str,
+    changed: async_channel::Sender<()>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Reply<()>> {
+    let working = cx.background_spawn(async move { work() });
+    let told = async move |cx: &mut AsyncWindowContext| {
+        let done = working.await;
+        let _ = changed.try_send(());
+        let toast = Toast::new(WORKTREE, Tone::Good, good).about(done?);
+        let _ = cx.update(|window, cx| toast.show(window, cx));
+        Ok(())
+    };
+    window.spawn(cx, told)
 }
 
 /// One toast says that it runs, and then how it ended. A word in `changed` has the sessions read again.

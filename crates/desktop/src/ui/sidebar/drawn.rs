@@ -1,6 +1,6 @@
 use super::{BESIDE, BUTTON, Go, OF_PROJECT, PAD, Sidebar};
 use crate::theme;
-use crate::ui::menu::{CheckForUpdates, RestartToUpdate, Shortcuts, ShowUpdates};
+use crate::ui::menu::{CheckForUpdates, Shortcuts, ShowUpdates};
 use crate::ui::parts::{self, Tone, sign};
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::preview::{card, here};
@@ -353,31 +353,18 @@ impl Sidebar {
     }
 
     fn update_button(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let (all, quiet) = (self.shared.updates.clone(), theme::label(cx.theme()));
-        let updates = all.read(cx);
+        let (updates, quiet) = (self.shared.updates.read(cx), theme::label(cx.theme()));
         if !updates.matters() {
             return None;
         }
-        let ready = updates.waiting().map(|version| format!("Restart to update to AgentMind {version}"));
-        let words = ready.unwrap_or_else(|| updates.words().unwrap_or_else(|why| why));
+        let words = updates.words().unwrap_or_else(|why| why);
         let button = parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), words);
-        let tone = match &updates.state {
-            State::Loading(..) => None,
-            State::Failed(..) => Some(Tone::Bad),
-            _ => Some(Tone::You),
+        let (button, tone) = match &updates.state {
+            State::Loading(..) => (button.icon(parts::spinner(theme::ICON, quiet)), None),
+            State::Failed(..) => (button, Some(Tone::Bad)),
+            _ => (button, Some(Tone::You)),
         };
-        let button = match &updates.state {
-            State::Loading(..) => button.loading(true).icon(parts::spinner(theme::ICON, quiet)),
-            State::Found(new) if !new.by_hand() => {
-                let (all, new) = (all.clone(), new.clone());
-                button.on_click(move |_, _, cx| all.update(cx, |all, cx| all.load(new.clone(), cx)))
-            }
-            // Settings say what the person can do.
-            State::Found(_) | State::Failed(..) => {
-                button.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowUpdates), cx))
-            }
-            _ => button.on_click(|_, window, cx| window.dispatch_action(Box::new(RestartToUpdate), cx)),
-        };
+        let button = button.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowUpdates), cx));
         let dot = tone.map(|tone| div().absolute().top(px(4.)).right(px(4.)).child(sign(tone, cx)));
         let percent = match &updates.state {
             State::Loading(_, percent) => Some(percent),

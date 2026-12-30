@@ -10,7 +10,6 @@ use super::{
 };
 use crate::theme;
 use crate::ui::parts::{Toast, Tone};
-use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::global_state::GlobalState;
 use gpui_kit::component::input::{Copy, Cut, MoveUp, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::kbd::Kbd;
@@ -248,7 +247,7 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
     let show = move |cx: &mut App| {
         let ask: Ask = Box::new(|shell, window, cx| {
             window.close_all_dialogs(cx);
-            shell.show_updates(window, cx)
+            shell.show_updates(false, window, cx)
         });
         open(ask, cx)
     };
@@ -321,19 +320,22 @@ pub const OTHERS: [(&str, &dyn Action); 9] = [
 
 pub fn shortcuts(window: &mut Window, cx: &mut App) {
     window.close_all_dialogs(cx);
-    window.open_dialog(cx, |dialog, _, cx| {
+    let scroll = ScrollHandle::new();
+    window.open_dialog(cx, move |dialog, window, cx| {
         let main = FEATURES.into_iter().flat_map(|(_, features)| features).map(|one| (one.name, one.action));
         let rows = main.chain(OTHERS).filter_map(|(name, action)| {
             let caps = parts::caps(&parts::keys(action, cx)?, cx);
             Some(h_flex().h(theme::NAV_ROW).justify_between().child(name).child(caps))
         });
-        dialog
-            .entrance(DialogEntrance::Fade)
-            .centered()
-            .rounded(theme::CARD_RADIUS)
-            .title("Keyboard shortcuts")
-            .w(theme::SHORTCUTS)
-            .child(v_flex().text_size(theme::BODY).children(rows))
+        let content = parts::Content {
+            title: "Keyboard shortcuts".into(),
+            about: "".into(),
+            wide: theme::DIALOG,
+            scroll: scroll.clone(),
+            body: v_flex().text_size(theme::BODY).children(rows).into_any_element(),
+            buttons: Vec::new(),
+        };
+        content.on(dialog, window, cx)
     });
 }
 

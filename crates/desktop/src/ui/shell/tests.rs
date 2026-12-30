@@ -400,7 +400,7 @@ fn a_question_that_comes_by_itself_takes_no_key_for_a_yes(cx: &mut TestAppContex
     assert_eq!(field(cx), Some(before.clone()));
     press("enter", cx);
     assert!(asked(cx));
-    tab_to("not-now", cx);
+    tab_to("no", cx);
     press("enter", cx);
     wait(cx);
     assert!(!asked(cx));
@@ -568,16 +568,100 @@ fn with_menu(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn a_look_for_updates_shows_its_answer_also_in_a_low_window(cx: &mut TestAppContext) {
-    let (shell, cx) = window("updates", 400., cx);
+fn a_look_for_updates_answers_in_a_window_that_shows_what_is_new(cx: &mut TestAppContext) {
+    let (shell, cx) = window("updates", 420., cx);
+    // So that a closed dialog is gone at once.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     with_menu(&shell, cx);
-    // The switch above the row with the version.
-    let top = |cx: &mut VisualTestContext| cx.update(|window, _| window.find_all("needs-you")[0].bounds().top());
-    go(Go::Settings(Page::General), &shell, cx);
-    assert!(top(cx) > px(400.), "it is out of sight at first");
     cx.update(|window, cx| window.dispatch_action(Box::new(menu::CheckForUpdates), cx));
     wait(cx);
-    assert!(top(cx) < px(300.));
+    assert!(asked(cx) && shell.read_with(cx, |shell, _| shell.settings.is_none()));
+    let inside = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let bounds = window.find_all(id)[0].bounds();
+            bounds.top() >= px(16.) && bounds.bottom() <= window.viewport_size().height - px(16.)
+        })
+    };
+    assert!(["dialog-title", "update-state", "later"].into_iter().all(|id| inside(id, cx)), "also in a low window");
+    press("enter", cx);
+    assert!(asked(cx), "nobody went to a button");
+    tab_to("later", cx);
+    press("enter", cx);
+    wait(cx);
+    assert!(!asked(cx) && shell.read_with(cx, |shell, _| shell.update_window.upgrade().is_none()));
+}
+
+#[gpui_kit::test]
+fn what_is_new_comes_once_after_an_update_and_over_nothing_that_the_person_does(cx: &mut TestAppContext) {
+    let (shell, cx) = window("news", 800., cx);
+    let news = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_news(window, cx)));
+        wait(cx);
+        asked(cx)
+    };
+    assert!(!news(&shell, cx), "a first installation");
+    shell.read_with(cx, |shell, _| shell.shared.kept().begin(false));
+    for busy in [Go::NewTask, Go::Session("session:a".into()), Go::Settings(Page::General)] {
+        go(busy, &shell, cx);
+        assert!(!news(&shell, cx));
+    }
+    go(Go::Board, &shell, cx);
+    asks(1, LEADS, &shell, cx);
+    press("escape", cx);
+    wait(cx);
+    assert!(!news(&shell, cx), "an agent still asks");
+    told(&[at("a", 1, State::Ready)], &shell, cx);
+    assert!(news(&shell, cx));
+    press("escape", cx);
+    wait(cx);
+    assert!(!news(&shell, cx), "never twice");
+}
+
+#[gpui_kit::test]
+fn a_question_waits_for_its_action_and_says_why_it_failed(cx: &mut TestAppContext) {
+    let (_shell, cx) = window("question", 800., cx);
+    // So that a closed dialog is gone at once.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (tell, told) = async_channel::unbounded::<Result<(), String>>();
+    let ask = |cx: &mut VisualTestContext| {
+        let told = told.clone();
+        cx.update(|window, cx| {
+            let act = move |_: &mut Window, cx: &mut App| {
+                let told = told.clone();
+                cx.spawn(async move |_| told.recv().await.unwrap())
+            };
+            parts::asking_to_lose("Delete this page?", "It is gone for good.", "Delete page").open(window, cx, act);
+        });
+        wait(cx);
+    };
+    ask(cx);
+    let focused = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.find_all(id)[0].try_focused() == Ok(Some(true)))
+    };
+    let count = |id: &'static str, cx: &mut VisualTestContext| cx.update(|window, _| window.find_all(id).len());
+    assert!(focused("no", cx), "the keyboard begins on Cancel");
+    tab_to("yes", cx);
+    press("enter", cx);
+    press("escape", cx);
+    assert!(asked(cx), "nothing closes it while the action runs");
+    tell.try_send(Err("The disk is full.".into())).unwrap();
+    wait(cx);
+    assert!(asked(cx) && count("failed", cx) == 1);
+    tab_to("yes", cx);
+    press("enter", cx);
+    tell.try_send(Ok(())).unwrap();
+    wait(cx);
+    assert!(!asked(cx));
+
+    // A menu of the app closed it meanwhile, so a toast says the reason.
+    ask(cx);
+    tab_to("yes", cx);
+    press("enter", cx);
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    wait(cx);
+    tell.try_send(Err("The disk is full.".into())).unwrap();
+    wait(cx);
+    assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 1);
 }
 
 /// Presses the keys that the lists show, from the box where the person writes. A new row is in here by itself.

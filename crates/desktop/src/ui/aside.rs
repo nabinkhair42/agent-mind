@@ -376,10 +376,7 @@ impl Aside {
                 }
             }));
         let clear = any.then(|| {
-            parts::small(parts::quiet("clear-aside", "Clear"))
-                .text_color(cx.theme().muted_foreground)
-                // Its words begin where those above it do.
-                .ml(-theme::TIGHT)
+            parts::small(parts::danger("clear-aside", "Clear", cx))
                 .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)))
         });
         let text = Textarea::new(&self.input)

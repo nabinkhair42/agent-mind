@@ -41,6 +41,7 @@ pub mod transcript;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 pub mod tray;
+mod update_window;
 pub mod updates;
 mod wishes;
 
@@ -58,7 +59,8 @@ use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
-use menu::RestartToUpdate;
+pub use parts::PAGE;
+use parts::scroll;
 use shell::window_buttons;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -451,15 +453,6 @@ fn header(content: impl IntoElement, shared: &Shared, window: &Window, cx: &App)
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
-
-/// How far Page Down goes, so that the last lines stay in view.
-pub const PAGE: f32 = 0.8;
-
-/// `pages` are heights of the page, down when that is more than nothing.
-fn scroll(page: &ScrollHandle, pages: f32) {
-    let (at, most) = (page.offset(), page.max_offset().y);
-    page.set_offset(point(at.x, (at.y - page.bounds().size.height * pages).clamp(-most, px(0.))));
 }
 
 /// What only the pointer opened would lie over the menu.

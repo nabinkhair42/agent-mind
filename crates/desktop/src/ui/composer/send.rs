@@ -6,7 +6,7 @@ use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::{queue, task, wishes, words};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, WindowExt as _};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -299,50 +299,47 @@ impl Composer {
 
     pub(super) fn ask_to_remove(&self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let this = this.clone();
-            parts::asking_to_lose(
-                alert,
-                "Remove this follow-up?",
-                "Its text and pictures are gone for good.",
-                "Remove",
-                cx,
-            )
-            .on_ok(move |_, window, cx| {
-                let _ = this.update(cx, |this, cx| this.remove(followup, window, cx));
-                true
-            })
-        });
+        let about = "Its text and pictures are gone for good.";
+        parts::asking_to_lose("Remove this follow-up?", about, "Remove follow-up").open(
+            window,
+            cx,
+            move |window, cx| {
+                this.update(cx, |this, cx| this.remove(followup, window, cx)).unwrap_or_else(|_| Task::ready(Ok(())))
+            },
+        );
     }
 
-    fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
+    fn remove(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let Some(id) = self.id() else { return Task::ready(Ok(())) };
         if followup < 0 {
             self.shared.drafts().take_failed(&id, followup);
             self.shared.save_drafts(cx);
-            return cx.emit(Did::Read);
+            cx.emit(Did::Read);
+            return Task::ready(Ok(()));
         }
         let (backend, to) = (self.shared.backend.clone(), id.clone());
-        let gone = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.shared.drafts().forget(&id, followup);
-            if this.id().as_ref() != Some(&id) {
-                return;
-            }
-            this.all.retain(|f| f.id != followup);
-            cx.emit(Did::Read);
-            // Its button is gone too, so the keyboard goes on from the box.
-            if this.open() {
-                this.focus(window, cx);
-            }
-        };
-        self.hand_over(
-            "The follow-up was not removed.",
-            window,
-            cx,
-            move || backend.remove_followup(&to, followup),
-            gone,
-            |_| {},
-        );
+        let removing = cx.background_spawn(async move { backend.remove_followup(&to, followup) });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = removing.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Also after a refusal: the queue on the screen can be out of date.
+                cx.emit(Did::Sent);
+                if done.is_err() {
+                    return;
+                }
+                this.shared.drafts().forget(&id, followup);
+                if this.id().as_ref() != Some(&id) {
+                    return;
+                }
+                this.all.retain(|f| f.id != followup);
+                cx.emit(Did::Read);
+                // Its button is gone too, so the keyboard goes on from the box.
+                if this.open() {
+                    this.focus(window, cx);
+                }
+            });
+            done
+        })
     }
 
     pub(super) fn runs(&self, followup: i64) -> bool {

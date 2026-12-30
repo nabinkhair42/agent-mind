@@ -19,7 +19,9 @@ const PARTS: [[u32; 9]; 2] = [
 /// The strength of a tint, and how far its word is mixed with the color of the text.
 const TINT: f32 = 0.12;
 const CLOSER: f32 = 0.2;
+/// Behind red words, and with the pointer on them.
 pub const RED_LIGHT: f32 = 0.1;
+pub const RED_POINTED: f32 = 0.14;
 
 /// Soft greys, with blue as the only accent. What red and green mean stands in docs/design.md.
 pub(super) struct Colors {
@@ -286,6 +288,8 @@ pub(super) fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
                 &mut to.sidebar_accent,
             ],
         ),
+        // Behind a dialog.
+        ("#0000001a", vec![&mut to.overlay]),
         (c.line, vec![&mut to.border, &mut to.title_bar_border, &mut to.sidebar_border]),
         (c.field, vec![&mut to.input]),
         (
