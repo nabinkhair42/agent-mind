@@ -173,7 +173,8 @@ impl Team {
         let met = self.peer(&id).await?.is_some_and(|peer| !peer.synced_at.is_empty());
         let mut renewed = false;
         let mut was_alone = false;
-        for tries_left in (0..3).rev() {
+        let mut tries_left = 2;
+        loop {
             let endpoint = self.endpoint().await?;
             if addr.id == endpoint.id() {
                 return Err("This invite was made on this device. Paste it on the other one.".into());
@@ -194,7 +195,7 @@ impl Team {
             let knock = Knock { secret: secret.clone(), name: self.name().await?, addr: address(&endpoint), team };
             let (name, known) = match timeout(HELLO_WAIT, say(&conn, &knock)).await {
                 Ok(Ok((name, known))) => (clean_name(&name), known),
-                // This computer was removed once, and its old key stays shut out for good.
+                // This computer was removed once, and its old key stays shut out for good. That is no lost try.
                 _ if closed_with(&conn, REMOVED) && !renewed => {
                     self.come_back(&id, they).await?;
                     renewed = true;
@@ -204,6 +205,7 @@ impl Team {
                 _ if closed_with(&conn, TWO_TEAMS) && met && tries_left > 0 => {
                     drop(one_at_a_time);
                     sleep(Duration::from_secs(2)).await;
+                    tries_left -= 1;
                     continue;
                 }
                 _ if let Some(why) = turned_away(&conn, they) => return Err(why),
@@ -213,6 +215,7 @@ impl Team {
                     was_alone |= team == 0;
                     // Perhaps many ask at the same moment, or the two ask each other. Then one of them has to be first.
                     sleep(Duration::from_secs(if endpoint.id() < addr.id { 1 } else { 2 })).await;
+                    tries_left -= 1;
                     continue;
                 }
                 _ if nearby => return Err("The connection dropped while joining. Press Connect again.".into()),
@@ -238,7 +241,6 @@ impl Team {
                 false => Ok(name),
             };
         }
-        Err("This invite does not work on this device. Ask for a new one.".into())
     }
 
     async fn did_not_remove(&self, addr: &EndpointAddr, they: &str, nearby: bool) -> Res<()> {

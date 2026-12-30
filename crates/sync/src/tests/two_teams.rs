@@ -264,6 +264,28 @@ async fn a_removed_computer_without_a_team_comes_back_although_it_had_not_heard(
     assert!(!held(&ana.store).refused_by(&ben.id()).unwrap() && size(&ana).await == 2, "ben counts at once");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_computer_comes_back_also_when_its_first_two_tries_are_lost() {
+    let net = Net::new();
+    let (ben, _) = net.start("ben").await;
+    let ana = net.open("ana", ()).await;
+    ana.join(&invite(&ben)).await.unwrap();
+    let old = ana.id();
+    ben.remove(&old).await.unwrap();
+    let open = invite(&ben);
+    // Ben gives up on each try after `KNOCK_WAIT`, and ana waits up to two seconds between two. So this ends in the third.
+    let busy = ben.admitting.lock().await;
+    let joins = tokio::spawn({
+        let ana = ana.clone();
+        async move { ana.join(&open).await.map_err(|e| e.to_string()) }
+    });
+    sleep(Duration::from_millis(9500)).await;
+    assert!(ana.id() == old, "nobody has told it yet that it needs a new key");
+    drop(busy);
+    assert_eq!(joins.await.unwrap().as_deref(), Ok("ben"));
+    assert!(ana.id() != old && knows(&ben, &ana.id()).await);
+}
+
 async fn at_the_door(from: &Team, to: &Team) -> Connection {
     from.endpoint().await.unwrap().connect(addr(to), JOIN).await.unwrap()
 }
