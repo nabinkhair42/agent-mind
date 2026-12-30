@@ -192,6 +192,12 @@ pub fn is_elsewhere(why: &str) -> bool {
     [&*open, CLAUDE_KEEPS, codex::ELSEWHERE].iter().any(|known| why.ends_with(known))
 }
 
+/// Whether the program that has it open is Claude's own app, as far as its transcript says. Reads the end of it.
+pub fn in_app(store: &Store, session: &str) -> bool {
+    let path = crate::source(store, session).ok().flatten().map(|(path, _)| path);
+    path.is_some_and(|path| Agent::of_source(&path) == Agent::Claude && claude::in_app(Path::new(&path)))
+}
+
 /// Why a message waits there for the end of the turn.
 pub fn waits_for_turn(agent: Agent) -> Option<&'static str> {
     (agent == Agent::Cursor).then_some("Cursor takes nothing into a running turn")

@@ -160,6 +160,7 @@ impl App {
             // Those of some agents are only found to be open when a message goes.
             let refused = session.failed.as_deref().is_some_and(messaging::facts::is_elsewhere);
             session.moves |= refused && session.goes_on && teammates.moves(session);
+            session.in_app = (refused || session.comes()) && messaging::facts::in_app(&store, &bare);
         }
         self.choices.settle(&sessions);
         if let Err(e) = graph.note_shown(&store, || note_blocked(&store, &sessions)) {

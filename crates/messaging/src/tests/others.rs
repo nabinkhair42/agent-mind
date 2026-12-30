@@ -163,7 +163,7 @@ fn what_comes_from_the_persons_other_computer_counts_as_typed_here() {
 }
 
 #[test]
-fn words_from_the_persons_other_computer_go_into_a_running_turn_and_a_teammates_never() {
+fn words_from_the_persons_other_computer_go_into_a_running_turn_when_they_say_so_and_a_teammates_never() {
     let mut store = memory();
     store.update_team(&["pc".into(), "sam".into()], &[]).unwrap();
     store.set_mine("pc", true).unwrap();
@@ -173,13 +173,15 @@ fn words_from_the_persons_other_computer_go_into_a_running_turn_and_a_teammates_
         claude_next(&store, "a", true).unwrap().map(|next| serde_json::from_str::<serde_json::Value>(&next).unwrap())
     };
     enqueue(&store, "a", "typed here").unwrap();
-    from(&sam("Sam"), "from Sam", Choice::default());
+    let sams = from(&sam("Sam"), "from Sam", Choice::default());
     from(&pc, "with a model", Choice::new(Some("opus"), None));
     assert_eq!(next(), None);
     let told = signed("Follow-up", "Fix it (session:x) on PC", "from an agent").unwrap();
     let agents = from(&pc, &told, Choice::default());
     let one = from(&pc, "from my own", Choice::default());
     let two = from(&pc, "and more", Choice::default());
+    assert!(send_now_from(&store, sams, "sam").is_err() && send_now_from(&store, one, "sam").is_err());
+    [one, two].iter().for_each(|id| send_now_from(&store, *id, "pc").unwrap());
     let went = next().unwrap();
     assert_eq!((&went["id"], &went["now"], &went["asUser"]), (&one.into(), &true.into(), &true.into()));
     claude_done(&store, one, "sent", "").unwrap();

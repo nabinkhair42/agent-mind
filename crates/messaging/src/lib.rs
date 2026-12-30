@@ -76,12 +76,12 @@ pub use log::{Event, What, events, note, note_answers, note_of, report, speaker}
 pub use modes::session_modes;
 pub use outgoing::{
     FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, joined, move_there, next_for,
-    standing, status_for, tried, unanswered,
+    now_there, standing, status_for, tried, unanswered,
 };
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
     enqueue_with, finished_commands, forget, go_on, hold, move_from, move_to, queued, ran_wishes, remove, reword,
-    run_wish, send_again, send_now, send_there, standstill, tend,
+    run_wish, send_again, send_now, send_now_from, send_there, standstill, tend,
 };
 use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;

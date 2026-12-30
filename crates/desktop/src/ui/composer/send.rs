@@ -1,6 +1,6 @@
 use super::{Composer, Did, small_button};
 use crate::ui::{Shared, now, parts};
-use agentmind_desktop::app::{Choice, from_computer};
+use agentmind_desktop::app::{Choice, Followup, from_computer, is_elsewhere};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
@@ -14,7 +14,7 @@ use std::time::Duration;
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
 const HOLD: Duration = Duration::from_secs(10);
 
-/// Stands for "Continue here" and "Cancel" in `Composer::pressed`.
+/// Stands for "Continue here" and the way back in `Composer::pressed`.
 pub(super) const COMES: i64 = i64::MIN;
 
 impl Composer {
@@ -39,12 +39,15 @@ impl Composer {
         let account = ours.zip(agent).and_then(|(nr, agent)| self.shared.drafts().for_account(&id, nr, agent));
         let ours = ours.filter(|_| account.is_some()); // One for another provider stays on the tray.
         let (backend, to) = (self.shared.backend.clone(), id.clone());
+        // All that failed for the same reason wait from then on.
+        let refused = |f: &&Followup| f.id > 0 && f.failed.as_deref().is_some_and(is_elsewhere);
+        let again: Vec<_> = self.queue.iter().filter(|_| failed.is_some()).filter(refused).map(|f| f.id).collect();
         let ask = move || {
             let choice = account.as_ref().map(|(another, _)| another.choice()).unwrap_or_default();
             let account =
                 account.as_ref().map(|(another, words)| (another.account.as_deref(), words.as_str(), &choice));
             backend.continue_here(&to, account)?;
-            failed.filter(|nr| *nr > 0).map_or(Ok(()), |nr| backend.send_again(&to, nr))
+            again.into_iter().try_for_each(|nr| backend.send_again(&to, nr))
         };
         let done = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             if let Some(nr) = ours {
@@ -61,6 +64,25 @@ impl Composer {
         let backend = self.shared.backend.clone();
         self.hand_over("It still waits.", window, cx, move || backend.stay_there(&id), |_, _, _| {}, |_| {});
         self.pressed = COMES;
+    }
+
+    /// Not here: into the program that has the session open, with the login and the mode that it has there.
+    pub(super) fn send_there(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        if followup < 0 {
+            let mut drafts = self.shared.drafts();
+            let Some((another, text, named)) = drafts.take_failed(&id, followup) else { return };
+            let box_text = drafts.text(&id).to_string();
+            drafts.leave(&id, text, named, false, Choice { mode: None, ..another.picked.choice() }, now());
+            drafts.write(&id, box_text);
+            drop(drafts);
+            cx.emit(Did::Left);
+            return self.bring(id, window, cx);
+        }
+        let backend = self.shared.backend.clone();
+        let ask = move || backend.send_there(&id, followup);
+        self.hand_over("Your follow-up was not queued.", window, cx, ask, |_, _, _| {}, |_| {});
+        self.pressed = followup;
     }
 
     pub(super) fn edited(&self) -> Option<i64> {
@@ -126,8 +148,9 @@ impl Composer {
         cx.notify();
     }
 
-    /// The text goes into the running turn where the agent can take it, unless the person wants that it `waits`.
-    pub(super) fn send(&mut self, waits: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Into the queue, or into the running turn where the agent can take it. `other` is the key that does not do what Enter
+    /// does.
+    pub(super) fn send(&mut self, other: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.ask_aside(window, cx) {
             return;
         }
@@ -150,6 +173,7 @@ impl Composer {
         }
         // Behind a text that starts another agent all others are for that one.
         let starts = self.shared.drafts().starting(&id).is_some();
+        let joins = other != self.shared.layout.get().enter_joins;
         if let Some(other) = self.other().filter(|_| !starts) {
             // The tray says why, in place of what went wrong before, and the text stays.
             if self.unusable().is_some() {
@@ -174,7 +198,7 @@ impl Composer {
             false => Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() },
         };
         // A command is a turn of its own.
-        let joins = !waits && !starts && !text.trim_start().starts_with('/');
+        let joins = joins && !starts && !text.trim_start().starts_with('/');
         let into = |s: &Arc<Session>| keeper::can(s, Turn::Open).now.yes() && task::joins(s, &choice);
         let now = joins && self.session.as_ref().is_some_and(into);
         self.leave(id, Next { text, named, now, choice }, window, cx);
@@ -195,7 +219,7 @@ impl Composer {
         cx.spawn_in(window, async move |_, cx| bring(&shared, &id, &page, cx).await).detach();
     }
 
-    /// The other way than Enter: a text waits, and from an empty box the first follow-up that waits goes now.
+    /// The other way than Enter, and from an empty box the first follow-up that waits goes now.
     pub(super) fn send_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chooser.read(cx).whole(cx).trim().is_empty() {
             return self.send(true, window, cx);

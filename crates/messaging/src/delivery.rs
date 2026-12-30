@@ -151,7 +151,11 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
                 None => codex::home_of(homes, &session.session),
             };
             let elsewhere = !has(&session.session);
-            if *now && elsewhere && !(followup.login && home.moved()) && codex::join(&home, &session.session, key, text)? {
+            if *now
+                && elsewhere
+                && !(followup.login && home.moved())
+                && codex::join(&home, &session.session, key, text)?
+            {
                 return Ok(());
             }
             let may_start = followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?;
@@ -403,7 +407,8 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
         // What a teammate may not do says nothing about the next one. One for another account neither, and where nothing at
         // all goes in, the next one says so itself.
         let open = Blocked::OpenElsewhere.to_string();
-        let stops = status.starts_with("failed") && ![REFUSED, free::KEPT, open.as_str()].iter().any(|why| status.ends_with(why));
+        let stops = status.starts_with("failed")
+            && ![REFUSED, free::KEPT, open.as_str()].iter().any(|why| status.ends_with(why));
         if changed > 0 && stops && db.query_row(others, [session], |r| r.get(0))? {
             turns::stops(db, session, Why::Error)?;
         }
@@ -429,15 +434,14 @@ pub(super) fn next_mode(store: &Store, session: &str) -> Res<Option<String>> {
     Ok(chosen(store.conn.query_row(&sql, [session], |r| r.get(0)).optional()?.flatten()).mode)
 }
 
-/// `send_now` marked it, or the person wrote it on another computer that is theirs at this moment, or an agent of the
-/// person did, here or there (ADR 0007). An agent ends no pause, and goes behind the person. One from
-/// another computer with a choice waits, because not every agent can change its model in a turn.
+/// `send_now` marked it, or an agent of the person wrote it, here or there (ADR 0007). An agent ends no pause, and goes behind
+/// the person. Its words with a choice wait, because not every agent can change its model in a turn.
 pub(super) fn next_now() -> String {
     let (paused, comes) = (turns::PAUSED, here::waits("?1"));
     format!(
         "SELECT id FROM follow_up WHERE session = ?1 AND status = 'waiting' AND NOT {comes}
-           AND (told IS NULL AND sender IS NULL AND now = 1 OR NOT {THEIRS} AND choice IS NULL AND (told IS NULL AND sender IS NOT NULL
-             OR told IS NOT NULL AND coalesce(held, 0) <= unixepoch() AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused})))
+           AND NOT {THEIRS} AND (told IS NULL AND now = 1 OR told IS NOT NULL AND choice IS NULL AND coalesce(held, 0) <= unixepoch()
+             AND NOT EXISTS (SELECT 1 FROM turn t WHERE t.session = ?1 AND {paused}))
          ORDER BY told IS NOT NULL, coalesce(place, id) LIMIT 1"
     )
 }

@@ -203,7 +203,7 @@ fn look_up(
             if !mine {
                 for session in &mut sessions {
                     session.helpers.clear();
-                    (session.ours, session.moves) = (false, false);
+                    (session.ours, session.moves, session.joins) = (false, false, false);
                 }
             }
             let news: News = (
@@ -285,6 +285,11 @@ fn look_up(
         }
         Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session, peer)?),
         Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path, peer)?),
+        Ask::Now { .. } if !handler.trusts(peer) => return Err(NOT_ACCEPTED.into()),
+        Ask::Now { request } => {
+            let queued = held(store).reply(&peer.id, &request).ok().flatten().filter(|queued| !queued.is_empty());
+            serde_json::to_value(handler.send_now(&queued.ok_or("it does not know this follow-up")?, peer)?)
+        }
         Ask::Move { request, before } => {
             let queued =
                 |request: &str| held(store).reply(&peer.id, request).ok().flatten().filter(|queued| !queued.is_empty());

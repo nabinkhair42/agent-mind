@@ -245,17 +245,20 @@ pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
 const TOO_LATE: &str = "It is being sent or was sent already.";
 
 /// When the turn has ended by then, it goes as a normal one. One that has left already is fine too: it never goes
-/// twice.
+/// twice. For a session on another computer `now_there` says whether that one has to hear it.
 pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
-    let sql = "SELECT text, status, sender IS NULL AND told IS NULL AND computer IS NULL, choice FROM follow_up WHERE id = ?1 AND session = ?2";
+    let sql = format!(
+        "SELECT text, status, told IS NULL AND NOT {THEIRS}, computer IS NULL, choice FROM follow_up WHERE id = ?1 AND session = ?2"
+    );
     let row = store
         .conn
-        .query_row(sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .query_row(&sql, params![id, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .optional()?;
-    let (text, status, mine, chosen): (String, String, bool, Option<String>) = row.ok_or("It was removed.")?;
+    let (text, status, mine, here, chosen): (String, String, bool, bool, Option<String>) =
+        row.ok_or("It was removed.")?;
     if !mine {
-        return Err("Only what you wrote for a session on this computer can be sent now.".into());
+        return Err("Only what you wrote can be sent now.".into());
     }
     if status.starts_with("failed") {
         return Err("It was not delivered. Send it again first.".into());
@@ -268,13 +271,23 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
         let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
         Ok(choice.mode.is_none() && matches!(agent, Some(Agent::Claude | Agent::OpenCode)))
     };
-    if status == "waiting" && choice != Choice::default() && !turns()? {
+    // Another computer knows its agent itself.
+    if here && status == "waiting" && choice != Choice::default() && !turns()? {
         return Err("The running turn keeps its model and its mode.".into());
     }
     change(store, session, |db| {
-        db.execute("UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND status = 'waiting'", [id])
+        let sql = "UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND (status = 'waiting' OR computer IS NOT NULL AND status IN ('sending', 'there'))";
+        db.execute(sql, [id])
     })?;
     Ok(())
+}
+
+/// The same for one that `sender` sent here.
+pub fn send_now_from(store: &Store, id: i64, sender: &str) -> Res<()> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT session FROM follow_up WHERE id = ?1 AND sender = ?2";
+    let session: Option<String> = store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?;
+    send_now(store, &session.ok_or("It was removed.")?, id)
 }
 
 pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
@@ -471,7 +484,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
         let now = r.get::<_, Option<bool>>(9)? == Some(true);
         // An agent takes one for its running turn at once, but can say so only when it has read it.
         let given = match status.as_str() {
-            "given" | "sending" if now => Some(Given::Now),
+            "given" | "sending" if now && r.get::<_, Option<String>>(5)?.is_none() => Some(Given::Now),
             "given" => Some(Given::NotStarted),
             // Its computer said that it went into the running turn.
             "there" if now => Some(Given::Now),

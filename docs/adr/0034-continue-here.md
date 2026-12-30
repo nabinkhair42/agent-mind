@@ -8,7 +8,7 @@ So such a session has one button, **Continue here**. AgentMind says what to clos
 
 - **Only proof starts anything.** While the other program has the session, or nobody can tell, nothing starts. The proof is looked for right before each start.
 - **AgentMind never ends somebody else's program** and never copies the session. The person closes it.
-- **What the person writes or chooses waits with it,** also another account, over a restart of AgentMind too. The add-on in the other window gets nothing meanwhile. "Cancel" ends the waiting, and what waits goes where it is open.
+- **What the person writes or chooses waits with it,** also another account, over a restart of AgentMind too. The add-on in the other window gets nothing meanwhile. "Send it there" ends the waiting, and what waits goes where it is open, also the words that were for another account. While nothing waits, the button is Cancel.
 - **The session goes on as it was:** its model, its effort and its mode. Without checks only as [decision 0016](0016-modes.md) says.
 - **The device with the session decides.** Only its person can ask for this, there or on "My device".
 - **"Let go" is the way back.** It ends our program at once when nothing runs, and after a question when something does. For Claude Code AgentMind then offers to open the session in Claude's app, with [`claude --desktop --resume <id>`](https://code.claude.com/docs/en/desktop#coming-from-the-cli).

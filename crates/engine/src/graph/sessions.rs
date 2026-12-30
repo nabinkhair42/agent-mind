@@ -125,6 +125,8 @@ pub struct Session {
     pub moves: bool,
     /// It waits for that, or could not, for this reason.
     pub coming: Option<Coming>,
+    /// The program that has it open is Claude's own app. Only looked for on this device, and where the window names it.
+    pub in_app: bool,
     /// AgentMind runs its program, on its device, and can let it go.
     pub ours: bool,
     /// It is on a computer that does not call this one "My device", so what is sent there never goes into a running turn.

@@ -28,16 +28,18 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 
 ## Continue here
 
-One small button with the same words wherever only the program that has the session open can do something: on the tray, at a message that was refused for that, below the modes and the models, and in the menu of the session. While it waits, the line says "Close it in Claude to go on here", with Cancel ([decision 0034](../adr/0034-continue-here.md)). The menus have all modes then, and the chosen one goes with the next message.
+One small button with the same words wherever only the program that has the session open can do something: on the tray, at a message that was refused for that, below the modes and the models, and in the menu of the session. While it waits, the line says "Close it in Claude to go on here", with "Send it there" when a message waits, and else with Cancel ([decision 0034](../adr/0034-continue-here.md)). The menus have all modes then, and the chosen one goes with the next message.
 
 ## Queue
 
 - Follow-ups that wait or failed stand on a tray behind the box, each in one line with Edit and Remove.
 - A failed one says why, and has "Send again", or the button that helps. **"Not delivered" stands there only when that is certain**, else that it may have arrived.
-- The first one that waits says what keeps it, when that is more than a working agent and nothing else on the tray says it: "You stopped Codex", with "Continue".
+- One that another program kept out says "Open in Claude's app on this Mac", with "Send it there" and "Continue here". The first is there only where that program takes words. All that fail for this reason fail alike, and none waits behind another. A message is for one account only when the person chose the account with it ([decision 0033](../adr/0033-the-same-session-under-another-account.md)), and then its name stands there.
+- **The first one that waits says what keeps it**, when nothing else on the tray does: "Waits until Claude and its 2 agents are done", or "You stopped Codex" with "Continue".
+- The pictures of a message stand small in its row, also in a failed one and in one for another device. A click opens them large, with the arrows of the viewer for all of that message. From the fifth on, the last tile says how many more there are.
 - Edit is dimmed when a teammate wrote it, when it holds a hidden secret, and once it may have left for another device.
 - Rows that surely wait here can change places, by dragging or with Alt and the arrows.
-- Where the agent can take it, **Enter sends into the running turn and Cmd or Ctrl+Shift+Enter waits**. From an empty box those keys send the first one that waits. A command, and a text with another mode, always wait. So does one with another model, except where [the running turn takes it](../agents.md#models-and-efforts) ([decision 0007](../adr/0007-send-now.md)). What another session of the person writes goes there by itself, or stands first.
+- **While the agent works, Enter puts the message into the queue, and Cmd or Ctrl+Shift+Enter sends it into the running turn**, where the agent can take it. Settings > General can turn the two around. From an empty box those keys send the first one that waits, and each row has "Send now". It is the same for a session on another device. A command, and a text with another mode, always wait. So does one with another model, except where [the running turn takes it](../agents.md#models-and-efforts) ([decision 0007](../adr/0007-send-now.md)). What another session of the person writes goes there by itself, or stands first.
 - A message that an agent took and never answered comes back here in red.
 
 ## Questions

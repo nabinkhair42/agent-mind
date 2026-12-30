@@ -40,7 +40,12 @@ async fn requests_reach_one_computer_once() {
             shows: Some(false),
             system: Some(String::new()),
             coming: None,
-            sessions: app.live().sessions.into_iter().map(|one| LiveSession { moves: false, ..one }).collect(),
+            sessions: app
+                .live()
+                .sessions
+                .into_iter()
+                .map(|one| LiveSession { moves: false, joins: false, ..one })
+                .collect(),
             ..app.live()
         },
         "a teammate chooses nothing, and hears nothing about the subscription"

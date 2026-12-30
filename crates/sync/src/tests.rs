@@ -80,6 +80,7 @@ impl Handler for App {
             busy: Some(true),
             can_send: true,
             moves: true,
+            joins: true,
             ..LiveSession::default()
         };
         Live {

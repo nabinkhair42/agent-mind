@@ -32,7 +32,7 @@ use agentmind::store::{Store, clip, held};
 use agentmind::team::NOT_TYPED;
 use agentmind::turns::PAUSED;
 use background::carried;
-pub(crate) use closed::closes;
+pub(crate) use closed::{closes, in_app};
 use line::{Opens, Rights, Session, in_mode};
 pub(crate) use mode::{last_mode, present};
 use mode::{mode, modes};

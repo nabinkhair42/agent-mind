@@ -490,6 +490,12 @@ async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, compu
             // It stays marked as being sent, and goes again with the same request.
             return eprintln!("agentmind: what became of a follow-up was not saved: {e}");
         }
+        if let Ok(Some(request)) = block_in_place(|| messaging::now_there(&held(&store), sent.id))
+            && let Err(e) = team.send_now(&computer, &request).await
+        {
+            eprintln!("agentmind: a follow-up waits on another computer: {e}");
+            let _ = block_in_place(|| messaging::joined(&held(&store), &computer, &request, false));
+        }
         changed();
         if matches!(outcome, Outcome::NotSent | Outcome::Unsure) {
             return;

@@ -14,7 +14,7 @@ pub use chips::with_chips;
 pub use drawn::{add_button, with_list};
 #[cfg(test)]
 pub use pictures::Source;
-pub use pictures::{boxed, page, pasted, row as pictures_row};
+pub use pictures::{boxed, page, pasted, row as pictures_row, shot};
 
 use super::looks;
 use crate::ui::Shared;

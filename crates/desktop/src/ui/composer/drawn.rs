@@ -33,7 +33,12 @@ impl Composer {
                 .into_any_element(),
             Step::Come => self.come_button("come", None, cx),
             Step::Stay => {
-                let name = if session.comes() { "Cancel" } else { "OK" };
+                let waits = self.queue.iter().any(|f| f.failed.is_none());
+                let name = match session.comes() {
+                    true if waits && words::goes_there(session) => "Send it there",
+                    true => "Cancel",
+                    false => "OK",
+                };
                 parts::starts(small_button("stay", name, cx), IconName::Close, self.runs(COMES))
                     .disabled(self.is_busy() && !self.runs(COMES))
                     .on_click(cx.listener(|this, _, window, cx| this.stay(window, cx)))
@@ -435,7 +440,10 @@ impl Render for Composer {
             // What the present agent waits for or cannot do does not matter to the next one.
             _ if other.is_some() || starting.is_some() => (None, true),
             _ => match words::sending(&session) {
-                Ok(hint) => (unusable.as_ref().map(|notice| notice.whole.clone()).or(hint), true),
+                Ok(hint) => {
+                    let joins = self.shared.layout.get().enter_joins.then(|| words::joins_now(&session)).flatten();
+                    (unusable.as_ref().map(|notice| notice.whole.clone()).or(joins).or(hint), true)
+                }
                 Err(why) => (Some(why), false),
             },
         };

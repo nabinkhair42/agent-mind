@@ -47,12 +47,13 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 ### Follow-ups and tasks
 
-- Send a follow-up to an open or a finished session, here and on another computer. It waits until the session is free, keeps its order and is sent at most once. It can be changed, moved and removed until it goes.
+- Send a follow-up to an open or a finished session, here and on another computer. It waits until the session is free, keeps its order and is sent at most once. It can be changed, moved and removed until it goes, and shows its pictures. *Pictures in the queue were not looked at in a real window.*
 - It counts as sent only when the agent's own record shows it. One that fails keeps its reason and goes again only when the person asks.
-- [Send now](adr/0007-send-now.md) into the running turn, and [stop](adr/0014-stop-one-turn.md) one turn.
+- While the agent works, Enter puts a message into the queue, and [Send now](adr/0007-send-now.md) sends it into the running turn, also for a session on another device. General can turn that around.
+- [Stop](adr/0014-stop-one-turn.md) one turn.
 - [Allow or deny](adr/0019-answer-a-question.md), [answer questions, approve plans, and allow for the session](adr/0026-more-answers.md).
 - See what Claude Code's auto mode blocked, and allow exactly that once. What the review of Codex denied is only shown.
-- [Continue here](adr/0034-continue-here.md): a session that is open in another program goes on in AgentMind once the person closed it there. "Let go" is the way back. *Not tried with a real app.*
+- [Continue here](adr/0034-continue-here.md): a session that is open in another program goes on in AgentMind once the person closed it there. "Let go" is the way back. Until then a message goes where it is open, [whichever login it has there](adr/0033-the-same-session-under-another-account.md). *Not tried with a real app.*
 - After a stop, an error or used-up credit the queue waits. With a switch in General, sessions go on by themselves when credit is back. *Not tried with a real limit.*
 - A session whose agent took a message and gave no answer for five minutes says so.
 - Choose the model, the effort and the [mode](agents.md#modes), and see the choice on all of the person's devices.

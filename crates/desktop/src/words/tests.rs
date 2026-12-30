@@ -251,6 +251,19 @@ fn what_only_another_program_can_do_offers_to_go_on_here() {
     assert_eq!(says(&waits_here), Some(("Close it in Claude on Ben to go on here".into(), Some(Step::Stay))));
     assert_eq!(held(&waits_here, &[waiting()], ""), None, "it is said once");
     assert_eq!(waits(&waiting(), &waits_here, ""), "Waits until you close it in Claude on Ben");
+    let why = |for_whom: &str| format!("{for_whom}{}", Blocked::OpenElsewhere);
+    let says = |why: &str, session: &Session| elsewhere(why, session);
+    let mac = if cfg!(target_os = "macos") { "this Mac" } else { "this device" };
+    let in_app = Session { in_app: true, ..open.clone() };
+    let own = format!("This is for Ana Lee. Open in Claude's app on {mac}");
+    assert_eq!(says(&why("This is for Ana Lee. "), &in_app), Some(own));
+    assert_eq!(says(&why(""), &open).unwrap(), format!("Open in Claude Code on {mac}"));
+    let there = Session { computer: Some("Ben".into()), ..open.clone() };
+    assert_eq!(says(&why("Ben: "), &there).unwrap(), "Open in Claude Code on Ben");
+    assert_eq!(says("No.", &open), None);
+    let ours = Session { ours: true, ..open.clone() };
+    let closed = Session { state: State::Closed, ..open.clone() };
+    assert_eq!([&open, &there, &ours, &closed, &blocked].map(goes_there), [true, true, false, false, false]);
     let failed = Session { coming: Some(Coming::Failed("No.".into())), ..open };
     let notice = notice(&failed).unwrap();
     assert_eq!((notice.whole.as_str(), notice.step), ("It could not go on here. No.", Some(Step::Stay)));
@@ -287,7 +300,14 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
         "Cursor takes nothing into a running turn, so it waits until Cursor is done"
     );
     let joins = Session { joins: true, ..session(State::Working) };
-    assert_eq!(sending(&joins).unwrap().unwrap(), "Claude reads your follow-up after this step.");
+    assert_eq!(sending(&joins).unwrap().unwrap(), "Claude works. Your follow-up waits until it is done.");
+    assert_eq!(joins_now(&joins).unwrap(), "Claude reads your follow-up after this step.");
+    assert_eq!(joins_now(&cursor), None);
+    let row = |session: &Session| held(session, std::slice::from_ref(&waiting), "").map(|held| held.short);
+    assert_eq!(row(&joins).unwrap(), "Waits until Claude is done");
+    let leads = Session { agents_working: 2, ..joins };
+    assert_eq!(row(&leads).unwrap(), "Waits until Claude and its 2 agents are done");
+    assert!(held(&cursor, std::slice::from_ref(&waiting), "").unwrap().whole.starts_with("Cursor takes nothing"));
     let app = Session { needs_app: true, ..on.clone() };
     assert_eq!(notice(&app).map(|n| (n.short, n.step)), Some(("Needs VS Code".into(), Some(Step::OpenCode))));
     let copilot = Session { agent: Some(Agent::Copilot), ..session(State::Closed) };

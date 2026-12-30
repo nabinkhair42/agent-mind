@@ -239,6 +239,11 @@ impl Team {
         self.ask(computer, &Ask::Move { request: request.into(), before: before.map(String::from) }).await
     }
 
+    /// `request` is that of the follow-up.
+    pub async fn send_now(&self, computer: &str, request: &str) -> Res<()> {
+        self.ask(computer, &Ask::Now { request: request.into() }).await
+    }
+
     /// Goes on until the connection ends or this is dropped.
     pub async fn follow_page(&self, computer: &str, id: &str, tell: impl Fn(Picture)) -> Res<()> {
         let ask = Ask::Follow { id: id.into() };

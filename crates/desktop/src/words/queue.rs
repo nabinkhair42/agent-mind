@@ -69,7 +69,26 @@ fn come(session: &Session) -> Option<Step> {
 
 /// Who has to be closed first.
 pub fn close_there(session: &Session) -> String {
-    format!("Close it in {}{} to go on here", speaker(session.agent), there(session))
+    let place = if session.in_app { "Claude's app" } else { speaker(session.agent) };
+    format!("Close it in {place}{} to go on here", there(session))
+}
+
+/// Why a message did not go into the session, when that is because of the program that has it open. `why` can name the account
+/// that it is for.
+pub fn elsewhere(why: &str, session: &Session) -> Option<String> {
+    let first = why.strip_suffix(&Blocked::OpenElsewhere.to_string())?;
+    let first = if session.computer.is_some() { "" } else { first }; // There it is the name of the device.
+    let on = match computer(session) {
+        Some(name) => name.into(),
+        None if cfg!(target_os = "macos") => "this Mac".to_string(),
+        None => "this device".into(),
+    };
+    Some(format!("{first}Open in {} on {on}", if session.in_app { "Claude's app" } else { place(session) }))
+}
+
+/// Whether the program that has it open takes what the person writes here.
+pub fn goes_there(session: &Session) -> bool {
+    session.is_open() && !session.ours && session.blocked.is_none()
 }
 
 fn comes(session: &Session) -> Notice {
@@ -180,7 +199,6 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (State::NeedsYou, _) => {
             format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), place(session), there(session))
         }
-        _ if can(session).now.yes() => format!("{who} reads your follow-up after this step."),
         (State::Starting | State::Working | State::Stopping, _) => {
             format!("{who} works. Your follow-up waits until it is done.")
         }
@@ -189,6 +207,11 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         (State::Looking, _) => "AgentMind looks for this session. Your follow-up waits until it is found.".into(),
         (State::Unknown, _) => format!("{who} does not answer. Your follow-up waits until it does."),
     }))
+}
+
+/// The same where Enter sends into the running turn.
+pub fn joins_now(session: &Session) -> Option<String> {
+    can(session).now.yes().then(|| format!("{} reads your follow-up after this step.", who(session)))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -342,8 +365,26 @@ pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice
     {
         return Some(stopped(session, paused, today));
     }
+    // A session whose agents work for an hour is busy all that time, and that has to be seen.
+    if let Some(short) = busy(session) {
+        return say(&short, holds(session), None);
+    }
     let (short, whole) = held_back(session, queue, today)?;
     say(short, whole, None)
+}
+
+/// Whose work a message waits for.
+fn busy(session: &Session) -> Option<String> {
+    let who = who(session);
+    let agents = (session.agents_working > 0).then(|| super::count(session.agents_working, "agent"));
+    match (session.state, agents) {
+        (State::Starting | State::Working | State::Stopping, None) => Some(format!("Waits until {who} is done")),
+        (State::Starting | State::Working | State::Stopping, Some(agents)) => {
+            Some(format!("Waits until {who} and its {agents} are done"))
+        }
+        (State::Ready, Some(agents)) => Some(format!("Waits until the {agents} of {who} are done")),
+        _ => None,
+    }
 }
 
 /// Why the queue of a session waits although nothing runs there, and what ends that.
@@ -432,9 +473,7 @@ fn holds(session: &Session) -> String {
         {
             format!("{why}, so it waits until {who} is done")
         }
-        State::Starting | State::Working | State::Stopping => format!("Waits until {who} is done"),
-        _ if session.agents_working > 0 => format!("Waits until the agents of {who} are done"),
-        _ => format!("Waits until {who} takes it"),
+        _ => busy(session).unwrap_or_else(|| format!("Waits until {who} takes it")),
     }
 }
 

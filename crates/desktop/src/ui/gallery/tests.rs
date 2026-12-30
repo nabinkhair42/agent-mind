@@ -88,6 +88,20 @@ fn the_keys_go_through_all_pictures_and_far_ones_leave_memory(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn the_pictures_of_a_message_that_waits_are_there_from_the_start(cx: &mut TestAppContext) {
+    with("waits", picture(1), cx, |view, cx| {
+        drop(view);
+        let shots = [1, 2, 4].map(picture).map(|place| if let Place::Shot(_, shot) = place { shot } else { panic!() });
+        let view = cx.update(|window, cx| Gallery::of(shots.into(), 1, window, cx));
+        cx.run_until_parked();
+        assert_eq!(now(&view, cx), ("2 of 3".into(), "xxx".into()));
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        assert_eq!(now(&view, cx).0, "3 of 3");
+    });
+}
+
+#[gpui_kit::test]
 fn a_total_stands_there_only_once_the_other_device_told_all(cx: &mut TestAppContext) {
     with("asked", step("b", 1), cx, |view, cx| {
         let mut told = |act: &dyn Fn(&mut Gallery, &mut Window, &mut Context<Gallery>)| {

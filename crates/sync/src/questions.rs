@@ -107,6 +107,10 @@ pub(crate) enum Ask {
         request: String,
         before: Option<String>,
     },
+    /// This one goes into the running turn. Only for a session that `joins`.
+    Now {
+        request: String,
+    },
     /// Only for a computer that `tells_steps`, like the next three. The answers go on until the caller hangs up.
     Follow {
         id: String,
@@ -321,6 +325,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Live { .. }
         | Ask::Files { .. }
         | Ask::Move { .. }
+        | Ask::Now { .. }
         | Ask::Models { .. }
         | Ask::SessionModels { .. }
         | Ask::SessionModes { .. }

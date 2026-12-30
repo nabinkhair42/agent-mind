@@ -24,11 +24,21 @@ pub(crate) fn closes(transcript: &Path) -> bool {
     }
 }
 
-fn cut(transcript: &Path) -> Option<bool> {
+fn end(transcript: &Path) -> Option<impl Iterator<Item = Value> + use<>> {
     let from = transcript.metadata().ok()?.len().saturating_sub(END);
     // The first row can be half a one, and so can the one that is being written.
     let rows = ingest::open(transcript, from).ok()?.split(b'\n').map_while(Result::ok);
-    let rows = rows.filter_map(|row| serde_json::from_slice::<Value>(&row).ok());
+    Some(rows.filter_map(|row| serde_json::from_slice(&row).ok()))
+}
+
+/// Whether Claude's own app wrote the last row that names a program.
+pub(crate) fn in_app(transcript: &Path) -> bool {
+    let named = |row: Value| Some(row["entrypoint"].as_str()?.starts_with("claude-desktop"));
+    end(transcript).and_then(|rows| rows.filter_map(named).last()).unwrap_or(false)
+}
+
+fn cut(transcript: &Path) -> Option<bool> {
+    let rows = end(transcript)?;
     let said = |row: &Value| matches!(row["type"].as_str(), Some("user" | "assistant")) && row["isSidechain"] != true;
     ingest::cut_by_person(&rows.filter(said).last()?)
 }
@@ -60,6 +70,13 @@ mod tests {
         turns::go_on(&store.conn, "a").unwrap();
         let answers = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "I look" }] } });
         assert_eq!(ends(answers), Some(Why::Stopped), "a stop from AgentMind leaves no row");
+        let wrote = |from: &str| json!({ "type": "user", "entrypoint": from }).to_string();
+        for (rows, app) in
+            [([wrote("cli"), wrote("claude-desktop")], true), ([wrote("claude-desktop"), wrote("cli")], false)]
+        {
+            std::fs::write(&file, rows.join("\n")).unwrap();
+            assert_eq!(super::in_app(&file), app);
+        }
         std::fs::remove_file(file).unwrap();
     }
 }

@@ -5,6 +5,7 @@ use crate::ui::icons;
 use agentmind_desktop::app::{Blocked, Login, Who};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{AskedQuestion, Kind, State};
+use agentmind_desktop::layout::Layout;
 use agentmind_desktop::task::Picked;
 use gpui_kit::test::TestWindowExt as _;
 // The kit has a `test` of its own.
@@ -262,9 +263,68 @@ fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppCon
             cx.notify();
         });
         cx.run_until_parked();
-        let found = cx.update(|window, _| ["quote", "again"].map(|id| window.find_all(id).len()));
-        assert_eq!(found, [offers, usize::from(failed.is_some())], "{failed:?}");
+        let found = cx.update(|window, _| ["quote", "again", "send-there"].map(|id| window.find_all(id).len()));
+        let there = usize::from(failed == Some(Blocked::OpenElsewhere));
+        assert_eq!(found, [offers, usize::from(failed.is_some()) - there, there], "{failed:?}");
     }
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn what_waits_or_failed_shows_its_pictures(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-small-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let copies: Vec<_> =
+        (0..5).map(|_| agentmind::pictures::keep(&data, png.get_ref().as_slice()).unwrap().unwrap()).collect();
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let row = |id: i64, count: usize, failed: Option<String>| {
+        let text = agentmind_desktop::pictures::with("Like this", &copies[..count]);
+        Followup { id, text, failed, ..Followup::default() }
+    };
+    composer.update(cx, |composer, cx| {
+        composer.queue = vec![row(1, 2, None), row(2, 5, Some("No.".into())), row(3, 0, None)];
+        composer.read_small(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let tiles = |ix: usize, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let all = window.find_all(("small", ix));
+            all.iter().map(|tile| tile.label().unwrap().to_string()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(tiles(1, cx), ["Picture 2 of 2", "Picture 2 of 5"]);
+    assert_eq!(
+        (tiles(3, cx), tiles(4, cx).len()),
+        (vec!["Picture 4 of 5".to_string()], 0),
+        "it stands for the last two"
+    );
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn enter_puts_a_message_into_the_queue_and_the_other_key_into_the_turn(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-enter-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    composer.update_in(cx, |composer, window, cx| {
+        let works =
+            Session { state: State::Working, joins: true, ..Session::clone(composer.session.as_ref().unwrap()) };
+        composer.session = Some(Arc::new(works));
+        for (enter_joins, other, now) in
+            [(false, false, false), (false, true, true), (true, false, true), (true, true, false)]
+        {
+            composer.shared.layout.update(|layout| Layout { enter_joins, ..layout });
+            composer.input.update(cx, |input, cx| input.set_value("And the coupon?", window, cx));
+            composer.send(other, window, cx);
+            // The task that brings it to the engine has not run yet.
+            let sent = composer.shared.drafts().clone().next("session:a").unwrap();
+            assert_eq!(sent.now, now, "{enter_joins} {other}");
+            composer.shared.drafts().came_back("session:a", String::new());
+            composer.shared.drafts().write("session:a", String::new());
+        }
+    });
     let _ = std::fs::remove_dir_all(data);
 }
 

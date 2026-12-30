@@ -5,11 +5,12 @@ pub fn movable(followup: &Followup) -> bool {
     followup.failed.is_none() && !followup.sending && followup.to.as_ref().is_none_or(|(_, way)| *way == Way::Here)
 }
 
-/// Into the running turn. A teammate's always waits, and a command is a turn of its own.
+/// Into the running turn, here or on the device with the session. A teammate's always waits, and a command is a turn of its
+/// own.
 pub fn joins(followup: &Followup) -> bool {
-    movable(followup)
+    let there = followup.to.as_ref().is_some_and(|(_, way)| *way == Way::There);
+    (movable(followup) || there && followup.failed.is_none() && !followup.sending)
         && followup.from.is_none()
-        && followup.to.is_none()
         && !followup.text.trim_start().starts_with('/')
 }
 
@@ -66,8 +67,10 @@ mod tests {
         let command = Followup { text: "/compact".into(), ..row(7, false, None, None) };
         assert_eq!(
             queue.iter().chain([&command]).map(joins).collect::<Vec<_>>(),
-            [false, true, false, true, false, false],
-            "sending, failed, for Ben, a command"
+            [false, true, false, true, true, false],
+            "sending, failed, a command"
         );
+        let there = row(8, false, None, Some(("Ben".into(), Way::There)));
+        assert!(joins(&there) && !movable(&there));
     }
 }

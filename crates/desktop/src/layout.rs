@@ -124,6 +124,8 @@ pub struct Layout {
     pub awake: bool,
     /// Since when sessions that run out of credit go on by themselves once they have some again, in seconds since 1970.
     pub after_reset: Option<i64>,
+    /// While the agent works, Enter sends into its turn and does not put the message into the queue.
+    pub enter_joins: bool,
     /// The agent hears by itself what a command of the button "Run" printed.
     pub tell_runs: bool,
     pub tell_finished: Tell,
@@ -151,6 +153,7 @@ impl Default for Layout {
             updates: true,
             awake: false,
             after_reset: None,
+            enter_joins: false,
             tell_runs: true,
             tell_finished: Tell::Behind,
             tell_needs: true,

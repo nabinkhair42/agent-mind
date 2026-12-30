@@ -24,6 +24,7 @@ use queue::Lift;
 
 use super::in_context::InContext;
 use super::popup::Opener;
+use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
 use agentmind_desktop::drafts::{Look, Pending};
@@ -64,6 +65,7 @@ pub struct Composer {
     all: Vec<Followup>,
     known: i64,
     queue: Vec<Followup>,
+    small: Entity<Small>,
     pub usage: Option<Usage>,
     /// What stands in its context window, for the card of that ring.
     pub inside: Option<Entity<InContext>>,
@@ -155,12 +157,15 @@ impl Composer {
             InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
             _ => {}
         });
+        let small = cx.new(|_| Small::new(shared.backend.clone()));
+        cx.observe(&small, |_, _, cx| cx.notify()).detach();
         Self {
             shared,
             session: None,
             all: Vec::new(),
             known: 0,
             queue: Vec::new(),
+            small,
             usage: None,
             inside: None,
             left: None,
@@ -236,6 +241,7 @@ impl Composer {
         if other {
             self.all = Vec::new();
             self.queue = Vec::new();
+            self.read_small(cx);
             self.unfolded = Vec::new();
             self.lift = None;
             (self.usage, self.left) = (None, None);
@@ -375,9 +381,14 @@ impl Composer {
                 self.scroll.scroll_to_item(tray.len() - 1);
             }
             self.queue = tray;
+            self.read_small(cx);
             cx.notify();
         }
         pending
+    }
+
+    fn read_small(&self, cx: &mut Context<Self>) {
+        self.small.update(cx, |small, cx| small.show(self.queue.iter().map(|followup| &*followup.text), cx));
     }
 
     fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {

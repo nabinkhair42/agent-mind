@@ -47,7 +47,8 @@ impl From<Place> for Slot {
 }
 
 pub struct Gallery {
-    spot: Spot,
+    /// The place in a conversation, whose other pictures are looked for. None when all are there from the start.
+    spot: Option<Spot>,
     /// In the order of the conversation. Until that is known, only the one that was opened.
     slots: Vec<Slot>,
     /// Always a picture.
@@ -65,6 +66,17 @@ pub struct Gallery {
 
 impl Gallery {
     pub fn open(shot: Shot, spot: Spot, which: Which, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        Self::show(vec![Slot::One { which, shot, seen: Seen::No }], 0, Some(spot), window, cx)
+    }
+
+    /// These and no others, such as those of a message that waits.
+    pub fn of(shots: Vec<Shot>, at: usize, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let slot = |(ix, shot)| Slot::One { which: Which::Of(Whose::Message(0), ix), shot, seen: Seen::No };
+        Self::show(shots.into_iter().enumerate().map(slot).collect(), at, None, window, cx)
+    }
+
+    /// `at` is one of the `slots`.
+    fn show(slots: Vec<Slot>, at: usize, spot: Option<Spot>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let view = cx.new(|cx| {
             // The window forgets them only when it is told.
             cx.on_release(|this: &mut Self, cx| {
@@ -74,10 +86,10 @@ impl Gallery {
             })
             .detach();
             let mut this = Self {
+                whole: spot.is_none(),
                 spot,
-                slots: vec![Slot::One { which, shot, seen: Seen::No }],
-                at: 0,
-                whole: false,
+                slots,
+                at,
                 asking: Task::ready(()),
                 menu: cx.new(|_| At::default()),
                 in_menu: false,
@@ -109,7 +121,7 @@ impl Gallery {
     }
 
     fn read_order(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let spot = self.spot.clone();
+        let Some(spot) = self.spot.clone() else { return };
         self.asking = cx.spawn_in(window, async move |this, cx| {
             // Without it the picture stands there alone.
             let Ok(places) = cx.background_spawn(async move { spot.all() }).await else { return };
@@ -120,7 +132,7 @@ impl Gallery {
     fn arrange(&mut self, places: Vec<Place>, window: &mut Window, cx: &mut Context<Self>) {
         let mut slots: Vec<Slot> = places.into_iter().map(Slot::from).collect();
         let Slot::One { which, .. } = &self.slots[self.at] else { return };
-        let message = self.spot.message;
+        let Some(message) = self.spot.as_ref().map(|spot| spot.message) else { return };
         // One that came back on another device is found once that was asked. Until then it stands behind the question.
         let known = slots.iter().position(|slot| slot.is(which));
         let asks = slots.iter().position(|slot| matches!(slot, Slot::Ask(of) if *of == message));
@@ -143,7 +155,7 @@ impl Gallery {
         let asks =
             asks.filter_map(|(ix, slot)| if let Slot::Ask(message) = slot { Some((ix, *message)) } else { None });
         let Some((_, message)) = asks.min_by_key(|(ix, _)| ix.abs_diff(self.at)) else { return };
-        let spot = self.spot.clone();
+        let Some(spot) = self.spot.clone() else { return };
         self.asking = cx.spawn_in(window, async move |this, cx| {
             let found = cx.background_spawn(async move { spot.ask(message) }).await;
             let _ = this.update_in(cx, |this, window, cx| {

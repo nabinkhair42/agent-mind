@@ -313,7 +313,7 @@ pub const OTHERS: [(&str, &dyn Action); 9] = [
     ("Scroll a page up", &PageUp),
     ("Scroll a page down", &PageDown),
     ("Bring back what you wrote before", &MoveUp),
-    ("Send a follow-up now, or let it wait", &SendNow),
+    ("Send a follow-up the other way than Enter: now, or into the queue", &SendNow),
     ("Full screen", &FullScreen),
     ("These shortcuts", &Shortcuts),
 ];

@@ -288,13 +288,6 @@ impl Chooser {
         });
     }
 
-    fn shot(&self, held: &Held, name: SharedString) -> Shot {
-        let (backend, text) = (self.shared.backend.clone(), with("", std::slice::from_ref(&held.path)));
-        Shot::new(name, false, move || {
-            Ok(backend.copies(&text).pop().and_then(|(_, copy)| copy).map_or(Sent::Gone, Sent::File))
-        })
-    }
-
     pub(crate) fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix < self.pictures.held.len()
             && let Some(image) = self.pictures.held.remove(ix).image
@@ -304,6 +297,14 @@ impl Chooser {
         self.text.clone().update(cx, |text, cx| text.focus(window, cx));
         self.changed(cx);
     }
+}
+
+/// One of our copies, by the path that a text has.
+pub fn shot(backend: &Arc<Backend>, path: &String, name: SharedString) -> Shot {
+    let (backend, text) = (backend.clone(), with("", std::slice::from_ref(path)));
+    Shot::new(name, false, move || {
+        Ok(backend.copies(&text).pop().and_then(|(_, copy)| copy).map_or(Sent::Gone, Sent::File))
+    })
 }
 
 /// Runs in the background.
@@ -402,7 +403,7 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
             SharedString::from(format!("held-{ix}")),
         );
         let label = SharedString::from(format!("P{}", &name[1..]));
-        let shot = chooser.read(cx).shot(held, label.clone());
+        let shot = shot(&chooser.read(cx).shared.backend, &held.path, label.clone());
         let larger = shot.clone();
         let picture = div()
             .id("picture")

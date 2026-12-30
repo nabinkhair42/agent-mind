@@ -1,7 +1,7 @@
 use super::{Computer, direct, open, session, until, work};
 use agentmind::pictures;
 use agentmind::store::Store;
-use agentmind_engine::app::{Choice, Given, Link, Mode, Model, Pick};
+use agentmind_engine::app::{Choice, Given, Link, Mode, Model, Pick, Way};
 use agentmind_messaging::{claude_done, claude_next};
 use std::fs;
 use std::path::Path;
@@ -42,11 +42,13 @@ pub fn its_words_join_the_running_turn(root: &Path) {
     mine(false);
     assert_eq!(next(), None, "it is no longer an own one");
     mine(true);
-    for text in ["from a teammate", "from my own"] {
-        let next = next().unwrap();
-        assert!(next["text"].as_str().unwrap().ends_with(text) && next["now"] == true && next["asUser"] == true);
-        claude_done(&store, next["id"].as_i64().unwrap(), "sent", "").unwrap();
-    }
+    assert_eq!(next(), None, "Enter only puts it into the queue");
+    until("ana knows that ben has it", 10, || last().to.is_some_and(|(_, way)| way == Way::There));
+    ana.app.send_now(&there, last().id).unwrap();
+    let went = next().unwrap();
+    assert!(went["text"].as_str().unwrap().ends_with("from my own") && went["now"] == true && went["asUser"] == true);
+    claude_done(&store, went["id"].as_i64().unwrap(), "sent", "").unwrap();
+    assert_eq!(next(), None, "the other one still waits");
     until("ana hears that it went in", 10, || last().given == Some(Given::Now) && !foreign());
 }
 

@@ -7,7 +7,7 @@ use super::{Composer, Did, hint, outside, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::app::{Blocked, Followup, is_elsewhere, no_answer};
-use agentmind_desktop::graph::State;
+use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{pictures, queue, words};
@@ -20,6 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::sync::Arc;
 
 struct Row<'a> {
     followup: &'a Followup,
@@ -136,18 +137,23 @@ impl Composer {
             followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
         let said = pictures::noted(&followup.text);
         let (picture, said) = (pictures::split(&said).0 > 0, pictures::words(&said));
+        // The row of a teammate can have the sign alone.
+        let sign = picture && pictures::taken(&followup.text).1.is_empty();
         let text = if open {
             secret::whole("followup", said, cx)
         } else {
             secret::line("followup", &said.split_whitespace().collect::<Vec<_>>().join(" "), cx)
         };
-        let icon = picture.then(|| {
+        let icon = sign.then(|| {
             h_flex()
                 .flex_none()
                 .h(theme::CODE_LINE)
                 .child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet))
         });
-        let refusal = followup.failed.as_deref().map(words::refusal);
+        let refusal = followup.failed.as_deref().map(|why| {
+            let open = self.session.as_ref().and_then(|session| words::elsewhere(why, session));
+            open.unwrap_or_else(|| words::refusal(why))
+        });
         let label = {
             let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
             let with = if picture && said != "Picture" { "Picture, " } else { "" };
@@ -249,9 +255,15 @@ impl Composer {
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::OtherAccount(own.clone()))))
         });
         // Again it would fail for the same reason.
-        let elsewhere = self.can_come() && followup.failed.as_deref().is_some_and(is_elsewhere);
-        let come = elsewhere.then(|| self.come_button("come-with-it", Some(id), cx));
-        let again = (followup.failed.is_some() && !elsewhere).then(|| {
+        let elsewhere = followup.failed.as_deref().is_some_and(is_elsewhere);
+        let come = (elsewhere && self.can_come()).then(|| self.come_button("come-with-it", Some(id), cx));
+        let goes = |session: &Arc<Session>| !session.comes() && words::goes_there(session);
+        let there = (elsewhere && self.session.as_ref().is_some_and(goes)).then(|| {
+            small_button("send-there", "Send it there", cx)
+                .disabled(self.is_busy())
+                .on_click(cx.listener(move |this, _, window, cx| this.send_there(id, window, cx)))
+        });
+        let again = (followup.failed.is_some() && come.is_none() && there.is_none()).then(|| {
             parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id))
                 .disabled(self.is_busy() && !self.runs(id))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
@@ -286,6 +298,7 @@ impl Composer {
         });
         actions
             .children(held)
+            .children(there)
             .children(come)
             .children(quote)
             .children(again)
@@ -367,6 +380,7 @@ impl Composer {
             .when(row.edited, |d| d.bg(theme.list_active))
             .when(row.lifted, lifted_look)
             .child(first(div()).child(icon))
+            .children(self.small.read(cx).row(&row.followup.text, cx).map(first))
             // The text stands in line with the others, and the ring of the keyboard around it has some air.
             .child(div().flex_1().min_w_0().flex().mx(-theme::TIGHT).py(theme::ROW_SIDE).child(words))
             .child(first(div()).child(actions));

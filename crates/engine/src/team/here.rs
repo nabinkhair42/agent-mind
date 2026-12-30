@@ -464,6 +464,13 @@ impl Handler for Here {
         messaging::move_from(&held(&self.store), id(queued)?, before.map(id).transpose()?, &sender.id).map_err(text)
     }
 
+    fn send_now(&self, queued: &str, sender: &Peer) -> Reply<()> {
+        let id = queued.parse().map_err(|_| "it does not know this follow-up")?;
+        messaging::send_now_from(&held(&self.store), id, &sender.id).map_err(text)?;
+        self.agents.wake();
+        Ok(())
+    }
+
     fn unanswered(&self, computer: &str) -> Vec<String> {
         messaging::unanswered(&held(&self.store), computer).unwrap_or_default()
     }

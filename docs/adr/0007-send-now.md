@@ -10,9 +10,13 @@ On the same day the owner decided the same for the device with the session: Ente
 
 **Changed on 29 December 2026.** What another agent session of the same person writes with `agentmind tell`, here or on "My device", goes there by itself too, and so does the notice of what came of work: [decision 0012](0012-ask-a-session.md). It goes behind what the person sends now.
 
+**Changed on 31 December 2026.** "I think it should queue it generally", the owner decided: while the agent works, Enter puts the message into the queue, on the device with the session and on every other one, and Cmd or Ctrl+Shift+Enter sends it into the running turn. This takes back the choice of 28 December. A queue shows what will be said, and there it can still be changed, moved and removed. Settings > General has "While the agent works, Enter" with Queue and Send now, because Codex has [such a choice](https://learn.chatgpt.com/docs/reference/settings) too.
+
+What had led to the other default must not come back: a message that waits an hour for sub-agents, and nobody sees why. So the first row that waits says whose work it waits for, with the number of agents, and each row has "Send now" where the agent can take it, also on another device. The device with the session tells that its turn takes words (`joins`), and hears "Send now" as a question of its own (`Ask::Now`). An older AgentMind says neither, so there is no button for its sessions, and it still takes the words into its turn by itself. What a session writes with `agentmind tell` goes on as before.
+
 ## Considered options
 
-- **Sending into the running turn by default**, as in the Codex terminal: rejected at first for the reasons above, and chosen on 28 December 2026.
+- **Sending into the running turn by default**, as in the Codex terminal: rejected at first for the reasons above, and chosen from 28 to 31 December 2026.
 - **One button that joins where it can and interrupts where it cannot**: rejected, because users of other products report lost work from exactly that.
 
 ## Consequences

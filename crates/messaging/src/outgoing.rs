@@ -112,6 +112,12 @@ pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res
     Ok(())
 }
 
+/// Its request, once that computer has one that is to go into the running turn there.
+pub fn now_there(store: &Store, id: i64) -> Res<Option<String>> {
+    let sql = "SELECT request FROM follow_up WHERE id = ?1 AND now = 1 AND status = 'there'";
+    Ok(store.conn.query_row(sql, [id], |r| r.get(0)).optional()?)
+}
+
 /// `joined` for one that the agent has for its running turn.
 pub fn status_for(store: &Store, id: i64, sender: &str) -> Res<Option<String>> {
     let sql = "SELECT iif(status = 'given' AND now = 1, 'joined', iif(status = 'kept', 'sent', status)) FROM follow_up WHERE id = ?1 AND sender = ?2";

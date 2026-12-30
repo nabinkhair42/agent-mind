@@ -78,6 +78,14 @@ impl App {
         Ok(())
     }
 
+    /// Where the session is open, whichever login and mode it has there.
+    pub fn send_there(&self, session: &str, id: i64) -> Reply<()> {
+        messaging::send_there(&self.graph()?.store(), bare(session), id).map_err(text)?;
+        self.agents.wake();
+        self.team.post();
+        Ok(())
+    }
+
     pub fn send_last_again(&self, sessions: &[String]) -> Reply<()> {
         for session in sessions {
             let queue = self.agents.queue(&self.graph()?.store(), session).map_err(text)?;
@@ -127,10 +135,15 @@ impl App {
     /// The agent reads it after its present step, and nothing is cut off. When the turn has ended meanwhile it goes as
     /// a normal one. Either way it goes once.
     pub fn send_now(&self, session: &str, id: i64) -> Reply<()> {
-        if self.elsewhere(session)?.is_some() {
-            return Err("Only the person at that computer can send it now.".into());
-        }
         messaging::send_now(&self.graph()?.store(), bare(session), id).map_err(text)?;
+        let there = messaging::now_there(&self.graph()?.store(), id).map_err(text)?;
+        if let Some((request, (computer, _))) = there.zip(self.elsewhere(session)?) {
+            let asked = self.team.ask(&computer, async |team| team.send_now(&computer, &request).await);
+            if asked.is_err() {
+                messaging::joined(&self.graph()?.store(), &computer, &request, false).map_err(text)?;
+            }
+            return asked;
+        }
         self.agents.wake();
         Ok(())
     }

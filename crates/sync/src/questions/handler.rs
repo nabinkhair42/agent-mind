@@ -156,8 +156,9 @@ pub struct LiveSession {
     /// Why its follow-ups wait although it is free. An older AgentMind does not say.
     #[serde(default)]
     pub paused: Option<Paused>,
-    /// A follow-up can go into its running turn. Only for the person at its own computer, so it is never sent.
-    #[serde(skip)]
+    /// A follow-up can go into its running turn. An older AgentMind does not say, and lets those of the person's own computers
+    /// go there by themselves.
+    #[serde(default)]
     pub joins: bool,
     #[serde(default)]
     pub does: Does,
@@ -407,6 +408,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Only among those of this teammate. Both are ids that `follow_up` returned; without `_before` it goes last.
     fn move_follow_up(&self, _queued: &str, _before: Option<&str>, _sender: &Peer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Only asked for a computer that this one `trusts`.
+    fn send_now(&self, _queued: &str, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
     fn unanswered(&self, _computer: &str) -> Vec<String> {

@@ -15,6 +15,7 @@ use std::rc::Rc;
 const ACCENT: &str = "Accent color";
 const AWAKE: &str = "Keep this device awake";
 const AFTER_RESET: &str = "Continue after a limit resets";
+const ENTER: &str = "While the agent works, Enter";
 const TELL_RUNS: &str = "Send the result of Run to the agent";
 const FINISHED: &str = "Finished turns";
 const NEEDS_YOU: &str = "Needs you";
@@ -79,6 +80,18 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         });
     let after = row("after-reset-note", AFTER_RESET, Ok("This uses your credit.".into()), switch, cx);
     let kept = shared.clone();
+    let ways = [("Queue", false), ("Send now", true)];
+    let ways = ToggleGroup::new("enter")
+        .accessibility_label(ENTER)
+        .children(ways.map(|(name, joins)| Toggle::new(name).label(name).checked(joins == now.enter_joins)))
+        .on_click(move |chosen, window, cx| {
+            if let Some(ix) = chosen.iter().position(|chosen| *chosen) {
+                kept.keep_layout(|layout| layout.enter_joins = ix == 1, cx);
+                window.refresh();
+            }
+        });
+    let enter = line(ENTER, div(), choice(ways, cx));
+    let kept = shared.clone();
     let switch = Switch::new("tell-runs").accessibility_label(TELL_RUNS).checked(now.tell_runs).on_click(
         move |on, window, cx| {
             kept.keep_layout(|layout| layout.tell_runs = *on, cx);
@@ -93,7 +106,7 @@ fn sessions(shared: Shared, cx: &App) -> Div {
     });
     let awake =
         row("awake-note", AWAKE, Ok("Only while an agent works, and not with the lid closed.".into()), switch, cx);
-    card("Sessions", None, [after, runs, awake].map(IntoElement::into_any_element), None, cx)
+    card("Sessions", None, [enter, after, runs, awake].map(IntoElement::into_any_element), None, cx)
 }
 
 fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
