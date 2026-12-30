@@ -194,7 +194,11 @@ async fn a_good_invite_works_on_a_bad_connection() {
     // About one in 400 does not even get through the first handshake in time. The person tries that one again.
     let joined = done.iter().filter(|(name, _)| name.as_deref() == Ok("ana")).count();
     assert!(joined >= 7 && a.peers().await.unwrap().len() >= joined, "{done:?}");
-    let blames = |(name, _): &(Result<String, String>, _)| name.as_ref().is_err_and(|e| !e.contains("did not answer"));
+    // One try in 25 fails after that, so once in a great while all three do.
+    let fair = ["did not answer", "The connection dropped while joining. Try again with the same invite."];
+    let blames = |(name, _): &(Result<String, String>, _)| {
+        name.as_ref().is_err_and(|e| !fair.iter().any(|words| e.contains(words)))
+    };
     assert!(!done.iter().any(blames), "the invite is good: {done:?}");
 }
 
