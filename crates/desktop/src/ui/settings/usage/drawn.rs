@@ -406,6 +406,8 @@ impl Render for Usage {
             (device.n, device.name.clone(), agents)
         });
         let left = left::cards(left::gather(&left, &silent.collect::<Vec<_>>()), devices.len() > 1, now(), cx);
+        let left = (!left.is_empty())
+            .then(|| h_flex().id("left").flex_wrap().items_stretch().gap(theme::NEAR).pb(theme::WIDE).children(left));
         let page = v_flex().w_full().child(top).children(left).children(failed);
         let Some((used, _)) = &self.read[self.shown] else {
             return page
