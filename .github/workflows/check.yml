@@ -1,10 +1,8 @@
 name: Check
 
+# Only by hand, once before a version: `gh workflow run check.yml --ref <branch>`. A run for each push cost hours a day.
 on:
-  push:
-    # Work that is not in main yet is tested here too, so that no computer of ours has to do it.
-    branches: [main, "agentmind/**"]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -45,7 +43,7 @@ jobs:
         run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --component clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Pull requests read the cache from main and do not fill it with copies.
+          # Other branches read the cache from main and do not fill it with copies.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format
         run: cargo fmt --all --check
