@@ -4,11 +4,11 @@
 
 ## Sidebar
 
-From the top: New task, Search, Board, the pinned sessions, each project as a folder with its sessions, and at the bottom the user control.
+From the top: New task, Search, Board, the pinned projects, the other projects, and at the bottom the user control. Each project is a folder with its sessions.
 
-- A session shows its title, and a mark only when it works, needs the person, is unread or has failed. A session in a worktree has a folder with a branch beside it.
-- Open sessions and the one on screen always have a row. The latest finished ones fill a project up to five, and "Show more" lists the rest. The same holds below a session that began others.
-- **It is always up to date and in order:** who needs the person first, then who works, is ready, is finished, and in each the latest activity. The order waits only while the pointer moves or a button is down, and one second longer, so that no row moves away below a click. A session that has no row yet gets it at once all the same, but never between press and release. Pinned sessions keep their own order.
+- A session shows its title, and a mark only when it works, needs the person, is unread or has failed. A pinned one without a mark has a small, dim pin there. A session in a worktree has a folder with a branch beside it.
+- Open sessions, pinned ones and the one on screen always have a row. The latest finished ones fill a project up to five, and "Show more" lists the rest. The same holds below a session that began others.
+- **It is always up to date and in order:** who needs the person first, then who works, is ready, is finished, and in each the latest activity. The order waits only while the pointer moves or a button is down, and one second longer, so that no row moves away below a click. A session that has no row yet gets it at once all the same, but never between press and release. Pinned sessions and projects keep the order of their pins.
 - A click on a project opens its board and folds its sessions, and the next click brings them back. A folded project shows only the mark of the hidden session that matters most: needs the person, failed, unread, working.
 - At least five projects are listed, and always those with an open session, a pin or the page on screen. Three or more others stand behind "14 more projects". No project changes its place when it is clicked.
 - With the keyboard, right unfolds a row and then goes to its buttons, and left goes back and folds it.
@@ -24,7 +24,7 @@ From the top: New task, Search, Board, the pinned sessions, each project as a fo
 - They stand below it, one step to the right, the newest first and each only there, also when they belong to another project. What they began themselves stands at the same step. The board shows their cards as those of all others.
 - The arrow in front of the title folds them, and that is remembered. Then the row shows the mark that matters most, its own or one of theirs.
 - They have one place in the order together: that of the one that comes first.
-- When the first one is archived, deleted or not known here, each is a normal row again. A pinned one stands with the pins, with its own below it.
+- When the first one is archived, deleted or not known here, each is a normal row again. A pinned one leaves its parent and stands with the pins of its own project, with its own below it.
 - A project whose sessions all stand elsewhere keeps its folder, after the others.
 - A teammate's sessions stand alone, because their device does not say who began them. The same goes for sessions that began on another device of the person without this one.
 
@@ -32,7 +32,8 @@ From the top: New task, Search, Board, the pinned sessions, each project as a fo
 
 One menu, below its title, on a right click and by keyboard: Pin, Rename, Copy, Mark as unread, Fork, "Continue in another agent", "Switch account", "Make this the control room", Open in, Archive, and in red Delete. A session in a worktree also has "Bring work back" and "Remove worktree". One that is open elsewhere has [Continue here](prompt-box.md#continue-here), and one that AgentMind runs has "Let go", which asks only when something would end with it.
 
-- **Pinned** sessions stand above the projects, the newest pin last, and not a second time below their project. They stay when they finish.
+- **Pinned** sessions come first in their own project, the newest pin last. They stay when they finish, and a folded project hides them like the others.
+- **A pinned project** stands with its sessions below the heading "Pinned", the newest pin last. The others then have the heading "Projects". Without a pinned project there is neither.
 - **Archive** takes a session out of the sidebar, the board and every count, and deletes nothing. It comes back when something happens in it. Search still finds it. A session that works or needs the person cannot be archived. An agent can archive one that it began or leads, with `agentmind archive`, and the activity log says so.
 - **Unread** is a session of this computer that finished while the person looked elsewhere. A teammate's session gets the dot only by hand, or each of their answers would call this person.
 - **Rename** counts on this computer only. An empty name brings the agent's title back.

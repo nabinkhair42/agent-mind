@@ -107,17 +107,8 @@ impl Sidebar {
     pub(super) fn line(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let row = div().w_full().px(theme::CLOSE).pb(px(2.));
         match &self.lines[ix] {
-            Line::Pinned => {
-                let quiet = theme::label(cx.theme());
-                let heading = h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).gap(theme::CLOSE).text_color(quiet);
-                row.pt(theme::CLOSE)
-                    .child(
-                        heading
-                            .child(Icon::new(assets::IconName::Pin).with_size(theme::ICON).flex_none())
-                            .child("Pinned"),
-                    )
-                    .into_any_element()
-            }
+            Line::Pinned => heading(row, "Pinned", cx),
+            Line::Projects => heading(row, "Projects", cx),
             Line::Project { name, open, behind } => {
                 let go = Go::Project(name.clone());
                 let short = words::project(name).to_string();
@@ -126,7 +117,6 @@ impl Sidebar {
                 let icon = if shows { IconName::FolderOpen } else { IconName::Folder };
                 let pinned = self.shared.kept().pinned.contains(&key);
                 let (lit, over) = (self.lit(&go, window), self.over(&key, window));
-                // A pin at rest would look like the button of the row below the pointer.
                 let buttons = (lit || over).then(|| self.buttons(&key, &OF_PROJECT, lit, cx));
                 let mark = if buttons.is_none() { self.mark(behind.iter(), cx) } else { None };
                 let beside = if buttons.is_some() {
@@ -189,8 +179,9 @@ impl Sidebar {
             Line::Session(session, place) => {
                 let go = Go::Session(session.id.clone());
                 let unread = self.shared.kept().unread.contains(&session.id);
-                let label =
-                    format!("{}, {}{}", session.title, if unread { "unread, " } else { "" }, words::state(session));
+                let pinned = self.shared.kept().pinned.contains(&session.id);
+                let (new, pin) = (if unread { "unread, " } else { "" }, if pinned { "pinned, " } else { "" });
+                let label = format!("{}, {new}{pin}{}", session.title, words::state(session));
                 let (indent, level) =
                     if *place == Place::Child { (theme::INDENT_BELOW, 3) } else { (theme::INDENT, 2) };
                 let (folds, behind) = match place {
@@ -206,7 +197,13 @@ impl Sidebar {
                     Some((self.buttons(&session.id, buttons(session), lit, cx), BUTTON * buttons(session).len() as f32))
                 } else {
                     let mark = self.mark(std::iter::once(session).chain(behind), cx);
-                    mark.map(|mark| (mark, theme::SMALL_ICON))
+                    // As large and strong as the button, it would look like that of the row below the pointer.
+                    let pin = || {
+                        let quiet = theme::label(cx.theme()).opacity(0.6);
+                        let icon = Icon::new(assets::IconName::Pin).with_size(theme::MARK);
+                        icon.text_color(quiet).into_any_element()
+                    };
+                    mark.or_else(|| pinned.then(pin)).map(|mark| (mark, theme::SMALL_ICON))
                 };
                 let marked = if worktree.is_some() { theme::CLOSE + theme::MARK } else { px(0.) };
                 let room = self.shared.sidebar() - BESIDE + PAD
@@ -394,6 +391,11 @@ impl Sidebar {
     }
 }
 
+fn heading(row: Div, name: &'static str, cx: &App) -> AnyElement {
+    let words = h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme()));
+    row.pt(theme::CLOSE).child(words.child(name)).into_any_element()
+}
+
 /// The whole text beside the row, where it covers no other row.
 fn in_full(row: Stateful<Div>, text: SharedString, sidebar: Pixels) -> Stateful<Div> {
     let place = Rc::new(Cell::new(Bounds::default()));
@@ -408,7 +410,7 @@ fn in_full(row: Stateful<Div>, text: SharedString, sidebar: Pixels) -> Stateful<
 
 pub(super) fn target(line: &Line) -> Option<Go> {
     match line {
-        Line::Pinned => None,
+        Line::Pinned | Line::Projects => None,
         Line::Project { name, .. } => Some(Go::Project(name.clone())),
         Line::Session(session, _) => Some(Go::Session(session.id.clone())),
         Line::Rest { of, .. } => Some(Go::Rest(of.clone())),

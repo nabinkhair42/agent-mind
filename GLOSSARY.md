@@ -169,7 +169,7 @@ _Avoid_: Unknown
 ### What a person does with a session
 
 **Pinned**:
-Kept in a group at the top of the sidebar, on this computer, also after it has finished.
+Kept first, on this computer: a session in its own project, also after it has finished, and a project at the top of the sidebar.
 _Avoid_: Favorite, starred
 
 **Archived**:

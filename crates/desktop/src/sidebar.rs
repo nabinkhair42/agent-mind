@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Line {
+    /// The heading of the pinned projects.
     Pinned,
+    /// The heading of the others, which is there only together with `Pinned`.
+    Projects,
     Project {
         name: String,
         open: usize,
@@ -51,6 +54,7 @@ impl Line {
             Self::Session(session, _) => (2, &session.id),
             Self::Rest { of, .. } => (3, of),
             Self::More { .. } => (4, ""),
+            Self::Projects => (5, ""),
         }
     }
 
@@ -99,7 +103,7 @@ impl Family<'_> {
     }
 }
 
-/// A pinned one stands with the pins, and one whose parent is in no list stands for itself.
+/// A pinned one stands in its own project, and one whose parent is in no list stands for itself.
 fn families<'a>(sessions: &'a [Arc<Session>], pinned: &[String]) -> Vec<Family<'a>> {
     let mut by_id: HashMap<&str, usize> = HashMap::new();
     if sessions.iter().any(|s| s.started_by.is_some()) {
@@ -158,8 +162,8 @@ fn some<T>(all: Vec<T>, always: impl Fn(&T) -> bool, unfolded: bool) -> (Vec<T>,
 }
 
 /// Projects with an open session, a pin or the page on screen (`current` is its session, `project` its project) are
-/// always listed. Below a project and below a session the open ones and the one on screen always have a row, and the one
-/// on screen also when they are folded.
+/// always listed. Below a project and below a session the open ones, the pinned ones and the one on screen always have a
+/// row, and the one on screen also when they are folded.
 pub fn lines(
     sessions: &[Arc<Session>],
     kept: &Kept,
@@ -169,27 +173,23 @@ pub fn lines(
 ) -> Vec<Line> {
     let (pinned, folded) = (&kept.pinned, &kept.folded);
     let here = |s: &Session| current == Some(s.id.as_str());
-    let always = |s: &Session| is_open(s) || here(s);
+    let always = |s: &Session| is_open(s) || here(s) || pinned.contains(&s.id);
     let mut groups: HashMap<&str, Group> = HashMap::new();
     for session in sessions {
         groups.entry(&session.project).or_default().own.push(session);
     }
-    let (mut pins, mut families) = (Vec::new(), families(sessions, pinned));
+    let mut families = families(sessions, pinned);
     families.sort_by_key(|family| family.rank);
     for family in families {
         // They come in their order.
-        groups.entry(&family.top.project).or_default().rank.get_or_insert(family.rank);
-        match pinned.iter().position(|id| *id == family.top.id) {
-            Some(at) => pins.push((at, family)),
-            None => groups.entry(&family.top.project).or_default().families.push(family),
-        }
+        let group = groups.entry(&family.top.project).or_default();
+        group.rank.get_or_insert(family.rank);
+        group.families.push(family);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
-    let pin = |name: &str| {
-        let key = project_pin(name);
-        pinned.iter().position(|pin| *pin == key).unwrap_or(pinned.len())
-    };
-    groups.sort_by_cached_key(|(name, group)| (pin(name), group.rank.is_none(), group.rank, *name));
+    let pin = |key: &str| pinned.iter().position(|pin| pin == key).unwrap_or(pinned.len());
+    let is_pinned = |name: &str| pin(&project_pin(name)) < pinned.len();
+    groups.sort_by_cached_key(|(name, group)| (pin(&project_pin(name)), group.rank.is_none(), group.rank, *name));
     let mut lines = Vec::new();
     let show = |family: Family, lines: &mut Vec<Line>| {
         let (top, children) = (family.top, family.children);
@@ -212,15 +212,10 @@ pub fn lines(
             lines.push(Line::Rest { of: top.id.clone(), title: top.title.clone(), open, child: true });
         }
     };
-    if !pins.is_empty() {
-        lines.push(Line::Pinned);
-        pins.sort_by_key(|(at, _)| *at);
-        pins.into_iter().for_each(|(_, family)| show(family, &mut lines));
-    }
     let quiet = |(name, group): &(&str, Group)| {
         project != Some(*name)
-            && pin(name) == pinned.len()
-            && !group.own.iter().any(|s| always(s) || pinned.contains(&s.id))
+            && !is_pinned(name)
+            && !group.own.iter().any(|s| always(s))
             && !group.families.iter().any(|family| family.any(always))
     };
     let count = groups.len() - groups.iter().filter(|group| !quiet(group)).count().max(SOME.min(groups.len()));
@@ -228,7 +223,15 @@ pub fn lines(
         groups.sort_by_key(&quiet);
         groups.truncate(groups.len() - count);
     }
-    for (name, Group { own, families, .. }) in groups {
+    let (listed, pins) = (groups.len(), groups.iter().filter(|(name, _)| is_pinned(name)).count());
+    if pins > 0 {
+        lines.push(Line::Pinned);
+    }
+    for (ix, (name, Group { own, mut families, .. })) in groups.into_iter().enumerate() {
+        if pins > 0 && ix == pins {
+            lines.push(Line::Projects);
+        }
+        families.sort_by_key(|family| pin(&family.top.id));
         let open = own.iter().filter(|s| is_open(s)).count();
         let (name, folded) = (name.to_string(), folded.contains(name));
         if folded {
@@ -247,6 +250,10 @@ pub fn lines(
         }
     }
     if count > FEW {
+        // The projects behind this row are not pinned.
+        if pins > 0 && pins == listed {
+            lines.push(Line::Projects);
+        }
         lines.push(Line::More { count, open: unfolded.projects });
     }
     lines

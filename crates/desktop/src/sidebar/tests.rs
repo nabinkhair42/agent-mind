@@ -38,6 +38,7 @@ fn ids(sessions: &[Arc<Session>]) -> String {
 fn read(lines: Vec<Line>) -> String {
     let name = |line| match line {
         Line::Pinned => "Pinned".into(),
+        Line::Projects => "Projects".into(),
         Line::Project { name, open, behind } if behind.is_empty() => format!("{name}:{open}"),
         Line::Project { name, open, behind } => format!("{name}:{open}[{}]", ids(&behind)),
         Line::Session(s, Place::Child) => format!("-{}", s.id),
@@ -50,7 +51,7 @@ fn read(lines: Vec<Line>) -> String {
 }
 
 #[test]
-fn projects_follow_the_board_and_pinned_sessions_stand_once() {
+fn projects_follow_the_board_and_pinned_sessions_come_first_in_their_own() {
     let sessions = [
         session("old", "shop", 1, State::Closed),
         session("done", "blog", 9, State::Closed),
@@ -60,7 +61,8 @@ fn projects_follow_the_board_and_pinned_sessions_stand_once() {
     let names =
         |pinned: &[&str], current| read(lines(&sessions, &kept(pinned, &[]), current, None, &Unfolded::default()));
     assert_eq!(names(&[], None), "shop:1 busy old api:1 ready blog:0 done");
-    assert_eq!(names(&["ready", "old", "gone"], Some("old")), "Pinned ready old shop:1 busy api:1 blog:0 done");
+    // In the order of the pins, and the projects stay where they are.
+    assert_eq!(names(&["done", "old", "gone", "busy"], None), "shop:1 old busy api:1 ready blog:0 done");
 }
 
 #[test]
@@ -68,11 +70,12 @@ fn a_project_shows_its_open_and_latest_sessions_until_all_are_asked_for() {
     let mut sessions: Vec<_> = (1..=7).map(|at| session(&format!("f{at}"), "shop", at, State::Closed)).collect();
     let mut unfolded = Unfolded::default();
     assert_eq!(read(lines(&sessions, &Kept::default(), None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 rest:false");
-    // The one on screen always has a row, and a single one needs no other row to stand behind.
+    // The one on screen and a pinned one always have a row, and a single one needs no other row to stand behind.
     assert_eq!(
         read(lines(&sessions, &Kept::default(), Some("f1"), None, &unfolded)),
         "shop:0 f7 f6 f5 f4 f1 rest:false"
     );
+    assert_eq!(read(lines(&sessions, &kept(&["f1"], &[]), None, None, &unfolded)), "shop:0 f1 f7 f6 f5 f4 rest:false");
     assert_eq!(read(lines(&sessions[1..], &Kept::default(), None, None, &unfolded)), "shop:0 f7 f6 f5 f4 f3 f2");
     sessions.extend((1..=6).map(|at| session(&format!("w{at}"), "shop", at, State::Working)));
     assert_eq!(read(lines(&sessions, &Kept::default(), None, None, &unfolded)), "shop:6 w6 w5 w4 w3 w2 w1 rest:false");
@@ -91,7 +94,7 @@ fn a_folded_project_lists_only_the_session_on_screen() {
         read(lines(&sessions, &kept(pinned, &["shop"]), current, None, &Unfolded::default()))
     };
     assert_eq!(rows(&[], None), "api:1 ready shop:0[f7,f6,f5,f4,f3,f2,f1]");
-    assert_eq!(rows(&["f2"], Some("f1")), "Pinned f2 api:1 ready shop:0[f7,f6,f5,f4,f3] f1");
+    assert_eq!(rows(&["f2"], Some("f1")), "api:1 ready shop:0[f2,f7,f6,f5,f4,f3] f1");
 }
 
 #[test]
@@ -113,12 +116,18 @@ fn many_projects_stand_behind_the_last_row() {
     assert_eq!(rows(&[], None, None, true), "shop:1 A:0 B:0 C:0 D:0 E:0 F:0 G:0 H:0 more:4:true");
     assert_eq!(rows(&[], None, Some("G"), true), rows(&[], None, None, true));
     // A pin and the page on screen are always listed.
-    assert_eq!(rows(&["h"], None, Some("G"), false), "Pinned shop:1 G:0 H:0 A:0 B:0 more:4:false");
+    assert_eq!(rows(&["h"], None, Some("G"), false), "shop:1 G:0 H:0 A:0 B:0 more:4:false");
     assert_eq!(rows(&[], Some("f"), None, false), "shop:1 F:0 A:0 B:0 C:0 more:4:false");
-    // Pinned projects come first in the order of their pins, and one that is gone changes nothing.
+    // Pinned projects have a heading, in the order of their pins, and one that is gone changes nothing.
     let pins = ["H", "gone", "B"].map(project_pin);
     let pins = pins.each_ref().map(|pin| pin.as_str());
-    assert_eq!(rows(&pins, None, None, false), "H:0 B:0 shop:1 A:0 C:0 more:4:false");
+    assert_eq!(rows(&pins, None, None, false), "Pinned H:0 B:0 Projects shop:1 A:0 C:0 more:4:false");
+    // The others have theirs only when there are some, listed or not.
+    let pins = ["A", "B", "C", "D", "E"].map(project_pin);
+    let kept = kept(&pins.each_ref().map(|pin| pin.as_str()), &[]);
+    let rows = |sessions: &[Arc<Session>]| read(lines(sessions, &kept, None, None, &Unfolded::default()));
+    assert_eq!(rows(&sessions[1..2]), "Pinned A:0 a");
+    assert_eq!(rows(&sessions[1..]), "Pinned A:0 a B:0 b C:0 c D:0 d E:0 e Projects more:3:false");
     // For two it is not worth it.
     assert_eq!(
         read(lines(&sessions[..7], &Kept::default(), None, None, &Unfolded::default())),
@@ -145,9 +154,9 @@ fn sessions_stand_below_the_one_that_began_them() {
     assert_eq!(rows(&sessions, &[], &["lead"], None), "shop:0 lead[new,deep,old] other api:0 alone blog:0");
     assert_eq!(rows(&sessions, &[], &["lead"], Some("old")), "shop:0 lead[new,deep] -old other api:0 alone blog:0");
     assert_eq!(rows(&sessions, &[], &["shop"], Some("old")), "shop:0[lead,new,deep,other] old api:0 alone blog:0");
-    // A pinned child stands with the pins, with its own children.
-    assert_eq!(rows(&sessions, &["new"], &[], None), "Pinned new -deep api:0 alone shop:0 other lead -old blog:0");
-    assert_eq!(rows(&sessions, &["lead"], &[], None), "Pinned lead -new -deep -old shop:0 other api:0 alone blog:0");
+    // A pinned child stands with the pins of its own project, with its own children.
+    assert_eq!(rows(&sessions, &["alone", "new"], &[], None), "api:0 alone new -deep shop:0 other lead -old blog:0");
+    assert_eq!(rows(&sessions, &["other", "lead"], &[], None), "shop:0 other lead -new -deep -old api:0 alone blog:0");
     // Without the one that began it, each is a normal row again.
     assert_eq!(rows(&sessions[1..], &[], &[], None), "api:0 new -deep alone shop:0 other old blog:0");
     // One that works brings all of them up.
@@ -204,6 +213,13 @@ fn rows_keep_their_places_while_they_are_held() {
     assert!(held(false).contains(&Line::Session(after[1].clone(), Place::Child)));
     assert!(same_places(&old, &held(false)) && !same_places(&old, &held(true)));
     assert_eq!(read(hold(&[], rows(&after), &after, true)), read(rows(&after)), "there was nothing to hold");
+    // A heading comes in where it belongs.
+    let pinned = |sessions: &[Arc<Session>]| {
+        lines(sessions, &kept(&[&project_pin("api")], &[]), None, None, &Unfolded::default())
+    };
+    let alone = pinned(&before[4..]);
+    assert_eq!(read(alone.clone()), "Pinned api:1 p");
+    assert_eq!(read(hold(&alone, pinned(&before), &before, true)), "Pinned api:1 p Projects shop:3 a -a1 b done");
     // A chat that another provider goes on with keeps its one row.
     let next = [Arc::new(Session { earlier: vec!["b".into()], ..(*session("c", "shop", 12, State::Working)).clone() })];
     assert_eq!(read(hold(&rows(&before[2..3]), rows(&next), &next, true)), "shop:1 c");
