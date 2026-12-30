@@ -65,6 +65,13 @@ impl Marks {
             return;
         }
         let kept = store.marks().unwrap_or_default();
+        let before = match std::fs::read(data.join("sessions.json")) {
+            // It can be read only once, and taking over nothing would lose all names and the archive.
+            Err(e) if !kept.begun && e.kind() != std::io::ErrorKind::NotFound => {
+                return eprintln!("agentmind: the names and the archive were not taken over: {e}");
+            }
+            before => before.ok(),
+        };
         // Also when the row was lost, a number is never one from before.
         let at = now_ms().max(kept.at + 1);
         let early = std::mem::replace(&mut all.kept, Kept { at, ..kept });
@@ -74,7 +81,6 @@ impl Marks {
         }
         all.kept.there.extend(early.there);
         if !all.kept.begun {
-            let before = std::fs::read(data.join("sessions.json")).ok();
             let before: Before = before.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
             let computers = store.computers().unwrap_or_default();
             let names = before.names.into_iter().map(|(id, name)| (id, Marked::Name(Some(name))));
