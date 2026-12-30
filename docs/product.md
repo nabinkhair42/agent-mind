@@ -104,7 +104,7 @@ AgentMind [finds, downloads and installs new versions](adr/0009-updates.md) by i
 
 Tried on 30 December 2026 with two real packages, a key for the test and a list on the same computer. On a Mac with the packaged app, from both places, by itself, and with what can go wrong: no list, a wrong signature, another version, a lost connection, a full disk, a folder that cannot be changed, Quit during the download, and a package installed by hand meanwhile. For Windows in Wine, with the installer and the same code but without the window, because that needs graphics which Wine on a Mac does not have. With GitHub itself a Mac went from 0.8.8 to 0.8.9 on the same day. *Whether a Windows PC did the same by itself is not known.*
 
-The packages [are built on GitHub](adr/0047-packages-built-on-github.md), started by hand, and only signed on the owner's computer. *The workflow has not run yet.*
+The packages [are built on GitHub](adr/0047-packages-built-on-github.md), started by hand, and only signed on the owner's computer.
 
 ### Website
 
