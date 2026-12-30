@@ -5,6 +5,7 @@ const agents = Object.entries({
   claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
   antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
 });
+const systems = import.meta.glob('../systems/*.svg', { eager: true, query: '?raw', import: 'default' });
 const github = 'https://github.com/nabinkhair42/agent-mind';
 const install = `${github}#install`;
 const release = `${github}/releases/latest/download`;
@@ -17,6 +18,7 @@ const windows = `${release}/AgentMind-windows-x64-setup.exe`;
   <p id="free">Free and open source. An early version.</p>
   <div class="download">
     <a class="button" id="download" href={install} data-mac={mac} data-windows={windows}>
+      {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
       <span>Download</span>
     </a>
     <div class="needs" id="needs">

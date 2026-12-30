@@ -28,20 +28,23 @@ body > header svg { width: 24px }
 
 .download { display: grid; justify-items: center; margin-top: 26px }
 .button {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 24px; border-radius: 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px 0 20px; border-radius: 14px;
   background: var(--ink); color: light-dark(#fff, #0d1526); font: 500 17px Geist, system-ui, sans-serif; white-space: nowrap;
   text-decoration: none; cursor: pointer; transition: scale .15s ease-out, background-color .15s;
 }
 @media (hover: hover) { .button:hover { background: light-dark(#26324c, #d9e6ff) } }
 .button:active { scale: .96 }
+.button svg { display: block; width: 20px; height: 20px }
+.button [data-os=mac] { translate: 0 -1px } /* The leaf makes it look too low. */
 .button:focus-visible { outline-width: 2px; outline-offset: 2px }
 .poster main .needs { max-width: min(60ch, 100%); margin-top: 14px; color: var(--quiet); font-size: 14px; line-height: 1.55; text-wrap: balance }
-.needs p { display: none }
-.needs p[data-os=other],
-[data-system=mac] .needs p[data-os=mac],
-[data-system=windows] .needs p[data-os=windows],
-[data-system=linux] .needs p[data-os=linux] { display: block }
-[data-system] .needs p[data-os=other] { display: none }
+/* What is for one system, and what stands there when it is not known. */
+[data-os] { display: none }
+[data-os=other],
+[data-system=mac] [data-os=mac],
+[data-system=windows] [data-os=windows],
+[data-system=linux] [data-os=linux] { display: block }
+[data-system] [data-os=other] { display: none }
 .needs a { color: var(--quiet); white-space: nowrap; text-underline-offset: 3px; text-decoration-color: light-dark(#45506a80, #b4bdd080) }
 .needs a:hover { color: var(--ink) }
 
@@ -79,6 +82,6 @@ body > footer nav { display: flex; gap: 22px }
 @media (max-width: 600px) {
   .poster { padding: 26px 28px }
   .poster canvas { inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px) }
-  .button { padding: 0 20px }
+  .button { padding: 0 20px 0 17px }
 }
 @media (prefers-reduced-motion: reduce) { .button, .agents li { transition: none !important } }
