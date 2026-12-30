@@ -33,7 +33,7 @@ fn a_question_has_those_that_were_answered_before_it_and_can_be_stopped(cx: &mut
             }
             Ok(("Because of rounding.".into(), "2026-01-31 14:05".into()))
         };
-        thread.update(cx, |thread, cx| thread.ask(question, answers, cx));
+        thread.update(cx, |thread, cx| thread.ask(question, Vec::new(), answers, cx));
     };
     ask("Why cents? password=zebrafish1", false, cx);
     until(&thread, cx);
@@ -114,6 +114,16 @@ fn the_command_in_the_prompt_box_never_reaches_the_agent(cx: &mut TestAppContext
         (thread.read_with(cx, |thread, _| thread.draft.clone()), shared.drafts().text("session:a")),
         ("And".into(), "")
     );
+    // A picture that is dropped on the tab goes into the box of the tab, also right after a key.
+    let file = data.join("cart.png");
+    image::RgbaImage::new(4, 4).save(&file).unwrap();
+    let position = cx.update(|window, _| window.find("clear-aside").bounds().center());
+    let paths = ExternalPaths([file].into_iter().collect());
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    cx.run_until_parked();
+    let draft = thread.read_with(cx, |thread, _| thread.draft.clone());
+    assert_eq!((&*pictures::noted(&draft), shared.drafts().text("session:a")), ("[Picture]\nAnd", ""));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     cx.simulate_input("Go on");

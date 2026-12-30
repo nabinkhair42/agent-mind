@@ -1,20 +1,23 @@
 //! The tab "Side chat": questions beside a session, which a copy of it answers. They stay in memory only.
 
-use super::composer::{field, send_button, tipped};
+use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
+use super::composer::{field, problem, send_button, tipped, writing};
 use super::links::Rich;
+use super::small::Small;
 use super::transcript::{Transcript, prose};
 use super::{PAGE, PageDown, PageUp, Shared, StopEditing, icons, parts, scroll, secret};
 use crate::changes_view::note;
 use crate::theme;
-use agentmind_desktop::app::{Reply, hide};
+use agentmind_desktop::app::{Reply, from_computer};
+use agentmind_desktop::drafts::{ASIDE, Mentioned, whole};
 use agentmind_desktop::graph::Session;
-use agentmind_desktop::{aside, words};
+use agentmind_desktop::{aside, pictures, words};
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Size, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -33,7 +36,9 @@ enum Answer {
 }
 
 struct Exchange {
+    /// With the lines that name its pictures.
     asked: String,
+    named: Vec<Mentioned>,
     /// None while it is being answered.
     answer: Option<Answer>,
 }
@@ -75,16 +80,17 @@ impl Thread {
     fn ask(
         &mut self,
         question: &str,
+        named: Vec<Mentioned>,
         ask: impl FnOnce(String, &AtomicBool) -> Reply<(String, String)> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let asked = hide(question);
+        let asked = pictures::cleaned(question);
         let earlier = self.all.iter().filter_map(|one| match &one.answer {
             Some(Answer::Said(said, _)) => Some((one.asked.as_str(), said.as_str())),
             _ => None,
         });
         let whole = aside::with_earlier(earlier, &asked);
-        self.all.push(Exchange { asked, answer: None });
+        self.all.push(Exchange { asked, named, answer: None });
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, told) = async_channel::bounded(1);
         let stopped = stop.clone();
@@ -133,13 +139,16 @@ pub struct Aside {
     session: Arc<Session>,
     thread: Entity<Thread>,
     input: Entity<TextareaState>,
+    chooser: Entity<Chooser>,
+    /// Of what was asked.
+    small: Entity<Small>,
     /// While there is no box.
     focus: FocusHandle,
     ringed: bool,
     scroll: ScrollHandle,
     /// How many questions there were, and whether the last one was answered.
     seen: (usize, bool),
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
     _thread: Subscription,
 }
 
@@ -156,10 +165,14 @@ impl Aside {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(1, 6).placeholder("Ask on the side").submit_on_enter(true)
         });
+        let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
+        chooser.update(cx, |chooser, _| chooser.aside = true);
+        let small = cx.new(|_| Small::new(shared.backend.clone()));
         let watch = [
+            cx.observe(&small, |_, _, cx| cx.notify()),
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let draft = this.input.read(cx).value().to_string();
+                    let draft = this.chooser.read(cx).whole(cx);
                     this.thread.update(cx, |thread, _| thread.draft = draft);
                     cx.notify();
                 }
@@ -180,6 +193,8 @@ impl Aside {
             _thread: cx.observe(&thread, Self::follow),
             thread,
             input,
+            chooser,
+            small,
             focus: cx.focus_handle(),
             ringed: false,
             scroll: ScrollHandle::new(),
@@ -191,14 +206,25 @@ impl Aside {
     pub fn show(&mut self, session: &Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let other = self.session.id != session.id;
         self.session = session.clone();
+        self.chooser.update(cx, |chooser, cx| {
+            chooser.wish = Some(session.id.clone() + ASIDE);
+            chooser.aim(Some(Target::session(session)), window, cx);
+        });
         if other {
             let known = cx.default_global::<Threads>().0.get(&session.id).cloned();
             let thread = known.unwrap_or_else(|| cx.new(|_| Thread::default()));
             cx.default_global::<Threads>().0.insert(session.id.clone(), thread.clone());
             self._thread = cx.observe(&thread, Self::follow);
             self.seen = seen(thread.read(cx));
-            self.write(&thread.read(cx).draft.clone(), window, cx);
+            // What was still being copied when the person left the session.
+            let key = session.id.clone() + ASIDE;
+            let late = self.shared.drafts().text(&key).to_string();
+            self.shared.drafts().write(&key, String::new());
+            let draft = [&*thread.read(cx).draft, &late].join("\n").trim().to_string();
+            thread.update(cx, |thread, _| thread.draft.clone_from(&draft));
+            self.write(&draft, window, cx);
             self.thread = thread;
+            self.show_small(cx);
             self.scroll = ScrollHandle::new();
             self.scroll.scroll_to_bottom();
         }
@@ -223,28 +249,37 @@ impl Aside {
                 _ => {}
             }
             self.seen = now;
+            self.show_small(cx);
         }
         cx.notify();
     }
 
+    fn show_small(&self, cx: &mut Context<Self>) {
+        let asked: Vec<_> = self.thread.read(cx).all.iter().map(|one| one.asked.clone()).collect();
+        self.small.update(cx, |small, cx| small.show(asked.iter().map(String::as_str), cx));
+    }
+
+    /// Its pictures stand above the words.
     fn write(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (words, end) = self.chooser.update(cx, |chooser, cx| chooser.show(text, cx));
         self.input.update(cx, |input, cx| {
-            input.set_value(text.to_string(), window, cx);
-            input.set_selected_range(text.len()..text.len(), cx);
+            input.set_value(words, window, cx);
+            input.set_selected_range(end..end, cx);
         });
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_string();
-        if !text.is_empty() && self.thread.read(cx).running.is_none() {
+        let chooser = self.chooser.read(cx);
+        let (text, named) = (chooser.whole(cx).trim().to_string(), chooser.named(cx));
+        if !text.is_empty() && !chooser.adding() && self.thread.read(cx).running.is_none() {
             self.write("", window, cx);
             self.thread.update(cx, |thread, _| thread.draft.clear());
-            self.ask(&text, window, cx);
+            self.ask(&text, named, window, cx);
         }
     }
 
     /// While another one is being answered, it waits in the box.
-    pub fn ask(&mut self, question: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask(&mut self, question: &str, named: Vec<Mentioned>, window: &mut Window, cx: &mut Context<Self>) {
         if question.is_empty() || !aside::answers(&self.session) {
             return;
         }
@@ -254,13 +289,17 @@ impl Aside {
             return self.thread.update(cx, |thread, _| thread.draft = draft);
         }
         let (backend, session) = (self.shared.backend.clone(), self.session.id.clone());
-        let ask = move |whole: String, stop: &AtomicBool| backend.ask_aside(&session, &whole, stop);
-        self.thread.update(cx, |thread, cx| thread.ask(question, ask, cx));
+        let known = named.clone();
+        let ask = move |asked: String, stop: &AtomicBool| {
+            let asked = whole(&asked, &known, |id| backend.mention(id, from_computer(&session).is_none()))?;
+            backend.ask_aside(&session, &asked, stop)
+        };
+        self.thread.update(cx, |thread, cx| thread.ask(question, named, ask, cx));
     }
 
     fn ask_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.thread.update(cx, |thread, _| thread.all.pop());
-        last.into_iter().for_each(|last| self.ask(&last.asked, window, cx));
+        last.into_iter().for_each(|last| self.ask(&last.asked, last.named, window, cx));
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -289,8 +328,10 @@ impl Aside {
         let quiet = cx.theme().muted_foreground;
         let thread = self.thread.read(cx);
         let one = &thread.all[ix];
+        let said = pictures::taken(&one.asked).0;
+        let small = self.small.read(cx).row(&one.asked, cx).map(|small| h_flex().w_full().justify_end().child(small));
         let question = self
-            .text(("aside-asked", ix), &one.asked, cx)
+            .text(("aside-asked", ix), &said, cx)
             .ml_auto()
             .max_w(relative(0.82))
             .px(theme::NEAR)
@@ -357,16 +398,18 @@ impl Aside {
             .max_w(theme::MEASURE)
             .mx_auto()
             .gap(theme::NEAR)
-            .child(h_flex().w_full().child(question))
+            .children(small)
+            .children((!said.trim().is_empty()).then(|| h_flex().w_full().child(question)))
             .child(answer.w_full())
     }
 
     fn write_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let thread = self.thread.read(cx);
         let (runs, any) = (thread.running.is_some(), !thread.all.is_empty());
-        let empty = self.input.read(cx).value().trim().is_empty();
+        let chooser = self.chooser.read(cx);
+        let (ready, note) = (!chooser.whole(cx).trim().is_empty() && !chooser.adding(), chooser.note());
         let label = if runs { "Stop the answer" } else { "Ask on the side" };
-        let send = send_button(label, runs || !empty, cx)
+        let send = send_button(label, runs || ready, cx)
             .when(runs, |b| b.icon(Icon::empty().path("stop.svg")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if runs {
@@ -379,17 +422,27 @@ impl Aside {
             parts::small(parts::danger("clear-aside", "Clear", cx))
                 .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)))
         });
-        let text = Textarea::new(&self.input)
-            .appearance(false)
-            .with_size(Size::XSmall)
+        let text = writing(&self.input, &self.chooser, true)
             .text_size(theme::BODY)
-            .px(theme::TEXT_SIDE)
-            .py(theme::TIGHT)
+            .min_h(px(0.))
             .aria_label("Ask on the side");
         let ringed = self.ringed && self.input.focus_handle(cx).is_focused(window);
-        let below = h_flex().w_full().children(clear).child(div().flex_1()).child(tipped(label, send));
-        let field = field(ringed, cx).mx_auto().child(text).child(below);
-        div().flex_none().w_full().p(theme::NEAR).pt(theme::TIGHT).child(field)
+        let add = add_button(&self.chooser, true, cx);
+        let below = h_flex()
+            .w_full()
+            .gap(theme::CLOSE)
+            .child(add)
+            .children(clear)
+            .child(div().flex_1())
+            .child(tipped(label, send));
+        let field = boxed(&self.chooser, true, field(ringed, cx).mx_auto(), cx)
+            .children(pictures_row(&self.chooser, true, window, cx))
+            .child(text)
+            .child(below);
+        // Why something was not added.
+        let note = note.map(|why| problem(why.to_string(), cx));
+        let whole = div().flex_none().w_full().p(theme::NEAR).pt(theme::TIGHT);
+        whole.children(note).child(with_list(&self.chooser, field))
     }
 }
 
@@ -405,7 +458,8 @@ impl Focusable for Aside {
 
 impl Render for Aside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = v_flex()
+        let takes = aside::answers(&self.session);
+        let page = page(&self.chooser, takes, v_flex())
             .size_full()
             // Escape is the key of that context.
             .key_context("Editing")
@@ -418,7 +472,7 @@ impl Render for Aside {
                 scroll(&this.scroll, PAGE);
                 cx.notify();
             }));
-        if !aside::answers(&self.session) {
+        if !takes {
             let name = words::agent(self.session.agent).unwrap_or("This agent");
             let instead = format!("{name} cannot answer on the side from here. {}", aside::instead(self.session.agent));
             return page.track_focus(&self.focus).child(note(None, instead, cx));

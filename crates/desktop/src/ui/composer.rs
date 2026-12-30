@@ -27,7 +27,7 @@ use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
-use agentmind_desktop::drafts::{Look, Pending};
+use agentmind_desktop::drafts::{Look, Mentioned, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::settings::change_add_on;
@@ -54,8 +54,8 @@ pub enum Did {
     Restore,
     /// The id that `Login` has.
     OtherAccount(Option<String>),
-    /// The person asks this beside the session. Empty when they only want to see that tab.
-    Aside(String),
+    /// The person asks this beside the session, and names these. Empty when they only want to see that tab.
+    Aside(String, Vec<Mentioned>),
 }
 
 pub struct Composer {

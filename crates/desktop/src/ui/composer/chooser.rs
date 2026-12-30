@@ -174,9 +174,11 @@ pub struct Chooser {
     target: Option<Target>,
     /// The text goes into a copy of a session, which cannot begin with a command. A skill can be named in it.
     pub copies: bool,
-    /// The key of the draft of a wish, for the box in which one is written. Copies that come late go there, and
-    /// AgentMind's own commands are not offered, because the box of the session takes those.
+    /// The key of the draft of a wish, for the box in which one is written, or of a question on the side. Copies that come late
+    /// go there, and AgentMind's own commands are not offered, because the box of the session takes those.
     pub wish: Option<String>,
+    /// The text goes to a copy without tools, which takes no command.
+    pub aside: bool,
     /// None until they have been read.
     files: Option<Reply<Arc<Files>>>,
     commands: Option<Reply<Vec<Command>>>,
@@ -236,6 +238,7 @@ impl Chooser {
             target: None,
             copies: false,
             wish: None,
+            aside: false,
             files: None,
             commands: None,
             reading: [Task::ready(()), Task::ready(())],

@@ -5,9 +5,12 @@ use gpui_kit::*;
 impl Composer {
     /// `/btw` goes to the tab beside the conversation and never to the agent. Returns whether the box held that.
     pub(super) fn ask_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let text = self.input.read(cx).value().to_string();
+        let text = self.chooser.read(cx).whole(cx);
         let Some((session, question)) = self.session.clone().zip(aside::question(&text)) else { return false };
-        cx.emit(Did::Aside(question.into()));
+        if self.chooser.read(cx).adding() {
+            return true;
+        }
+        cx.emit(Did::Aside(question.into(), self.chooser.read(cx).named(cx)));
         // Where nobody answers it, the words stay for a follow-up.
         if !question.is_empty() && !aside::answers(&session) {
             return true;
@@ -16,10 +19,8 @@ impl Composer {
             self.stop_editing(window, cx);
             return true;
         }
-        self.input.update(cx, |input, cx| input.set_value("", window, cx));
-        // A copy gets only words, so pictures stay in the box.
-        let left = self.chooser.read(cx).whole(cx);
-        self.shared.drafts().write(&session.id, left);
+        self.shared.drafts().write(&session.id, String::new());
+        self.fill(window, cx);
         self.shared.save_drafts(cx);
         cx.notify();
         true

@@ -11,6 +11,7 @@ use crate::{Agent, LiveSession, Res, SCHEMA, cut_off, note_of};
 use agentmind::store::Store;
 use agentmind::turns::{self, Why};
 use now::Note;
+pub(crate) use session::content;
 pub use session::{Opens, Rights, Session, in_mode};
 use std::sync::Arc;
 

@@ -213,6 +213,7 @@ fn look_up(
                     tells_context: true,
                     lists_ignored: mine,
                     answers: true,
+                    answers_files: true,
                     replies: true,
                     hands_over: true,
                     compares: true,
@@ -311,7 +312,7 @@ fn look_up(
         Ask::EndBackground { session, task } => serde_json::to_value(handler.end_background(&session, &task)?),
         Ask::Branches { session } => serde_json::to_value(handler.branches(&session)?),
         Ask::Around { session } => serde_json::to_value(handler.around(&session)?),
-        Ask::Question { session, text, aside } => serde_json::to_value(handler.answer(&session, &text, aside)?),
+        Ask::Question { session, text, aside } => serde_json::to_value(handler.answer(&session, &text, aside, peer)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };
     let answer = answer.map_err(|e| e.to_string())?;

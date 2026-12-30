@@ -2,9 +2,10 @@
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
+use agentmind::pictures;
 use agentmind::store::{Store, put_edge, put_node};
 use agentmind_messaging::{Homes, answer, answer_aside, answered};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, exit};
@@ -167,7 +168,7 @@ fn a_copy_answers_or_else_the_graph() {
     std::thread::sleep(Duration::from_secs(5));
     assert!(!root.join("lived").exists(), "what it started is gone too");
     let stop = AtomicBool::new(false);
-    let aside = |question: &str| answer_aside(&store, &Homes::default(), CLAUDE, question, &stop);
+    let aside = |question: &str| answer_aside(&store, &Homes::default(), CLAUDE, question, None, &stop);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             std::thread::sleep(Duration::from_secs(1));
@@ -187,6 +188,27 @@ fn a_copy_answers_or_else_the_graph() {
     assert!(asked.contains("--no-session-persistence"));
     assert_eq!(fs::read_to_string(&transcript).unwrap(), "{}\n", "the session gets nothing");
     fs::remove_file(root.join("asked")).unwrap();
+    // A copy has no tools, so it gets the picture itself and what stands in the file.
+    let png = b"\x89PNG\r\n\x1a\nmade up";
+    let copy = pictures::keep(&root, &png[..]).unwrap().unwrap();
+    fs::write(project.join("plan.md"), "Round in cents.").unwrap();
+    let homes = Homes { data: root.clone(), ..Homes::default() };
+    let shows = |id: &str| {
+        let question = pictures::with("Is @plan.md this?", std::slice::from_ref(&copy));
+        answer_aside(&store, &homes, id, &question, None, &stop).unwrap();
+        let row: Value = serde_json::from_str(&fs::read_to_string(root.join("asked")).unwrap()).unwrap();
+        fs::remove_file(root.join("asked")).unwrap();
+        (row["args"].to_string(), row["asked"].as_str().unwrap().to_string())
+    };
+    let words = "Is @plan.md this?\n\nThe file plan.md:\nRound in cents.";
+    let (args, asked) = shows(CLAUDE);
+    assert!(args.contains(r#""--input-format","stream-json""#), "{args}");
+    let content = &serde_json::from_str::<Value>(&asked).unwrap()["message"]["content"];
+    assert!(content[0]["text"].as_str().unwrap().ends_with(words), "{content}");
+    assert_eq!(content[1]["source"]["media_type"], "image/png");
+    let (args, asked) = shows(CODEX);
+    let image = json!(["fork", format!("--image={copy}"), CODEX, "-"]).to_string();
+    assert!(args.contains(image.trim_matches(['[', ']'])) && asked.ends_with(words), "{args} {asked}");
     store.conn.execute("INSERT INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)", [CODEX]).unwrap();
     assert!(ask(CODEX).unwrap_err().starts_with("It is out of credit until 2"));
     for (id, why) in [

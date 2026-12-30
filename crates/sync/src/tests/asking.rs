@@ -703,7 +703,7 @@ impl Handler for Tells {
     fn work(&self, _: &str, from: &str) -> Result<Vec<Work>, String> {
         Ok(vec![Work { message: from.into(), worked: true, ..Work::default() }])
     }
-    fn answer(&self, session: &str, question: &str, aside: bool) -> Result<String, String> {
+    fn answer(&self, session: &str, question: &str, aside: bool, _: &Peer) -> Result<String, String> {
         if session == "s" {
             Ok(format!("password=zebrafish1 {question}{}", if aside { " Aside." } else { "" }))
         } else {

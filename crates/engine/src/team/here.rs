@@ -380,7 +380,7 @@ impl Handler for Here {
         app::around(&self.store, &own(session))
     }
 
-    fn answer(&self, session: &str, question: &str, aside: bool) -> Reply<String> {
+    fn answer(&self, session: &str, question: &str, aside: bool, sender: &Peer) -> Reply<String> {
         let _place = self
             .answering
             .try_acquire()
@@ -389,7 +389,9 @@ impl Handler for Here {
         let (store, homes) = (Store::open(&self.folders.graph()).map_err(text)?, self.folders.homes());
         if aside {
             // shortcut: a stop there does not come here, so the copy still answers. Tell it when copies get expensive.
-            return messaging::answer_aside(&store, &homes, session, question, &AtomicBool::new(false));
+            let question = attached::unpack(&self.folders.data, &sender.id, question).map_err(text)?;
+            let stop = AtomicBool::new(false);
+            return messaging::answer_aside(&store, &homes, session, &question, Some(&sender.id), &stop);
         }
         messaging::answer(&store, &homes, session, question, messaging::ANSWER_TIME)
     }

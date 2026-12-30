@@ -41,6 +41,8 @@ When another agent goes on with a session, it gets more: the folder, the commits
 | Copilot | None. Its `/ask` needs [a dialog of its terminal](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server), and VS Code saves every chat |
 | Cursor, Antigravity, Kiro, Grok Build | None. The protocol has no request without tools, and what is asked is saved, also by [`grok -p`](https://docs.x.ai/build/cli/headless-scripting). `/btw` of Grok Build and [Antigravity](https://antigravity.google/docs/commands/btw/) is for their own windows |
 
+**What a person adds in the Side chat** goes to the copy itself, since it can open nothing: a picture as a block `image` over `--input-format stream-json` in Claude Code, with `--image` behind `fork` in Codex ([source](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/cli.rs), the same in 0.180.0), and as `files` with the address `data:` in OpenCode ([source](https://github.com/anomalyco/opencode/blob/v2.6.4/packages/protocol/src/groups/session.ts)). None of the three was tried with the real program. The words of a text file stand behind the question, through the secret filter, up to 200,000 bytes (`crates/messaging/src/ask/files.rs`). A file that another device only names is not read, just what it sent along.
+
 For a command the copy ends after 100 seconds with all that it started, because Claude Code ends a command of its own after two minutes. A person in the Side chat waits five minutes, and can stop it. On another device and at OpenCode's server the answer still comes then, and nobody gets it. `claude agents` lists the copy under another id while it answers.
 
 ## How far work is

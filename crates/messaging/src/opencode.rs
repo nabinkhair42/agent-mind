@@ -13,7 +13,7 @@ pub use size::sizes;
 
 use crate::behind::names;
 use crate::local::{LIMIT, Timed, coded, connect, gone};
-use crate::{Agent, Error, LiveSession, Res, Words};
+use crate::{Agent, Error, LiveSession, Res, Sent, Words};
 use agentmind::background::Task;
 use agentmind::live::{Answer, Told};
 use agentmind::models::{self, Choice, Model, is_id};
@@ -330,6 +330,11 @@ fn run(state: &Path, session: &str, name: &str, args: &str, start: Start) -> Res
     }
 }
 
+fn files(pictures: &[Sent]) -> Value {
+    let one = |(mime, data): &Sent| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" });
+    pictures.iter().map(one).collect()
+}
+
 /// With `now` the running turn reads it after its present step; without one, that begins a turn too. OpenCode takes one
 /// message id only once, so the same `key` never arrives twice.
 pub fn send(state: &Path, session: &str, words: &Words, start: Start) -> Res<()> {
@@ -344,10 +349,7 @@ pub fn send(state: &Path, session: &str, words: &Words, start: Start) -> Res<()>
     let now = now || held(&COPIES).remove(session);
     let mut body = json!({ "id": format!("msg_{key}"), "text": text, "delivery": if now { "steer" } else { "queue" } });
     if !pictures.is_empty() {
-        body["files"] = pictures
-            .iter()
-            .map(|(mime, data)| json!({ "uri": format!("data:{mime};base64,{data}"), "name": "picture" }))
-            .collect();
+        body["files"] = files(pictures);
     }
     let (status, answer) = post(state, &format!("/api/session/{session}/prompt"), body, start)?.map_err(|e| {
         format!("OpenCode did not answer: {e}. This may have arrived. You can send it again, it does not arrive twice.")
@@ -502,14 +504,14 @@ pub fn fork(state: &Path, session: &str, before: Option<&str>) -> Res<String> {
 
 /// The server asks its model once and carries out nothing that the model wants, so no tool runs, and neither the
 /// question nor the answer enters the session. The tokens count for it.
-pub fn answer(state: &Path, session: &str, question: &str, limit: Duration) -> Res<String> {
+pub fn answer(state: &Path, session: &str, question: &str, pictures: &[Sent], limit: Duration) -> Res<String> {
     let ends = Instant::now() + limit;
     let server = Server { ends, ..begin::awake(state, crate::agents::start_opencode)? };
-    let asked = server.request(
-        "POST",
-        &format!("/api/session/{session}/generate"),
-        Some(&json!({ "prompt": question }).to_string()),
-    );
+    let mut body = json!({ "prompt": question });
+    if !pictures.is_empty() {
+        body["files"] = files(pictures);
+    }
+    let asked = server.request("POST", &format!("/api/session/{session}/generate"), Some(&body.to_string()));
     let (status, answer) =
         asked.map_err(|e| if Instant::now() >= ends { crate::ask::late(limit).into() } else { e })?;
     match status {

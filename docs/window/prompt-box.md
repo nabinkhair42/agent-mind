@@ -56,6 +56,7 @@ One small button with the same words wherever only the program that has the sess
 - **A sign counts only when it was typed just now where a word begins.** `and/or`, `#123`, a color, `C#` and a pasted text open nothing. The list closes when nothing fits, and then Enter sends as always. Escape closes it.
 - What was chosen is a chip that counts as one letter. The agent gets plain text.
 - Markdown and code have their look while they are written, and the signs stay visible. Pasted code gets fences when it is surely code, and one undo takes them away.
+- **A picture or a file can be dropped on the page, on New task, on the field of a wish and on the Side chat.** The window library hands over only what is a file on the disk: from the file manager, and the thumbnail of a new screenshot as far as macOS gives a file for it. A picture that is dragged out of a browser is none, so nothing takes it. It can be copied there and pasted.
 - At most ten pictures of 20 MB. A file for another device can have 50 MB, and a folder cannot go there. When something is not added, a few words say why. No path of a copy is ever shown.
 
 ## Earlier messages

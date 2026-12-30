@@ -148,7 +148,7 @@ impl SessionView {
                 Did::Read => this.follow(cx),
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
-                Did::Aside(question) => this.ask_aside(question, window, cx),
+                Did::Aside(question, named) => this.ask_aside(question, named, window, cx),
                 Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
                 Did::OtherAccount(at) => {
                     cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })

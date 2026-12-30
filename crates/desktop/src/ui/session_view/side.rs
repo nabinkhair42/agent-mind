@@ -8,6 +8,7 @@ use crate::ui::terminal::{Ended, Terminal};
 use crate::ui::transcript::{RunBlock, Transcript};
 use crate::ui::{buttons_at_right, still};
 use agentmind_desktop::app::{Detail, Link, shown_path};
+use agentmind_desktop::drafts::Mentioned;
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::layout::Layout;
@@ -267,9 +268,15 @@ impl SessionView {
     }
 
     /// The question of `/btw`, or only its tab.
-    pub(super) fn ask_aside(&mut self, question: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_aside(
+        &mut self,
+        question: &str,
+        named: &[Mentioned],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.show_tab(Tab::Aside, window, cx);
-        self.aside.update(cx, |aside, cx| aside.ask(question, window, cx));
+        self.aside.update(cx, |aside, cx| aside.ask(question, named.into(), window, cx));
     }
 
     pub(super) fn leave_aside(&mut self, does: &Does, window: &mut Window, cx: &mut Context<Self>) {

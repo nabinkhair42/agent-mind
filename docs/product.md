@@ -69,7 +69,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 - [Ask a session](adr/0012-ask-a-session.md): it answers itself when it is open, or a copy of it does, or the graph.
 - [Two sessions talk](adr/0036-two-sessions-talk.md): both can ask back and answer, also late and between devices. The tab Talks shows it on both sides.
-- Side chat: a person asks a session on the side, also with `/btw`, and a copy answers.
+- Side chat: a person asks a session on the side, also with `/btw`, and a copy answers. It takes pictures and text files. *Tried with stand-ins only.*
 - Read a session for free, and find one by what a person calls it.
 - Give a session work with `agentmind tell`, and hear by itself what came of it. It goes into the running turn where the agent can take it. When the account is known to be at its limit it sends nothing, and says until when. *Not tried with a real limit.*
 - [The control room](adr/0038-the-control-room.md): one session leads the person's others, in every mode and on every own device. Only a click gives the role. It puts finished sessions away with `agentmind archive`, as every session can with those that it began. *Tried with made-up sessions.*

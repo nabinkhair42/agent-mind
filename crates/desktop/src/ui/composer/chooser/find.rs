@@ -25,6 +25,7 @@ impl Chooser {
         let asks = asks.filter(|(what, range)| {
             let begun = match what {
                 Asks::File => return true,
+                Asks::Command if self.aside => return false,
                 Asks::Session => &mut self.typed[0],
                 Asks::Command => &mut self.typed[1],
             };
@@ -133,12 +134,9 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                vec![
-                    Row::Add(Add::Picture, None),
-                    Row::Add(Add::File, None),
-                    Row::Add(Add::Session, none),
-                    Row::Add(Add::Command, self.no_commands()),
-                ]
+                let command = (!self.aside).then(|| Row::Add(Add::Command, self.no_commands()));
+                let all = [(Add::Picture, None), (Add::File, None), (Add::Session, none)];
+                all.into_iter().map(|(what, why)| Row::Add(what, why)).chain(command).collect()
             }
             Some(Open::Fitting(Asks::File, _, words)) => {
                 let files = self.files.iter().flatten().next();

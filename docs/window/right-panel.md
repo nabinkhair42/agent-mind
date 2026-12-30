@@ -30,7 +30,7 @@ The exchanges of a session with other sessions, on the page of both ([decision 0
 
 ## Side chat
 
-A person asks something about the session, also while it works, and a copy of it answers. The session does not hear of it. One question runs at a time, and Stop ends it. "Add to message" puts the answer as a quote into the prompt box and sends nothing. The empty tab says once that each question costs credit. For an agent that cannot answer on the side, one line says so and what works.
+A person asks something about the session, also while it works, and a copy of it answers. The session does not hear of it. One question runs at a time, and Stop ends it. "Add to message" puts the answer as a quote into the prompt box and sends nothing. The empty tab says once that each question costs credit. **Its box takes what the [prompt box](prompt-box.md#lists-chips-and-pictures) takes**, but no commands, because a copy has no tools. So a picture goes to it as a picture, and a text file as its words. Any other file is refused with the reason. Pictures stand small above the question. `/btw` takes them along too. For an agent that cannot answer on the side, one line says so and what works.
 
 ## Wishes
 

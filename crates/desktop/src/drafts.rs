@@ -24,6 +24,8 @@ use std::time::SystemTime;
 const FILE: &str = "drafts.json";
 /// Behind the id of a session: the key of the wish that is being written there.
 pub const WISH: &str = " wish";
+/// The same for a question on the side, which is only here when what was added to it came late.
+pub const ASIDE: &str = " aside";
 /// In seconds. So long the session's record may say nothing about another model with which a message left.
 const SHOWS: i64 = 120;
 
@@ -220,7 +222,7 @@ impl Drafts {
             // Also what an edit of one of its messages said, and a wish that was not saved.
             let of = |key: &str| {
                 key.strip_prefix(id.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest == WISH || rest.starts_with(" edit "))
+                    .is_some_and(|rest| rest.is_empty() || rest == WISH || rest == ASIDE || rest.starts_with(" edit "))
             };
             self.texts.retain(|key, _| !of(key));
             self.aside.remove(id);

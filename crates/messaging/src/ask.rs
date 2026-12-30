@@ -2,14 +2,18 @@
 //! change. When none can answer, the knowledge graph does. OpenCode needs no copy: its server answers without writing
 //! to the session.
 
+mod files;
+
 use crate::accounts::{Own, enter, named, own};
 use crate::agents::{collect, end_all, launch, read};
+use crate::claude::line::content;
+use crate::delivery::with_pictures;
 use crate::{Agent, Blocked, Homes, MAX_BYTES, Res, has_transcript, is_id, known_project, opencode};
 use agentmind::store::{Act, Store, clip, quote};
 use agentmind::turns::{self, Why};
-use agentmind::{mcp, secrets};
+use agentmind::{mcp, pictures, secrets};
 use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -44,20 +48,21 @@ pub const COPY: &str = "A copy of ";
 
 /// `session` is the agent's own id. Starts a program that spends the credit of the person at this computer.
 pub fn answer(store: &Store, homes: &Homes, session: &str, question: &str, limit: Duration) -> Result<String, String> {
-    let how = How { frame: FRAME, limit, stop: &AtomicBool::new(false) };
+    let how = How { frame: FRAME, limit, person: None, stop: &AtomicBool::new(false) };
     ask(store, homes, session, question, how).map_err(|e| one_line(&e.to_string()))
 }
 
 /// The same for a person beside the session. `stop` ends the copy. OpenCode makes none, so there its answer only comes
-/// to nobody.
+/// to nobody. What they add goes along. `sender` is their computer when that is another one.
 pub fn answer_aside(
     store: &Store,
     homes: &Homes,
     session: &str,
     question: &str,
+    sender: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<String, String> {
-    let how = How { frame: ASIDE, limit: ASIDE_TIME, stop };
+    let how = How { frame: ASIDE, limit: ASIDE_TIME, person: Some(sender), stop };
     ask(store, homes, session, question, how).map_err(|e| one_line(&e.to_string()))
 }
 
@@ -69,6 +74,8 @@ pub fn can_answer(agent: Agent) -> bool {
 struct How<'a> {
     frame: &'static str,
     limit: Duration,
+    /// None for an agent, whose question is only words.
+    person: Option<Option<&'a str>>,
     stop: &'a AtomicBool,
 }
 
@@ -186,7 +193,7 @@ pub(crate) fn check(question: &str) -> Res<()> {
 }
 
 fn ask(store: &Store, homes: &Homes, session: &str, question: &str, how: How) -> Res<String> {
-    let How { frame, limit, stop } = how;
+    let How { frame, limit, person, stop } = how;
     check(question)?;
     // The transcripts of helpers can carry the session's id too, and lie deeper.
     let source = store.conn.query_row(
@@ -198,10 +205,24 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, how: How) ->
         source.optional()?.filter(|_| is_id(session)).ok_or("It is not on this computer.")?;
     let of = Agent::of_source(&path);
     let own = own(&homes.data, Path::new(&path))?;
+    let (question, copies, pictures) = match person {
+        Some(sender) => {
+            let whole = files::with_files(Path::new(&cwd), &homes.data, sender, question)?;
+            let (words, pictures) = with_pictures(&homes.data, &whole, sender)?;
+            let copies = if pictures.is_empty() { Vec::new() } else { pictures::taken(&whole).1 };
+            (words, copies, pictures)
+        }
+        None => (question.to_string(), Vec::new(), Vec::new()),
+    };
+    // shortcut: Codex cuts these at a comma, so a data folder with one in its name takes no pictures here.
+    let copies = copies.iter().filter_map(|path| pictures::copy(&homes.data, path));
+    let copies: Vec<_> = copies.map(|path| format!("--image={}", path.display())).collect();
     let (agent, args) = match of {
         Agent::Claude if !has_transcript(store, session)? => return Err(Blocked::TranscriptGone.into()),
-        Agent::Claude => ("Claude Code", claude(named(&homes.data, own.as_deref(), &path, session))),
-        Agent::Codex => ("Codex", codex(session)),
+        Agent::Claude => {
+            ("Claude Code", claude(named(&homes.data, own.as_deref(), &path, session), !pictures.is_empty()))
+        }
+        Agent::Codex => ("Codex", codex(session, &copies)),
         Agent::OpenCode => ("OpenCode", Vec::new()),
         _ => return Err("Its agent cannot answer from a copy that changes nothing.".into()),
     };
@@ -216,8 +237,14 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, how: How) ->
     }
     let question = format!("{frame}{question}");
     let (said, err) = if of == Agent::OpenCode {
-        (Some(Ok(opencode::answer(&homes.opencode, session, &question, limit)?)), String::new())
+        (Some(Ok(opencode::answer(&homes.opencode, session, &question, &pictures, limit)?)), String::new())
     } else {
+        let question = if of == Agent::Claude && !pictures.is_empty() {
+            let message = json!({ "role": "user", "content": content(&question, &pictures) });
+            format!("{}\n", json!({ "type": "user", "message": message, "parent_tool_use_id": null }))
+        } else {
+            question
+        };
         let (out, err) = run((of, own.as_deref()), &args, &known_project(store, &cwd)?, &question, limit, stop)?;
         (said(&out), err)
     };
@@ -229,16 +256,18 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, how: How) ->
 }
 
 /// `--safe-mode` leaves out the person's hooks, plugins and MCP servers, and the options after it those of an organization.
-fn claude(session: &str) -> Vec<&str> {
+/// A picture goes in as a row of JSON, as on the direct line.
+fn claude(session: &str, pictures: bool) -> Vec<&str> {
     let mut args = vec!["--safe-mode", "-p", "--resume", session, "--fork-session", "--no-session-persistence"];
     args.extend(["--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--permission-mode", "dontAsk"]);
     args.extend(["--output-format", "stream-json", "--verbose"]);
+    args.extend(if pictures { &["--input-format", "stream-json"][..] } else { &[] });
     args
 }
 
 /// Without the person's configuration there are no MCP servers, which would run outside of the sandbox. Codex has no
 /// option for no tools at all: what is left can read, and write nothing.
-fn codex(session: &str) -> Vec<&str> {
+fn codex<'a>(session: &'a str, pictures: &'a [String]) -> Vec<&'a str> {
     let mut args =
         vec!["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox=read-only"];
     args.extend(["-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\""]);
@@ -249,7 +278,9 @@ fn codex(session: &str) -> Vec<&str> {
         "--disable=hooks",
         "--disable=multi_agent",
     ]);
-    args.extend(["fork", session, "-"]);
+    args.push("fork");
+    args.extend(pictures.iter().map(String::as_str));
+    args.extend([session, "-"]);
     args
 }
 

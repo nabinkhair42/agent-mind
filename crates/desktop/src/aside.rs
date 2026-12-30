@@ -2,6 +2,7 @@
 
 use crate::app::{Command, MAX_BYTES, can_answer};
 use crate::graph::{Agent, Session};
+use crate::pictures::{MOST, noted, taken};
 use std::sync::LazyLock;
 
 /// It stands among the commands of the agent, which never gets it.
@@ -17,7 +18,8 @@ pub fn question(text: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
-/// Every question goes to a new copy, so it brings those before it, the oldest left out first where there is no room.
+/// Every question goes to a new copy, so it brings those before it, the oldest left out first where there is no room. The same
+/// goes for their pictures.
 pub fn with_earlier<'a>(earlier: impl DoubleEndedIterator<Item = (&'a str, &'a str)>, question: &str) -> String {
     let mut room = MAX_BYTES.saturating_sub(question.len() + ROOM);
     let fits = |part: &String| {
@@ -25,7 +27,16 @@ pub fn with_earlier<'a>(earlier: impl DoubleEndedIterator<Item = (&'a str, &'a s
         room = room.saturating_sub(part.len());
         fits
     };
-    let told = earlier.rev().map(|(asked, said)| format!("The person asked:\n{asked}\n\nYou answered:\n{said}\n\n"));
+    let mut pictures = MOST.saturating_sub(taken(question).1.len());
+    let mut shows = |asked: &str| match pictures.checked_sub(taken(asked).1.len()) {
+        Some(left) => {
+            pictures = left;
+            asked.to_string()
+        }
+        None => noted(asked).into_owned(),
+    };
+    let told = earlier.rev().map(|(asked, said)| (shows(asked), said));
+    let told = told.map(|(asked, said)| format!("The person asked:\n{asked}\n\nYou answered:\n{said}\n\n"));
     let mut parts: Vec<_> = told.take_while(fits).collect();
     if parts.is_empty() {
         return question.into();
@@ -78,6 +89,13 @@ mod tests {
         let long = "x".repeat(MAX_BYTES / 2);
         let all = with_earlier([("old?", long.as_str()), ("new?", &long)].into_iter(), "c?");
         assert!(all.len() <= MAX_BYTES && all.contains("new?") && !all.contains("old?"));
+        let with = |words: &str, count: usize| {
+            let copy = |n| format!("/made/up/agentmind-{n:032x}.png");
+            crate::pictures::with(words, &(0..count).map(copy).collect::<Vec<_>>())
+        };
+        let (old, new) = (with("old?", MOST), with("new?", 2));
+        let all = with_earlier([(&*old, "A."), (&*new, "B.")].into_iter(), &with("c?", 1));
+        assert!(taken(&all).1.len() == 3 && all.contains("[Picture]\nold?"), "{all}");
     }
 
     #[test]

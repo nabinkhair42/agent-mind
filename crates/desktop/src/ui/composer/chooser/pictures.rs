@@ -386,6 +386,17 @@ pub fn boxed(chooser: &Entity<Chooser>, open: bool, field: Div, cx: &App) -> Div
 
 fn dropped(chooser: &Entity<Chooser>, place: Div) -> Div {
     let chooser = chooser.clone();
+    // To the window library nothing is under the pointer after a key, until the mouse moves. A drag from another app is no
+    // such move, so a file would fall on nothing when the person wrote something before.
+    let place = place.on_drag_move(|_: &DragMoveEvent<ExternalPaths>, window, cx| {
+        if window.last_input_was_keyboard() {
+            window.defer(cx, |window, cx| {
+                let (position, pressed_button) = (window.mouse_position(), Some(MouseButton::Left));
+                let moved = MouseMoveEvent { position, pressed_button, ..MouseMoveEvent::default() };
+                window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            });
+        }
+    });
     place.on_drop(move |files: &ExternalPaths, window, cx| {
         let files = files.paths().iter().cloned().map(Source::Path).collect();
         chooser.update(cx, |chooser, cx| chooser.add(files, window, cx));

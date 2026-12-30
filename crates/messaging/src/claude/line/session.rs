@@ -66,6 +66,15 @@ pub struct Session {
     waiting: Mutex<HashMap<String, Sender<Result<Value, String>>>>,
 }
 
+/// Of a message to the model.
+pub(crate) fn content(text: &str, pictures: &[Sent]) -> Value {
+    if pictures.is_empty() {
+        return json!(text); // As a list a command is no command.
+    }
+    let picture = |(kind, data): &Sent| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": data } });
+    std::iter::once(json!({ "type": "text", "text": text })).chain(pictures.iter().map(picture)).collect()
+}
+
 impl Session {
     /// `options` are those of the person. Can take half a minute.
     pub fn open(
@@ -239,12 +248,7 @@ impl Session {
     /// never arrive twice.
     pub fn say(&self, text: &str, pictures: &[Sent], key: &str, into: bool) -> Res<()> {
         let id = id(key);
-        let mut content = vec![json!({ "type": "text", "text": text })];
-        content.extend(pictures.iter().map(
-            |(kind, data)| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": data } }),
-        ));
-        // As a list a command is no command.
-        let content = if pictures.is_empty() { json!(text) } else { json!(content) };
+        let content = content(text, pictures);
         let mut row = json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "uuid": id });
         if into {
             row["priority"] = "next".into();

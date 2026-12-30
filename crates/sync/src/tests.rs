@@ -91,6 +91,7 @@ impl Handler for App {
             agents: vec!["claude".into()],
             lists_and_moves: true,
             answers: true,
+            answers_files: true,
             replies: true,
             chooses: true,
             switches: true,

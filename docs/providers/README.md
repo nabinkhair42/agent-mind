@@ -65,6 +65,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | That goes into its running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
 | It finds, reads, asks and answers others by itself | with the add-on | yes¹⁹ | no¹⁹ | no¹⁹ | yes¹⁹ | yes¹⁹ | yes¹⁹ | yes¹⁹ | yes¹⁹ | no¹ |
 | A copy answers: for another session, and in the Side chat | yes | yes | yes | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ |
+| The Side chat takes pictures and text files | yes | yes | yes | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ |
 | It writes back in an exchange, and can lead as the control room | yes | yes | yes | no²¹ | yes | yes | yes | yes | yes | no¹ |
 | The control room changes its model and mode | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Another agent starts a session with it | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |

@@ -96,6 +96,9 @@ pub struct Live {
     pub lists_ignored: bool,
     #[serde(default)]
     pub answers: bool,
+    /// What a person asks beside a session can have pictures and files, as `takes_files` for a message.
+    #[serde(default)]
+    pub answers_files: bool,
     /// Its sessions can write in an exchange with one of another device.
     #[serde(default)]
     pub replies: bool,
@@ -356,7 +359,7 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     /// Can take two minutes, and five for a person who asks `aside`.
-    fn answer(&self, _session: &str, _question: &str, _aside: bool) -> Result<String, String> {
+    fn answer(&self, _session: &str, _question: &str, _aside: bool, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// About a page of the messages of a session or a sub-agent, from one on.
