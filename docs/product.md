@@ -14,7 +14,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
 - The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
-- A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded. A session can have a name of its own. All of that counts on this computer only.
+- A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded, also those that Claude's app or Codex began by itself. A session can have a name of its own. All of that counts on this computer only.
 - A tab for each open session. Tabs are gone after a restart.
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
 - Sessions in worktrees stand under their project with the branch, also when the worktree is gone.

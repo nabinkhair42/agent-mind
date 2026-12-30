@@ -2,6 +2,7 @@
 //! app, and only its transcript tells what became of it. Private to this computer, like `source`.
 
 use crate::models::Choice;
+use crate::rollout::is_id;
 use crate::secrets::clean;
 use crate::steps;
 use crate::store::{Store, clip};
@@ -9,6 +10,7 @@ use regex::{Regex, bytes};
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 pub(crate) const SCHEMA: &str = "
@@ -18,7 +20,8 @@ CREATE TABLE IF NOT EXISTS suggested(
   asked TEXT, -- the call with which the agent itself began it
   became TEXT, -- dismissed, or the app's own id of the session that began
   PRIMARY KEY(owner, call)) WITHOUT ROWID;
--- The sessions that Claude's app began for this one, by the app's own id, with which an answer links them.
+-- The sessions that Claude's app began for this one, by the app's own id, with which an answer links them. They stand
+-- below it in the sidebar. Codex says it in the new session: there the id is 'thread …', and `session` the one that began it.
 CREATE TABLE IF NOT EXISTS app_session(
   owner TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, at TEXT NOT NULL,
   session TEXT, -- the id of Claude Code, NULL until the app told it
@@ -237,6 +240,26 @@ pub(crate) fn read(tx: &Transaction, owner: &str, row: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Codex writes into a new thread which one began it. A message from another thread has the same form and another name.
+pub(crate) fn begun(tx: &Transaction, owner: &str, row: &Value) -> Result<()> {
+    let p = &row["payload"];
+    if p["type"] != "function_call_output"
+        || p["name"] != "create_thread"
+        || !matches!(p["namespace"].as_str(), Some("codex_tui" | "codex_app"))
+    {
+        return Ok(());
+    }
+    let said = steps::texts(&p["output"]);
+    let by = said.strip_prefix("<codex_delegation>\n  <source_thread_id>").and_then(|said| said.split_once('<'));
+    if let Some((by, _)) = by.filter(|(by, _)| is_id(by)) {
+        // A fork repeats the row with its time, and so gets the same id.
+        let at = row["timestamp"].as_str().unwrap_or_default();
+        let sql = "INSERT OR REPLACE INTO app_session(owner, id, title, at, session) VALUES (?1, ?2, '', ?3, ?4)";
+        tx.prepare_cached(sql)?.execute([owner, &format!("thread {at} {by}"), at, by])?;
+    }
+    Ok(())
+}
+
 fn suggests(tx: &Transaction, owner: &str, row: &Value, call: &Value, input: &Value) -> Result<()> {
     let text = |name: &str| input[name].as_str().map(str::trim).filter(|text| !text.is_empty());
     let Some(call) = call.as_str() else { return Ok(()) };
@@ -307,6 +330,41 @@ impl Store {
         Ok(known.into_iter().filter_map(|(node, id)| Some((id, node?))).collect())
     }
 
+    /// Each session that Claude's app or Codex began for another one, with that one, both with `session:`.
+    pub fn app_starters(&self) -> Result<HashMap<String, String>> {
+        // A fork has a copy of the record, so the session that was here first counts.
+        // shortcut: the first scan reads by path and can take the fork, compare when their files were made if that matters.
+        let sql = "SELECT a.id, a.owner, a.title, a.at, 'session:' || a.session FROM app_session a JOIN node n ON n.id = a.owner
+                   WHERE a.id NOT LIKE 'call %' ORDER BY a.session IS NULL, n.rowid";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let mut rows = stmt.query([])?;
+        let (mut seen, mut certain) = (HashSet::new(), HashMap::new());
+        let mut by_title: HashMap<String, Option<String>> = HashMap::new();
+        while let Some(r) = rows.next()? {
+            let (id, owner): (String, String) = (r.get(0)?, r.get(1)?);
+            let codex = id.starts_with("thread ");
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(session) = r.get(4)? {
+                let (began, by) = if codex { (owner, session) } else { (session, owner) };
+                certain.entry(began).or_insert(by);
+            } else if let Some(session) = self.began_there(&owner, &r.get::<_, String>(2)?, &r.get::<_, String>(3)?)? {
+                // Two that began one with this title: nobody knows whose it is.
+                by_title
+                    .entry(session)
+                    .and_modify(|by| *by = by.take().filter(|by| *by == owner))
+                    .or_insert(Some(owner));
+            }
+        }
+        for (session, by) in by_title {
+            if let Some(by) = by {
+                certain.entry(session).or_insert(by);
+            }
+        }
+        Ok(certain)
+    }
+
     /// `id` is the app's own.
     fn of_app(&self, by: &str, id: &str, title: &str, at: &str) -> Result<Option<String>> {
         let sql = "SELECT 'session:' || session FROM app_session WHERE owner = ?1 AND id = ?2 AND session IS NOT NULL";
@@ -318,8 +376,9 @@ impl Store {
 
     /// The app names the new session after its task. None when several fit.
     fn began_there(&self, by: &str, title: &str, at: &str) -> Result<Option<String>> {
-        let sql = "SELECT id FROM node n WHERE kind = 'session' AND at >= ?3 AND id <> ?1 AND id NOT LIKE 'session:@%'
-                     AND (label = ?2 OR EXISTS (SELECT 1 FROM called WHERE session = n.id AND name = ?2))
+        let sql = "SELECT id FROM node n WHERE id IN (SELECT id FROM node INDEXED BY node_session_name WHERE kind = 'session' AND label = ?2
+                                                   UNION SELECT session FROM called WHERE name = ?2)
+                     AND at >= ?3 AND id <> ?1 AND id NOT LIKE 'session:@%'
                      AND (SELECT min(at) FROM edge WHERE dst = n.id AND rel = 'said_in') >= ?3 LIMIT 2";
         let mut stmt = self.conn.prepare_cached(sql)?;
         let mut all = stmt.query_map([by, title, at], |r| r.get(0))?.collect::<Result<Vec<String>>>()?;

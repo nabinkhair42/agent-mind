@@ -227,3 +227,48 @@ fn a_link_of_the_app_leads_to_the_session_that_the_record_names() {
     );
     assert_eq!(links(&lab, B), [is("local_one", B)]);
 }
+
+#[test]
+fn a_session_belongs_to_the_one_that_began_it_and_to_none_when_two_could_have() {
+    const FORK: &str = "00000000-0000-0000-0000-000000000000";
+    const C: &str = "33333333-3333-3333-3333-333333333333";
+    const D: &str = "44444444-4444-4444-4444-444444444444";
+    let mut lab = Lab::new("starters");
+    let [asked, first, later] = [50, 40, 30].map(|ago| lab.at(ago));
+    let starters = |lab: &Lab| {
+        let mut all: Vec<_> = lab.store.app_starters().unwrap().into_iter().collect();
+        all.sort();
+        all
+    };
+    let is = |one: &str, by: &str| (format!("session:{one}"), format!("session:{by}"));
+    let starts = |id: &str, title: &str| {
+        [
+            call(&first, id, "start_session", json!({"initiation":"user_asked","title":title,"prompt":"Go"})),
+            result(&first, id, &format!("Started session \"{title}\" (session_id: local_{id}, name: x).")),
+        ]
+    };
+    let ended = |id: &str, session: &str| {
+        user(
+            &later,
+            &format!(
+                "The session \"x\" you started (local_{id}) finished a turn. Its Claude Code session is {session}."
+            ),
+        )
+    };
+    let named = |title: &str| [user(&later, "Go"), json!({"type":"custom-title","customTitle":title})];
+
+    let begun = [&[user(&asked, "Start two")][..], &starts("draw", "Draw"), &starts("fix", "Fix")].concat();
+    lab.write(A, &begun);
+    lab.write(B, &named("Draw"));
+    assert_eq!(starters(&lab), [is(B, A)], "the title says it while the first turn runs");
+    // A copy of the record began nothing.
+    lab.write(FORK, &begun);
+    assert_eq!(starters(&lab), [is(B, A)]);
+
+    // Another session began one with the same title, and only one of the two is here.
+    lab.write(C, &[&[user(&asked, "Start one")][..], &starts("other", "Fix")].concat());
+    lab.write(D, &named("Fix"));
+    assert_eq!(starters(&lab), [is(B, A)]);
+    lab.write(C, &[ended("other", D)]);
+    assert_eq!(starters(&lab), [is(B, A), is(D, C)]);
+}

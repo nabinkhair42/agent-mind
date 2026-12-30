@@ -14,7 +14,7 @@ What OpenCode does that our code cannot tell you. [Working with the agents](../a
 - The time of a message is when the agent began to write it. A command in it can run much later, so its commits are looked for until the tool finished.
 - A message that changes twice in one millisecond, or while the clock is set back, can be missed until it changes again.
 - Reading can leave `-shm` and `-wal` beside the database. OpenCode uses the same two.
-- `parent_id` marks a sub-agent, and `fork_session_id` a copy.
+- `parent_id` marks a sub-agent, and `fork_session_id` a copy. Nothing marks a session that another one began ([source](https://github.com/anomalyco/opencode/tree/c7a2d9181997), `session/sql.ts`, 30 December 2026).
 
 ## Its server
 

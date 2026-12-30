@@ -79,6 +79,36 @@ fn a_fork_has_what_was_said_before_it_and_an_edit_takes_messages_away() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+#[test]
+fn a_thread_that_another_one_began_belongs_to_it_and_its_fork_does_not() {
+    let home = std::env::temp_dir().join(format!("agentmind-begun-{}", std::process::id()));
+    let folder = home.join("sessions/2026/01/01");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (mut store, mut ingester) = (Store::open(Path::new(":memory:")).unwrap(), Ingester::new());
+    let mut read = |store: &mut Store, id: &str, text: &str| {
+        let path = folder.join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl"));
+        std::fs::write(&path, text).unwrap();
+        assert!(ingester.file(store, Agent::Codex, &path).unwrap());
+    };
+    let told = |at: u32, name: &str, by: &str| {
+        let text = format!(
+            "<codex_delegation>\n  <source_thread_id>{by}</source_thread_id>\n  <input>Fix it</input>\n</codex_delegation>"
+        );
+        let output = json!({ "type": "function_call_output", "name": name, "namespace": "codex_tui", "output": text });
+        row(at, "response_item", output)
+    };
+    // A message from another thread began nothing.
+    read(&mut store, A, &(first(A, None) + &turn(1, "One", "First.") + &told(8, "send_message_to_thread", EDIT)));
+    assert!(store.app_starters().unwrap().is_empty());
+    let begun = first(B, None) + &told(10, "create_thread", A) + &turn(11, "More", "Second.");
+    read(&mut store, B, &begun);
+    let is = [(format!("session:{B}"), format!("session:{A}"))];
+    assert_eq!(store.app_starters().unwrap(), is.clone().into());
+    read(&mut store, EDIT, &(first(EDIT, Some((B, begun.len()))) + &turn(20, "Other", "Third.")));
+    assert_eq!(store.app_starters().unwrap(), is.into());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 fn sub(id: &str, by: &str, about: Value, more: Value) -> String {
     let mut spawn = json!({ "parent_thread_id": by, "depth": 1 });
     spawn.as_object_mut().unwrap().extend(about.as_object().unwrap().clone());

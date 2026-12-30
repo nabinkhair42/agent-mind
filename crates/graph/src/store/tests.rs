@@ -26,7 +26,7 @@ fn a_graph_from_before_the_faster_indexes_gets_them() {
     let new = indexes(&store);
     assert_eq!(
         new,
-        "edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list source_session source_waiting usage_session usage_time"
+        "called_name edge_dst_at node_commit_scan node_file_scan node_kind_at node_session_list node_session_name source_session source_waiting usage_session usage_time"
     );
     store
         .conn

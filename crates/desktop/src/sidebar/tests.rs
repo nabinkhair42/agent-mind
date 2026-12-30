@@ -1,5 +1,10 @@
 use super::*;
+use crate::app::App;
 use crate::graph::Starter;
+use agentmind::ingest::{Agent, Ingester};
+use agentmind::store::Store;
+use agentmind_engine::Folders;
+use serde_json::{Value, json};
 
 fn session(id: &str, project: &str, at: i64, state: State) -> Arc<Session> {
     Arc::new(Session {
@@ -218,4 +223,70 @@ fn the_mark_that_matters_most_stands_for_the_others() {
     let first = |n: usize| foremost(all[..n].iter(), &["unread".into()].into()).map(|s| s.id.clone());
     assert_eq!(first(1), None, "it has no mark");
     assert_eq!([2, 3, 4, 5].map(|n| first(n).unwrap()), ["works", "unread", "failed", "asks"]);
+}
+
+/// From the record that Claude's app leaves in the session that began others.
+#[test]
+fn what_claudes_app_began_stands_below_its_session_from_the_first_turn_on() {
+    let data = std::env::temp_dir().join(format!("agentmind-app-began-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    let app = App::open(Folders { data: data.clone(), ..Folders::default() }).unwrap();
+    let mut store = Store::open(&data.join("graph.db")).unwrap();
+    let id = |n: u8| format!("{n:08}-0000-4000-8000-000000000000");
+    // The minute is the time of all these rows.
+    let mut write = |n: u8, minute: u8, rows: &[Value]| {
+        let path = data.join(format!("{}.jsonl", id(n)));
+        let mut all = std::fs::read_to_string(&path).unwrap_or_default();
+        for row in rows {
+            let mut row = row.clone();
+            row["timestamp"] = json!(format!("2026-03-01T10:{minute:02}:00Z"));
+            row["cwd"] = json!("/none/shop");
+            all += &format!("{row}\n");
+        }
+        std::fs::write(&path, all).unwrap();
+        Ingester::new().file(&mut store, Agent::Claude, &path).unwrap();
+    };
+    let user = |text: &str| json!({ "type": "user", "message": { "content": text } });
+    let named = |title: &str| [user("Go"), json!({ "type": "custom-title", "customTitle": title })];
+    let starts = |title: &str| {
+        let input = json!({ "initiation": "user_asked", "title": title, "prompt": "Go" });
+        let call =
+            json!({ "type": "tool_use", "id": title, "name": "mcp__ccd_session__start_session", "input": input });
+        let said = format!("Started session \"{title}\" (session_id: local_{title}, name: x).");
+        let result =
+            json!({ "type": "tool_result", "tool_use_id": title, "content": [{ "type": "text", "text": said }] });
+        [("assistant", call), ("user", result)]
+            .map(|(who, part)| json!({ "type": who, "message": { "content": [part] } }))
+    };
+    let rows = |folded: &[&str]| {
+        let sessions = app.overview().unwrap().sessions;
+        let rows = lines(&sessions, &kept(&[], folded), None, None, &Unfolded::default());
+        let mut text = read(rows.into_iter().filter(|line| matches!(line, Line::Session(..))).collect());
+        for session in &sessions {
+            text = text.replace(&session.id, &session.title);
+        }
+        text
+    };
+
+    write(1, 0, &[user("Lead"), json!({ "type": "custom-title", "customTitle": "Lead" })]);
+    write(1, 1, &[starts("Draw"), starts("Paint")].concat());
+    write(2, 2, &named("Draw"));
+    assert_eq!(rows(&[]), "Lead -Draw", "only the title tells it while the first turn runs");
+    // Two have this title, so it tells nothing until the app names the session.
+    write(3, 3, &named("Paint"));
+    write(4, 4, &named("Paint"));
+    assert_eq!(rows(&[]), "Paint Paint Lead -Draw");
+    let ended = |title: &str, n: u8| {
+        user(&format!(
+            "The session \"{title}\" you started (local_{title}) finished a turn. Its Claude Code session is {}.",
+            id(n)
+        ))
+    };
+    write(1, 5, &[ended("Draw", 2), ended("Paint", 3)]);
+    assert_eq!(rows(&[]), "Lead -Paint -Draw Paint");
+    assert_eq!(rows(&[&format!("session:{}", id(1))]), "Lead[Paint,Draw] Paint");
+
+    drop((app, store));
+    std::fs::remove_dir_all(data).unwrap();
 }

@@ -24,6 +24,7 @@ The recordings of the real 0.180.0 are in `crates/messaging/tests/real/codex-0.1
 - `source` in the first row says nothing about where a session runs: `vscode` also stands there for a terminal and for our direct line.
 - **Sub-agents** have a transcript of their own beside the others. One that was started with the conversation so far begins with a copy of it, which `rollout.rs` leaves out. In old files without ids the copy cannot be told from the rest, and shows. Codex can encrypt the task, and then the page has only a name.
 - Codex's own helpers, such as `review` and `guardian`, are not listed. Their edits and tokens count for the session.
+- **A thread that an agent began with `create_thread`** says so in its first turn: a `function_call_output` with that `name`, the `namespace` `codex_tui` or `codex_app`, and a text that begins with `<codex_delegation>` and `<source_thread_id>` ([source](https://github.com/openai/codex/blob/cfbdbdcc4a63/codex-rs/tui/src/dynamic_tools.rs), 28 December 2026, never tried with the real program). So it stands below that thread in the sidebar. `send_message_to_thread` writes the same text and begins nothing. A thread that was read before 0.8.9 stands alone until its transcript is read anew. The task in that text is not shown yet.
 
 ## Live state
 

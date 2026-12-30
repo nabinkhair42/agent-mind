@@ -330,6 +330,9 @@ impl Ingester {
                 suggested::read(tx, &pass.session, &row)?;
             }
         }
+        if agent == Agent::Codex && !pass.subagent {
+            suggested::begun(tx, &pass.session, &row)?;
+        }
         if agent == Agent::Kiro && !pass.subagent {
             kiro::starts(tx, pass, &row)?;
         }

@@ -18,6 +18,7 @@ What Kiro does that our code cannot tell you. AgentMind runs `kiro-cli acp --age
 - A `tool_call` is written when the tool has ended. So its commits are looked for from the last message on.
 - **What was in a file never opens.** So `tool` in `crates/graph/src/steps/tools.rs` must know every tool of Kiro that reads one, also by its older names.
 - The task and the end of a sub-agent stand in the transcript of the session, not in its own.
+- Whether it marks a session that another one began is not known. Nobody has looked for it yet.
 - Kiro can cut a long text in the middle of a word ([report](https://github.com/kirodotdev/Kiro/issues/12763)).
 - From one source only, so not used: `denied` as the status of a call (a refused edit counts as an edit), rows that Kiro wrote for the user, and `pending_interaction`.
 - Not read: older editors (`globalStorage/kiro.kiroagent`), older command lines (`data.sqlite3`), and the cloud.

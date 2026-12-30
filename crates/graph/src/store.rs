@@ -40,6 +40,7 @@ CREATE INDEX IF NOT EXISTS node_kind_at ON node(kind, at);
 -- Small indexes that hold everything a list or a search of one kind needs, so that neither reads the table.
 -- SQLite only picks them when a query names them: without statistics it sees no gain over node_kind_at.
 CREATE INDEX IF NOT EXISTS node_session_list ON node(at DESC, id, label, body) WHERE kind = 'session';
+CREATE INDEX IF NOT EXISTS node_session_name ON node(label) WHERE kind = 'session';
 CREATE INDEX IF NOT EXISTS node_commit_scan ON node(at, label, id) WHERE kind = 'commit';
 CREATE INDEX IF NOT EXISTS node_file_scan ON node(at, label, id) WHERE kind = 'file';
 CREATE TABLE IF NOT EXISTS edge(

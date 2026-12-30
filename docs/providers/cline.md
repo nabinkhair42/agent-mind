@@ -9,6 +9,7 @@ AgentMind only reads Cline's sessions. All of this is from the [public source](h
 - **A conversation is one JSON document, written anew after every step.** Half a document cannot be read, and is tried again. `cline.rs` turns it into rows, so a place in the transcript is one in these rows and not in the file.
 - `<id>.json` has the title, the folder, the state and the process. It can change alone. `status` and `pid` say that a turn runs, but not whether it waits for a permission. An idle session shows as Finished, because Cline's background program keeps it after its window is closed.
 - A sub-agent's file is empty until it has ended. One that failed stays "unfinished".
+- `parentSessionId` is for a sub-agent. No mark of a session that another one began was found. The code of its teams was not read.
 - One call can run several commands, and each shows as a step.
 - **Cline can [import sessions](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/sdk/packages/core/src/services/session-import/service.ts) of Claude Code, Codex and OpenCode.** Of such a session only what was said after `importedAt` counts.
 - Nothing says that the person stopped a turn, or what runs in the background.

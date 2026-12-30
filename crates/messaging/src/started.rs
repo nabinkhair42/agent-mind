@@ -9,7 +9,7 @@ use agentmind::store::{Store, TELL};
 use agentmind::team::{Mark, Peer, Way, sent_by, teller};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// From one session in an hour, and how many of them may work at the same time. Each is a program that takes memory and
 /// credit, and somebody has to answer what it asks. So the number of those that work is what protects the person, and the
@@ -116,12 +116,17 @@ pub(crate) fn began_here(store: &Store, session: &str, sender: &Peer, text: &str
     Ok(())
 }
 
-/// The sessions that others started, with `session:`, each with the one that did.
-pub fn starters(store: &Store) -> Res<Vec<(String, String)>> {
+/// The sessions that others started, with `session:`, each with the one that did. What AgentMind began itself, it knows
+/// better than the record of Claude's app.
+pub fn starters(store: &Store) -> Res<HashMap<String, String>> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT 'session:' || session, told FROM follow_up WHERE began = 1 AND session <> '' AND told <> ''";
     let mut stmt = store.conn.prepare_cached(sql)?;
-    Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+    let mut all = store.app_starters()?;
+    for own in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        all.extend([own?]);
+    }
+    Ok(all)
 }
 
 /// The sessions for which the person said "Always": they start others without a question, but never without checks.

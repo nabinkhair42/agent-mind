@@ -17,6 +17,7 @@ Cursor documents no format, but says [on its forum](https://forum.cursor.com/t/a
 - `store.db` also holds a key for encryption. The query names two fields, so the key is never read.
 - Without these files the folder comes from the name of `<project>`, in which one `-` stands for all that is no letter and no digit (read in 2026.11.22). Several paths can give one name, so AgentMind takes one only when exactly one fits.
 - Nothing ties a sub-agent to the tool that started it.
+- Whether it marks a session that another one began is not known. Nobody has looked for it yet.
 - `turn_ended` comes only after some turns, so it is not used.
 - Harness Notes alone says that Cursor writes a transcript anew after it compacts. The graph then forgets what the new one lacks.
 - Not read: chats without a transcript, those of a person who [switched transcripts off](https://docs.grok.com/build/agents-window/hooks), `.txt` transcripts, chats over SSH, WSL or in a container, and the cloud. `CURSOR_DATA_DIR` is known from one source only.

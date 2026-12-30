@@ -9,6 +9,7 @@ What Copilot does that our code cannot tell you. [Working with the agents](../ag
 `~/.copilot/session-state/<id>/events.jsonl` for both. `COPILOT_HOME` moves it. In `workspace.yaml` beside it, `client_name` is `vscode-agent-host` for one of VS Code.
 
 - One file holds the session and all its sub-agents. Rows of a sub-agent have an `agentId` ([public types](https://github.com/github/copilot-sdk/blob/main/nodejs/src/generated/session-events.ts)). Never tried with a real sub-agent.
+- Nothing was found that marks a session which another one began. `detachedFromSpawningParentSessionId` in `session.start` is for one that goes on with the context of its parent, such as at its shutdown ([public types](https://github.com/github/copilot-sdk/blob/0eca029279ab/nodejs/src/generated/session-events.ts), 30 December 2026). AgentMind does not read it.
 - **Text that a hook adds at the end of a turn is stored like typed text.** AgentMind cannot tell them apart.
 - `session.shutdown` ends the turn when Copilot is closed. After a crash in a tool the page shows the tool for an hour.
 - Tokens: `session.usage_record` for each answer in newer versions. Older ones have only sums for the whole session in `session.shutdown`, which count only while there is no record. `inputTokens` includes the cache.

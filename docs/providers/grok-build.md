@@ -18,6 +18,7 @@ Both can be on one computer. `GROK_HOME` moves `~/.grok`.
 
 - **Not each prompt of version 1 is the person's.** It writes one when a command in the background or a sub-agent ended, marked by `hideFromScrollback`, `hostTurn` or the beginning of its `promptId`. They are left out.
 - Messages that the person took back still show, and pictures in a prompt do not (version 1).
+- `parent_session_id` in `summary.json` is for a fork, a sub-agent or a session brought back from elsewhere, so it does not say that another session began this one (source of version 1). Version 2 was not looked at.
 
 ## Sessions
 

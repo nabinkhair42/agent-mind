@@ -12,6 +12,7 @@ What Antigravity does that our code cannot tell you. AgentMind runs `agy acp` ov
 - `transcript_full.jsonl` has more of the text and is read first. One user reports that it still cuts output at about 10 KB without a mark.
 - No row names the folder. `conversation_summaries.db` does, or `conversations/<id>.meta` for one over the protocol (by CodeBurn alone). Else the folder of the first command counts.
 - What a command in the background printed comes in a `SYSTEM` row, which is not read. Nothing is known about sub-agents.
+- Whether it marks a session that another one began is not known. Nobody has looked for it yet.
 
 ## Sessions
 

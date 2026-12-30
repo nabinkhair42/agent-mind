@@ -54,7 +54,7 @@ An answer in Claude's app links a session as `[title](#local_<uuid>)`, or as `cl
 1. For certain, in the news that one ended: `The session "<title>" you started (local_…) finished a turn (branch "…"). Its Claude Code session is <uuid>.`
 2. By the title only, in the reminder of a started card, and in the result of the tool: `Started session "<title>" (session_id: local_…, name: …)`.
 
-AgentMind keeps these pairs for that one session (`app_session` in `crates/graph/src/suggested.rs`), so a link never leads to what the record of another session says. What any other tool printed does not count, because it can quote a record. `#terminal/…` is a tab of the app and leads nowhere here.
+AgentMind keeps these pairs for that one session (`app_session` in `crates/graph/src/suggested.rs`), so a link never leads to what the record of another session says. They also say [below which session one stands](../window/sidebar.md#sessions-that-another-one-began) (`app_starters`). A fork repeats the record, so there the session that AgentMind knew first counts. What any other tool printed does not count, because it can quote a record. `#terminal/…` is a tab of the app and leads nowhere here.
 
 ## Live state
 

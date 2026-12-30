@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 /// Private to this computer, like `source`. The triggers keep each name that another one takes the place of.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS called(session TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(session, name)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS called_name ON called(name);
 CREATE TRIGGER IF NOT EXISTS called_au AFTER UPDATE OF label ON node
 WHEN new.kind = 'session' AND old.label <> new.label AND old.label NOT IN ('', 'Untitled session') BEGIN
   INSERT INTO called SELECT old.id, old.label WHERE NOT EXISTS (SELECT 1 FROM called WHERE session = old.id AND name = old.label);

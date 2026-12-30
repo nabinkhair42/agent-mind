@@ -38,7 +38,7 @@ fn an_agent_asks_for_an_approval_and_nothing_starts_before_the_answer() {
 
 #[test]
 fn a_session_that_an_agent_began_stands_in_an_exchange_of_both() {
-    let store = device(Path::new(":memory:"), &["a", "b"], "pc", &[]);
+    let store = device(Path::new(":memory:"), &["a", "b", "c"], "pc", &[]);
     let (number, text) = begins(&store, "a", "Draw a page", false).unwrap();
     assert!(text.contains("Task from \"Work a (session:a)") && text.contains(&format!(", tell:{number}\"")), "{text}");
     assert!(text.contains(&format!("reply tell:{number} \"")) && !text.contains(NUMBER), "{text}");
@@ -48,7 +48,12 @@ fn a_session_that_an_agent_began_stands_in_an_exchange_of_both() {
     crate::reply(&store, &homes, Some("b"), &format!("tell:{number}"), "Which page?").unwrap();
     let one = store.exchange(&format!("tell:{number}")).unwrap().unwrap();
     assert_eq!(one.said.iter().map(|said| said.words.as_str()).collect::<Vec<_>>(), ["Draw a page", "Which page?"]);
-    assert_eq!(starters(&store).unwrap(), [("session:b".to_string(), "session:a".to_string())]);
+    // Claude's app tells of others, and what AgentMind did itself counts more.
+    let app =
+        "INSERT INTO app_session VALUES ('session:c', 'local_b', '', '', 'b'), ('session:c', 'local_d', '', '', 'd')";
+    store.conn.execute(app, []).unwrap();
+    let all = [("session:b", "session:a"), ("session:d", "session:c")];
+    assert_eq!(starters(&store).unwrap(), all.map(|(one, by)| (one.to_string(), by.to_string())).into());
     // One that did not begin leaves nothing.
     let (gone, _) = begins(&store, "a", "Draw", false).unwrap();
     began(&store, gone, None).unwrap();
@@ -60,7 +65,7 @@ fn a_session_that_an_agent_began_stands_in_an_exchange_of_both() {
     let (number, text) = begins(&store, "a", "Draw", true).unwrap();
     began_here(&there, "n", &mac, &text).unwrap();
     began_here(&there, "n", &mac, "Typed by a person").unwrap();
-    assert_eq!(starters(&there).unwrap(), [("session:n".to_string(), "session:@1/a".to_string())]);
+    assert_eq!(starters(&there).unwrap(), [("session:n".to_string(), "session:@1/a".to_string())].into());
     crate::reply(&there, &homes, Some("n"), &format!("tell:{number}"), "Done").unwrap();
     assert_eq!(crate::next_for(&there, "mac").unwrap().unwrap().session, "a");
 }

@@ -81,7 +81,7 @@ impl App {
         let trees = worktrees::removed(&store).map_err(text)?;
         let mut leads = store.leads().map_err(text)?;
         let always = messaging::always(&store).map_err(text)?;
-        let starters: HashMap<_, _> = messaging::starters(&store).map_err(text)?.into_iter().collect();
+        let starters = messaging::starters(&store).map_err(text)?;
         let titles: HashMap<_, _> = if starters.is_empty() {
             HashMap::new()
         } else {

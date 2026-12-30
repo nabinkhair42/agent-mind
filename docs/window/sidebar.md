@@ -19,6 +19,8 @@ From the top: New task, Search, Board, the pinned sessions, each project as a fo
 
 ## Sessions that another one began
 
+- That is a session which an agent began through AgentMind, and one which Claude's app or Codex began for another with a tool of its own ([what each provider writes down](../providers/README.md#between-sessions)). Where they disagree, what AgentMind knows counts.
+- One of Claude's app stands there from its first turn on, by its title, until the app names its id. When the title fits several sessions, or two sessions began one with that title, it stands alone until then.
 - They stand below it, one step to the right, the newest first and each only there, also when they belong to another project. What they began themselves stands at the same step. The board shows their cards as those of all others.
 - The arrow in front of the title folds them, and that is remembered. Then the row shows the mark that matters most, its own or one of theirs.
 - They have one place in the order together: that of the one that comes first.
