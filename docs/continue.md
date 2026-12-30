@@ -26,16 +26,16 @@ The to-do list and the issues are in `.scratch/`, which git ignores. They stay o
 
 - clicking "Add it" for the add-on, because it changes their Claude Code settings
 - sending anything to a real agent session
-- making anything public: a repository, a release, a package or a page. The history has to be cleaned before the repository is public
+- making anything public: a release, a package or a page. Each version needs their yes
 - accepting a license, such as the one for Microsoft's Windows build files
 
-**Not needed for the private repository:** finished `main` goes there without asking.
+**Not needed:** finished and checked `main` goes to GitHub without asking. The repository is public since 30 December 2026, so look for private things before each push.
 
 ## Joining the parts
 
-Each part is written on a branch of its own. Work goes first into `next`. When all tests pass there together, the lint is clean and the window was looked at in both looks, it goes into `main`. The session that keeps the to-do list also talks with the owner.
+Each part is written by a session of its own, on a branch of its own. The session that keeps the to-do list, the control room, writes no code: it reads the change, joins it into `main` when its tests and the lint pass, and talks with the owner. **Builds are bundled**, because they are expensive on the owner's computer: a branch is compiled once, when it is written, and packages are made once for a version. Then the window is looked at in both looks.
 
-Still to do for the team: a try through a relay, between two houses (issue 05). [The first test](first-team-test.md) has the steps.
+Still to do for the team: a try through a relay, between two houses.
 
 ## On hold: iPhone and Android
 

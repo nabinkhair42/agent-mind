@@ -16,7 +16,6 @@ Read the page for your task, and no more. A page says at its top which other one
 | Build a package or release | [packaging/README.md](../packaging/README.md) |
 | Find the right word | [GLOSSARY.md](../GLOSSARY.md) |
 | Look at what others do | [research.md](research.md) |
-| Try a Mac and a PC together | [first-team-test.md](first-team-test.md) |
 
 `agents/` is for the owner's skills: issues, labels and domain docs.
 

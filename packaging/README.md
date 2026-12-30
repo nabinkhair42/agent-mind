@@ -31,7 +31,7 @@ A computer takes a version only when it is newer. So a bad release is repaired w
 
 `KEY` in `crates/desktop/src/update.rs` is the public half of the owner's key. `cargo run --example release -p agentmind-desktop -- agentmind.key` prints the public half of a key, and `release.sh` stops when the two do not fit. Never put the private half into the repository or on GitHub, also not as a secret of an action. Keep a second copy elsewhere: without it, no update can be sent any more. A new one is made with `head -c 32 /dev/urandom > agentmind.key`, and then everybody installs one package by hand.
 
-Updates begin with the first public release. The releases of a private repository can be read only by people who are signed in, so a running AgentMind does not find them. People who have 0.8.7 or older, which know no key, install one more package by hand.
+People who have 0.8.7 or older, which know no key, install one more package by hand. A fork with a private repository gets no updates this way, because its releases can be read only by people who are signed in.
 
 ### Trying an update
 
