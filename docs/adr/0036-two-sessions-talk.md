@@ -1,5 +1,7 @@
 # Two agent sessions talk in one exchange, and both can write in it
 
+> Changed by [decision 0048](0048-a-task-until-its-end-was-heard.md): work goes on while anything of it does, its question and its end are heard once each, whole and in a short frame.
+
 The owner wants two agent sessions to talk like two people, across providers and devices (29 December 2026). One asks and goes on with a fallback when the other is busy. The other answers by itself, also late. Either can ask back. One gives work, and hears how it goes and when it is done.
 
 So a question and a piece of work each begin an **exchange** with a number that both sides use, `ask:57` or `tell:42`. `agentmind reply <number> "<words>"` writes in it, for both. Each message is a follow-up like every other and goes by the rules of [decision 0012](0012-ask-a-session.md): into the running turn, or first in the queue. The exchange is two columns of that row, `thread` and `mark`. The mark also ends the first line of the message, as in `answers ask:57 (2)`, so nothing new goes over the connection between devices, and the words are found again in the conversation.

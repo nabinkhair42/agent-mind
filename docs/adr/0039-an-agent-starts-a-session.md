@@ -1,5 +1,7 @@
 # An agent begins a session after the person said yes
 
+> Changed by [decision 0048](0048-a-task-until-its-end-was-heard.md): how many work at the same time is the person's choice, 4 until they choose, up to 12.
+
 An agent can begin a new session: `agentmind start "<task>"`, or the tool `start_session` (29 December 2026). What it leaves out is what the person chose last for a new task. It gets the session and a number such as `tell:42`. The task is the first message of an [exchange](0036-two-sessions-talk.md), so both can write in it, and the end of the work comes back as with `tell`. The header of the new session says "Started by" and which one.
 
 **A new session costs credit, runs commands and may ask things, so the person decides.**

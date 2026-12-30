@@ -39,7 +39,7 @@ To make a worktree that AgentMind removed again, in its place and with its branc
 _Avoid_: Undo, recreate
 
 **Task**:
-The first message that starts a new session on a chosen computer.
+The first message that starts a new session on a chosen computer. Work that one session gives another, with `tell` or `start`, is a task too, from the moment it is given until its end was heard. It Waits, Works, Needs you, and is Done or Failed at the end.
 _Avoid_: Job, ticket
 
 **Suggested task**:
@@ -229,7 +229,7 @@ To put a question to a session. An open one answers itself. When that takes long
 _Avoid_: Query, consult
 
 **Tell**:
-To give a session work as a follow-up. It has a number such as `tell:42`, and is Waiting, Taken, Working or Needs its person, and at the end Answered, Stopped, Failed, Refused or Removed.
+To give a session a task as a follow-up. It has a number such as `tell:42`. The graph says Waiting, Taken, Working or Needs its person, and at the end Answered, Stopped, Failed, Refused or Removed. The window shows these as the five words of a task.
 _Avoid_: Delegate, hand off, job
 
 **Exchange**:

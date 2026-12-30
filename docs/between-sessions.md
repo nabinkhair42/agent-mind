@@ -1,6 +1,6 @@
 # Sessions that ask each other
 
-For whoever touches the commands `ask`, `tell`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop`, `archive` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
+For whoever touches the commands `ask`, `tell`, `tasks`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop`, `archive` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
 
 Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [wishes](adr/0041-wishes-of-a-session.md), [suggested tasks](adr/0042-suggested-tasks.md).
 
@@ -8,7 +8,7 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 
 | Written with | Goes to | Uses credit |
 |---|---|---|
-| `read`, `sessions` | nobody: the graph says it | no |
+| `read`, `sessions`, `tasks` | nobody: the graph says it | no |
 | `ask` | the session itself when it is open. A copy or the graph answers when that takes longer | yes |
 | `tell`, `reply` | the session, into its running turn or first in its queue | yes |
 | `start` | a new session, after the person said yes in the window | yes |
@@ -47,14 +47,20 @@ For a command the copy ends after 100 seconds with all that it started, because 
 
 ## How far work is
 
-`agentmind read tell:<number>` says it (`crates/graph/src/store/tells.rs`). Once its agent has the work, the first of these that is there says how the turn ended:
+`agentmind read tell:<number>` says it, and `agentmind tasks` (the tool `list_tasks`) says it of all work that a session gave in seven days, what needs a person first (`crates/graph/src/store/tells.rs`). Once its agent has the work, the first of these that is there says how it ended:
 
 1. A stop, an error or used-up credit.
-2. The end of the turn as the agent wrote it down. A session on another device does not send that.
+2. The end of the last turn as the agent wrote it down, before somebody else wrote to it. A session on another device does not send that.
 3. The next message, for an agent that writes no end. One of another agent counts only after an answer, because several can go into the same turn.
-4. Ten seconds without work and words, or two minutes when the agent usually writes an end.
+4. Ten seconds without work and words, or two minutes when the agent usually writes an end. Then it says "it seems done".
+
+**Work goes on as long as anything of it does:** a turn of the session runs, more words of the same work wait in its queue, or a command that it began in the background still runs. Only Claude Code and Copilot write those commands down (`crates/graph/src/background.rs`), and AgentMind reads them only of a session on this device. Claude Code's sub-agents in the background are not counted: what it writes for them was not seen. A reply into work that runs says Working, also while it waits for the next step.
 
 The commits and files are those of the transcript in that time, never compared with git.
+
+**What the one that gave it hears by itself**, each once, and several for one session in one message: that it needs its person, with the words of the question, and its end. The end has the last words up to 8000 letters, how to read the rest, and one line with the commits, the files and how long it took. When the session gave its report with `reply` already, the end has none of its words. Two lines frame it: who it is from with the number, and that no person typed it. What an agent has to know besides stands in the skill of the add-on and in the instructions of the MCP server. What it cost is not there, because the graph does not know it for one piece of work.
+
+**`tell --from tell:42`** gives the work to another session, account or provider with what was done so far: the state, the commits, the files and the last words. The first session goes on until somebody stops it. `--after`, which would hold a task until another one is over, is not there: a hold in the queue would have to travel to other devices with it.
 
 ## Which session calls
 

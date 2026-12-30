@@ -39,7 +39,7 @@ The most important page: people connect, name and remove their computers here.
 
 ## The other pages
 
-- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, what Enter does while the agent works, and what goes on by itself. The row AgentMind says the state of the updates, and its buttons open [the window for updates](#the-window-for-updates).
+- **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, what Enter does while the agent works, what goes on by itself, and how many sessions that one session started may work at once: 4 at first, up to 12. The number is kept in the graph too, because `agentmind start` reads it without a window. The row AgentMind says the state of the updates, and its buttons open [the window for updates](#the-window-for-updates).
 - **Keyboard shortcuts:** a click on the keys records new ones, and Backspace leaves none. Keys that another feature has, that a text box needs or that belong to the system are refused.
 - **Import:** what came from each agent, which files could not be read and why, and where the data is.
 - **Archived sessions:** the latest first, with Unarchive.

@@ -71,6 +71,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Another agent starts a session with it | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | One that its own tool began stands below it in the sidebar | in Claude's app | yes | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ |
 | The session that began it, or the control room, archives it | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| A task it got Works while its commands in the background run | on this device | no²⁷ | no²⁷ | no²⁷ | on this device | no²⁷ | no²⁷ | no²⁷ | no²⁷ | no¹ |
 | Its suggested tasks are cards in the conversation | yes | with `agentmind start`²⁴ | with `agentmind start`²⁴ | no²¹ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | no¹ |
 
 The terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.
@@ -123,3 +124,4 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ²⁴ Only Claude's app has cards of its own. For the others the card is the question of `agentmind start` or `start_session`, for ten minutes. A session in a window of its own needs our MCP server, or a command that says which session calls.
 - ²⁵ Its agent host says the GitHub user name in an answer that can also hold the password of a proxy. AgentMind [does not ask it yet](copilot.md#in-vs-code).
 - ²⁶ No mark of it is known. The page of each provider says how far anybody looked. One that began through AgentMind stands there with every provider.
+- ²⁷ Its transcript does not say it the same way, so its turn decides, and where it writes no end the time without a sign: then the task "seems done". Claude Code's sub-agents in the background are not counted either.

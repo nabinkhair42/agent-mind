@@ -1,6 +1,6 @@
 # The person makes one session the control room of their others
 
-> Changed by [decision 0045](0045-one-kind-of-connected-device.md): the role can be given, taken back and allowed from every connected device, and it reaches the sessions of all of them.
+> Changed by [decision 0045](0045-one-kind-of-connected-device.md): the role can be given, taken back and allowed from every connected device, and it reaches the sessions of all of them. [Decision 0048](0048-a-task-until-its-end-was-heard.md): it hears at once when a session that it gave work needs its person, and its sidebar folds the done ones.
 
 The owner wants one session that leads the others: it gives them work in whatever mode they are, also without checks, and can change that mode (29 December 2026). [Decision 0016](0016-modes.md) refuses that for words of an agent, because they would run without anybody looking. So it is a role that the person gives, and all other sessions stay as they were.
 

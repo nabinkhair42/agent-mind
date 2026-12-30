@@ -24,6 +24,7 @@ From the top: New task, Search, Board, the pinned projects, the other projects, 
 - They stand below it, one step to the right, the newest first and each only there, also when they belong to another project. What they began themselves stands at the same step. The board shows their cards as those of all others.
 - The arrow in front of the title folds them, and that is remembered. Then the row shows the mark that matters most, its own or one of theirs.
 - They have one place in the order together: that of the one that comes first.
+- **Below a control room** only those that are open stand, and the finished ones fold into one row: "9 done". A click shows them, and its archive button archives all of them that may go, with an Undo in the toast.
 - When the first one is archived, deleted or not known here, each is a normal row again. A pinned one leaves its parent and stands with the pins of its own project, with its own below it.
 - A project whose sessions all stand elsewhere keeps its folder, after the others.
 - The sessions of another device stand alone, because that device does not say who began them.

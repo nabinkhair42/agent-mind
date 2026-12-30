@@ -5,6 +5,7 @@
 **New**
 - AgentMind opens where you left it, with your tabs.
 - **Every computer is the same:** Fork, Delete, the control room, "Switch account" and everything else work for a session on another computer too.
+- **Agents that work together:** work that one session gives another is a task with a clear state: Waits, Works, Needs you, Done or Failed. It is only done when nothing of it runs any more, the whole answer comes back once, and the one that gave it hears when the other needs you. All tasks stand in the session panel, and Settings > General says how many may run at once.
 - **Session panel:** agent, account, folder, branch, usage, changes and what runs in the background, as a column at the right or as a card over the conversation. The list button at the top right shows and hides it.
 - **Queue:** while the agent works, Enter puts your message in line, and Cmd or Ctrl+Shift+Enter sends it at once. Settings > General can turn the two around. Pictures in the queue can be seen, and a click opens them.
 - **Changes:** All changes, Uncommitted changes, or compared with any branch. Commits say whether they are on GitHub.
