@@ -14,18 +14,30 @@ const windows = `${release}/AgentMind-windows-x64-setup.exe`;
 <Page poster title="AgentMind – Every agent. One team." description="See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.">
   <h1>Every agent.<br />One team.</h1>
   <p id="note">See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.</p>
-  <p id="free">Free, open source and an early version.</p>
+  <p id="free">Free and open source. An early version.</p>
   <div class="download">
-    <a class="button" id="download" href={install} data-mac={mac} data-windows={windows} data-install={install}>
+    <a class="button" id="download" href={install} data-mac={mac} data-windows={windows}>
       <span>Download</span>
     </a>
-    <div class="next" id="next" role="status" aria-live="polite" aria-atomic="true"></div>
-    <p class="needs" id="needs">
-      <a href={mac}>Mac with an Apple chip</a>{' · '}
-      <a href={windows}>Windows 10 or 11, 64 bit</a>{' · '}
-      <a href={install}>Linux</a>{' · '}
-      <a href={install}>Install steps</a>
-    </p>
+    <div class="needs" id="needs">
+      <p data-os="mac">For Macs with an Apple chip. Also for <a href={windows}>Windows</a> and <a href={install}>Linux</a>.</p>
+      <p data-os="windows">For Windows 10 or 11, 64 bit. Also for <a href={mac}>Mac</a> and <a href={install}>Linux</a>.</p>
+      <p data-os="linux">For Debian, Ubuntu, Fedora and others. Also for <a href={mac}>Mac</a> and <a href={windows}>Windows</a>.</p>
+      <p data-os="other">For <a href={mac}>Macs with an Apple chip</a>, <a href={windows}>Windows 10 or 11</a> and <a href={install}>Linux</a>.</p>
+    </div>
+    <div class="steps">
+      <div class="next" id="next" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div class="room" aria-hidden="true">
+        <div data-steps="mac">
+          <p>Open it and drag AgentMind to Applications.</p>
+          <p>Your Mac refuses it the first time, because it has no certificate from Apple: System Settings &gt; Privacy &amp; Security &gt; Open Anyway.</p>
+        </div>
+        <div data-steps="windows">
+          <p>Open it and run the installer.</p>
+          <p>If it says “Windows protected your PC”: More info &gt; Run anyway.</p>
+        </div>
+      </div>
+    </div>
   </div>
   <footer slot="foot">
     <div class="agents">

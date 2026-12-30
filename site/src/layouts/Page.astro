@@ -30,7 +30,7 @@ const { title, description, poster } = Astro.props;
       import { download } from '../download.js';
       const light = shine(document.querySelector('canvas'));
       const button = document.querySelector('#download');
-      if (button) download(button, document.querySelector('#needs'), document.querySelector('#next'), light);
+      if (button) download(button, document.querySelector('#next'), light);
     </script>}
   </body>
 </html>

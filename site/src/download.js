@@ -4,12 +4,6 @@ const LABELS = {
   windows: 'Download for Windows',
   linux: 'Install on Linux',
 };
-const STEPS = {
-  mac: '<p><strong>Next:</strong> open the download and drag AgentMind to Applications.</p>'
-    + '<p>The first time, the Mac refuses it because it has no certificate from Apple. Then open System Settings &gt; Privacy &amp; Security and choose <strong>Open Anyway</strong>.</p>',
-  windows: '<p><strong>Next:</strong> open the download and run the installer.</p>'
-    + '<p>When Windows says “Windows protected your PC”, choose <strong>More info &gt; Run anyway</strong>.</p>',
-};
 
 export function systemOf({ platform = '', userAgent = '', touch = 0 } = {}) {
   if (/Android|iPhone|iPad|iPod|Mobile|Windows Phone|IEMobile|BlackBerry|Opera Mini/i.test(userAgent)) return null;
@@ -20,24 +14,18 @@ export function systemOf({ platform = '', userAgent = '', touch = 0 } = {}) {
   return null;
 }
 
-export function download(button, needs, next, light) {
+export function download(button, next, light) {
   const nav = navigator;
   const system = systemOf({
     platform: nav.userAgentData?.platform || nav.platform || '',
     userAgent: nav.userAgent || '',
     touch: nav.maxTouchPoints || 0,
   });
-  const urls = {
-    mac: button.dataset.mac,
-    windows: button.dataset.windows,
-    linux: button.dataset.install,
-  };
 
   if (system) {
+    document.documentElement.dataset.system = system;
     button.querySelector('span').textContent = LABELS[system];
-    button.href = urls[system];
-    button.dataset.system = system;
-    paintNeeds(needs, system, urls);
+    if (system !== 'linux') button.href = button.dataset[system];
   }
 
   let shown = '';
@@ -47,45 +35,12 @@ export function download(button, needs, next, light) {
     light?.pulse(x + width / 2, y + height / 2);
     if (shown === system) return;
     shown = system;
-    say(next, STEPS[system]);
+    say(next, document.querySelector(`[data-steps="${system}"]`));
   });
 }
 
-function paintNeeds(needs, current, urls) {
-  const items = {
-    mac: ['Mac with an Apple chip', urls.mac],
-    windows: ['Windows 10 or 11, 64 bit', urls.windows],
-    linux: ['Linux', urls.linux],
-  };
-  const link = (text, href) => {
-    const a = document.createElement('a');
-    a.href = href;
-    a.textContent = text;
-    return a;
-  };
-  const dot = () => document.createTextNode(' · ');
-  needs.replaceChildren();
-  const here = document.createElement('span');
-  here.textContent = items[current][0];
-  needs.append(here, dot(), document.createTextNode('Other systems: '));
-  for (const [key, [text, href]] of Object.entries(items)) {
-    if (key !== current) needs.append(link(text, href), dot());
-  }
-  needs.append(link('Install steps', urls.linux));
-}
-
-async function say(node, html) {
-  if (node.firstChild) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      node.innerHTML = html;
-      return;
-    }
-    await node.animate(
-      [{ opacity: 1, filter: 'blur(0)' }, { opacity: 0, filter: 'blur(4px)' }],
-      { duration: 160, easing: 'ease-out', fill: 'forwards' },
-    ).finished;
-  }
-  node.innerHTML = html;
+function say(node, steps) {
+  node.replaceChildren(...[...steps.children].map((child) => child.cloneNode(true)));
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   node.animate(
     [{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0)' }],
