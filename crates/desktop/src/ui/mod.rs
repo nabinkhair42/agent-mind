@@ -54,7 +54,7 @@ use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{Accent, LastTask, Layout, Look, Shortcuts};
-use agentmind_desktop::task::{next_agent, next_agents};
+use agentmind_desktop::task::next_agents;
 use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
@@ -239,10 +239,6 @@ impl Shared {
             wishes: cx.new(|_| Default::default()),
             updates: cx.new(|cx| updates::Updates::new(None, Rc::default(), None, cx)),
         }
-    }
-
-    pub fn next_agent(&self, session: &Session) -> Option<Agent> {
-        next_agent(session, &self.starters.borrow(), &self.last.borrow().agent)
     }
 
     pub fn next_agents(&self, session: &Session) -> Vec<Agent> {

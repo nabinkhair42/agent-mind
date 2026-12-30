@@ -217,7 +217,7 @@ pub fn go_on(
                     let mode = mode.filter(|mode| !mode.is_unchecked()).map(|mode| mode.id);
                     choice = Choice { mode: choice.mode.or(mode), ..picked.choice() };
                 }
-                let (task, here) = (task::go_on_with(&name, &text, None), session.computer.is_none());
+                let (task, here) = (task::go_on_with(&name, &text), session.computer.is_none());
                 named.retain(|known| known.id != old);
                 // First, because the chat is known by the first session that a message names.
                 named.insert(0, Mentioned { name, id: old.clone(), about: None });

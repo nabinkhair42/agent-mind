@@ -119,9 +119,6 @@ pub struct Drafts {
     aside: BTreeMap<String, Vec<(i64, String)>>,
     /// By their words in a sentence. A draft that comes back shows its files and sessions as before.
     pub named: BTreeMap<String, Named>,
-    /// The next task goes on with it. The agent gets more about it than about one that is only named, because it never
-    /// saw that session.
-    pub handed: Option<Mentioned>,
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
     /// By session: what was chosen here, or taken back (false), and the engine does not know yet.
@@ -170,7 +167,6 @@ impl Drafts {
         aside.values_mut().flatten().for_each(|(_, text)| *text = cleaned(text));
         let written = || texts.values().chain(aside.values().flatten().map(|(_, text)| text));
         let named = self.named.iter().filter(|(name, _)| written().any(|text| text.contains(name.as_str())));
-        let handed = self.handed.clone().filter(|handed| texts.values().any(|text| text.contains(&handed.name)));
         // The one without checks holds only while the window that asked about it is there.
         let modes = self
             .modes
@@ -188,7 +184,6 @@ impl Drafts {
         Self {
             others: others.collect(),
             named: named.map(|(name, what)| (name.clone(), what.clone())).collect(),
-            handed,
             aside,
             texts,
             chosen: self.chosen.clone(),

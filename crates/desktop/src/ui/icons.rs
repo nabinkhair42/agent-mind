@@ -52,7 +52,6 @@ gpui_kit::assets::icon_assets!(
         FolderGit2,
         FolderInput,
         FolderX,
-        Forward,
         Gauge,
         Layers,
         GitBranch,

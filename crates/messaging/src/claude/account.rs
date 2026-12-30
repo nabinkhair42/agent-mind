@@ -20,7 +20,7 @@ const GO_ON: [[&str; 2]; 3] = [["once", "Go on"], ["always", "Go on, and do not 
 /// It stays, so that the person can send it again or take it out.
 const NOT_SENT: &str = "Not sent, because this session belongs to another Claude account.";
 pub const REFUSED_THERE: &str = "The organization of this account cannot go on with this conversation. \
-Go back to the account from before, or choose Continue in another agent and Claude Code there, to go on in a new session.";
+Go back to the account from before, or choose another agent in the menu of the prompt box.";
 
 struct Asking {
     question: String,

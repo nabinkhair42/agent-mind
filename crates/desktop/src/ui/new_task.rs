@@ -8,12 +8,11 @@ use super::composer::chooser::Chooser;
 use super::picker::{Choice, Chosen, Picker};
 use super::{Shared, icons};
 use agentmind_desktop::app::{Computer, HERE, Reply};
-use agentmind_desktop::graph::{Agent, Folder, Session};
+use agentmind_desktop::graph::{Agent, Folder};
 use agentmind_desktop::task;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wish::Wished;
 
@@ -69,9 +68,7 @@ pub struct NewTask {
     agent: Entity<AgentMenu>,
     /// Its folder and its agent take the place of the menus.
     from: task::Origin,
-    /// Chosen while a task starts: the session that another agent goes on with after that.
-    over: Option<(Arc<Session>, Agent)>,
-    /// The same for a project, the name of the other computer it is on, and the id of a wish.
+    /// Chosen while a task starts: the project of the next one, the name of the other computer it is on, and the id of a wish.
     within: Option<(String, Option<String>, Option<String>)>,
     /// In the box instead of the draft.
     wish: Option<Wished>,
@@ -171,7 +168,6 @@ impl NewTask {
             looking: Task::ready(()),
             agent,
             from: task::Origin::default(),
-            over: None,
             within: None,
             wish: None,
             text,
@@ -204,43 +200,11 @@ impl NewTask {
 
     pub fn go_on_from(&mut self, from: Option<task::Source>, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_wish(window, cx);
-        (self.over, self.within) = (None, None);
+        self.within = None;
         // What the start of a plain task had to say stays readable for whoever comes back to it.
         if self.from.choose(from, self.stage != Stage::Writing) {
             self.told = None;
         }
-    }
-
-    /// Fills the page for another agent, in the same folder. The person sends it.
-    pub fn hand_over(&mut self, session: Arc<Session>, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_on_from(None, window, cx);
-        if self.starts() {
-            self.over = Some((session, agent));
-            return cx.notify();
-        }
-        let Some(path) = session.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned()) else { return };
-        self.told = None;
-        self.agent.update(cx, |menu, cx| menu.turn_to(agent, cx));
-        self.computer.update(cx, |menu, cx| menu.choose(HERE, cx));
-        self.place.update(cx, |menu, cx| menu.choose(FOLDER, cx));
-        // The list has this folder then, also when it is a worktree.
-        self.opened.push(Folder { project: session.own_project().into(), path: path.clone() });
-        self.turn_to(HERE, session.own_project().into(), path, window, cx);
-
-        self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
-        let before = self.shared.drafts().handed.take().map(|handed| handed.name);
-        let held = self.chooser.read(cx).whole(cx);
-        let name = self.chooser.update(cx, |chooser, cx| chooser.hand_over(&session, cx));
-        let text = task::go_on_with(&name, &held, before.as_deref());
-        let caret = text.find('\n').unwrap_or(text.len());
-        let (content, _) = self.chooser.update(cx, |chooser, cx| chooser.show(&text, cx));
-        self.text.update(cx, |field, cx| {
-            field.set_value(content, window, cx);
-            field.set_selected_range(caret..caret, cx);
-        });
-        self.shared.drafts().write(DRAFT, text);
-        self.shared.save_drafts(cx);
-        cx.notify();
     }
 
     /// `on` is the name of the other computer that has it. `wish` is the id of the one whose words the box gets.
@@ -262,7 +226,11 @@ impl NewTask {
         let there = computers.iter().find(|c| c.online && c.id != HERE && on.as_ref() == Some(&c.name));
         let computer = there.map_or(HERE, |c| &c.id);
         self.computer.update(cx, |menu, cx| menu.choose(computer, cx));
-        self.turn_to(computer, project, String::new(), window, cx);
+        self.folders = None;
+        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
+        // Without a path the project is known by its name.
+        self.shared.last.borrow_mut().folders.insert(computer.into(), (project, String::new()));
+        self.read_folders(window, cx);
         self.wish = wish.and_then(|id| self.shared.wishes.read(cx).get(&id).cloned()).map(Wished::new);
         if self.wish.is_some() {
             self.fill(window, cx);
@@ -270,19 +238,9 @@ impl NewTask {
         cx.notify();
     }
 
-    /// Without a path the project is known by its name.
-    fn turn_to(&mut self, computer: &str, project: String, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.folders = None;
-        self.project.update(cx, |menu, cx| menu.offer(Vec::new(), None, cx));
-        self.shared.last.borrow_mut().folders.insert(computer.into(), (project, path));
-        self.read_folders(window, cx);
-    }
-
     /// What waits for the start that goes on now to end, for the line of the agent.
     pub fn next(&self) -> Option<&'static str> {
-        if self.over.is_some() {
-            Some(" The session you continue comes next.")
-        } else if self.within.is_some() {
+        if self.within.is_some() {
             Some(" Your new task comes next.")
         } else {
             self.from

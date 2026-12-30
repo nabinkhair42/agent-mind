@@ -4,6 +4,7 @@
 
 use regex::{Captures, Regex};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::LazyLock;
 
 /// Raise this whenever a rule below changes: graphs cleaned by older rules are then cleaned again.
@@ -47,6 +48,37 @@ const MARKER: &str = "[secret removed: ";
 /// Cleaning clean text changes nothing.
 pub fn clean(text: &str) -> String {
     clean_secrets(&crate::pictures::unnamed(text))
+}
+
+/// For a text that leaves AgentMind as a file, once it is clean: also without the values of variables, as in
+/// `API_URL=https://…`, and without home folders, which have the name of a person.
+// shortcut: a web address of its own such as `/home/about` looks like such a folder too, tell them apart if that is missed.
+pub fn outside(text: &str, home: Option<&Path>) -> String {
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)(^|[\s;&|(`"'])((?:\$env:)?[A-Z][A-Z0-9_]*=)("[^"\n]*"|'[^'\n]*'|[^\s`"';&|)]+)"#)
+            .expect("a valid pattern")
+    });
+    static HOME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?m)(^|[^\w.~-])(?:[A-Za-z]:|(?:/mnt)?/[a-z])?[\\/]{1,2}(?:Users|home)[\\/]{1,2}[^\\/\s"'`<>()\[\]{}:;,*?|]+"#,
+        )
+        .expect("a valid pattern")
+    });
+    let mut text = VALUE
+        .replace_all(text, |c: &Captures| match &c[3] {
+            // Another variable, a comparison, or already taken out.
+            value if value.starts_with(['$', '=']) || value.starts_with("[secret") => c[0].to_string(),
+            _ => format!("{}{}{MARKER}value]", &c[1], &c[2]),
+        })
+        .into_owned();
+    // `/root` and `/` name nobody.
+    if let Some(home) = home.filter(|home| home.components().count() > 2).and_then(Path::to_str) {
+        text = text.replace(home, "~");
+        // Claude Code names its folders this way.
+        let flat = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        text = text.replace(&home.chars().map(flat).collect::<String>(), "~");
+    }
+    HOME.replace_all(&text, "$1~").into_owned()
 }
 
 /// Whether the filter took something out of it.

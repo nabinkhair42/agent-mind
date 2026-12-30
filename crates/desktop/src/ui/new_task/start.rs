@@ -53,8 +53,8 @@ impl NewTask {
         cx.notify();
         let shared = self.shared.clone();
         let named = self.chooser.read(cx).named(cx);
-        let here = !self.chooser.read(cx).away();
-        let handed = shared.drafts().handed.as_ref().map(|handed| handed.id.clone());
+        let from = self.from.now.as_ref();
+        let here = !self.chooser.read(cx).away() && from.is_none_or(|from| from.session.computer.is_none());
         let wish = self.wish.as_mut().map(|wished| {
             (wished.was, wished.saving) = (text.clone(), Task::ready(()));
             wished.wish.clone()
@@ -73,14 +73,7 @@ impl NewTask {
             let (backend, task, names) = (shared.backend.clone(), text.clone(), named.clone());
             let (started, list) = cx
                 .background_spawn(async move {
-                    let text = whole(&task, &names, |id| {
-                        if handed.as_deref() == Some(id) {
-                            backend.hand_over(id, task.len())
-                        } else {
-                            backend.mention(id, here)
-                        }
-                    });
-                    let text = match text {
+                    let text = match whole(&task, &names, |id| backend.mention(id, here)) {
                         Ok(text) => text,
                         Err(why) => return (Err(why), None),
                     };
@@ -105,9 +98,6 @@ impl NewTask {
             });
             if runs {
                 let mut drafts = shared.drafts();
-                if !wished {
-                    drafts.handed = None;
-                }
                 // Its page shows it from the first moment.
                 started.iter().for_each(|id| drafts.began(id, text.clone(), named.clone(), now()));
             } else if !wished {
@@ -126,7 +116,7 @@ impl NewTask {
                         (this.stage, this.told) = (stage, Some(Err(e)));
                         this.from.ended(false);
                         // The text that did not go out stays as it is.
-                        (this.over, this.within) = (None, None);
+                        this.within = None;
                     }
                 }
                 cx.emit(Ended);
@@ -170,9 +160,6 @@ impl NewTask {
         self.from.ended(true);
         self.wish = None;
         self.fill(window, cx);
-        if let Some((session, agent)) = self.over.take() {
-            self.hand_over(session, agent, window, cx);
-        }
         if let Some((project, on, wish)) = self.within.take() {
             self.begin_in(project, on, wish, window, cx);
         }
@@ -185,11 +172,11 @@ impl NewTask {
         match &self.stage {
             Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
             Stage::Starting => {
-                let there = self
-                    .at(cx)
-                    .filter(|c| c.id != HERE && !self.forks())
-                    .map(|c| format!(" on {}", c.name))
-                    .unwrap_or_default();
+                let there = match &self.from.now {
+                    Some(from) => from.session.computer.clone(),
+                    None => self.at(cx).filter(|c| c.id != HERE).map(|c| c.name.clone()),
+                };
+                let there = there.map(|name| format!(" on {name}")).unwrap_or_default();
                 Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
             }
             Stage::Started(_) => Some(format!(

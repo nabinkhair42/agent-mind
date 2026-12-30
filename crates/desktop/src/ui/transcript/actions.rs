@@ -330,11 +330,7 @@ pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElemen
     let this = view.read(cx);
     let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| session.copies))?;
     let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
-    let why = if session.computer.is_some() {
-        Some("On another device")
-    } else {
-        session.folder.is_none().then_some("No folder")
-    };
+    let why = (session.computer.is_none() && session.folder.is_none()).then_some("No folder");
     let (key, menus) = (row.key, view.clone());
     let button = Button::new(("more", key as u64))
         .ghost()

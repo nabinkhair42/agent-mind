@@ -52,7 +52,7 @@ pub use agentmind::mcp::QUOTES;
 pub use agentmind::models::{Choice, Model, Pick, is_surely, is_used, same};
 pub use agentmind::modes::{Mode, Modes, unchecked};
 use agentmind::pictures::{self, Picture};
-pub use agentmind::secrets::clean as hide;
+pub use agentmind::secrets::{clean as hide, outside};
 pub use agentmind::steps::Output;
 use agentmind::store::Store;
 pub use agentmind::store::{Done, Exchange, Lead, Party, Said};

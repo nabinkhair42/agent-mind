@@ -22,6 +22,20 @@ pub fn is_there(folder: &Path) -> bool {
     folder.is_absolute() && folder.is_dir()
 }
 
+/// Where a file that the person saves goes first. Reads the disk too.
+pub fn downloads() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home)
+}
+
+/// A name without its ending that every system takes, or `usual` when nothing is left of it.
+pub fn plain_name(name: &str, usual: &str) -> String {
+    let fits = |c: char| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c };
+    let plain: String = name.chars().map(fits).take(80).collect();
+    let plain = plain.trim_matches([' ', '.']);
+    if plain.is_empty() { usual } else { plain }.into()
+}
+
 /// Marks it and does not open it: on a Mac a folder can be a program, which would start.
 pub fn show(folder: PathBuf, window: &Window, cx: &App) {
     window

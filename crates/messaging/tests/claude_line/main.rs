@@ -573,7 +573,7 @@ fn another_account_is_asked_for(lab: &mut Lab) {
     lab.deliver();
     lab.until(&id, |_| queued(&lab.store, &id).unwrap().last().unwrap().status.starts_with("failed"));
     let failed = queued(&lab.store, &id).unwrap().pop().unwrap();
-    assert!(failed.text == "refused" && failed.status.contains("Continue in another agent"));
+    assert!(failed.text == "refused" && failed.status.contains("choose another agent"));
     let kept = lab.finished(&[owner("another")]);
     let (asked, before) = (ask(lab, &kept), lab.starts());
     let no = Answer::Says(vec![Said { picks: vec![2], words: String::new() }]);

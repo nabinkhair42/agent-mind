@@ -36,11 +36,7 @@ impl NewTask {
 
     pub(super) fn offer(&mut self, computer: &str, folders: Reply<Vec<Folder>>, cx: &mut Context<Self>) {
         let found = folders.as_deref().unwrap_or_default();
-        // The folder of a task without a project, which another agent goes on in, has only its own name.
-        let name = |f: &Folder| match Path::new(&f.path).file_name() {
-            Some(own) if f.project == NO_PROJECT => own.to_string_lossy().into_owned(),
-            _ => words::project(&f.project).to_string(),
-        };
+        let name = |f: &Folder| words::project(&f.project).to_string();
         let rows = found.iter().filter(|f| f.path != ALONE).map(|f| {
             let alone = found.iter().filter(|other| name(other) == name(f)).count() == 1;
             let note = (!alone).then(|| f.path.clone().into());

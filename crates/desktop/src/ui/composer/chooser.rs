@@ -19,7 +19,7 @@ pub use pictures::{boxed, page, pasted, row as pictures_row};
 use super::looks;
 use crate::ui::Shared;
 use agentmind_desktop::app::{App as Backend, Command, HERE, Reply, hide};
-use agentmind_desktop::drafts::{Drafts, Mentioned, Named};
+use agentmind_desktop::drafts::{Mentioned, Named};
 use agentmind_desktop::graph::{Agent, Found, Hit, Session};
 use agentmind_desktop::mention::{self, Asks, File, Files};
 use agentmind_desktop::pictures::shown;
@@ -380,39 +380,10 @@ impl Chooser {
             if let Some(Named::Session { id, about }) = drafts.named.get(name.as_ref())
                 && !found.iter().any(|known| known.id == *id)
             {
-                found.push(Mentioned { name: name.to_string(), id: id.clone(), about: self.told(&drafts, id, about) });
+                found.push(Mentioned { name: name.to_string(), id: id.clone(), about: about.clone() });
             }
         }
         found
-    }
-
-    /// The session that a task goes on with has more to say than `about`.
-    fn told(&self, drafts: &Drafts, id: &str, about: &Option<String>) -> Option<String> {
-        let handed = drafts
-            .handed
-            .as_ref()
-            .filter(|handed| handed.id == id && !matches!(self.target, Some(Target::Session { .. })));
-        handed.map_or(about, |handed| &handed.about).clone()
-    }
-
-    /// Reads all that the agent of the next task needs. Returns how the text names the session.
-    pub fn hand_over(&mut self, session: &Session, cx: &mut Context<Self>) -> String {
-        let (name, id) = (self.name_session(session, cx), session.id.clone());
-        self.shared.drafts().handed = Some(Mentioned { name: name.clone(), id: id.clone(), about: None });
-        let backend = self.shared.backend.clone();
-        cx.spawn(async move |this, cx| {
-            let asked = id.clone();
-            // Without an answer it is asked again when the task starts, and an error is told there.
-            let Ok(says) = cx.background_spawn(async move { backend.hand_over(&asked, 0) }).await else { return };
-            let _ = this.update(cx, |this, cx| {
-                if let Some(handed) = this.shared.drafts().handed.as_mut().filter(|handed| handed.id == id) {
-                    handed.about = Some(says);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        name
     }
 
     /// Returns how the text names it. What is sent about it is read now, so that the person can see it before.

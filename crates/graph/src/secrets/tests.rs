@@ -207,3 +207,23 @@ fn cleaning_twice_changes_nothing() {
         }
     }
 }
+
+#[test]
+fn a_file_that_leaves_has_no_values_of_variables_and_no_home_folder() {
+    let away = |text: &str| outside(text, Some(Path::new("/srv/people/ana")));
+    for (text, want) in [
+        (
+            "export API_URL='https://a b' PORT=3000 cargo test",
+            "export API_URL=[secret removed: value] PORT=[secret removed: value] cargo test",
+        ),
+        ("$env:MODE=\"dev\"", "$env:MODE=[secret removed: value]"),
+        ("A=$B, if N==1, KEY=[secret removed: API key]", "A=$B, if N==1, KEY=[secret removed: API key]"),
+        ("let x = 5; y=6", "let x = 5; y=6"),
+        ("/srv/people/ana/shop and projects/-srv-people-ana-shop", "~/shop and projects/~-shop"),
+        ("in /Users/ben/shop, file:///home/ben/a.rs and C:\\Users\\Ben\\shop", "in ~/shop, file:/~/a.rs and ~\\shop"),
+        ("https://example.com/home/about", "https://example.com/home/about"),
+    ] {
+        assert_eq!(away(text), want);
+        assert_eq!(away(want), want, "twice changes nothing");
+    }
+}

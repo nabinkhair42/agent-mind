@@ -123,9 +123,7 @@ impl Shot {
         let name = self.name.clone();
         let read = move |sent| {
             let bytes = pictures::bytes(sent).ok_or(GONE)?;
-            let home = std::env::home_dir().unwrap_or_default();
-            let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-            Ok(Save { name: file_name(&name, &bytes), folder, bytes })
+            Ok(Save { name: file_name(&name, &bytes), folder: folder::downloads(), bytes })
         };
         self.then(
             "The picture cannot be saved",
@@ -244,17 +242,10 @@ fn copy_on_linux(png: &[u8]) -> Result<(), String> {
     Err("Install wl-clipboard or xclip to copy pictures, or save it instead.".into())
 }
 
-/// A name that every system takes.
 fn file_name(name: &str, bytes: &[u8]) -> String {
     let end = pictures::ending(bytes).unwrap_or("png");
-    let plain: String =
-        name.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).take(80).collect();
-    let stem = match plain.rsplit_once('.') {
-        Some((stem, old)) if pictures::is_ending(old) => stem,
-        _ => &plain,
-    };
-    let stem = stem.trim_matches([' ', '.']);
-    format!("{}.{end}", if stem.is_empty() { "Picture" } else { stem })
+    let stem = name.rsplit_once('.').filter(|(_, old)| pictures::is_ending(old)).map_or(name, |(stem, _)| stem);
+    format!("{}.{end}", folder::plain_name(stem, "Picture"))
 }
 
 pub fn fit(size: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {

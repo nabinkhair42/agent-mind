@@ -401,17 +401,13 @@ fn a_restart_keeps_the_texts_and_their_chips_but_no_secret() {
     drafts.named.insert("@src/cart.rs".into(), Named::File("src/cart.rs".into()));
     drafts.named.insert("@Fix".into(), Named::Session { id: "x".into(), about: Some("made up".into()) });
     drafts.leave("s", "in @src/cart.rs".into(), Vec::new(), false, Choice::default(), 0);
-    let handed = |name: &str| Some(Mentioned { name: name.into(), id: "session:x".into(), about: None });
-    drafts.handed = handed("@Fix");
-    assert_eq!(drafts.kept().handed, None, "no text names it any more");
-    drafts.handed = handed("@src/cart.rs");
     drafts.write("s", "password=zebrafish1".into());
     kept::write(&folder.join(FILE), &drafts.kept()).unwrap();
     let back: Drafts = kept::read(&folder.join(FILE));
     std::fs::remove_dir_all(folder).unwrap();
     assert!(back.text("s").starts_with("in @src/cart.rs\n\n") && !back.text("s").contains("zebrafish1"));
     assert_eq!(back.named.keys().collect::<Vec<_>>(), ["@src/cart.rs"], "only what a text names");
-    assert!(back.clone().next("s").is_none() && back.handed == handed("@src/cart.rs"));
+    assert!(back.clone().next("s").is_none());
 }
 
 #[test]

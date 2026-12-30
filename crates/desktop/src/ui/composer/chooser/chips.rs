@@ -5,7 +5,6 @@ use crate::ui::composer::outside;
 use crate::ui::icons;
 use crate::ui::parts::Tone;
 use crate::ui::preview::on_rest;
-use agentmind_desktop::app::clip;
 use agentmind_desktop::drafts::Named;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::pictures::shown;
@@ -14,9 +13,6 @@ use gpui_kit::component::input::{InlineToken, InputToken, Textarea};
 use gpui_kit::component::{ActiveTheme as _, Icon};
 use gpui_kit::*;
 use std::sync::Arc;
-
-/// So many letters of what is sent about a session stand beside the pointer. More would not fit into the window.
-const SHOWN: usize = 1200;
 
 enum Beside {
     Session(Arc<Session>),
@@ -37,11 +33,7 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
             Some(Named::Session { id, .. }) => {
                 let session = shared.sessions.borrow().iter().find(|session| session.is(id)).cloned();
                 let icon = icons::agent(session.as_ref().and_then(|session| session.agent));
-                // The task goes on with this one, so the pointer shows what its agent gets.
-                match chooser.told(&drafts, id, &None) {
-                    Some(all) => (icon, Beside::Words(format!("Your text ends with:\n{}", clip(&all, SHOWN)).into())),
-                    None => (icon, session.map_or(Beside::Words(name.clone()), Beside::Session)),
-                }
+                (icon, session.map_or(Beside::Words(name.clone()), Beside::Session))
             }
             None if name.starts_with(['/', '$']) => {
                 let listed = chooser.commands.iter().flatten().flatten().find(|command| command.name == name[1..]);

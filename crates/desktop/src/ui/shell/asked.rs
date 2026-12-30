@@ -3,12 +3,14 @@ use crate::theme;
 use crate::ui::Shared;
 use crate::ui::aside;
 use crate::ui::composer::other::go_on;
+use crate::ui::folder;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::session_menu::{Asked, What, all_of};
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{OpenSession, now};
 use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
+use agentmind_desktop::export;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::kept::project_pin;
 use agentmind_desktop::task::Source;
@@ -17,6 +19,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -61,6 +64,10 @@ impl Shell {
         let id = &session.id;
         match what {
             What::Rename => return self.rename(session, window, cx),
+            What::Export => {
+                let named = self.sessions.iter().find(|s| s.id == *id).cloned().unwrap_or(session);
+                return export(self.shared.backend.clone(), named, window, cx);
+            }
             What::Move => return self.move_to(session, at.as_deref(), true, window, cx),
             What::BringBack => return self.bring_back(session, window, cx),
             What::Remove => return self.remove_worktree(session, window, cx),
@@ -107,16 +114,6 @@ impl Shell {
                 let Some(named) = self.sessions.iter().find(|s| s.id == *id).cloned() else { return };
                 let from = Some(Source { session: named, at: at.clone() });
                 self.task.update(cx, |task, cx| task.go_on_from(from, window, cx));
-                return self.new_task(window, cx);
-            }
-            What::HandOver => {
-                let named = self.sessions.iter().find(|s| s.id == *id).cloned();
-                let Some((named, agent)) =
-                    named.and_then(|named| Some((named.clone(), self.shared.next_agent(&named)?)))
-                else {
-                    return;
-                };
-                self.task.update(cx, |task, cx| task.hand_over(named, agent, window, cx));
                 return self.new_task(window, cx);
             }
             What::OtherAccount => return self.other_account(session, at.clone(), window, cx),
@@ -491,6 +488,44 @@ impl Shell {
         })
         .detach();
     }
+}
+
+/// `session` has the title that it has here.
+fn export(backend: Arc<Backend>, session: Arc<Session>, window: &mut Window, cx: &mut App) {
+    let failed = |why: String| Toast::new("export", Tone::Bad, "The conversation was not exported").about(why);
+    let told = async move |cx: &mut AsyncWindowContext| {
+        let start = cx.background_spawn(async { folder::downloads() }).await;
+        let name = format!("{}.md", folder::plain_name(&session.title, "Session"));
+        let Ok(chosen) = cx.update(|_, cx| cx.prompt_for_new_path(&start, Some(&name))) else { return };
+        let path = match chosen.await {
+            Ok(Ok(Some(path))) => path,
+            Ok(Err(_)) => {
+                let _ = cx.update(|window, cx| failed("The file dialog did not open.".into()).show(window, cx));
+                return;
+            }
+            _ => return,
+        };
+        let _ = cx.update(|window, cx| {
+            Toast::new("export", Tone::Busy, "Exporting the conversation").show(window, cx);
+        });
+        let file = path.clone();
+        let written = cx.background_spawn(async move {
+            std::fs::write(file, export::read(&backend, &session)?).map_err(|e| e.to_string())
+        });
+        let toast = match written.await {
+            Ok(()) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                // Windows finds nothing by a path with `/` in it.
+                let path: PathBuf = path.components().collect();
+                Toast::new("export", Tone::Good, "Conversation exported")
+                    .about(name)
+                    .act("Show", move |_, cx| cx.reveal_path(&path))
+            }
+            Err(why) => failed(words::plainly(&why)),
+        };
+        let _ = cx.update(|window, cx| toast.show(window, cx));
+    };
+    window.spawn(cx, told).detach();
 }
 
 fn let_go_now(

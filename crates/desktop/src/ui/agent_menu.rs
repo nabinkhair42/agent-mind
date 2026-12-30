@@ -186,15 +186,10 @@ impl AgentMenu {
         cx.notify();
     }
 
-    /// Another agent, without the click that `Chosen` stands for.
-    pub fn turn_to(&mut self, agent: Agent, cx: &mut Context<Self>) {
+    fn change(&mut self, agent: Agent, cx: &mut Context<Self>) {
         self.agent = agent;
         self.shared.last.borrow_mut().agent = agent.name().into();
         self.read(cx);
-    }
-
-    fn change(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        self.turn_to(agent, cx);
         self.look(cx);
         cx.emit(Chosen);
     }

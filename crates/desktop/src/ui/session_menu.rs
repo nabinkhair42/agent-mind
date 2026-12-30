@@ -4,14 +4,15 @@ use agentmind_desktop::app::{Other, hide};
 use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::task::{NO_PROJECT, forks};
+use agentmind_desktop::task::NO_PROJECT;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,13 +22,13 @@ pub enum What {
     Rename,
     /// Shows it in another project on this computer. `Asked::at` has that project.
     Move,
+    /// Saves its conversation as a file.
+    Export,
     Mark,
     Fork,
     /// Goes on with it in AgentMind once the program that has it open lets go of it, and the way back.
     Come,
     LetGo,
-    /// Goes on with its work in a new task of another agent.
-    HandOver,
     /// Goes on with it as another account of the same agent. `Asked::at` has the id, or nothing for the usual one.
     OtherAccount,
     /// Chooses that account for the next message, and sends nothing. `Asked::at` is the same.
@@ -69,13 +70,13 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Pin => ("Pin", IconName::Pin),
         What::Rename => ("Rename", IconName::Pencil),
         What::Move => ("Move to project", IconName::FolderInput),
+        What::Export => ("Export", IconName::Download),
         What::Mark if kept.unread.contains(id) => ("Mark as read", IconName::Eye),
         What::Mark => ("Mark as unread", IconName::Eye),
         // The kit's one points up.
         What::Fork => return ("Fork", Icon::new(IconName::Split).rotate(percentage(0.25))),
         What::Come => ("Continue here", IconName::LogIn),
         What::LetGo => ("Let go", IconName::Unplug),
-        What::HandOver => ("Continue in another agent", IconName::Forward),
         What::OtherAccount => ("Continue with another account", IconName::User),
         What::SwitchAccount => ("Switch account", IconName::User),
         What::Archive if kept.archived.contains_key(id) => ("Unarchive", IconName::ArchiveRestore),
@@ -120,8 +121,8 @@ fn is_there<T: 'static>(from: &Entity<T>, path: &Path, shared: &Shared, cx: &mut
 }
 
 pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: &Shared, cx: &mut App) -> Vec<Row> {
-    let there = session.folder.as_ref().is_none_or(|path| is_there(from, path, shared, cx));
-    let (archived, next) = (shared.kept().archived.contains_key(&session.id), shared.next_agent(session));
+    let folder = session.folder.as_ref().filter(|path| session.computer.is_none() && is_there(from, path, shared, cx));
+    let archived = shared.kept().archived.contains_key(&session.id);
     let item = |what: What, letter: Option<&'static str>, why: Option<&'static str>| {
         let from = from.clone();
         let id = session.id.clone();
@@ -160,8 +161,9 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         item(What::Pin, Some("P"), None),
         Row::Item(Item { find: Some("Find a project"), ..moving }),
         beside("Copy", IconName::Copy, copy.collect()),
+        item(What::Export, None, None),
+        item(What::Mark, Some("U"), stays(session)),
     ];
-    rows.extend([Row::Rule, item(What::Mark, Some("U"), stays(session))]);
     let can = keeper::can(session, Turn::Open);
     let own = [
         (can.come.yes() || session.comes()).then(|| item(What::Come, None, session.comes().then_some("Waits"))),
@@ -171,79 +173,67 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         rows.push(Row::Rule);
         rows.extend(own.into_iter().flatten());
     }
-    match session.folder.as_ref().filter(|_| there) {
-        // They stay in the menu, so nobody looks for them on the other computer.
-        None => {
-            let why = if session.computer.is_some() { "On another device" } else { "No folder" };
-            if session.copies {
-                rows.extend([Row::Rule, item(What::Fork, None, Some(why))]);
-            }
-            rows.extend([
-                Row::Rule,
-                Row::Item(Item {
-                    name: "Open in".into(),
-                    icon: Some(Box::new(IconName::ArrowUpRight.into())),
-                    note: Some(why.into()),
-                    off: true,
-                    ..Item::default()
-                }),
-            ]);
-        }
-        Some(path) => {
-            let fork = forks(session).then(|| item(What::Fork, None, None));
-            let accounts: Vec<Row> = shared
-                .other_accounts(session)
-                .into_iter()
-                .map(|Other { login, full }| {
-                    let (from, id) = (from.clone(), session.id.clone());
-                    let asked = Asked { id, what: What::SwitchAccount, at: login.id.clone() };
-                    let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
-                    let note = full.map(|until| words::full_until(&until).into());
-                    Row::Item(Item { note, ..Item::new(login.full(), IconName::User, take) })
-                })
-                .collect();
-            let accounts = (!accounts.is_empty()).then(|| {
-                let (name, icon) = face(What::SwitchAccount, &session.id, shared);
-                Row::Item(Item { name: name.into(), icon: Some(Box::new(icon)), beside: accounts, ..Item::default() })
-            });
-            let one = session.agent.is_some_and(|agent| words::one_account(agent).is_some());
-            let accounts = accounts.or_else(|| {
-                let (name, icon) = ("Switch account".into(), Some(Box::new(IconName::User.into())));
-                let note = Some(words::ONE_ACCOUNT.into());
-                one.then(|| Row::Item(Item { name, icon, note, off: true, ..Item::default() }))
-            });
-            let next = next.map(|_| item(What::HandOver, None, None));
-            let on: Vec<Row> = fork.into_iter().chain(accounts).chain(next).collect();
-            if !on.is_empty() {
-                rows.push(Row::Rule);
-                rows.extend(on);
-            }
-            rows.extend([Row::Rule, beside("Open in", IconName::ArrowUpRight, places(path))]);
-        }
-    }
-    if let Some(tree) = session.worktree.as_ref().filter(|tree| there && tree.main.is_some()) {
+    // What goes on begins on the device of the session, so only one of this device needs its folder here.
+    let no_folder = (session.computer.is_none() && folder.is_none()).then_some("No folder");
+    rows.push(Row::Rule);
+    rows.extend(session.copies.then(|| item(What::Fork, None, no_folder)));
+    rows.extend(switch(from, session, shared).filter(|_| no_folder.is_none()));
+    rows.push(match folder {
+        Some(path) => beside("Open in", IconName::ArrowUpRight, places(path)),
+        None => Row::Item(Item {
+            name: "Open in".into(),
+            icon: Some(Box::new(IconName::ArrowUpRight.into())),
+            note: Some(no_folder.unwrap_or("On another device").into()),
+            off: true,
+            ..Item::default()
+        }),
+    });
+    if let Some(tree) = session.worktree.as_ref().filter(|tree| folder.is_some() && tree.main.is_some()) {
         let open = !session.is_closed() && session.state != State::Unknown;
         rows.push(item(What::BringBack, None, None));
         rows.extend(tree.ours.then(|| item(What::Remove, None, open.then_some("It is open"))));
     }
-    rows.extend([Row::Rule, item(What::Archive, Some("A"), stays(session).filter(|_| !archived))]);
-    // A teammate's session is theirs to delete, and what happened there only their device knows.
-    if session.computer.is_none() {
-        // Cline runs none of our commands and takes no messages.
-        if session.agent.is_some_and(|agent| agent != Agent::Cline) {
-            let row = item(What::Lead, None, None);
-            rows.push(match row {
-                Row::Item(item) if session.lead.is_some() => {
-                    Row::Item(Item { name: words::LEADS_NO_MORE.into(), ..item })
-                }
-                row => row,
-            });
-        }
-        rows.extend(session.starts.then(|| item(What::AskStarts, None, None)));
-        rows.push(item(What::Happened, None, None));
-        rows.extend([Row::Rule, item(What::Delete, None, busy(session).then_some("Stop it first"))]);
+    // Cline runs none of our commands and takes no messages.
+    if session.agent.is_some_and(|agent| agent != Agent::Cline) {
+        rows.push(match item(What::Lead, None, None) {
+            Row::Item(item) if session.lead.is_some() => Row::Item(Item { name: words::LEADS_NO_MORE.into(), ..item }),
+            row => row,
+        });
     }
+    rows.extend(session.starts.then(|| item(What::AskStarts, None, None)));
+    rows.extend([
+        item(What::Happened, None, None),
+        item(What::Archive, Some("A"), stays(session).filter(|_| !archived)),
+        Row::Rule,
+        item(What::Delete, None, busy(session).then_some("Stop it first")),
+    ]);
     rows
+}
+
+/// None when its agent has one account here, but could have several.
+fn switch<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: &Shared) -> Option<Row> {
+    let account = |Other { login, full }: Other| {
+        let (from, id) = (from.clone(), session.id.clone());
+        let asked = Asked { id, what: What::SwitchAccount, at: login.id.clone() };
+        let take = move |_: &mut Window, cx: &mut App| from.update(cx, |_, cx| cx.emit(asked.clone()));
+        let note = full.map(|until| words::full_until(&until).into());
+        Row::Item(Item { note, ..Item::new(login.full(), IconName::User, take) })
+    };
+    let accounts: Vec<Row> = shared.other_accounts(session).into_iter().map(account).collect();
+    let one = accounts.is_empty();
+    if one {
+        session.agent.and_then(words::one_account)?;
+    }
+    let (name, icon) = face(What::SwitchAccount, &session.id, shared);
+    let note = one.then(|| words::ONE_ACCOUNT.into());
+    Some(Row::Item(Item {
+        name: name.into(),
+        icon: Some(Box::new(icon)),
+        note,
+        off: one,
+        beside: accounts,
+        ..Item::default()
+    }))
 }
 
 /// The projects that the sidebar shows, by their names there, and "No project" last. A moved one can go back first.
@@ -274,7 +264,7 @@ pub fn all_of(what: What, project: &str, shared: &Shared) -> Vec<Arc<Session>> {
     let of = sessions.iter().filter(|s| s.project == project && !kept.archived.contains_key(&s.id));
     let takes = |s: &&Arc<Session>| match what {
         What::ArchiveAll => stays(s).is_none(),
-        _ => s.computer.is_none() && !busy(s),
+        _ => !busy(s),
     };
     of.filter(takes).cloned().collect()
 }
@@ -285,7 +275,7 @@ fn busy(session: &Session) -> bool {
 }
 
 /// `key` is as `project_pin` names it.
-fn of_project<T: EventEmitter<Asked>>(from: &Entity<T>, key: &str, shared: &Shared) -> Vec<Row> {
+fn of_project<T: EventEmitter<Asked>>(from: &Entity<T>, key: &str, shared: &Shared, cx: &mut App) -> Vec<Row> {
     let project = key.strip_prefix(&project_pin("")).unwrap_or(key);
     let item = |what: What| {
         let (from, id) = (from.clone(), key.to_string());
@@ -301,7 +291,26 @@ fn of_project<T: EventEmitter<Asked>>(from: &Entity<T>, key: &str, shared: &Shar
     };
     let [new, pin, expand, collapse, archive, delete] =
         [What::NewTask, What::Pin, What::ExpandAll, What::CollapseAll, What::ArchiveAll, What::DeleteAll].map(item);
-    vec![new, pin, Row::Rule, expand, collapse, Row::Rule, archive, Row::Rule, delete]
+    let folder = folder_of(project, &shared.sessions.borrow(), &shared.gone.borrow());
+    let folder = folder.filter(|folder| is_there(from, folder, shared, cx));
+    let there = folder.is_some();
+    let show = move |window: &mut Window, cx: &mut App| {
+        folder.iter().for_each(|folder| folder::show(folder.clone(), window, cx));
+    };
+    let reveal = Row::Item(Item {
+        note: (!there).then(|| if project == NO_PROJECT { "No folder" } else { "Not on this device" }.into()),
+        off: !there,
+        ..Item::new(format!("Reveal in {}", folder::FILES), IconName::FolderOpen, show)
+    });
+    vec![new, pin, reveal, Row::Rule, expand, collapse, Row::Rule, archive, Row::Rule, delete]
+}
+
+/// The main folder of a project on this device: of a worktree its checkout, and of folders inside each other the outer
+/// one. Each task without a project has a folder of its own.
+fn folder_of(project: &str, sessions: &[Arc<Session>], gone: &HashSet<PathBuf>) -> Option<PathBuf> {
+    let here = sessions.iter().filter(|s| project != NO_PROJECT && s.own_project() == project && s.computer.is_none());
+    let main = |s: &Arc<Session>| s.worktree.as_ref().map_or_else(|| s.folder.clone(), |tree| tree.main.clone());
+    here.filter_map(main).min_by_key(|folder| (gone.contains(folder), folder.components().count()))
 }
 
 pub fn places(path: &Path) -> Vec<Row> {
@@ -382,7 +391,78 @@ fn show<T: EventEmitter<Asked>>(
     let name = if matches!(whose, Of::Session(_)) { "Session" } else { "Project" };
     let rows = move |from: &Entity<T>, cx: &mut App| match &whose {
         Of::Session(session) => rows(from, session, &shared, cx),
-        Of::Project(key) => of_project(from, key, &shared),
+        Of::Project(key) => of_project(from, key, &shared, cx),
     };
     At::show(at, place, name, from, rows, window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentmind_desktop::graph::Worktree;
+    use core::prelude::v1::test;
+
+    struct Owner;
+    impl EventEmitter<Asked> for Owner {}
+
+    #[gpui_kit::test]
+    fn the_menu_is_the_same_for_a_session_of_every_device(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-menu-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        let from = cx.new(|_| Owner);
+        let here = Session {
+            id: "session:a".into(),
+            project: "shop".into(),
+            agent: Some(Agent::Cursor),
+            folder: Some(data.clone()),
+            copies: true,
+            state: State::Closed,
+            ..Session::default()
+        };
+        let there = Session { computer: Some("Studio".into()), folder: None, ..here.clone() };
+        let names = |session: &Session, cx: &mut TestAppContext| {
+            let line = |row: Row| match row {
+                Row::Item(item) if item.off => format!("({})", item.name),
+                Row::Item(item) => item.name.to_string(),
+                _ => "-".into(),
+            };
+            cx.update(|cx| rows(&from, session, &shared, cx)).into_iter().map(line).collect::<Vec<_>>().join(", ")
+        };
+        let (lead, open) = (words::LEADS, "Open in");
+        let menu = |open: &str| {
+            format!(
+                "Rename, Pin, Move to project, Copy, Export, Mark as unread, -, Fork, (Switch account), {open}, {lead}, \
+                 What happened here, Archive, -, Delete"
+            )
+        };
+        assert_eq!(names(&here, cx), menu(open));
+        assert_eq!(names(&there, cx), menu("(Open in)"));
+        cx.run_until_parked();
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_project_is_shown_by_its_main_folder_on_this_device() {
+        let of = |folder: &str, main: Option<&str>, computer: Option<&str>| {
+            let tree =
+                main.map(|main| Worktree { root: folder.into(), main: Some(main.into()), branch: None, ours: true });
+            Arc::new(Session {
+                project: "shop".into(),
+                folder: Some(folder.into()),
+                worktree: tree,
+                computer: computer.map(Into::into),
+                ..Session::default()
+            })
+        };
+        let tree = of("/data/trees/1/shop", Some("/work/shop"), None);
+        let there = of("/shop", None, Some("Studio"));
+        let main = Some(PathBuf::from("/work/shop"));
+        let folder_of =
+            |sessions: &[_], gone: &[&str]| folder_of("shop", sessions, &gone.iter().map(PathBuf::from).collect());
+        assert_eq!(folder_of(&[tree.clone(), there.clone()], &[]), main);
+        let inside = of("/work/shop/web", None, None);
+        assert_eq!(folder_of(&[inside.clone(), tree.clone()], &[]), main);
+        assert_eq!(folder_of(&[inside.clone(), tree], &["/work/shop"]), inside.folder, "the main one is gone");
+        assert_eq!(folder_of(&[there], &[]), None);
+    }
 }

@@ -143,28 +143,13 @@ fn an_opened_folder_stands_once_and_can_be_recalled() {
 }
 
 #[test]
-fn only_what_is_certain_to_work_can_be_forked() {
-    let session = |copies| Session { copies, ..crate::kept::tests::session("a", 1, State::Closed) };
-    assert!(forks(&session(true)) && !forks(&session(false)));
-    assert!(!forks(&Session { computer: Some("Studio".into()), ..session(true) }));
-}
-
-#[test]
-fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
-    let of = |agent| Session {
-        agent: Some(agent),
+fn another_installed_agent_goes_on_with_a_session() {
+    let claude = Session {
+        agent: Some(Agent::Claude),
         folder: Some("/a/shop".into()),
         ..crate::kept::tests::session("a", 1, State::Closed)
     };
-    let (claude, open_code) = (of(Agent::Claude), of(Agent::OpenCode));
-    assert_eq!(next_agent(&claude, &STARTS, "claude"), Some(Agent::Codex));
-    assert_eq!(next_agent(&claude, &[Agent::Claude], ""), None, "no other one is installed");
-    assert_eq!(next_agent(&of(Agent::Cline), &STARTS, ""), Some(Agent::Claude));
-    assert_eq!(
-        [next_agent(&open_code, &STARTS, "codex"), next_agent(&open_code, &STARTS, "")],
-        [Some(Agent::Codex), Some(Agent::Claude)]
-    );
-    assert_eq!(next_agent(&Session { computer: Some("Studio".into()), ..claude.clone() }, &STARTS, ""), None);
+    assert_eq!(next_agents(&claude, &[Agent::Claude, Agent::Codex]), [Agent::Codex]);
     let there = Session {
         computer: Some("Studio".into()),
         folder: None,
@@ -172,21 +157,7 @@ fn another_installed_agent_goes_on_with_a_session_of_this_computer() {
         ..claude.clone()
     };
     assert_eq!(next_agents(&there, &STARTS), [Agent::Codex, Agent::OpenCode], "those of its own device");
-    assert_eq!(next_agent(&there, &STARTS, ""), None, "a new task takes the work of this device only");
-    assert_eq!(next_agent(&Session { folder: None, ..claude }, &STARTS, ""), None);
-}
-
-#[test]
-fn going_on_with_a_session_keeps_what_was_written() {
-    let one = go_on_with("@One", "", None);
-    assert_eq!(one, "Continue the work of @One ");
-    assert_eq!(go_on_with("@One", &one, Some("@One")), one, "asked twice");
-    assert_eq!(go_on_with("@Two", &one, Some("@One")), "Continue the work of @Two ");
-    assert_eq!(
-        go_on_with("@One", "Continue the work of @One but faster", Some("@One")),
-        "Continue the work of @One but faster"
-    );
-    assert_eq!(go_on_with("@Two", "Fix the cart", None), "Continue the work of @Two \n\nFix the cart");
+    assert_eq!(next_agents(&Session { folder: None, ..claude }, &STARTS), []);
 }
 
 #[test]

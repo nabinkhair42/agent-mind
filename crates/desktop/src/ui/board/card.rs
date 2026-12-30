@@ -60,11 +60,11 @@ impl Board {
             None => Vec::new(),
             Some(_) => {
                 let free = self.shared.other_accounts(session).into_iter().filter(|other| other.full.is_none());
-                let accounts = free.map(|Other { login, .. }| {
-                    (Asked { at: login.id.clone(), ..ask(What::OtherAccount) }, Some(words::go_on_as(&login)))
-                });
-                let next = self.shared.next_agent(session).map(|_| (ask(What::HandOver), None));
-                accounts.chain(next).map(|(asked, name)| self.way_out(asked, name, cx)).collect()
+                free.map(|Other { login, .. }| {
+                    let asked = Asked { at: login.id.clone(), ..ask(What::OtherAccount) };
+                    self.way_out(asked, Some(words::go_on_as(&login)), cx)
+                })
+                .collect()
             }
         };
         // A line of its own, because a card has no room for both in one.

@@ -38,11 +38,6 @@ fn only<T>(mut all: impl Iterator<Item = T>) -> Option<T> {
     all.next().filter(|_| all.next().is_none())
 }
 
-/// Only where that is certain to work, and on this computer.
-pub fn forks(session: &Session) -> bool {
-    session.computer.is_none() && session.copies
-}
-
 /// In the order of the menu. Which of them can on one computer, `App::can_start` says.
 pub const STARTS: [Agent; 8] = [
     Agent::Claude,
@@ -65,21 +60,8 @@ pub fn next_agents(session: &Session, installed: &[Agent]) -> Vec<Agent> {
     STARTS.into_iter().filter(|agent| there.contains(agent) && Some(*agent) != session.agent).collect()
 }
 
-/// For a session of this computer: the one that the person chose last comes first.
-pub fn next_agent(session: &Session, installed: &[Agent], last: &str) -> Option<Agent> {
-    let others = if session.computer.is_none() { next_agents(session, installed) } else { Vec::new() };
-    others.iter().find(|agent| agent.name() == last).or(others.first()).copied()
-}
-
-/// `held` is what the box had. `before` is the name of the one that stood there: when nothing was written to it, the
-/// new one takes its place.
-pub fn go_on_with(name: &str, held: &str, before: Option<&str>) -> String {
-    let words = |name: &str| format!("{GOES_ON}{name}");
-    let held = held.trim();
-    if held.is_empty() || [Some(name), before].into_iter().flatten().any(|name| held == words(name)) {
-        return words(name) + " ";
-    }
-    if held.starts_with(&words(name)) { held.into() } else { format!("{} \n\n{held}", words(name)) }
+pub fn go_on_with(name: &str, text: &str) -> String {
+    format!("{GOES_ON}{name} \n\n{}", text.trim())
 }
 
 /// A session, up to and with one of its messages by the agent's own id, or all of it.
