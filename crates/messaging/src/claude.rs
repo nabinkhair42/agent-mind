@@ -43,7 +43,7 @@ pub use settings::in_shell;
 pub(crate) use settings::{renew_copy, server, with_mod};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub use trust::note_made;
 pub(crate) use trust::person;
@@ -480,9 +480,31 @@ pub(crate) fn go_on(
     job: Option<&Value>,
     followup: &Claimed,
 ) -> Res<()> {
+    let runs = line::ours(&live.session);
+    match go_on_by(store, data, live, job, followup, runs.clone()) {
+        // Its program ended after the look, as one that rests does, before anything went to it. A new one takes it, once.
+        Err(e) if e.to_string() == line::ENDED && runs.is_some() => {
+            if let Some(ended) = runs {
+                ended.close();
+                ended.settle(store)?;
+            }
+            go_on_by(store, data, live, job, followup, None)
+        }
+        done => done,
+    }
+}
+
+/// `runs` is the program of AgentMind that it had.
+fn go_on_by(
+    store: &Store,
+    data: &Path,
+    live: &LiveSession,
+    job: Option<&Value>,
+    followup: &Claimed,
+    mut runs: Option<Arc<Session>>,
+) -> Res<()> {
     let Claimed { text, sender, choice, .. } = followup;
     let (id, sender, folder) = (live.session.as_str(), sender.as_deref(), Path::new(&live.cwd));
-    let mut runs = line::ours(id);
     // What the program lists counts, once it runs. A name that nobody ever saw starts none.
     let known = || {
         let built_in = BUILT_IN.map(|name| Command { name: name.into(), about: String::new() });

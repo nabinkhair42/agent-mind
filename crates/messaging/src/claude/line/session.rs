@@ -29,7 +29,8 @@ const DECIDES: Duration = Duration::from_secs(60 * 60);
 const STOPS: Duration = Duration::from_secs(10);
 /// The reason can come after a program ended.
 const REASON: Duration = Duration::from_secs(3);
-const ENDED: &str = "Claude Code ended a moment ago, so nothing was sent. Send this again.";
+/// Only where nothing went to the program: `claude::go_on` starts it again on that.
+pub(crate) const ENDED: &str = "Claude Code ended a moment ago, so nothing was sent. Send this again.";
 /// Tells the add-on that AgentMind itself runs this session, so that it takes no follow-ups there.
 const OURS: &str = "AGENTMIND_LINE";
 const STATES: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
@@ -231,8 +232,11 @@ impl Session {
         for change in [model, effort, mode].into_iter().flatten() {
             let mode = change["mode"].as_str().map(String::from);
             // Claude Code itself takes up to 15 seconds to check a model (code.claude.com/docs/en/errors).
-            self.ask(change, SLOW).map_err(|why| {
-                format!("Claude Code did not take this choice, so nothing was sent. {}", clip(&clean(&why), 300))
+            self.ask(change, SLOW).map_err(|why| -> Error {
+                if why.is_empty() {
+                    return ENDED.into(); // It could not be asked.
+                }
+                format!("Claude Code did not take this choice, so nothing was sent. {}", clip(&clean(&why), 300)).into()
             })?;
             if mode.is_some() {
                 let mut now = held(&self.now);

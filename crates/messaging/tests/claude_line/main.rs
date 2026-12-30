@@ -38,10 +38,26 @@ fn claude(args: &[String]) {
     match args[0].as_str() {
         "--version" => println!("2.1.358 (Claude Code)"),
         "plugin" => println!("[]"),
-        "auth" => println!("{}", json!({ "loggedIn": true, "orgId": fs::read_to_string(file("signed")).unwrap() })),
+        "auth" => {
+            ends_meanwhile(&file);
+            println!("{}", json!({ "loggedIn": true, "orgId": fs::read_to_string(file("signed")).unwrap() }));
+        }
         "agents" => println!("{}", fs::read_to_string(file("rows")).unwrap()),
         "-p" => stand_in::claude(args),
         other => panic!("{other}"),
+    }
+}
+
+/// Between the look at the program and the message to it, as when AgentMind closes one that rests. Until the reader of
+/// that program is through, which removes its file of states.
+fn ends_meanwhile(file: &dyn Fn(&str) -> PathBuf) {
+    let Ok(session) = fs::read_to_string(file("ends")) else { return };
+    fs::remove_file(file("ends")).unwrap();
+    fs::write(file(&format!("quit-{session}")), "").unwrap();
+    let state = file("data").join("claude").join(format!("{session}.state"));
+    let began = Instant::now();
+    while state.exists() && began.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -175,6 +191,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     what_was_cut_off_goes_on(&mut lab);
     a_session_comes_here_once_the_other_program_lets_go(&mut lab);
     a_session_is_let_go(&mut lab);
+    a_program_that_ended_meanwhile_is_started_again(&mut lab);
     silence_is_an_error(&mut lab); // Last, because it changes how long that is.
 
     end_ours();
@@ -353,6 +370,17 @@ fn a_session_is_let_go(lab: &mut Lab) {
     go_on(&lab.store, &id).unwrap();
     assert_eq!(lab.deliver(), 1);
     lab.rests(&id);
+}
+
+fn a_program_that_ended_meanwhile_is_started_again(lab: &mut Lab) {
+    let id = lab.finished(&[]);
+    lab.says(&id, "one");
+    let (starts, said) = (lab.starts(), lab.read("said"));
+    lab.write("ends", &id);
+    lab.says(&id, "two");
+    assert!(!lab.root.join("ends").exists(), "it ended in between");
+    assert_eq!((lab.last(&id).as_str(), lab.starts()), ("sent", starts + 1), "a new program took it");
+    assert_eq!(&lab.read("said")[said.len()..], "\"two\"\n", "once");
 }
 
 fn a_question_and_its_answer(lab: &mut Lab) {
