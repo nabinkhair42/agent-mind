@@ -20,7 +20,7 @@ pub fn its_words_join_the_running_turn(root: &Path) {
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     work(&ben.folders.claude, 2, 3);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let (there, store) = (format!("session:@1/{}", session(2)), Store::open(&ben.folders.graph()).unwrap());
     let next = || {
@@ -51,7 +51,7 @@ pub fn a_session_is_led_and_deleted_from_the_other_device(root: &Path) {
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     work(&ben.folders.claude, 2, 3);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
     let is = |one: &Computer, id: &str, right: &dyn Fn(&Session) -> bool| {
@@ -115,7 +115,7 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     work(&ben.folders.claude, 2, 3);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
     let model =
@@ -185,7 +185,7 @@ pub fn the_wish_list_is_the_same_on_both(root: &Path) {
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     work(&ben.folders.claude, 2, 3);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
     let wishes = |one: &Computer| one.app.overview().unwrap().wishes;
@@ -248,7 +248,7 @@ pub fn what_runs_behind_is_shown_and_ended(root: &Path) {
     let rows = fs::read_to_string(&written).unwrap() + &begins("one") + &begins("two") + &failed;
     fs::write(&written, rows).unwrap();
     is_open(&ben);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let there = format!("session:@1/{}", session(2));
     let shows = || ana.app.overview().unwrap().sessions.iter().any(|s| s.id == there && s.shows);

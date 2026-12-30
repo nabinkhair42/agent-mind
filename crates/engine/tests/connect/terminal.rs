@@ -37,7 +37,7 @@ pub fn a_shell_on_the_other_device(root: &Path) {
     let network = direct();
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     work_in(&ben.folders.claude, 2, 3, folder.to_str().unwrap());
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let there = format!("session:@1/{}", session(2));
     let system = || ana.app.overview().unwrap().sessions.iter().find(|s| s.id == there).and_then(|s| s.system.clone());

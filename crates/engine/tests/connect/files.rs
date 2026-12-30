@@ -26,7 +26,7 @@ pub fn files_cross(root: &Path) {
         + "\n";
     let transcript = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
     fs::write(&transcript, fs::read_to_string(&transcript).unwrap() + &row).unwrap();
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("both are online", 20, || {
         ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0)
     });
@@ -106,7 +106,7 @@ pub fn files_open(root: &Path) {
     let project = ben.folders.claude.join("projects/shop");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join(format!("{}.jsonl", session(2))), written.replace("\"/made/up\"", &at)).unwrap();
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("both are online", 20, || {
         ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0)
     });

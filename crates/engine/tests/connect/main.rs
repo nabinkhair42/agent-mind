@@ -107,6 +107,16 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
 }
 
 impl Computer {
+    /// Team sync starts in the background after `open`, and on a slow computer later than the app waits for it. Until
+    /// then nothing is sent.
+    fn join(&self, invite: &str) -> Result<String, String> {
+        once_it_runs(|| self.app.join(invite))
+    }
+
+    fn invite(&self) -> Result<String, String> {
+        once_it_runs(|| self.app.invite())
+    }
+
     fn link(&self) -> Option<Link> {
         let other = self.app.computers().into_iter().find(|c| c.id != HERE)?;
         Some(self.app.link(&other.id))
@@ -150,6 +160,16 @@ impl Computer {
 
 fn row(text: &str, way: Option<Way>) -> (String, Option<Way>, Option<String>) {
     (text.into(), way, None)
+}
+
+fn once_it_runs<T>(ask: impl Fn() -> Result<T, String>) -> Result<T, String> {
+    let begun = Instant::now();
+    loop {
+        match ask() {
+            Err(why) if why.starts_with("Team sync is not running") && begun.elapsed() < Duration::from_secs(60) => {}
+            done => return done,
+        }
+    }
 }
 
 fn until(what: &str, limit: u64, right: impl Fn() -> bool) {
@@ -226,12 +246,12 @@ fn on_the_same_network(root: &Path) {
     until("the history of 20,000 messages is read", 120, || ben.app.search("19999").is_ok_and(|hits| !hits.is_empty()));
     assert_eq!((ana.app.reach(), ana.link()), (Reach::Off, None));
 
-    let invite = timed("invite, where there is no relay", || ana.app.invite().unwrap());
+    let invite = timed("invite, where there is no relay", || ana.invite().unwrap());
     assert_eq!(ana.app.reach(), Reach::Nearby);
     assert!(only_nearby(&invite).unwrap().contains("only works on this network"));
     let pasted = format!("Hi! Paste this:\n> {}\n> {}\nAna", &invite[..90], &invite[90..]);
     let begun = Instant::now();
-    assert_eq!(timed("join", || ben.app.join(&pasted).unwrap()), "Ana");
+    assert_eq!(timed("join", || ben.join(&pasted).unwrap()), "Ana");
     assert_eq!(ben.app.computers()[1].name, "Ana", "it is there when the call returns");
     until("the other side shows it", 5, || ana.app.computers().get(1).is_some_and(|c| c.name == "Ben"));
     assert_eq!(ana.app.invited(&invite).unwrap(), Invited::Used);
@@ -275,9 +295,9 @@ fn on_the_same_network(root: &Path) {
     until("the name from meanwhile", 5, || ben.app.computers()[1].name == "Ana's Mac");
     until("the session from meanwhile", 5, || ben.sees(4, 1));
 
-    let spare = ana.app.invite().unwrap();
+    let spare = ana.invite().unwrap();
     assert_eq!(
-        ben.app.join(&spare).unwrap_err(),
+        ben.join(&spare).unwrap_err(),
         "Ana's Mac is already in your team. The invite can still be used for another device."
     );
     assert_eq!(ana.app.cancel_invite(&spare).unwrap(), Invited::Member, "nobody new came with it");
@@ -288,8 +308,8 @@ fn on_the_same_network(root: &Path) {
     until("a removed computer sees that it was removed", 5, || ben.app.link(&id) == Link::Removed);
     until("the sessions leave its lists too", 5, || ben.lists(1) == [false; 2]);
     assert!(ben.sees(1, 3) && ana.sees(2, 0), "both keep what they have");
-    assert!(ana.app.join(&ben.app.invite().unwrap()).unwrap_err().contains("was removed from the team"));
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    assert!(ana.join(&ben.invite().unwrap()).unwrap_err().contains("was removed from the team"));
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("a new invite lets it in again", 10, || {
         ana.link().is_some_and(|link| link.online()) && ben.link().is_some_and(|link| link.online())
     });
@@ -306,9 +326,9 @@ fn through_a_relay(root: &Path) {
     work(&ana.folders.claude, 1, 3);
     work(&ben.folders.claude, 2, 2_000);
     until("the history of 2,000 messages is read", 60, || ben.app.search("1999").is_ok_and(|hits| !hits.is_empty()));
-    let invite = timed("invite", || ana.app.invite().unwrap());
+    let invite = timed("invite", || ana.invite().unwrap());
     assert_eq!(ana.app.reach(), Reach::Everywhere);
-    timed("join", || ben.app.join(&invite).unwrap());
+    timed("join", || ben.join(&invite).unwrap());
     until("the sessions of both are there", 30, || ben.sees(1, 3) && ana.sees(2, 2_000));
     until("both are online", 10, || ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
 
@@ -341,7 +361,7 @@ fn a_broken_connection(root: &Path) {
     ben.app.set_name("Ben").unwrap();
     work(&ana.folders.claude, 1, 3);
     work(&ben.folders.claude, 2, 3);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("both have the session of the other", 20, || {
         ana.sees(2, 3) && ben.sees(1, 3) && ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online)
     });
@@ -392,7 +412,7 @@ fn a_slow_relay(root: &Path) {
         (builder.ca_tls_config(CaTlsConfig::insecure_skip_verify()), relays.clone())
     });
     let ana = open(root, "ana", &network);
-    let invite = timed("the first invite", || ana.app.invite().unwrap());
+    let invite = timed("the first invite", || ana.invite().unwrap());
     assert_eq!((only_nearby(&invite), ana.app.reach()), (None, Reach::Everywhere));
 }
 
@@ -423,7 +443,7 @@ fn asleep(root: &Path) {
         let lines = BufReader::new(sleeper.stdout.take().unwrap()).lines();
         (Sleeper(sleeper), lines)
     };
-    let (sleeper, mut lines) = start(&ana.app.invite().unwrap());
+    let (sleeper, mut lines) = start(&ana.invite().unwrap());
     let says = |lines: &mut Lines<BufReader<ChildStdout>>, what: &str| {
         assert!(lines.any(|line| line.unwrap().contains(what)), "{what}")
     };
@@ -479,7 +499,7 @@ fn a_computer_in_a_program_of_its_own() {
     let invite = std::env::var("AGENTMIND_TEST_INVITE").unwrap();
     if !invite.is_empty() {
         work(&ben.folders.claude, 9, 1);
-        ben.app.join(&invite).unwrap();
+        ben.join(&invite).unwrap();
         println!("joined");
     }
     while !ben.sees(1, 1) {

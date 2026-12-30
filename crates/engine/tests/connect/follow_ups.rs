@@ -9,7 +9,7 @@ pub fn follow_ups_wait(root: &Path) {
     let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
     ben.app.set_name("Ben").unwrap();
     work(&ben.folders.claude, 2, 3);
-    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     drop(ben);
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
@@ -65,7 +65,7 @@ pub fn follow_ups_wait(root: &Path) {
     until("nothing waits for ben any more", 10, || ana.queue(2, true).iter().all(|(.., failed)| failed.is_some()));
     assert!(ana.queue(2, true).last().unwrap().2.as_deref().unwrap().contains("needs a new invite"));
     // Taken back, she sends it again at once. What she knows of ben can still be from before.
-    ana.app.join(&ben.app.invite().unwrap()).unwrap();
+    ana.join(&ben.invite().unwrap()).unwrap();
     ana.app.send_again(&there, ana.app.detail(&there).unwrap().queue.last().unwrap().id).unwrap();
     until("ben took it after he took ana back", 15, || ben.queue(2, false).last() == Some(&row("to nobody", None)));
     let begun = Instant::now();
@@ -84,7 +84,7 @@ pub fn follow_ups_wait(root: &Path) {
         others(one).iter().for_each(|c| one.app.remove(&c.id).unwrap()); // Also the made-up one, or they would have a team.
     }
     let before = (ana.queue(2, true), ben.queue(2, false));
-    ana.app.join(&ben.app.invite().unwrap()).unwrap();
+    ana.join(&ben.invite().unwrap()).unwrap();
     until("they are one team again", 15, || [&ana, &ben].into_iter().all(|one| others(one).iter().any(|c| c.online)));
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!((ana.queue(2, true), ben.queue(2, false)), before);
