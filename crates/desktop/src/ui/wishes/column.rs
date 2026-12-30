@@ -67,6 +67,10 @@ impl Column {
                         let text = text.read(cx).value().to_string();
                         this.shared.drafts().write(&this.draft(), text);
                         this.shared.save_drafts(cx);
+                        // The field can grow now, and would cover the last wish.
+                        if -this.scroll.offset().y >= this.scroll.max_offset().y - px(1.) {
+                            this.scroll.scroll_to_bottom();
+                        }
                     }
                     cx.notify();
                 }
@@ -182,6 +186,8 @@ impl Column {
             self.let_go();
             self.writes = Some(Writes::New);
             self.recall(window, cx);
+            // The new one comes after the last.
+            self.scroll.scroll_to_bottom();
         }
         self.text.update(cx, |text, cx| text.focus(window, cx));
         cx.notify();
@@ -218,6 +224,7 @@ impl Column {
             return;
         }
         cx.notify();
+        let new = old.is_none();
         cx.spawn_in(window, async move |this, cx| {
             let saved = match old {
                 None => save(&shared, session, words, Vec::new(), cx).await.inspect(|_| {
@@ -231,8 +238,16 @@ impl Column {
                 match saved {
                     Ok(id) => {
                         this.shared.save_drafts(cx);
-                        this.selected = Some(id);
-                        this.close(window, cx);
+                        this.selected = Some(id.clone());
+                        if !new {
+                            this.close(window, cx);
+                        } else if matches!(this.writes, Some(Writes::New)) && this.draft() == draft {
+                            this.fill(String::new(), window, cx);
+                            this.text.update(cx, |text, cx| text.focus(window, cx));
+                            if let Some(ix) = this.place_of(&id, cx) {
+                                this.scroll.scroll_to_item(ix);
+                            }
+                        }
                     }
                     Err(why) => refused("The wish was not saved", &why, window, cx),
                 }
@@ -387,7 +402,8 @@ impl Render for Column {
                 .then(|| div().flex_none().px(theme::NEAR).pb(theme::NEAR).child(self.field(cx)).into_any_element());
             let list = v_flex()
                 .id("wish-cards")
-                .size_full()
+                .w_full()
+                .min_h_0()
                 .px(theme::NEAR)
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
@@ -397,15 +413,16 @@ impl Render for Column {
                 )
                 .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_lifted(window, cx)));
-            let list = div()
+            // As high as its wishes, until there is no more room: then it scrolls, and the field stays below it.
+            let list = v_flex()
                 .relative()
-                .flex_1()
+                .flex_initial()
                 .min_h_0()
                 .child(list)
                 .child(parts::fades(&self.scroll, cx.theme().title_bar, px(0.)))
                 .child(Scrollbar::vertical(&self.scroll));
             let header = self.header(paused, says, cx).into_any_element();
-            [Some(header), field, Some(list.into_any_element())].into_iter().flatten().collect()
+            [Some(header), Some(list.into_any_element()), field].into_iter().flatten().collect()
         };
         v_flex()
             .id("wishes")

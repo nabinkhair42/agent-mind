@@ -247,7 +247,8 @@ fn the_tab_has_the_wishes_of_its_session_and_takes_new_ones(cx: &mut TestAppCont
     assert_eq!(words("session:c", cx), ["Dark icons", "Light icons"]);
     assert_eq!(words("session:d", cx), ["Of the other"]);
     assert_eq!(label("Wishes", cx).as_deref(), Some("Wishes, 2"));
-    // The last one has the keyboard: it goes up, and Enter opens it for new words.
+    // The last one gets the keyboard from the field: it goes up, and Enter opens it for new words.
+    press("escape", cx);
     press("alt-up", cx);
     assert_eq!(words("session:c", cx), ["Light icons", "Dark icons"]);
     press("enter", cx);
@@ -275,6 +276,44 @@ fn the_tab_has_the_wishes_of_its_session_and_takes_new_ones(cx: &mut TestAppCont
     // On the page of a new task there is no such tab.
     go(Go::NewTask, &shell, cx);
     assert_eq!(label("Wishes", cx), None);
+}
+
+#[gpui_kit::test]
+fn the_field_for_a_wish_stays_open_below_the_last_one_and_never_scrolls_away(cx: &mut TestAppContext) {
+    let (shell, cx) = window("wish-below", 600., cx);
+    let shared = open_wishes(&shell, cx);
+    let all = |cx: &mut VisualTestContext| shared.wishes.read_with(cx, |list, _| list.of(&in_shop("session:c")));
+    let place = |id: &str, cx: &mut VisualTestContext| {
+        let id = SharedString::from(id.to_string());
+        cx.update(|window, _| window.find_all(id)[0].bounds())
+    };
+    click("add-wish", cx);
+    let empty = place("save-wish", cx);
+    let mut fields = Vec::new();
+    for n in 1..=12 {
+        cx.simulate_input(&format!("Wish {n}"));
+        press("enter", cx);
+        let all = all(cx);
+        assert_eq!((all.len(), all[n - 1].wish.text.clone()), (n, format!("Wish {n}")), "the field is empty again");
+        let (last, field) = (place(&all[n - 1].wish.id, cx), place("save-wish", cx));
+        assert!(last.top() > px(0.) && last.bottom() < field.top(), "{last:?} is not above {field:?}");
+        assert!(field.bottom() <= px(600.));
+        fields.push(field.top());
+    }
+    assert!(empty.top() < fields[0] && fields[0] < fields[1], "it goes down with a short list");
+    assert_eq!(fields[10], fields[11], "and stays at the bottom below a long one");
+    assert!(place(&all(cx)[0].wish.id, cx).bottom() < place("pause-wishes", cx).bottom(), "the first is scrolled away");
+
+    // One of the project stands below the new one, which is still seen whole.
+    let old = Wish { id: "b".repeat(32), project: "shop".into(), text: "Old".into(), changed: 1, ..Wish::default() };
+    Store::open(&shared.backend.data().join("graph.db")).unwrap().merge_wish(&old).unwrap();
+    cx.simulate_input("Wish 13");
+    press("enter", cx);
+    let (new, old) = (place(&all(cx)[12].wish.id, cx), place(&old.id, cx));
+    assert!(new.bottom() < old.top() && new.bottom() < place("save-wish", cx).top(), "{new:?}");
+    assert!(new.top() > place("pause-wishes", cx).bottom(), "{new:?}");
+    press("escape", cx);
+    assert!(cx.update(|window, _| window.find_all("save-wish").is_empty()));
 }
 
 #[gpui_kit::test]
