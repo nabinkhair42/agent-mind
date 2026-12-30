@@ -24,7 +24,7 @@ use agentmind_desktop::board::Column;
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
-use agentmind_desktop::layout::{Look, Place};
+use agentmind_desktop::layout::{Look, Place, WhereLeft};
 use agentmind_desktop::task::STARTS;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -74,6 +74,12 @@ pub struct Shell {
     pub session: Option<Entity<SessionView>>,
     /// With the one that is open. Each stays as the person left it.
     tabs: Vec<Entity<SessionView>>,
+    /// Where the person left the window before, until the sessions have been read once.
+    left: Option<WhereLeft>,
+    /// Tabs that came back and have not read their session yet.
+    unopened: Vec<Entity<SessionView>>,
+    /// Until "What is new" was considered once after the start, which it may do over any page.
+    starting: bool,
     wanted: Option<OpenSession>,
     /// In front of the board or the session, which stay as they are.
     settings: Option<Entity<Settings>>,
@@ -157,6 +163,7 @@ impl Shell {
         theme::show(layout.look, Some(window), cx);
         board.focus_handle(cx).focus(window, cx);
         let seen = shared.backend.seen().filter(|seen| !seen.sessions.is_empty());
+        let left = Some(shared.left.borrow().clone());
         let mut this = Self {
             shared,
             overview: None,
@@ -175,6 +182,9 @@ impl Shell {
             results,
             session: None,
             tabs: Vec::new(),
+            left,
+            unopened: Vec::new(),
+            starting: true,
             wanted: None,
             settings: None,
             search,
@@ -402,6 +412,7 @@ impl Shell {
         let first = self.overview.is_none();
         self.overview = Some(overview);
         self.sort(false, window, cx);
+        self.come_back(window, cx);
         if first {
             // The menu can open the window with the search in it, before there is anything to find.
             self.find(cx);

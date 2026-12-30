@@ -107,6 +107,8 @@ impl Seen {
                 listed: Rc::default(),
                 name: Rc::default(),
                 last: Rc::default(),
+                // The board, as at a first start.
+                left: Rc::default(),
                 starters: Rc::default(),
                 sessions: Rc::clone(&sessions),
                 tabs: Rc::default(),

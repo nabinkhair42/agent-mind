@@ -169,6 +169,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_left(cx);
         if self.settings.is_some() || !self.writing && self.session.is_none() {
             parts::keep_clear(None, window, cx);
         }

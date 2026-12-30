@@ -5,7 +5,7 @@ use crate::ui::shortcuts;
 use agentmind::store::{Store, Wish};
 use agentmind_desktop::app::{Approval, Plan};
 use agentmind_desktop::graph::{Agent, State};
-use agentmind_desktop::layout::{LastTask, Layout};
+use agentmind_desktop::layout::{Front, LastTask, Layout, WhereLeft};
 use gpui_kit::component::{Root, WindowExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use std::rc::Rc;
@@ -14,12 +14,24 @@ use core::prelude::v1::test;
 
 /// It starts no agent and writes nothing outside of a temporary folder.
 fn window<'a>(name: &str, high: f32, cx: &'a mut TestAppContext) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    window_left(name, high, (WhereLeft::default(), Layout::default()), cx)
+}
+
+/// `left` is where the window was left before.
+fn window_left<'a>(
+    name: &str,
+    high: f32,
+    (left, layout): (WhereLeft, Layout),
+    cx: &'a mut TestAppContext,
+) -> (Entity<Shell>, &'a mut VisualTestContext) {
     let root = std::env::temp_dir().join(format!("agentmind-keys-{name}-{}", std::process::id()));
     let shared = Shared {
         // The New task page asks the agent of the last task for its models. For this one VS Code would have to run.
         last: Rc::new(LastTask { agent: Agent::Copilot.name().into(), ..LastTask::default() }.into()),
         // All are known, so the window starts none to find out.
         starters: Rc::new(STARTS.to_vec().into()),
+        left: Rc::new(left.into()),
+        layout: Rc::new(layout.into()),
         ..Shared::made_up(root, cx)
     };
     cx.update(|cx| {
@@ -832,7 +844,9 @@ fn tabs_of_sessions_that_an_agent_put_away_close_except_the_one_on_screen(cx: &m
     go(Go::Session("session:a".into()), &shell, cx);
     go(Go::Session("session:b".into()), &shell, cx);
     let tabs = |cx: &mut VisualTestContext| {
-        shell.read_with(cx, |shell, cx| shell.tabs.iter().map(|tab| tab.read(cx).session().id.clone()).collect::<Vec<_>>())
+        shell.read_with(cx, |shell, cx| {
+            shell.tabs.iter().map(|tab| tab.read(cx).session().id.clone()).collect::<Vec<_>>()
+        })
     };
     assert_eq!(tabs(cx), ["session:a", "session:b"]);
     let sort = |cx: &mut VisualTestContext| {
@@ -850,4 +864,51 @@ fn tabs_of_sessions_that_an_agent_put_away_close_except_the_one_on_screen(cx: &m
     go(Go::Board, &shell, cx);
     sort(cx);
     assert!(tabs(cx).is_empty(), "it closes once the person left it");
+}
+
+fn ids(all: &[&str]) -> Vec<String> {
+    all.iter().map(|id| id.to_string()).collect()
+}
+
+fn on_screen(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
+    shell.read_with(cx, |shell, cx| shell.session.as_ref().map(|view| view.read(cx).session().id.clone()))
+}
+
+#[gpui_kit::test]
+fn the_window_opens_where_it_was_left_and_reads_only_the_page_in_front(cx: &mut TestAppContext) {
+    let left = WhereLeft {
+        tabs: ids(&["session:a", "session:deleted", "session:b"]),
+        front: Front::Session("session:b".into(), 1),
+    };
+    // Changes and Commits are open.
+    let layout = Layout { tabs: std::array::from_fn(|ix| ix < 2), ..Layout::default() };
+    let (shell, cx) = window_left("left", 800., (left, layout), cx);
+    let now = |cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell.keep_left(cx);
+            let unopened = shell.unopened.iter().map(|tab| tab.read(cx).session().id.clone()).collect::<Vec<_>>();
+            (shell.shared.left.borrow().clone(), unopened)
+        })
+    };
+    let kept = WhereLeft { tabs: ids(&["session:a", "session:b"]), front: Front::Session("session:b".into(), 1) };
+    assert_eq!(now(cx), (kept, ids(&["session:a"])), "Commits in front, and the other tab not read");
+    go(Go::Session("session:a".into()), &shell, cx);
+    assert!(now(cx).1.is_empty(), "read once it is in front");
+    go(Go::NewTask, &shell, cx);
+    assert_eq!(now(cx).0.front, Front::Task);
+}
+
+#[gpui_kit::test]
+fn the_next_tab_takes_the_place_of_one_that_is_gone(cx: &mut TestAppContext) {
+    let gone = Front::Session("session:deleted".into(), 0);
+    let left = WhereLeft { tabs: ids(&["session:a", "session:deleted"]), front: gone };
+    let (shell, cx) = window_left("left-gone", 800., (left, Layout::default()), cx);
+    assert_eq!(on_screen(&shell, cx).as_deref(), Some("session:a"));
+}
+
+#[gpui_kit::test]
+fn the_board_takes_the_place_of_tabs_that_are_all_gone(cx: &mut TestAppContext) {
+    let left = WhereLeft { tabs: ids(&["session:deleted"]), front: Front::Session("session:deleted".into(), 0) };
+    let (shell, cx) = window_left("left-board", 800., (left, Layout::default()), cx);
+    assert!(on_screen(&shell, cx).is_none() && shell.read_with(cx, |shell, _| shell.tabs.is_empty()));
 }

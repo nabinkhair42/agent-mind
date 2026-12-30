@@ -49,7 +49,8 @@ One menu, below its title, on a right click and by keyboard: Rename, Pin, Move t
 
 - Every session that is opened gets a tab, in the order in which they were opened. Only those of one project stand there. Each keeps its page, the text in its box and its right panel.
 - A cross closes the tab, never the session. Cmd+W or Ctrl+W closes what is in front, and on the board the window.
-- At most twelve, and none after a restart.
+- At most twelve. After Quit, an update or a crash they are there again in their order, and the page that was in front stands in front: a session with the tab in front of its right panel, the board, or New task with its draft. Settings and dialogs do not come back. Kept in `left.json` beside `desktop.json` whenever it changes, by the window that changed last.
+- That opens nothing and starts nothing: only the page in front reads its conversation, and the others when they are clicked. A session that is gone, deleted or archived meanwhile has no tab, and the next tab or the board takes the place of the one in front. One of a device that is not connected any more comes back and says so. A click on a notification or a link that started AgentMind wins.
 - An archived session loses its tab, also when an agent or another device put it away. The one on screen keeps it until the person leaves it.
 - The title of a session is a button with the session menu. Neither provider nor state stand beside it. One that an agent began says "Started by" and the title of that session. Only when an earlier session of the chat still wants something, a quiet button leads to it.
 

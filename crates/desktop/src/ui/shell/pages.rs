@@ -9,8 +9,10 @@ use crate::ui::updates::VERSION;
 use crate::ui::wishes::OpenWish;
 use crate::ui::{OpenSession, folded};
 use agentmind_desktop::graph::Session;
+use agentmind_desktop::layout::{Front, WhereLeft};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
+use std::sync::Arc;
 
 /// The toast about a new task. There is one at a time.
 const TASK: &str = "task";
@@ -75,29 +77,10 @@ impl Shell {
         if self.session != known {
             self.leave(window, cx);
         }
-        let again = known.is_some() && open.hit.is_none();
-        let view = match known {
-            Some(view) => view,
-            None => {
-                let view = cx.new(|cx| SessionView::new(self.shared.clone(), session.clone(), window, cx));
-                cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx))
-                    .detach();
-                cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| {
-                    this.open(open.clone(), window, cx)
-                })
-                .detach();
-                cx.subscribe_in(&view, window, |this, _, OpenWish { id, project }: &OpenWish, window, cx| {
-                    this.begin_in(project, Some(id.clone()), window, cx)
-                })
-                .detach();
-                cx.subscribe_in(&view, window, |this, _, _: &CloseTab, window, cx| this.close_tab(window, cx)).detach();
-                if self.tabs.len() == TABS {
-                    self.tabs.remove(0);
-                }
-                self.tabs.push(view.clone());
-                view
-            }
-        };
+        let unread = known.as_ref().is_some_and(|view| self.unopened.contains(view));
+        self.unopened.retain(|view| Some(view) != known.as_ref());
+        let again = known.is_some() && open.hit.is_none() && !unread;
+        let view = known.unwrap_or_else(|| self.new_tab(session.clone(), window, cx));
         if again {
             view.update(cx, |view, cx| view.focus(window, cx));
         } else {
@@ -116,6 +99,85 @@ impl Shell {
         self.open_tab(cx).iter().for_each(|at| self.shared.tab_row.scroll_to_item(*at));
         self.watch(window, cx);
         cx.notify();
+    }
+
+    fn new_tab(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) -> Entity<SessionView> {
+        let view = cx.new(|cx| SessionView::new(self.shared.clone(), session, window, cx));
+        cx.subscribe_in(&view, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)).detach();
+        cx.subscribe_in(&view, window, |this, _, open: &OpenSession, window, cx| this.open(open.clone(), window, cx))
+            .detach();
+        cx.subscribe_in(&view, window, |this, _, OpenWish { id, project }: &OpenWish, window, cx| {
+            this.begin_in(project, Some(id.clone()), window, cx)
+        })
+        .detach();
+        cx.subscribe_in(&view, window, |this, _, _: &CloseTab, window, cx| this.close_tab(window, cx)).detach();
+        if self.tabs.len() == TABS {
+            self.tabs.remove(0);
+        }
+        self.tabs.push(view.clone());
+        view
+    }
+
+    /// Once the sessions are known: the tabs of before and the page that was in front. Only that page reads its
+    /// session, nothing starts, and a click that opened the window wins.
+    pub(super) fn come_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A graph without sessions has not been read yet.
+        let Some(Ok(overview)) = self.overview.as_ref().filter(|o| o.as_ref().is_ok_and(|o| !o.sessions.is_empty()))
+        else {
+            return;
+        };
+        let Some(WhereLeft { tabs, front }) = self.left.take() else { return };
+        // One whose device is not connected any more has no list, and its page says so.
+        let apart = self.shared.kept().named(&overview.apart);
+        let archived = |id: &String| self.shared.kept().archived.contains_key(id);
+        let back: Vec<Arc<Session>> = tabs
+            .iter()
+            .filter(|id| !archived(id))
+            .filter_map(|id| self.sessions.iter().chain(&apart).find(|s| s.id == *id).map(Session::itself))
+            .collect();
+        let new: Vec<_> = back.iter().filter(|session| self.tab_of(&session.id, cx).is_none()).cloned().collect();
+        for session in new {
+            let view = self.new_tab(session, window, cx);
+            self.unopened.push(view);
+        }
+        self.list_tabs(cx);
+        let moved = self.wanted.is_some() || self.session.is_some() || self.writing || self.settings.is_some();
+        match front {
+            _ if moved => {}
+            Front::Session(id, tab) => {
+                // The next tab of those that are left, or else the one before it.
+                let at = |id: &str| tabs.iter().position(|one| one == id);
+                let was = at(&id);
+                let shown = back.iter().find(|s| at(&s.id) >= was).or(back.last()).map(|s| s.id.clone());
+                let Some(shown) = shown else { return };
+                self.open(OpenSession { id: shown.clone(), hit: None }, window, cx);
+                if shown == id {
+                    self.in_page(cx, |page, cx| page.turn_panel_to(tab, cx));
+                }
+            }
+            Front::Board(project) => {
+                let project = project.filter(|project| self.sessions.iter().any(|s| s.project == *project));
+                self.show_board(project, window, cx);
+            }
+            Front::Task => self.new_task(window, cx),
+            Front::Nothing => {}
+        }
+    }
+
+    /// The page under Settings counts, because they do not come back.
+    pub(super) fn keep_left(&mut self, cx: &mut Context<Self>) {
+        if self.left.is_some() {
+            return;
+        }
+        let tabs = &self.tabs;
+        self.unopened.retain(|view| tabs.contains(view));
+        let front = match &self.session {
+            _ if self.writing => Front::Task,
+            Some(view) => Front::Session(view.read(cx).session().id.clone(), view.read(cx).panel_tab()),
+            None => Front::Board(self.project.clone()),
+        };
+        let tabs = self.tabs.iter().map(|tab| tab.read(cx).session().id.clone()).collect();
+        self.shared.keep_left(WhereLeft { tabs, front }, cx);
     }
 
     pub(super) fn tab_of(&self, id: &str, cx: &App) -> Option<Entity<SessionView>> {
@@ -224,15 +286,18 @@ impl Shell {
         }
     }
 
-    /// Once after an update, by itself. Only over the board and while no field has the keyboard, so it hides no question
-    /// of an agent and takes no key from somebody who writes. Until then it waits.
+    /// Once after an update, by itself. Over the page that came back at the start, and later only over the board while
+    /// no field has the keyboard, so it hides no question of an agent and takes no key from somebody who writes. Until
+    /// then it waits.
     pub(super) fn show_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let starting = self.left.is_none() && std::mem::take(&mut self.starting);
         let asked = !matches!(&self.overview, Some(Ok(overview)) if overview.approvals.is_empty());
         let away = self.session.is_some() || self.writing || self.settings.is_some();
-        if asked || away || !self.shared.kept().has_news() || window.has_active_dialog(cx) {
+        if asked || away && !starting || !self.shared.kept().has_news() || window.has_active_dialog(cx) {
             return;
         }
-        if window.focused_input(cx).is_none() {
+        let typing = window.focused_input(cx).is_some_and(|input| !starting || !input.value(cx).is_empty());
+        if !typing {
             self.shared.kept().news = VERSION.into();
             self.shared.save_kept(cx);
             self.show_updates(true, window, cx);

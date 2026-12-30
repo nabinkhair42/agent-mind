@@ -9,7 +9,7 @@ mod ui;
 use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{LastTask, Layout, Place, Shortcuts};
+use agentmind_desktop::layout::{LastTask, Layout, Place, Shortcuts, WhereLeft};
 use agentmind_desktop::update::{self, Source};
 use agentmind_engine::Folders;
 use agentmind_engine::start::{Start, VERSION, start};
@@ -146,6 +146,7 @@ impl Main {
             listed: Rc::default(),
             // Outside the window, so what was typed is still there when it opens again.
             last: Rc::new(RefCell::new(LastTask::load())),
+            left: Rc::new(RefCell::new(WhereLeft::load())),
             name: Rc::default(),
             starters: Rc::default(),
             sessions: Rc::default(),

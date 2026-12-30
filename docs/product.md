@@ -15,7 +15,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
 - The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
 - A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded, also those that Claude's app or Codex began by itself. A session can have a name of its own, and can be moved to another project. [Name, moved project and archive](adr/0046-what-belongs-to-a-session.md) are the same on every connected device, and pins, unread and folding are of this computer. *The sharing was tried with made-up devices only.*
-- A tab for each open session. Tabs are gone after a restart.
+- A tab for each open session. [After Quit, an update or a crash](window/sidebar.md#tabs) AgentMind opens where the person left it, with the same tabs. *Tried only in tests.*
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
 - Sessions in worktrees stand under their project with the branch, also when the worktree is gone.
 - Search over sessions, messages, commits and files, and commands such as New task.

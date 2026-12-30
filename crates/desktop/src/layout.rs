@@ -198,6 +198,38 @@ impl LastTask {
     }
 }
 
+/// Where the person left the window, so that it opens there again. Settings and dialogs are not in it.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WhereLeft {
+    /// The sessions of the tabs, in their order.
+    pub tabs: Vec<String>,
+    pub front: Front,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Front {
+    /// Of one project, or of all.
+    Board(Option<String>),
+    /// With the tab in front of its right panel, by the number of `Tab` in `ui/session_view.rs`.
+    Session(String, usize),
+    Task,
+    /// The board, as before AgentMind kept this.
+    #[default]
+    #[serde(other)]
+    Nothing,
+}
+
+impl WhereLeft {
+    pub fn load() -> Self {
+        load("left.json")
+    }
+
+    pub fn save(&self) -> impl FnOnce() + Send + use<> {
+        kept::later("left.json", self)
+    }
+}
+
 /// By the name of the action: other keys, or None for no keys. Only what was changed, so new usual keys reach others.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Shortcuts(pub BTreeMap<String, Option<String>>);
@@ -234,6 +266,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept.window, Some(was(1., 2., 3., 4.)));
+    }
+
+    #[test]
+    fn where_the_window_was_left_is_kept_and_an_old_or_later_file_means_the_board() {
+        let left = WhereLeft {
+            tabs: vec!["session:a".into(), "session:b".into()],
+            front: Front::Session("session:b".into(), 3),
+        };
+        assert_eq!(serde_json::from_slice::<WhereLeft>(&serde_json::to_vec(&left).unwrap()).unwrap(), left);
+        for file in ["{}", r#"{"tabs":["session:a"],"front":"Somewhere"}"#] {
+            assert_eq!(serde_json::from_str::<WhereLeft>(file).unwrap().front, Front::Nothing, "{file}");
+        }
     }
 
     #[test]

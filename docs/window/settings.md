@@ -48,6 +48,6 @@ The most important page: people connect, name and remove their computers here.
 ## The window for updates
 
 - One window, from the button at the bottom of the sidebar, from "Check for updates" in both menus, and from General. It has the version that is out, the one that runs, the size, what is new, and one button for the next step: Update, the percent, Restart to update, or Try again. A new version is installed only at a restart that the person chooses. A toast says once that it is ready, and leads here.
-- **It opens by itself once after an update**, with what came in the version that runs now. Only over the board, without a waiting question of an agent and while no field has the keyboard. Until then it waits. Never on a first installation: that is when there was no graph before the start.
+- **It opens by itself once after an update**, with what came in the version that runs now. At the start also over the page that came back, while no field has words in it; later only over the board while no field has the keyboard. Never over a waiting question of an agent. Until then it waits. Never on a first installation: that is when there was no graph before the start.
 - The words of the version that runs are in the program, and those of a newer one come with the signed list. Both are from `packaging/notes.md`. Links go only to `https`, and no picture is fetched.
 - Without words it leads to the page of that version. On Linux it says how the package is updated.

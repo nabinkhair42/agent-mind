@@ -275,6 +275,31 @@ impl SessionView {
         &self.session
     }
 
+    /// The tab in front of the right panel, by its number, for the next start.
+    pub fn panel_tab(&self) -> usize {
+        self.tab as usize
+    }
+
+    /// Only when it is open.
+    pub fn turn_panel_to(&mut self, number: usize, cx: &mut Context<Self>) {
+        const ALL: [Tab; TABS] = [
+            Tab::Changes,
+            Tab::Commits,
+            Tab::Files,
+            Tab::Terminal,
+            Tab::Agents,
+            Tab::Context,
+            Tab::Background,
+            Tab::Aside,
+            Tab::Talks,
+            Tab::Wishes,
+        ];
+        if let Some(tab) = ALL.get(number).filter(|tab| self.open[**tab as usize]) {
+            self.tab = *tab;
+            cx.notify();
+        }
+    }
+
     pub fn open(&mut self, session: Arc<Session>, hit: Option<Hit>, window: &mut Window, cx: &mut Context<Self>) {
         self.turn_to(session, hit, window, cx);
         self.focus(window, cx);

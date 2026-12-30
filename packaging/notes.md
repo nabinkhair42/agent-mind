@@ -3,6 +3,7 @@
 **Please read this first: a connected computer can now do everything on yours.** There is no "My device" any more. Whoever is connected, by code or by invite, can open a terminal, run agents, switch your accounts and delete sessions, and sees the names, addresses and limits of your accounts. That also counts for computers that are connected already. **If somebody else's computer is among them, remove it under Settings > Devices first.**
 
 **New**
+- AgentMind opens where you left it, with your tabs.
 - **Every computer is the same:** Fork, Delete, the control room, "Switch account" and everything else work for a session on another computer too.
 - **Session panel:** agent, account, folder, branch, usage, changes and what runs in the background, as a column at the right or as a card over the conversation. The list button at the top right shows and hides it.
 - **Queue:** while the agent works, Enter puts your message in line, and Cmd or Ctrl+Shift+Enter sends it at once. Settings > General can turn the two around. Pictures in the queue can be seen, and a click opens them.

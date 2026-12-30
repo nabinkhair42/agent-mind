@@ -54,7 +54,7 @@ use agentmind_desktop::app::{App as Backend, HERE, Login, Other};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
-use agentmind_desktop::layout::{Accent, LastTask, Layout, Look, Shortcuts};
+use agentmind_desktop::layout::{Accent, LastTask, Layout, Look, Shortcuts, WhereLeft};
 use agentmind_desktop::task::next_agents;
 use agentmind_desktop::working::Working;
 use gpui_kit::component::menu::ShowContextMenu;
@@ -165,6 +165,8 @@ pub struct Shared {
     /// The name of this computer. None until it was read.
     pub name: Rc<RefCell<Option<String>>>,
     pub last: Rc<RefCell<LastTask>>,
+    /// Kept when it changes, in every window, so the last one counts.
+    pub left: Rc<RefCell<WhereLeft>>,
     /// The agents on this computer that can start a task. Empty until they have answered.
     pub starters: Rc<RefCell<Vec<Agent>>>,
     /// With the names they have here, the latest first.
@@ -244,6 +246,7 @@ impl Shared {
             listed: Rc::default(),
             name: Rc::default(),
             last: Rc::default(),
+            left: Rc::default(),
             starters: Rc::default(),
             sessions: Rc::default(),
             tabs: Rc::default(),
@@ -375,6 +378,14 @@ impl Shared {
         }
         let kept = self.kept.clone();
         cx.background_spawn(async move { Kept::save(&kept) }).detach();
+    }
+
+    pub fn keep_left(&self, left: WhereLeft, cx: &App) {
+        // As in `save_kept`.
+        if self.left.replace(left.clone()) != left && !cfg!(test) {
+            let save = left.save();
+            cx.background_spawn(async move { save() }).detach();
+        }
     }
 
     pub fn keep_layout(&self, change: impl FnOnce(&mut Layout), cx: &App) {
