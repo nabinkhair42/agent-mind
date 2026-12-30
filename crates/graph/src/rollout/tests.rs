@@ -99,13 +99,13 @@ fn a_thread_that_another_one_began_belongs_to_it_and_its_fork_does_not() {
     };
     // A message from another thread began nothing.
     read(&mut store, A, &(first(A, None) + &turn(1, "One", "First.") + &told(8, "send_message_to_thread", EDIT)));
-    assert!(store.app_starters().unwrap().is_empty());
+    assert!(store.app_starters(false).unwrap().is_empty());
     let begun = first(B, None) + &told(10, "create_thread", A) + &turn(11, "More", "Second.");
     read(&mut store, B, &begun);
     let is = [(format!("session:{B}"), format!("session:{A}"))];
-    assert_eq!(store.app_starters().unwrap(), is.clone().into());
+    assert_eq!(store.app_starters(false).unwrap(), is.clone().into());
     read(&mut store, EDIT, &(first(EDIT, Some((B, begun.len()))) + &turn(20, "Other", "Third.")));
-    assert_eq!(store.app_starters().unwrap(), is.into());
+    assert_eq!(store.app_starters(false).unwrap(), is.into());
     std::fs::remove_dir_all(home).unwrap();
 }
 

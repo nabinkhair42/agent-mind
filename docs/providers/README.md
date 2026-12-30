@@ -68,6 +68,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | The control room changes its model and mode | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Another agent starts a session with it | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | One that its own tool began stands below it in the sidebar | in Claude's app | yes | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ |
+| The session that began it, or the control room, archives it | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | Its suggested tasks are cards in the conversation | yes | with `agentmind start`²⁴ | with `agentmind start`²⁴ | no²¹ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | no¹ |
 
 The terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.

@@ -10,7 +10,7 @@ use crate::wanted::Starts;
 use crate::wishes::Told;
 use agentmind::attached::{self};
 use agentmind::secrets::clean;
-use agentmind::store::{Store, held};
+use agentmind::store::{Act, Store, held};
 use agentmind_messaging::{self as messaging, Outcome};
 use agentmind_sync::{self as sync, Delivery, Grid, Link, Near, Network, Reach, Shown, Team, Typed, random_id};
 use here::Here;
@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::unbounded_channel;
@@ -31,6 +31,11 @@ const WAIT: Duration = Duration::from_secs(5);
 const ASKED: Duration = Duration::from_secs(1);
 /// So many sessions here answer other computers at the same time. Each is an agent that starts and spends credit.
 const ANSWERING: usize = 2;
+
+const NO_WINDOW: &str = "AgentMind runs without its window here, which keeps the archive. Nothing was put away.";
+
+/// Gets the session as the graph here knows it. Returns a sentence for the agent that wants it.
+type Archive = Box<dyn Fn(&str) -> Reply<String> + Send + Sync>;
 
 pub struct Others {
     network: Network,
@@ -45,6 +50,8 @@ pub struct Others {
     unsure: Mutex<HashMap<[String; 3], String>>,
     choices: Arc<Choices>,
     pub(crate) wishes: Arc<Told>,
+    /// Only where there is a window.
+    archive: OnceLock<Archive>,
 }
 
 impl Others {
@@ -60,7 +67,12 @@ impl Others {
             unsure: Mutex::default(),
             choices,
             wishes: Arc::default(),
+            archive: OnceLock::new(),
         }
+    }
+
+    pub fn on_archive(&self, archive: impl Fn(&str) -> Reply<String> + Send + Sync + 'static) {
+        let _ = self.archive.set(Box::new(archive));
     }
 
     pub fn run(
@@ -217,6 +229,9 @@ impl Others {
                 let (others, team, store, acts) = (self.clone(), team.clone(), store.clone(), acts.clone());
                 tokio::spawn(async move {
                     let answer = match (others.apart(&asked.computer), &asked.act) {
+                        (_, Some((_, Act::Archive))) => {
+                            block_in_place(|| others.archive.get().ok_or(NO_WINDOW)?(&asked.session))
+                        }
                         (_, Some((by, act))) if asked.computer.is_empty() => block_in_place(|| {
                             let (folders, store, agents) = &acts;
                             crate::lead::act(folders, store, agents, &format!("session:{by}"), &asked.session, act)

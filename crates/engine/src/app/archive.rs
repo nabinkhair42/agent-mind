@@ -1,0 +1,93 @@
+use super::{App, Compare, Reply};
+use crate::graph::{Session, State};
+use agentmind_messaging::{self as messaging, What};
+use std::sync::Arc;
+
+impl App {
+    /// `keep` archives a session in the window, which alone keeps the archive, or says why not. Until this is called an
+    /// agent hears that there is no window.
+    pub fn on_archive(self: &Arc<Self>, keep: impl Fn(&Session) -> Reply<()> + Send + Sync + 'static) {
+        let app = Arc::downgrade(self);
+        self.team.on_archive(move |node| app.upgrade().ok_or("AgentMind is closing.")?.put_away(node, &keep));
+    }
+
+    /// For an agent that may do it, see `messaging::archive`. Returns a sentence for it.
+    fn put_away(&self, node: &str, keep: impl Fn(&Session) -> Reply<()>) -> Reply<String> {
+        let sessions = self.overview()?.sessions;
+        let session = sessions.iter().find(|session| session.id == node);
+        let session = session.ok_or("It stands in no list of AgentMind here, so nothing was put away.")?;
+        if matches!(session.state, State::Elsewhere | State::Looking | State::Unknown) {
+            return Err("AgentMind cannot tell now whether it works, so it was not put away. Try again later.".into());
+        }
+        if session.worktree.is_some() {
+            let left = self.changed_files(node, &Compare::Uncommitted).map_err(|why| {
+                format!("AgentMind could not look for changes in its worktree, so it was not put away. {why}")
+            })?;
+            if !left.is_empty() {
+                return Err("Its worktree has changes that are not committed, so it was not put away.".into());
+            }
+        }
+        keep(session)?;
+        let store = self.graph()?.store();
+        messaging::note(&store.conn, node.trim_start_matches("session:"), What::Archived, "");
+        Ok("It is in the archive now. Nothing was deleted, and it comes back when something happens in it.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentmind::store::{put_edge, put_node};
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    #[test]
+    fn an_agent_puts_away_only_what_rests_and_has_committed_its_work() {
+        let dir = std::env::temp_dir().join(format!("agentmind-put-away-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (shop, tree) = (dir.join("shop"), dir.join("tree"));
+        std::fs::create_dir_all(&shop).unwrap();
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=Ana", "-c", "user.email=ana@shop.test", "-c", "commit.gpgsign=false"];
+            assert!(Command::new("git").args(who).args(args).current_dir(&shop).status().unwrap().success());
+        };
+        git(&["init", "--quiet"]);
+        git(&["commit", "--quiet", "--allow-empty", "-m", "Begin"]);
+        git(&["worktree", "add", "--quiet", "-b", "fix", tree.to_str().unwrap()]);
+        std::fs::write(tree.join("new.txt"), "made up").unwrap();
+
+        let folders = crate::Folders { data: dir.join("data"), ..Default::default() };
+        std::fs::create_dir_all(&folders.data).unwrap();
+        // Never started, so it asks no agent and reaches nobody.
+        let app = App::open_on(folders, Arc::new(|_| unreachable!("no team"))).unwrap();
+        {
+            let mut store = app.graph().unwrap().store();
+            let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/none/a.jsonl', 0, 'a', ?1, '', 0)";
+            store.conn.execute(sql, [tree.to_str().unwrap()]).unwrap();
+            let (tx, at) = (store.conn.transaction().unwrap(), "2026-01-01T00:00:00Z");
+            put_node(&tx, "session:a", "session", "Fix", "", at).unwrap();
+            put_node(&tx, "project:host/shop", "project", "shop", "", at).unwrap();
+            put_edge(&tx, "session:a", "in", "project:host/shop", at).unwrap();
+            tx.commit().unwrap();
+        }
+        let kept = Mutex::new(Vec::new());
+        let put = |node: &str| {
+            app.put_away(node, |session| {
+                kept.lock().unwrap().push(session.id.clone());
+                Ok(())
+            })
+        };
+        assert!(put("session:b").unwrap_err().contains("in no list"));
+        assert!(put("session:a").unwrap_err().contains("cannot tell"), "its agent was not asked yet");
+        app.agents.set_open("session:a", Default::default());
+        assert!(put("session:a").unwrap_err().contains("not committed"));
+        assert!(kept.lock().unwrap().is_empty());
+        std::fs::remove_file(tree.join("new.txt")).unwrap();
+        put("session:a").unwrap();
+        assert_eq!(*kept.lock().unwrap(), ["session:a"]);
+        let log = app.log(&["session:a".into()]).unwrap().events;
+        assert_eq!(log.iter().map(|event| event.what).collect::<Vec<_>>(), [What::Archived]);
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

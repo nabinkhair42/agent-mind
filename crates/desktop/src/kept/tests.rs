@@ -93,6 +93,18 @@ fn a_session_that_finished_behind_another_app_is_unread_until_the_person_is_back
 }
 
 #[test]
+fn an_agent_puts_a_session_away_and_never_brings_one_back() {
+    let mut kept = Kept::default();
+    for state in [State::Working, State::NeedsYou] {
+        assert!(kept.put_away(&session("a", 1, state), 2).is_err() && kept.archived.is_empty());
+    }
+    for now in [2, 3] {
+        kept.put_away(&session("a", 1, State::Closed), now).unwrap();
+        assert_eq!(kept.archived["a"], 2);
+    }
+}
+
+#[test]
 fn an_empty_name_brings_the_title_back() {
     let (mut kept, old) = (Kept::default(), session("a", 1, State::Ready));
     let title = |kept: &Kept| kept.named(&[Arc::new(old.clone())])[0].title.clone();

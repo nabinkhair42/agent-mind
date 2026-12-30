@@ -198,6 +198,19 @@ impl Kept {
         }
     }
 
+    /// For an agent. It can ask twice, and must not bring the session back by that.
+    pub fn put_away(&mut self, session: &Session, now: i64) -> Result<(), &'static str> {
+        match Column::of(session) {
+            Column::NeedsYou => return Err("It needs your person, so it was not put away."),
+            Column::Working => return Err("It still works, so it was not put away."),
+            Column::Ready | Column::Finished => {}
+        }
+        if !self.archived.contains_key(&session.id) {
+            self.archive(session, now);
+        }
+        Ok(())
+    }
+
     pub fn mark(&mut self, session: &Session) {
         if !self.unread.remove(&session.id) && stays(session).is_none() {
             self.unread.insert(session.id.clone());

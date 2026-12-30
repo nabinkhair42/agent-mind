@@ -236,7 +236,7 @@ fn a_session_belongs_to_the_one_that_began_it_and_to_none_when_two_could_have() 
     let mut lab = Lab::new("starters");
     let [asked, first, later] = [50, 40, 30].map(|ago| lab.at(ago));
     let starters = |lab: &Lab| {
-        let mut all: Vec<_> = lab.store.app_starters().unwrap().into_iter().collect();
+        let mut all: Vec<_> = lab.store.app_starters(true).unwrap().into_iter().collect();
         all.sort();
         all
     };
@@ -261,6 +261,7 @@ fn a_session_belongs_to_the_one_that_began_it_and_to_none_when_two_could_have() 
     lab.write(A, &begun);
     lab.write(B, &named("Draw"));
     assert_eq!(starters(&lab), [is(B, A)], "the title says it while the first turn runs");
+    assert!(lab.store.app_starters(false).unwrap().is_empty(), "which is only a guess");
     // A copy of the record began nothing.
     lab.write(FORK, &begun);
     assert_eq!(starters(&lab), [is(B, A)]);
@@ -271,4 +272,5 @@ fn a_session_belongs_to_the_one_that_began_it_and_to_none_when_two_could_have() 
     assert_eq!(starters(&lab), [is(B, A)]);
     lab.write(C, &[ended("other", D)]);
     assert_eq!(starters(&lab), [is(B, A), is(D, C)]);
+    assert_eq!(lab.store.app_starters(false).unwrap(), [is(D, C)].into());
 }

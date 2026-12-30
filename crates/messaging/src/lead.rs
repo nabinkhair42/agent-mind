@@ -6,6 +6,7 @@ use crate::exchange::says;
 use crate::free::known_free;
 use crate::modes::NOT_YOURS;
 use crate::runs::{Caller, may_lead};
+use crate::started::surely_began;
 use crate::{Res, SCHEMA, ask};
 use agentmind::live::now;
 use agentmind::models::Choice;
@@ -19,6 +20,7 @@ pub const NO_ROLE: &str = "Only a control room can do that, and your session is 
 \"Make this the control room\" in the menu of your session in AgentMind. Ask them when you need it. Nothing was changed.";
 pub const NOT_FREED: &str =
     "The control room may not turn on a mode without checks. Its person can allow that when they give it the role.";
+const NOT_ITS_OWN: &str = "Only the session that began it can put it away, or a control room for it, and yours is neither. Nothing was put away.";
 /// Behind a refusal of `free::KEPT`.
 pub(crate) const HOW: &str =
     "Your person can make your session their control room in its menu in AgentMind, and then this works.";
@@ -127,6 +129,26 @@ pub fn direct(store: &Store, caller: &Caller, to: &str, act: &Act, limit: Durati
         None => (String::new(), node.trim_start_matches("session:").into()),
     };
     Ok(ask::act_there(store, &computer, &there, &(me.into(), act.clone()), limit)?)
+}
+
+/// Asks the window here to archive a session, which can be on another device of the person. Returns what came of it.
+pub fn archive(store: &Store, caller: &Caller, to: &str, limit: Duration) -> Res<String> {
+    let (me, node) = may_archive(store, caller, to)?;
+    Ok(ask::act_there(store, "", &node, &(me, Act::Archive), limit)?)
+}
+
+/// The caller, by the agent's own id, and the session as the graph here knows it.
+fn may_archive(store: &Store, caller: &Caller, to: &str) -> Res<(String, String)> {
+    let me = caller.session.ok_or(NOT_ITS_OWN)?;
+    store.conn.execute_batch(SCHEMA)?;
+    let (by, node) = (format!("session:{me}"), store.meant(to, me)??);
+    if !store.is_own(&node)? || !surely_began(store, &by, &node)? {
+        if store.lead_of(&by, &node)?.is_none() {
+            return Err(NOT_ITS_OWN.into());
+        }
+        may_lead(store, caller, &node)?;
+    }
+    Ok((me.into(), node))
 }
 
 /// Whether it is the control room of anything.

@@ -41,6 +41,7 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind mode <session> <mode>     the next three are for a control room, a role that only the person gives
   agentmind model <session> <model> [effort]
   agentmind stop <session>            stop the turn that it works on
+  agentmind archive <session>         put away a finished session that yours began or leads: nothing is deleted
   agentmind wish <words>              put an idea on the wish list of your session: it starts after your person allowed it
   agentmind wishes [project]          the wish list of your session, or of all sessions of a project, the next one first
   agentmind log [session]             what AgentMind did for your sessions, and what came of it
@@ -76,6 +77,7 @@ fn run() -> Res<()> {
         "mode",
         "model",
         "stop",
+        "archive",
         "wish",
         "wishes",
         "log",
@@ -184,6 +186,7 @@ fn run() -> Res<()> {
             };
             println!("{}", messaging::direct(&store, &caller, arg(1), &act, LIMIT)?)
         }
+        "archive" => println!("{}", messaging::archive(&store, &caller, &words, LIMIT)?),
         "reply" => {
             let words = args.get(2..).unwrap_or_default().join(" ");
             println!("{}", messaging::reply_with(&store, &folders.homes(), &caller, arg(1), &words)?)
@@ -339,6 +342,7 @@ fn act(folders: &Folders, name: &str, args: &mcp::Value, caller: &Caller) -> Res
             messaging::start_session(&store, caller, &wanted)?
         }
         mcp::STOP => messaging::direct(&store, caller, text("session")?, &Act::Stop, LIMIT)?,
+        mcp::ARCHIVE => messaging::archive(&store, caller, text("session")?, LIMIT)?,
         mcp::CHANGE => {
             let Choice { mode, model, effort } = chosen(args)?;
             let acts = mode.map(Act::Mode).into_iter().chain(model.map(|model| Act::Model(model, effort)));

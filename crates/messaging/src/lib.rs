@@ -70,7 +70,7 @@ pub use error::{Error, Res};
 pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply, reply_with};
 pub use free::KEPT;
 pub use here::{coming, continue_here, let_go, open_in_app, stay};
-pub use lead::{NO_ROLE, NOT_FREED, direct, mode_id, note_mode, note_stop};
+pub use lead::{NO_ROLE, NOT_FREED, archive, direct, mode_id, note_mode, note_stop};
 pub use line::{SILENCE, end_all as end_ours};
 pub use log::{Event, What, events, note, note_answers, note_of, report, speaker};
 pub use modes::session_modes;

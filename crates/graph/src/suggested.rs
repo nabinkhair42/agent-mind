@@ -331,7 +331,8 @@ impl Store {
     }
 
     /// Each session that Claude's app or Codex began for another one, with that one, both with `session:`.
-    pub fn app_starters(&self) -> Result<HashMap<String, String>> {
+    /// With `guess` also those that only their title tells.
+    pub fn app_starters(&self, guess: bool) -> Result<HashMap<String, String>> {
         // A fork has a copy of the record, so the session that was here first counts.
         // shortcut: the first scan reads by path and can take the fork, compare when their files were made if that matters.
         let sql = "SELECT a.id, a.owner, a.title, a.at, 'session:' || a.session FROM app_session a JOIN node n ON n.id = a.owner
@@ -349,7 +350,9 @@ impl Store {
             if let Some(session) = r.get(4)? {
                 let (began, by) = if codex { (owner, session) } else { (session, owner) };
                 certain.entry(began).or_insert(by);
-            } else if let Some(session) = self.began_there(&owner, &r.get::<_, String>(2)?, &r.get::<_, String>(3)?)? {
+            } else if guess
+                && let Some(session) = self.began_there(&owner, &r.get::<_, String>(2)?, &r.get::<_, String>(3)?)?
+            {
                 // Two that began one with this title: nobody knows whose it is.
                 by_title
                     .entry(session)

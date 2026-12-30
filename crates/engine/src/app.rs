@@ -1,6 +1,7 @@
 //! All calls but `open` and `start` touch the disk or wait for a program, so never make them on the window's thread.
 
 mod accounts;
+mod archive;
 mod aside;
 mod background;
 mod begin;

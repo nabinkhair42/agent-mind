@@ -223,6 +223,31 @@ fn the_device_with_the_session_looks_at_the_role() {
 }
 
 #[test]
+fn only_who_began_a_session_or_leads_it_puts_it_away() {
+    let dir = folder("archive");
+    let mut store = device(&dir.join("graph.db"), &["a", "b", "c", "d"], "pc", &[]);
+    in_shop(&mut store, &["a", "b", "c", "d"]);
+    // The app told the id of `b`, and of `c` only the title.
+    let app = "INSERT INTO app_session VALUES ('session:a', 'local_b', '', '', 'b'), ('session:a', 'local_c', 'Work c', '', NULL)";
+    store.conn.execute(app, []).unwrap();
+    let may =
+        |caller: &Caller, to: &str| may_archive(&store, caller, to).map(|(_, node)| node).map_err(|e| e.to_string());
+    let plain = Caller::plain(Some("a"), "shop");
+    assert_eq!(may(&plain, "b").unwrap(), "session:b", "that needs no key");
+    for (caller, to) in
+        [(plain, "c"), (plain, "d"), (Caller::plain(Some("d"), "shop"), "b"), (Caller::plain(None, ""), "b")]
+    {
+        assert_eq!(may(&caller, to).unwrap_err(), NOT_ITS_OWN);
+    }
+    store.make_lead("a", false, false).unwrap();
+    runs::begins(&dir, "a", "k").unwrap();
+    assert_eq!(may(&room(), "d").unwrap(), "session:d");
+    assert!(may(&plain, "d").unwrap_err().contains("asks your person"), "the id alone is not enough for the role");
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_name_of_a_mode_is_as_good_as_its_id() {
     let store = device(Path::new(":memory:"), &["a", "c"], "pc", &[]);
     let id = |session: &str, wanted: &str| mode_id(&store, &format!("session:{session}"), wanted).unwrap();

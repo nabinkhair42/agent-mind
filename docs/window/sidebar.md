@@ -33,7 +33,7 @@ From the top: New task, Search, Board, the pinned sessions, each project as a fo
 One menu, below its title, on a right click and by keyboard: Pin, Rename, Copy, Mark as unread, Fork, "Continue in another agent", "Switch account", "Make this the control room", Open in, Archive, and in red Delete. A session in a worktree also has "Bring work back" and "Remove worktree". One that is open elsewhere has [Continue here](prompt-box.md#continue-here), and one that AgentMind runs has "Let go", which asks only when something would end with it.
 
 - **Pinned** sessions stand above the projects, the newest pin last, and not a second time below their project. They stay when they finish.
-- **Archive** takes a session out of the sidebar, the board and every count, and deletes nothing. It comes back when something happens in it. Search still finds it. A session that works or needs the person cannot be archived.
+- **Archive** takes a session out of the sidebar, the board and every count, and deletes nothing. It comes back when something happens in it. Search still finds it. A session that works or needs the person cannot be archived. An agent can archive one that it began or leads, with `agentmind archive`, and the activity log says so.
 - **Unread** is a session of this computer that finished while the person looked elsewhere. A teammate's session gets the dot only by hand, or each of their answers would call this person.
 - **Rename** counts on this computer only. An empty name brings the agent's title back.
 - "Open in" marks the folder in the file manager and does not open it, because a folder on a Mac can be a program.

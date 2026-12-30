@@ -119,10 +119,19 @@ pub(crate) fn began_here(store: &Store, session: &str, sender: &Peer, text: &str
 /// The sessions that others started, with `session:`, each with the one that did. What AgentMind began itself, it knows
 /// better than the record of Claude's app.
 pub fn starters(store: &Store) -> Res<HashMap<String, String>> {
+    known_starters(store, true)
+}
+
+/// Whether the session `by` began this one, both with `session:`. A title alone is not enough.
+pub(crate) fn surely_began(store: &Store, by: &str, node: &str) -> Res<bool> {
+    Ok(known_starters(store, false)?.get(node).is_some_and(|one| one == by))
+}
+
+fn known_starters(store: &Store, guess: bool) -> Res<HashMap<String, String>> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT 'session:' || session, told FROM follow_up WHERE began = 1 AND session <> '' AND told <> ''";
     let mut stmt = store.conn.prepare_cached(sql)?;
-    let mut all = store.app_starters()?;
+    let mut all = store.app_starters(guess)?;
     for own in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
         all.extend([own?]);
     }

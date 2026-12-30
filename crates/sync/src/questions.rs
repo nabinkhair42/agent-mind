@@ -350,7 +350,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             let words = match act {
                 Act::Mode(mode) => mode.len(),
                 Act::Model(model, effort) => model.len() + effort.as_ref().map_or(0, String::len),
-                Act::Stop => 0,
+                Act::Stop | Act::Archive => 0,
             };
             fits(&[session, by]) && words <= MAX_ID
         }

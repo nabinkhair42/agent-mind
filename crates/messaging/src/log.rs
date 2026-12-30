@@ -45,9 +45,10 @@ pub enum What {
     Differs,
     ComesHere,
     LetGo,
+    Archived,
 }
 
-const ALL: [(What, &str, &str); 28] = [
+const ALL: [(What, &str, &str); 29] = [
     (What::Queued, "queued", "Message queued"),
     (What::Handed, "handed", "Message handed to {}"),
     (What::There, "there", "Message waits on the other device"),
@@ -76,6 +77,7 @@ const ALL: [(What, &str, &str); 28] = [
     (What::Differs, "differs", "Two answers about what {} does"),
     (What::ComesHere, "comes_here", "Waits until it is closed in {}, to continue here"),
     (What::LetGo, "let_go", "Let go, so it can be opened in {}"),
+    (What::Archived, "archived", "Archived by another session"),
 ];
 
 impl What {

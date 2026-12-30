@@ -173,7 +173,7 @@ Kept in a group at the top of the sidebar, on this computer, also after it has f
 _Avoid_: Favorite, starred
 
 **Archived**:
-Taken out of the sidebar and the board by a person, on this computer, until something happens in it.
+Taken out of the sidebar and the board by a person, or by the session that began or leads it, on this computer, until something happens in it.
 _Avoid_: Deleted, hidden, closed
 
 **Delete**:

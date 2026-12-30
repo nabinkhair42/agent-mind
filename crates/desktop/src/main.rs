@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use ui::menu::Ask;
 use ui::sidebar::Go;
@@ -149,6 +149,13 @@ impl Main {
             runs: cx.new(|_| ui::runs::Runs::default()),
             updates: updates.clone(),
         };
+        let (kept, changed) = (shared.kept.clone(), self.changes.0.clone());
+        shared.backend.on_archive(move |session| {
+            kept.lock().unwrap_or_else(PoisonError::into_inner).put_away(session, ui::now())?;
+            Kept::save(&kept);
+            let _ = changed.try_send(());
+            Ok(())
+        });
         let main = self.clone();
         ui::menu::handle_asks(updates.clone(), move |ask, cx| main.show(Some(ask), cx), cx);
         // Another start: a newer AgentMind gets the place, and for any other one this window comes to the front.

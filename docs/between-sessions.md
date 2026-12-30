@@ -1,6 +1,6 @@
 # Sessions that ask each other
 
-For whoever touches the commands `ask`, `tell`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
+For whoever touches the commands `ask`, `tell`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop`, `archive` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
 
 Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [wishes](adr/0041-wishes-of-a-session.md), [suggested tasks](adr/0042-suggested-tasks.md).
 
@@ -13,6 +13,7 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 | `tell`, `reply` | the session, into its running turn or first in its queue | yes |
 | `start` | a new session, after the person said yes in the window | yes |
 | Side chat, `/btw` | a copy. The session hears nothing, and the graph does not answer in its place | yes |
+| `archive` | the window of this device, also for a session on another one ([who may do it](adr/0038-the-control-room.md)). `agentmind run` alone has none, and says so | no |
 | `wish` | the wish list of the session that calls. It starts only after the person allowed it | no |
 
 **The running turn takes the words of another session of the same person** in Claude Code (with the add-on or run by AgentMind), Codex (in its shared server or run by AgentMind), OpenCode, Copilot in VS Code, and Antigravity, Kiro and Grok Build that AgentMind runs. Copilot in a terminal takes them when its hello offers steering. In Cursor and in a Codex program of its own they stand first in the queue. A teammate's words always wait. [What a control room can do with each provider](adr/0038-the-control-room.md#what-it-can-do-with-each-provider).

@@ -36,6 +36,8 @@ pub enum Act {
     /// By its id or its name, and the effort.
     Model(String, Option<String>),
     Stop,
+    /// Only the window of this device does it, because each one keeps an archive of its own.
+    Archive,
 }
 
 impl Store {

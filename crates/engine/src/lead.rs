@@ -83,6 +83,8 @@ pub(crate) fn act(
             agents.keeper.stop(&node, || stop(folders, session, &turn))?;
             "It was stopped. What you tell it now begins at once.".into()
         }
+        // Never asked for from another device, see `Act`.
+        Act::Archive => return Err("Each device has an archive of its own. Nothing was put away.".into()),
     };
     agents.wake();
     Ok(done)

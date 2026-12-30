@@ -93,7 +93,8 @@ const EXCHANGE: &str = "read_exchange";
 pub const CHANGE: &str = "change_session";
 pub const STOP: &str = "stop_session";
 pub const START: &str = "start_session";
-const ACTS: [&str; 6] = [ASK, TELL, REPLY, CHANGE, STOP, START];
+pub const ARCHIVE: &str = "archive_session";
+const ACTS: [&str; 7] = [ASK, TELL, REPLY, CHANGE, STOP, START, ARCHIVE];
 const WISH: &str = "add_wish";
 const WISHES: &str = "wishes";
 
@@ -280,6 +281,12 @@ fn tools() -> Value {
             "annotations": writes
         },
         {
+            "name": ARCHIVE,
+            "description": "Put away a finished session that yours began, or any that it leads as the control room, once you have what you need from it. Nothing is deleted, its worktree stays, and it comes back when something happens in it. One that works, waits for the person or has changes in its worktree that are not committed stays.",
+            "inputSchema": {"type": "object", "properties": {"session": session}, "required": ["session"]},
+            "annotations": writes
+        },
+        {
             "name": REPLY,
             "description": "Write in an exchange of your session with another one: an answer, a question back, or how far the work is when it takes long. Not to say thanks or that you got something.",
             "inputSchema": {"type": "object", "properties": {
@@ -336,7 +343,7 @@ mod tests {
             String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(replies.len(), 4);
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 14);
         assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
         assert_eq!(replies[3]["error"]["code"], -32601);
     }
