@@ -30,7 +30,7 @@ From the top: New task, Search, Board, the pinned projects, the other projects, 
 
 ## What a person does with a session
 
-One menu, below its title, on a right click and by keyboard: Pin, Rename, Move to project, Copy, Mark as unread, Fork, "Continue in another agent", "Switch account", "Make this the control room", Open in, Archive, and in red Delete. A session in a worktree also has "Bring work back" and "Remove worktree". One that is open elsewhere has [Continue here](prompt-box.md#continue-here), and one that AgentMind runs has "Let go", which asks only when something would end with it.
+One menu, below its title, on a right click and by keyboard: Rename, Pin, Move to project, Copy, Mark as unread, Fork, "Continue in another agent", "Switch account", "Make this the control room", Open in, Archive, and in red Delete. A session in a worktree also has "Bring work back" and "Remove worktree". One that is open elsewhere has [Continue here](prompt-box.md#continue-here), and one that AgentMind runs has "Let go", which asks only when something would end with it.
 
 - **Pinned** sessions come first in their own project, the newest pin last. They stay when they finish, and a folded project hides them like the others.
 - **A pinned project** stands with its sessions below the heading "Pinned", the newest pin last. The others then have the heading "Projects". Without a pinned project there is neither.

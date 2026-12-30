@@ -156,8 +156,8 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     };
 
     let mut rows = vec![
-        item(What::Pin, Some("P"), None),
         item(What::Rename, Some("R"), None),
+        item(What::Pin, Some("P"), None),
         Row::Item(Item { find: Some("Find a project"), ..moving }),
         beside("Copy", IconName::Copy, copy.collect()),
     ];
