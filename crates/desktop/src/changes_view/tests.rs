@@ -88,7 +88,12 @@ fn a_session_without_its_folder_shows_what_it_committed_and_says_why(cx: &mut Te
 
     let shared = Shared::made_up(root.join("data"), cx);
     let mut store = agentmind::store::Store::open(&root.join("data/graph.db")).unwrap();
-    let path = |folder: &std::path::Path| folder.to_string_lossy().replace('\\', "/");
+    // As the reader writes a path on Windows: `c:/app`.
+    let path = |folder: &std::path::Path| {
+        let mut path = folder.to_string_lossy().replace('\\', "/");
+        path[..1].make_ascii_lowercase();
+        path
+    };
     let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/none/a.jsonl', 0, 'a', ?1, '', 0)";
     store.conn.execute(sql, [path(&gone)]).unwrap();
     store.set_meta(&format!("worktree:{}", path(&gone)), &path(&shop)).unwrap();
