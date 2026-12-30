@@ -35,6 +35,12 @@ fn money_and_what_is_left_read_naturally() {
 }
 
 #[test]
+fn a_card_that_was_never_told_says_no_time() {
+    let never = Allowance { agent: Agent::Claude, account: None, at: 0, windows: Vec::new() };
+    assert_eq!(told(&never, 1_800_000_000), None);
+}
+
+#[test]
 fn a_number_of_tokens_is_short_and_never_rounds_to_a_thousand() {
     let short = [
         0,

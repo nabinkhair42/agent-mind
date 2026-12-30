@@ -58,9 +58,9 @@ pub fn used(span: &Span, now: i64) -> String {
     format!("{used}% used{}", new.unwrap_or_default())
 }
 
-/// "3 h ago". None while the numbers are fresh.
+/// "3 h ago". None while the numbers are fresh, and when nothing was told: then `at` is 0.
 pub fn told(left: &Allowance, now: i64) -> Option<String> {
-    (now - left.at >= FRESH).then(|| format!("{} ago", ago(left.at, now)))
+    (left.at > 0 && now - left.at >= FRESH).then(|| format!("{} ago", ago(left.at, now)))
 }
 
 /// On the card of an agent that told nothing about its limits. Only Claude Code and Codex tell them.
