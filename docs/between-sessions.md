@@ -13,7 +13,7 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 | `tell`, `reply` | the session, into its running turn or first in its queue | yes |
 | `start` | a new session, after the person said yes in the window | yes |
 | Side chat, `/btw` | a copy. The session hears nothing, and the graph does not answer in its place | yes |
-| `archive` | the window of this device, also for a session on another one ([who may do it](adr/0038-the-control-room.md)). `agentmind run` alone has none, and says so | no |
+| `archive` | this device, also for a session on another one, which keeps it then for every device ([decision 0046](adr/0046-what-belongs-to-a-session.md), [who may do it](adr/0038-the-control-room.md)). `agentmind run` does it too | no |
 | `wish` | the wish list of the session that calls. It starts only after the person allowed it | no |
 
 **The running turn takes the words of another session** in Claude Code (with the add-on or run by AgentMind), Codex (in its shared server or run by AgentMind), OpenCode, Copilot in VS Code, and Antigravity, Kiro and Grok Build that AgentMind runs. Copilot in a terminal takes them when its hello offers steering. In Cursor and in a Codex program of its own they stand first in the queue. [What a control room can do with each provider](adr/0038-the-control-room.md#what-it-can-do-with-each-provider).

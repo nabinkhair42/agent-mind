@@ -178,12 +178,16 @@ _Avoid_: Activity panel, details, right panel (that one has the tabs)
 Kept first, on this computer: a session in its own project, also after it has finished, and a project at the top of the sidebar.
 _Avoid_: Favorite, starred
 
+**Name**:
+What a person called a session in AgentMind, in place of the title from its agent, on every connected device.
+_Avoid_: Label, alias
+
 **Moved**:
-Shown in another project than that of its folder, because a person chose it, on this computer. Its folder, its agent, new tasks from it and what other computers see stay with its own project.
+Shown in another project than that of its folder, because a person chose it, on every connected device. Its folder, its agent and new tasks from it stay with its own project.
 _Avoid_: Reassigned, relocated
 
 **Archived**:
-Taken out of the sidebar and the board by a person, or by the session that began or leads it, on this computer, until something happens in it.
+Taken out of the sidebar and the board by a person, or by the session that began or leads it, on every connected device, until something happens in it.
 _Avoid_: Deleted, hidden, closed
 
 **Delete**:

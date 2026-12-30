@@ -7,7 +7,7 @@ So there is one kind of connected device, whether it came by the six digits or b
 ## What that means
 
 - **Words from a connected device go to the agent as the person's own**, with the rights of the session, also into one without checks. The note "Sent through AgentMind, not typed by this computer's user" stays for what an agent wrote.
-- **From there a person also** deletes a session, copies it, branches from an answer, changes a message, makes it the control room, says yes to what an agent wants, lets a queue go on, uses the agent's commands, switches the account, and opens a terminal.
+- **From there a person also** renames, moves and archives a session ([decision 0046](0046-what-belongs-to-a-session.md)), deletes it, copies it, branches from an answer, changes a message, makes it the control room, says yes to what an agent wants, lets a queue go on, uses the agent's commands, switches the account, and opens a terminal.
 - **Names, addresses and limits of all accounts go to every connected device.** A login never does.
 - **It is said where it happens, and nobody is asked again later.** Beside the code and beside the invite stands: "Whoever you connect can do everything on this computer: open a terminal, run agents, delete sessions."
 - **Removing or disconnecting a device ends all of it at once.** What the device sent before and still waits here fails when it is removed.

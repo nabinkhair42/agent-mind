@@ -14,7 +14,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
 - The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
-- A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded, also those that Claude's app or Codex began by itself. A session can have a name of its own, and can be moved to another project. All of that counts on this computer only.
+- A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded, also those that Claude's app or Codex began by itself. A session can have a name of its own, and can be moved to another project. [Name, moved project and archive](adr/0046-what-belongs-to-a-session.md) are the same on every connected device, and pins, unread and folding are of this computer. *The sharing was tried with made-up devices only.*
 - A tab for each open session. Tabs are gone after a restart.
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
 - Sessions in worktrees stand under their project with the branch, also when the worktree is gone.
@@ -93,7 +93,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 - Computers [connect directly](adr/0004-direct-team-sync.md) and encrypted, with a six-digit code on one network or an invite from far away. Used between a Mac and a Windows PC on one network. *Through a relay it was tried only on one computer.*
 - See sessions on another computer, send to them, stop them, and start tasks there.
-- [A connected device can do everything here](adr/0045-one-kind-of-connected-device.md) that a person can do at this one: write, answer, stop, delete, copy and change a session, open a terminal, switch the account, and give or allow the control room. *Tried with made-up devices only, and not yet: names, pins, archive and unread are still of each device.*
+- [A connected device can do everything here](adr/0045-one-kind-of-connected-device.md) that a person can do at this one: write, answer, stop, delete, copy and change a session, open a terminal, switch the account, and give or allow the control room. Names, moved projects and the archive are the same on all of them, and pins, unread and folding stay of each device. *Tried with made-up devices only.*
 - Disconnect and reconnect a computer, or remove it for good.
 - Follow-ups for a computer that is off wait for 7 days.
 
