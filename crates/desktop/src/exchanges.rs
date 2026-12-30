@@ -7,9 +7,11 @@ use crate::words;
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-pub const WAITING: &str = "Waiting";
-pub const WORKING: &str = "Working";
-pub const ASKS: &str = "Needs its person";
+/// The words of a task, the same in Talks, the session panel and the sidebar. The graph says "Waiting", "Taken",
+/// "Working", "Needs its person", "Answered", "Stopped", "Failed", "Refused" and "Removed".
+pub const WAITING: &str = "Waits";
+pub const WORKING: &str = "Works";
+pub const ASKS: &str = "Needs you";
 pub const ANSWERED: &str = "Answered";
 pub const DONE: &str = "Done";
 pub const FAILED: &str = "Failed";
@@ -41,8 +43,12 @@ pub fn began(one: &Exchange, session: &Session) -> &'static str {
 pub fn state(one: &Exchange) -> &str {
     match one.state.as_str() {
         "Waiting" | "Taken" if one.question && one.closed => "Stopped",
-        "Taken" => WAITING,
+        "Waiting" | "Taken" => WAITING,
+        "Working" => WORKING,
+        "Needs its person" => ASKS,
         ANSWERED if !one.question => DONE,
+        // `why` says which: its person stopped it, it was refused or removed.
+        "Stopped" | "Refused" | "Removed" if !one.question => FAILED,
         state => state,
     }
 }

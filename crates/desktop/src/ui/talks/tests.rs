@@ -35,7 +35,7 @@ fn one(id: &str, state: &str) -> Exchange {
 
 #[test]
 fn a_color_means_the_same_as_everywhere() {
-    let tones = ["Working", "Needs its person", "Answered", "Failed", "Waiting", "Refused"].map(tone);
+    let tones = ["Works", "Needs you", "Answered", "Failed", "Waits", "Unanswered"].map(tone);
     assert!(tones == [Tone::Busy, Tone::You, Tone::Good, Tone::Bad, Tone::Calm, Tone::Calm]);
 }
 

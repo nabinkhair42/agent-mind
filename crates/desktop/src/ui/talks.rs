@@ -59,7 +59,7 @@ impl Focusable for Talks {
     }
 }
 
-/// Such as "Working". Its color means the same as everywhere.
+/// Such as "Works". Its color means the same as everywhere.
 pub(super) fn tone(state: &str) -> Tone {
     match state {
         exchanges::WORKING => Tone::Busy,

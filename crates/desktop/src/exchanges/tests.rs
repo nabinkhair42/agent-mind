@@ -39,22 +39,22 @@ fn each_state_has_its_words() {
         (self::state(&one).to_string(), goes_on(&one))
     };
     for (state, shown, lives) in [
-        ("Waiting", "Waiting", true),
-        ("Taken", "Waiting", true),
-        ("Working", "Working", true),
-        ("Needs its person", "Needs its person", true),
+        ("Waiting", "Waits", true),
+        ("Taken", "Waits", true),
+        ("Working", "Works", true),
+        ("Needs its person", "Needs you", true),
         ("Answered", "Done", false),
-        ("Stopped", "Stopped", false),
+        ("Stopped", "Failed", false),
         ("Failed", "Failed", false),
-        ("Refused", "Refused", false),
-        ("Removed", "Removed", false),
+        ("Refused", "Failed", false),
+        ("Removed", "Failed", false),
     ] {
         assert_eq!(says("tell:4", state, false), (shown.into(), lives));
     }
     let asked = [("Taken", true), ("Unanswered", false), ("Answered", false)]
         .map(|(state, closed)| says("ask:4", state, closed).0);
     assert_eq!(asked, ["Stopped", "Unanswered", "Answered"]);
-    assert_eq!(says("tell:4", "Working", true), ("Working".into(), true), "what runs goes on");
+    assert_eq!(says("tell:4", "Working", true), ("Works".into(), true), "what runs goes on");
     let done = crate::app::Done { said: "Pushed.\n\n**All** of `it`.".into(), ..Default::default() };
     assert_eq!(last(&Exchange { done: Some(done), ..one("tell:4", "Answered", 0) }), "Pushed. All of it.");
     let failed = Exchange { why: "its device is offline".into(), ..one("tell:4", "Failed", 0) };
