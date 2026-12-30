@@ -27,10 +27,10 @@ const { title, description, poster } = Astro.props;
     <slot name="foot" />
     {poster && <script>
       import { shine } from '../light.js';
-      import { join } from '../join.js';
+      import { download } from '../download.js';
       const light = shine(document.querySelector('canvas'));
-      const form = document.querySelector('form');
-      if (form) join(form, document.querySelector('#note'), light);
+      const button = document.querySelector('#download');
+      if (button) download(button, document.querySelector('#needs'), document.querySelector('#next'), light);
     </script>}
   </body>
 </html>

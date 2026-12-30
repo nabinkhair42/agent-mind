@@ -6,7 +6,7 @@ const SHADER = `
 precision highp float;
 uniform vec2 size;
 uniform float time, day;
-uniform vec3 burst; // Where somebody joined, and how many seconds ago.
+uniform vec3 burst; // Where somebody clicked the download, and how many seconds ago.
 uniform vec3 path[${STEPS}]; // Where the pointer was, and how thin the light still is there.
 
 float box(vec2 p, float half_) {
@@ -110,7 +110,7 @@ export function shine(canvas) {
   const light = matchMedia('(prefers-color-scheme: light)');
 
   let moved = -9999;
-  let joined = null;
+  let clicked = null;
   const path = [];
   const values = new Float32Array(STEPS * 3);
 
@@ -132,9 +132,9 @@ export function shine(canvas) {
       values.set([x * width, (1 - y) * height, 0.92 * left * left * (3 - 2 * left)], i * 3);
     });
     gl.uniform3fv(at.path, values);
-    const ago = joined ? (now_ - joined.when) / 1000 : 0;
-    if (ago > 5) joined = null;
-    gl.uniform3f(at.burst, joined ? joined.x * width : 0, joined ? (1 - joined.y) * height : 0, joined ? ago : 0);
+    const ago = clicked ? (now_ - clicked.when) / 1000 : 0;
+    if (ago > 5) clicked = null;
+    gl.uniform3f(at.burst, clicked ? clicked.x * width : 0, clicked ? (1 - clicked.y) * height : 0, clicked ? ago : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
   let last = -99;
@@ -171,7 +171,7 @@ export function shine(canvas) {
       if (still.matches) return;
       const frame = canvas.getBoundingClientRect();
       moved = performance.now() + 1500; // Every picture while it runs.
-      joined = { x: (x - frame.x) / frame.width, y: (y - frame.y) / frame.height, when: performance.now() };
+      clicked = { x: (x - frame.x) / frame.width, y: (y - frame.y) / frame.height, when: performance.now() };
     },
   };
 }

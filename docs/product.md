@@ -102,7 +102,7 @@ Tried on 30 December 2026 with two real packages, a key for the test and a list 
 
 ### Website
 
-`site/` has one page for early access and a privacy page. The form posts to `https://api.hitchai.chat/api/early-access`, which keeps the addresses and sends no emails. Online since 29 December 2026 at `am.hitchai.chat`.
+`site/` has one download page and a privacy page, built into plain files with Astro. The page picks the Mac (Apple chip) or Windows (64 bit) download for the visitor's system, names the requirement before the click and shows the first-launch steps after it. Linux, phones, unknown systems and browsers without JavaScript go to the install part of the README. The early-access form is gone; `https://api.hitchai.chat/api/early-access` stays as it is and keeps the addresses that were asked for. Online since 29 December 2026 at `am.hitchai.chat`.
 
 ## Platforms
 

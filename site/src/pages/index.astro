@@ -5,20 +5,28 @@ const agents = Object.entries({
   claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
   antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
 });
+const github = 'https://github.com/nabinkhair42/agent-mind';
+const install = `${github}#install`;
+const release = `${github}/releases/latest/download`;
+const mac = `${release}/AgentMind-mac-arm64.dmg`;
+const windows = `${release}/AgentMind-windows-x64-setup.exe`;
 ---
-<Page poster title="AgentMind" description="See the coding agent sessions of all your computers on one board, and which one is waiting for you.">
-  <h1>Every agent.<br />One board.</h1>
-  <p id="note">See the coding agent sessions of all your computers, and which one is waiting for you.</p>
-  <form method="post" action="https://api.hitchai.chat/api/early-access">
-    <input type="email" name="email" aria-label="Email address" placeholder="you@example.com" autocomplete="email" maxlength="254" required />
-    <span role="status"></span>
-    <button>
-      <span>Get early access</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.5" pathLength="1" /></svg>
-    </button>
-    <input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
-  </form>
-  <p id="fails" role="alert"></p>
+<Page poster title="AgentMind – Every agent. One team." description="See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.">
+  <h1>Every agent.<br />One team.</h1>
+  <p id="note">See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.</p>
+  <p id="free">Free, open source and an early version.</p>
+  <div class="download">
+    <a class="button" id="download" href={install} data-mac={mac} data-windows={windows} data-install={install}>
+      <span>Download</span>
+    </a>
+    <div class="next" id="next" role="status" aria-live="polite" aria-atomic="true"></div>
+    <p class="needs" id="needs">
+      <a href={mac}>Mac with an Apple chip</a>{' · '}
+      <a href={windows}>Windows 10 or 11, 64 bit</a>{' · '}
+      <a href={install}>Linux</a>{' · '}
+      <a href={install}>Install steps</a>
+    </p>
+  </div>
   <footer slot="foot">
     <div class="agents">
       <span id="works">Works with</span>
@@ -26,6 +34,9 @@ const agents = Object.entries({
         {agents.map(([file, name]) => <li role="img" aria-label={name} data-name={name} set:html={icons[`../agents/${file}.svg`]} />)}
       </ul>
     </div>
-    <a href="/privacy">Privacy</a>
+    <nav class="links" aria-label="Footer">
+      <a href={github}>GitHub</a>
+      <a href="/privacy">Privacy</a>
+    </nav>
   </footer>
 </Page>
