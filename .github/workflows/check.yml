@@ -2,7 +2,8 @@ name: Check
 
 on:
   push:
-    branches: [main]
+    # Work that is not in main yet is tested here too, so that no computer of ours has to do it.
+    branches: [main, "agentmind/**"]
   pull_request:
 
 permissions:
