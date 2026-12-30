@@ -1,8 +1,9 @@
 use super::{Computer, direct, open, session, until, work};
 use agentmind::pictures;
 use agentmind::store::Store;
-use agentmind_engine::app::{Choice, Given, Link, Mode, Model, Pick, Way};
-use agentmind_messaging::{claude_done, claude_next};
+use agentmind_engine::app::{Answered, Choice, Given, Link, Mode, Model, Pick, Way, Who};
+use agentmind_engine::graph::{Agent, Session};
+use agentmind_messaging::{Caller, claude_done, claude_next, direct as direct_act};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -26,30 +27,87 @@ pub fn its_words_join_the_running_turn(root: &Path) {
         let next = claude_next(&store, &session(2), true).unwrap()?;
         Some(serde_json::from_str::<serde_json::Value>(&next).unwrap())
     };
-    let mine = |mine| ben.app.set_mine(&ben.app.computers()[1].id.clone(), mine).unwrap();
     let last = || ana.app.detail(&there).unwrap().queue.pop().unwrap();
-    let foreign = || ana.app.overview().unwrap().sessions.iter().any(|s| s.id == there && s.foreign);
 
     is_open(&ben);
-    ana.send(2, "from a teammate");
+    ana.send(2, "one");
     until("ben has it", 10, || ben.queue(2, false).len() == 1);
-    assert_eq!((next(), last().given), (None, None), "it waits for the end of the turn");
-    until("ana knows why", 10, foreign);
-
-    mine(true);
-    ana.send(2, "from my own");
-    until("ben has the second", 10, || ben.queue(2, false).len() == 2);
-    mine(false);
-    assert_eq!(next(), None, "it is no longer an own one");
-    mine(true);
     assert_eq!(next(), None, "Enter only puts it into the queue");
     until("ana knows that ben has it", 10, || last().to.is_some_and(|(_, way)| way == Way::There));
     ana.app.send_now(&there, last().id).unwrap();
     let went = next().unwrap();
-    assert!(went["text"].as_str().unwrap().ends_with("from my own") && went["now"] == true && went["asUser"] == true);
+    assert!(went["text"] == "one" && went["now"] == true && went["asUser"] == true, "as if it was typed there: {went}");
     claude_done(&store, went["id"].as_i64().unwrap(), "sent", "").unwrap();
-    assert_eq!(next(), None, "the other one still waits");
-    until("ana hears that it went in", 10, || last().given == Some(Given::Now) && !foreign());
+    until("ana hears that it went in", 10, || last().given == Some(Given::Now));
+    ana.send(2, "/unknown it");
+    until("ana hears that no agent there has this", 10, || {
+        last().failed.is_some_and(|why| why.contains("does not offer this command"))
+    });
+}
+
+/// What the person does with ben's session from the device of ana works there, and here is only what it says.
+pub fn a_session_is_led_and_deleted_from_the_other_device(root: &Path) {
+    println!("The control room and Delete from the other device:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    work(&ben.folders.claude, 2, 3);
+    ben.app.join(&ana.app.invite().unwrap()).unwrap();
+    until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
+    let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
+    let is = |one: &Computer, id: &str, right: &dyn Fn(&Session) -> bool| {
+        one.app.overview().unwrap().sessions.iter().any(|session| session.id == id && right(session))
+    };
+    until("ana may do all of it", 10, || is(&ana, &there, &|session| session.copies && !session.older));
+    assert_eq!(ana.app.keeps_messages(&there), None);
+
+    ana.app.make_lead(&there, true, true).unwrap();
+    assert!(is(&ben, &here, &|session| session.lead.as_ref().is_some_and(|lead| lead.frees)));
+    until("ana sees it", 20, || is(&ana, &there, &|session| session.lead.is_some()));
+    ana.app.end_lead(&there).unwrap();
+    assert!(is(&ben, &here, &|session| session.lead.is_none()));
+
+    // An agent on ben's device wants to use the role of its session, and ana says yes.
+    let store = Store::open(&ben.folders.graph()).unwrap();
+    ben.app.make_lead(&here, true, false).unwrap();
+    let id = session(2);
+    let caller = Caller { key: Some("made-up"), ..Caller::plain(Some(&id), "shop") };
+    let act = agentmind::store::Act::Stop;
+    work(&ben.folders.claude, 3, 1);
+    until("ben has another one", 20, || is(&ben, &format!("session:{}", session(3)), &|_| true));
+    let stop = || direct_act(&store, &caller, &session(3), &act, Duration::ZERO).unwrap_err().to_string();
+    assert!(stop().contains("asks your person"));
+    let asked = || ana.app.overview().unwrap().approvals;
+    until("ana is asked", 40, || asked().len() == 1);
+    let approval = asked().remove(0);
+    assert_eq!(approval.session, format!("@1/{}", session(2)));
+    ana.app.answer_approval(&approval, Answered::Yes).unwrap();
+    assert!(ben.app.overview().unwrap().approvals.is_empty() && !stop().contains("asks your person"));
+    until("nobody is asked twice", 40, || asked().is_empty());
+    ana.app.answer_approval(&approval, Answered::No).unwrap();
+
+    let events = ana.app.log(std::slice::from_ref(&there)).unwrap().events;
+    assert!(events.iter().all(|event| event.session == there), "{events:?}");
+    ana.app.delete(std::slice::from_ref(&there)).unwrap();
+    assert!(!is(&ben, &here, &|_| true));
+    until("it is gone here too", 20, || !is(&ana, &there, &|_| true));
+
+    // Two accounts of ben, whose names ana may see.
+    let who = |name: &str| Who { name: name.into(), email: format!("{name}@shop.test"), ..Who::default() };
+    let work = ben.app.add_account(Agent::Codex, None).unwrap();
+    for (id, name) in [(None, "zebra"), (Some(&*work), "heron")] {
+        agentmind::accounts::note_who(&ben.folders.data, Agent::Codex, id, Some(&who(name))).unwrap();
+    }
+    let ben_id = ana.app.computers()[1].id.clone();
+    let names = || -> Vec<_> {
+        ana.app.accounts_on(&ben_id, Agent::Codex).into_iter().map(|login| (login.id.clone(), login.full())).collect()
+    };
+    let all = [(None, "zebra (zebra@shop.test)".into()), (Some(work.clone()), "heron (heron@shop.test)".into())];
+    until("ana sees whose they are", 40, || names() == all);
+    assert!(ana.app.accounts(Agent::Codex).len() == 1, "they are not ana's");
+    drop(ben);
+    until("ben is offline", 5, || ana.link() == Some(Link::Offline));
+    let there = format!("session:@1/{}", session(3));
+    assert!(ana.app.delete(&[there]).unwrap_err().contains("is offline"));
 }
 
 pub fn a_choice_is_the_same_on_both(root: &Path) {
@@ -60,7 +118,6 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
-    let mine = |one: &Computer, mine| one.app.set_mine(&one.app.computers()[1].id.clone(), mine).unwrap();
     let model =
         |id: &str, name: &str| Pick::Model(Model { id: id.into(), name: name.into(), ..Model::default() }, None);
     let mode = |id: &str, name: &str| Pick::Mode(Mode { id: id.into(), name: name.into(), about: String::new() });
@@ -73,16 +130,7 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     let is = |one: &Computer, id: &str, want: &[&str]| ids(one, id).is_some_and(|ids| ids == want);
 
     ben.app.overview().unwrap();
-    for (ana_says, ben_says) in [(false, false), (true, false), (false, true)] {
-        mine(&ana, ana_says);
-        mine(&ben, ben_says);
-        ana.app.pick(&there, model("sonnet", "Claude Sonnet 5"), true);
-        ben.app.pick(&here, model("haiku", "Claude Haiku 5"), true);
-        std::thread::sleep(Duration::from_secs(4));
-        assert_eq!(ids(&ana, &there), None, "a teammate hears nothing");
-        assert!(is(&ben, &here, &["haiku"]), "and changes nothing");
-    }
-    mine(&ana, true);
+    ben.app.pick(&here, model("haiku", "Claude Haiku 5"), true);
     until("ana has what ben chose", 40, || is(&ana, &there, &["haiku"]));
 
     ana.app.pick(&there, model("opus", "Claude Opus 5.5"), true);
@@ -127,8 +175,6 @@ pub fn a_choice_is_the_same_on_both(root: &Path) {
     });
     let context = ana.app.context(&there).unwrap().expect("ben's record has numbers");
     assert_eq!(Some(context.used()), ben.app.context(&here).unwrap().map(|own| own.used()));
-    mine(&ben, false);
-    assert!(is(&ben, &here, &[]), "what a device chose ends with \"My device\"");
     let kept = Store::open(&folders.graph()).unwrap().meta("choices").unwrap().unwrap();
     assert!(!kept.contains("bypassPermissions"), "{kept}");
 }
@@ -142,19 +188,13 @@ pub fn the_wish_list_is_the_same_on_both(root: &Path) {
     ben.app.join(&ana.app.invite().unwrap()).unwrap();
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let (here, there) = (format!("session:{}", session(2)), format!("session:@1/{}", session(2)));
-    let mine = |one: &Computer| one.app.set_mine(&one.app.computers()[1].id.clone(), true).unwrap();
     let wishes = |one: &Computer| one.app.overview().unwrap().wishes;
     let list = |one: &Computer| wishes(one).all.into_iter().map(|wish| wish.text).collect::<Vec<_>>();
     let png = &b"\x89PNG\r\n\x1a\n"[..];
 
-    assert!(ana.app.add_wish(&there, "for a teammate").is_err());
     let picture = ben.app.keep_picture(png).unwrap().unwrap();
     let (first, _) = ben.app.add_wish(&here, &pictures::with("Like this", &[picture])).unwrap();
     let (second, _) = ben.app.add_wish(&here, "Sort by price").unwrap();
-    mine(&ben);
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(list(&ana).is_empty(), "a teammate hears nothing");
-    mine(&ana);
     until("ana has both, in the same order", 40, || list(&ana).len() == 2 && list(&ana)[1] == "Sort by price");
     let copies = ana.app.copies(&list(&ana)[0]);
     assert_eq!(fs::read(copies[0].1.as_ref().unwrap()).unwrap(), png);
@@ -212,12 +252,6 @@ pub fn what_runs_behind_is_shown_and_ended(root: &Path) {
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let there = format!("session:@1/{}", session(2));
     let shows = || ana.app.overview().unwrap().sessions.iter().any(|s| s.id == there && s.shows);
-    let mine = |mine| ben.app.set_mine(&ben.app.computers()[1].id.clone(), mine).unwrap();
-
-    let refused = ana.app.background(&there, &[]).unwrap_err();
-    assert!(refused.contains("does not know that this device is yours") && !shows(), "{refused}");
-    assert!(ana.app.end_background(&there, "two").is_err());
-    mine(true);
     until("ana may see it", 10, shows);
     let all = ana.app.background(&there, &["one".into()]).unwrap();
     let names: Vec<_> = all.iter().map(|(task, output)| (&*task.name, task.code, output.is_some())).collect();
@@ -242,9 +276,6 @@ pub fn what_runs_behind_is_shown_and_ended(root: &Path) {
     assert_eq!(fs::read_to_string(signal("ended")).unwrap(), "two");
     assert!(ana.app.end_background(&there, "--two").is_err());
 
-    mine(false);
-    until("ana may not any more", 10, || !shows());
-    assert!(ana.app.background(&there, &[]).is_err());
     drop(ben);
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
     assert!(ana.app.background(&there, &[]).unwrap_err().contains("is offline"));

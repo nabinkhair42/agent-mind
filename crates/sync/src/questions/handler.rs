@@ -1,6 +1,7 @@
-use super::NOT_ACCEPTED;
+use super::{Deed, How, NOT_ACCEPTED};
 use crate::files::Opened;
 use crate::shells::{Grid, Printed, Program};
+use agentmind::accounts::Login;
 use agentmind::attached::Attached;
 use agentmind::background::Task;
 use agentmind::live::{Answer, Doing, Live as Picture};
@@ -8,11 +9,12 @@ use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
 use agentmind::store::{Act, Does, Lead, Wish};
-use agentmind::suggested::Told;
+use agentmind::suggested::{Plan, Told};
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
 use agentmind_changes::{Around, Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,19 +47,20 @@ pub struct Live {
     /// other lists do not name them or their sessions means nothing then. An older AgentMind does not say.
     #[serde(default)]
     pub looks: Vec<String>,
-    /// Finished sessions of these agents that only the person there can go on with.
+    /// Finished sessions that only the person there can go on with. An AgentMind before 0.9.0 says it to a device that it does
+    /// not call its own, and so it is with all below that name such a version.
     #[serde(default)]
     pub refuses: Vec<String>,
     /// Finished sessions of these agents that nobody can go on with, under the sentence that says why.
     #[serde(default)]
     pub stuck: BTreeMap<String, Vec<String>>,
-    /// Finished sessions of the other agents that a computer of the same person can go on with.
+    /// Finished sessions of the other agents that another computer can go on with.
     #[serde(default)]
     pub again: Vec<String>,
     /// Its sessions that work in a linked worktree, each with the branch there. None is a commit without a branch.
     #[serde(default)]
     pub worktrees: BTreeMap<String, Option<String>>,
-    /// The agents with which a computer of the same person can start a task there, beside Claude Code and Codex. An older
+    /// The agents with which another computer can start a task there, beside Claude Code and Codex. An older
     /// AgentMind starts only these two.
     #[serde(default)]
     pub starts: Vec<String>,
@@ -67,21 +70,21 @@ pub struct Live {
     /// The same for a session and a follow-up. An older AgentMind would send the words without the choice.
     #[serde(default)]
     pub switches: bool,
-    /// It takes a mode from the computer that asks, as it calls that one its own. An older AgentMind leaves it out.
+    /// It takes a mode from the computer that asks. One before 0.9.0 says so only to a device that it calls its own.
     #[serde(default)]
     pub modes: bool,
-    /// For the next messages, also of finished sessions. Only the person's own computers hear it. An older one: None.
+    /// For the next messages, also of finished sessions. An older one: None.
     #[serde(default)]
     pub choices: Option<Choices>,
-    /// `Store::wishes_at`, for a computer of the same person. None also from an older AgentMind. Version 0.8.7 says it as
+    /// `Store::wishes_at`. None from an older AgentMind. Version 0.8.7 says it as
     /// `wishes`: its wishes belong to projects, so it would show ours wrongly. Without the name each keeps its own (ADR 0041).
     #[serde(default)]
     pub wish_lists: Option<i64>,
-    /// Its sessions that are a control room. Only the person's own computers hear it. None from an older AgentMind, which
+    /// Its sessions that are a control room. None from an older AgentMind, which
     /// would only hang up when a control room wants something of a session there.
     #[serde(default)]
     pub leads: Option<Vec<Lead>>,
-    /// It shows the tasks that its sessions suggest to the person's own computers, and starts them there.
+    /// It shows the tasks that its sessions suggest, and starts them.
     #[serde(default)]
     pub suggests: bool,
     /// An older AgentMind would only hang up when it is asked, as with the next ones.
@@ -91,7 +94,7 @@ pub struct Live {
     pub tells_context: bool,
     #[serde(default)]
     pub takes_files: bool,
-    /// It names what git ignores. False for a computer that it does not call its own.
+    /// It names what git ignores.
     #[serde(default)]
     pub lists_ignored: bool,
     #[serde(default)]
@@ -102,17 +105,17 @@ pub struct Live {
     /// Its sessions can write in an exchange with one of another device.
     #[serde(default)]
     pub replies: bool,
-    /// Another agent can go on with a session of it, for a computer of the same person.
+    /// Another agent can go on with a session of it.
     #[serde(default)]
     pub hands_over: bool,
     /// It compares a session with another branch, and says how far its commits went. An older AgentMind would hang up.
     #[serde(default)]
     pub compares: bool,
-    /// It shows what runs in the background of its sessions, ends it, and names their branches. False for a computer that it
-    /// does not call its own, and None from an older AgentMind, which would only hang up.
+    /// It shows what runs in the background of its sessions, ends it, and names their branches. False from one before 0.9.0 that
+    /// does not call this device its own, and None from an older one, which would only hang up.
     #[serde(default)]
     pub shows: Option<bool>,
-    /// How much of its subscriptions is used. Only the person's own computers hear it.
+    /// How much of its subscriptions is used. `Limit::agent` is the id of an added account, which `accounts` has.
     #[serde(default)]
     pub limits: Vec<Limit>,
     /// The requests from the computer that asks that went into a running turn there, and that the agent has not read yet.
@@ -122,17 +125,46 @@ pub struct Live {
     /// The sessions whose agent does not answer there, so nobody knows what they do. An older AgentMind leaves them out.
     #[serde(default)]
     pub unknown: Vec<String>,
-    /// It runs a terminal for the computer that asks: `std::env::consts::OS` there. Empty when it does not call that one its
-    /// own, and None from an older AgentMind.
+    /// It runs a terminal for the computer that asks: `std::env::consts::OS` there. Empty from one before 0.9.0
+    /// that does not call this device its own, and None from an older one.
     #[serde(default)]
     pub system: Option<String>,
     /// The sessions that wait there until another program lets go of them, to go on in AgentMind, and with a reason those
-    /// that could not. Only the person's own computers hear it. None from an older AgentMind, which cannot do that.
+    /// that could not. None from an older AgentMind, which cannot do that.
     #[serde(default)]
     pub coming: Option<BTreeMap<String, Option<String>>>,
     /// The version of its AgentMind. One from before 0.2 says none.
     #[serde(default)]
     pub version: String,
+    /// It takes `Ask::Do` and what comes with that. One before 0.9.0 would only hang up, and says nothing of the fields below.
+    #[serde(default)]
+    pub does_all: bool,
+    /// What its agents want and only a person can allow, there or on any connected device.
+    #[serde(default)]
+    pub approvals: Vec<Wants>,
+    /// By the name of the agent, as far as anybody asked whose they are: the usual one first.
+    #[serde(default)]
+    pub accounts: Vec<(String, Vec<Login>)>,
+    /// Which of them its sessions have, by their ids. One that is not here says nothing.
+    #[serde(default)]
+    pub whose: BTreeMap<String, Option<String>>,
+    /// The sessions whose agent may start others without a question.
+    #[serde(default)]
+    pub starts_alone: Vec<String>,
+    /// The sessions of which a new one can begin as a copy, where the agent alone does not tell.
+    #[serde(default)]
+    pub copies: Vec<String>,
+}
+
+/// An approval, see `messaging::Approval`.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Wants {
+    pub id: i64,
+    pub session: String,
+    /// The title of the session that a control room wants to lead. None: it wants to start one by the `plan`.
+    pub leads: Option<String>,
+    pub plan: Option<Plan>,
+    pub at: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,8 +191,8 @@ pub struct LiveSession {
     /// Why its follow-ups wait although it is free. An older AgentMind does not say.
     #[serde(default)]
     pub paused: Option<Paused>,
-    /// A follow-up can go into its running turn. An older AgentMind does not say, and lets those of the person's own computers
-    /// go there by themselves.
+    /// A follow-up can go into its running turn. An older AgentMind does not say, and lets those of a computer that it
+    /// calls its own go there by themselves.
     #[serde(default)]
     pub joins: bool,
     #[serde(default)]
@@ -171,13 +203,12 @@ pub struct LiveSession {
     /// The turn went on after a stop, and what is known about it.
     #[serde(default)]
     pub still: Option<String>,
-    /// From another device of its person, like `answers`. An older AgentMind does not say, and then the page finds out.
+    /// From another device, like `answers`. An older AgentMind does not say, and then the page finds out.
     #[serde(default)]
     pub stops: bool,
     #[serde(default)]
     pub answers: bool,
-    /// AgentMind runs its program there, and can let it go. Like the next one only for the person's own computers. An older
-    /// AgentMind does not say.
+    /// AgentMind runs its program there, and can let it go. An older AgentMind does not say.
     #[serde(default)]
     pub ours: bool,
     /// Another program there has it open, and the session can go on in AgentMind once that lets go of it.
@@ -186,8 +217,7 @@ pub struct LiveSession {
     /// The commands that go on in the background, each in a few words. An older AgentMind does not say.
     #[serde(default)]
     pub behind: Vec<String>,
-    /// What its sub-agents do now, by their ids without `subagent:`. Only the person's own computers hear it. An older
-    /// AgentMind does not say.
+    /// What its sub-agents do now, by their ids without `subagent:`. An older AgentMind does not say.
     #[serde(default)]
     pub helpers: Vec<(String, Doing)>,
 }
@@ -225,20 +255,17 @@ pub struct Work {
     pub seconds: Option<i64>,
 }
 
-/// What the app does with requests from teammates. An `Err` must mean nothing was started.
+/// What the app does with requests from connected devices. An `Err` must mean nothing was started.
 /// Called on a thread that may block. The defaults refuse everything.
 pub trait Handler: Send + Sync + 'static {
-    /// Whether the person here called that computer their own too.
-    fn trusts(&self, _peer: &Peer) -> bool {
-        false
-    }
     /// Queues a follow-up and returns its queue id. Keep the sender's id with it, so that it ends with a removal.
     fn follow_up(&self, _session: &str, _text: &str, _choice: &Choice, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// `_with` is an agent and one of its accounts here.
     fn new_task(
         &self,
-        _agent: &str,
+        _with: (&str, Option<&str>),
         _folder: &str,
         _text: &str,
         _choice: &Choice,
@@ -246,24 +273,42 @@ pub trait Handler: Send + Sync + 'static {
     ) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// In the folder of that session. Returns the new session id. Only asked for a computer that this one `trusts`.
+    /// In the folder of that session. Returns the new session id.
     fn go_on(
         &self,
         _session: &str,
-        _agent: &str,
+        _with: (&str, Option<&str>),
         _text: &str,
         _choice: &Choice,
         _sender: &Peer,
     ) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-    fn models(&self, _agent: &str) -> Result<Vec<Model>, String> {
+    fn act(&self, _deed: &Deed, _sender: &Peer) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Returns the id of the session that goes on. Can take a minute.
+    fn begin(&self, _session: &str, _text: &str, _how: &How, _sender: &Peer) -> Result<String, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// See `Ask::Moving`.
+    fn moving(&self, _session: &str, _agent: &str, _account: Option<&str>) -> Result<(bool, bool), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// See `Ask::Commands`. Each with what it is for. Can take ten seconds.
+    fn commands(&self, _agent: Option<&str>, _at: &str) -> Result<Vec<(String, String)>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// The events of its log, which only the app can read.
+    fn happened(&self, _session: &str) -> Result<Vec<Value>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    fn models(&self, _agent: &str, _account: Option<&str>) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
     fn session_models(&self, _session: &str) -> Result<Vec<Model>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Only asked for a computer that this one `trusts`.
     fn session_modes(&self, _session: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -271,16 +316,15 @@ pub trait Handler: Send + Sync + 'static {
     fn task_modes(&self, _agent: &str) -> Result<Modes, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// See `Ask::Choose`. Returns `Choices::at` after it. Only asked for a computer that this one `trusts`.
+    /// See `Ask::Choose`. Returns `Choices::at` after it.
     fn choose(&self, _session: &str, _pick: Pick, _on: bool, _ago: u64, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// What the control room `by`, a session of the sender, wants of a session here. Only asked for a computer that this one
-    /// `trusts`. Can take half a minute.
+    /// What the control room `by`, a session of the sender, wants of a session here. Can take half a minute.
     fn lead(&self, _session: &str, _by: &str, _act: &Act, _sender: &Peer) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// See `Ask::Suggestions`. This and the next one are only asked for a computer that this one `trusts`.
+    /// See `Ask::Suggestions`.
     fn suggestions(&self, _session: &str, _open: &[String]) -> Result<Told, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -288,7 +332,7 @@ pub trait Handler: Send + Sync + 'static {
     fn suggested(&self, _session: &str, _id: &str, _start: bool) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Returns `Live::wish_lists` after it. Only asked for a computer that this one `trusts`.
+    /// Returns `Live::wish_lists` after it.
     fn wish(&self, _wish: &Wish, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -296,12 +340,11 @@ pub trait Handler: Send + Sync + 'static {
     fn stop(&self, _session: &str, _turn: &str) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Answers what a picture from `follow` said that the agent asks. Only asked for a computer that this one `trusts`.
+    /// Answers what a picture from `follow` said that the agent asks.
     fn permit(&self, _session: &str, _id: &str, _answer: &Answer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Goes on with a session here once another program lets go of it, or takes that back. Like the next one only asked for a
-    /// computer that this one `trusts`.
+    /// Goes on with a session here once another program lets go of it, or takes that back.
     fn come(&self, _session: &str, _on: bool) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -309,8 +352,7 @@ pub trait Handler: Send + Sync + 'static {
     fn let_go(&self, _session: &str, _sure: bool) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Starts the person's shell in the folder of that session, which prints into `out`. Only asked for a computer that this
-    /// one `trusts`.
+    /// Starts the person's shell in the folder of that session, which prints into `out`.
     fn shell(&self, _session: &str, _mark: &str, _grid: Grid, _out: Arc<Printed>) -> Result<Box<dyn Program>, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -342,8 +384,7 @@ pub trait Handler: Send + Sync + 'static {
     fn context(&self, _session: &str) -> Result<Option<Breakdown>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// `open` has the ids of those whose output is wanted. This and the next two are only asked for a computer that this one
-    /// `trusts`.
+    /// `open` has the ids of those whose output is wanted.
     fn background(&self, _session: &str, _open: &[String]) -> Result<Behind, String> {
         Err(NOT_ACCEPTED.into())
     }
@@ -380,26 +421,19 @@ pub trait Handler: Send + Sync + 'static {
     fn step_pictures(&self, _id: &str, _step: &str) -> Pictures {
         Err(NOT_ACCEPTED.into())
     }
-    /// The files below a session's folder, like `files`. A computer that it does not trust gets only what is
-    /// shared with a team, as in `find_file` and `open_file`.
-    fn session_files(&self, _session: &str, _sender: &Peer) -> Result<Vec<String>, String> {
+    /// The files below a session's folder, like `files`. Nothing outside of it, as in `find_file` and `open_file`.
+    fn session_files(&self, _session: &str) -> Result<Vec<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// What `session_files` leaves out, for a computer that it trusts. A folder ends with a slash.
+    /// What `session_files` leaves out. A folder ends with a slash.
     fn ignored(&self, _session: &str, _open: &[String]) -> Result<Vec<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What a text in the file `from`, or in the session when that is empty, names: the path of a file below the folder.
-    fn find_file(&self, _session: &str, _from: &str, _path: &str, _sender: &Peer) -> Result<Option<String>, String> {
+    fn find_file(&self, _session: &str, _from: &str, _path: &str) -> Result<Option<String>, String> {
         Err(NOT_ACCEPTED.into())
     }
-    fn open_file(
-        &self,
-        _session: &str,
-        _path: &str,
-        _known: Option<(SystemTime, u64)>,
-        _sender: &Peer,
-    ) -> Result<Opened, String> {
+    fn open_file(&self, _session: &str, _path: &str, _known: Option<(SystemTime, u64)>) -> Result<Opened, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
@@ -413,7 +447,7 @@ pub trait Handler: Send + Sync + 'static {
     fn move_follow_up(&self, _queued: &str, _before: Option<&str>, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }
-    /// Only asked for a computer that this one `trusts`.
+    /// The follow-up of that computer goes into the running turn.
     fn send_now(&self, _queued: &str, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
     }

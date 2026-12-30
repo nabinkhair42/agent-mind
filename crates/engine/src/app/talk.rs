@@ -2,15 +2,14 @@ use super::work::shown_path;
 use super::{App, Reply, Steps, text};
 use crate::agents::bare;
 use crate::graph::{self, Own, Page, Place, Question};
-use crate::wanted::{NOT_NOW, Starts};
+use crate::wanted::Starts;
 use agentmind::live::MOST_STEPS;
 use agentmind::pictures::Picture;
 use agentmind::store::{Exchange, Party, Store, held};
-use agentmind::team::{from_computer, signed, writer};
 use agentmind::usage::{self, Breakdown};
 use agentmind::{attached, pictures, steps};
-use agentmind_messaging::{self as messaging, Approval, Wants};
-use agentmind_sync::{self as sync, Near};
+use agentmind_messaging::{self as messaging, Approval};
+use agentmind_sync::{self as sync, Answered, Deed, Near};
 use std::sync::{Arc, Mutex};
 
 /// One exchange with all that its page shows.
@@ -23,15 +22,6 @@ pub struct Talk {
     pub today: String,
     /// The other device, when its AgentMind is too old for its session to reply.
     pub older: Option<String>,
-}
-
-/// The click of the person for an approval that an agent wants.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Answered {
-    No,
-    Yes,
-    /// Also what this session wants to start from now on, but never without checks.
-    Always,
 }
 
 impl App {
@@ -291,27 +281,22 @@ impl App {
         self.graph()?.store().exchanges(None).map_err(text)
     }
 
-    /// Only after a click of the person, for a session of this device (ADR 0038). `all`: not only in its project. `frees`: it
-    /// may turn on modes without checks.
+    /// Only after a click of the person (ADR 0038). `all`: not only in its project. `frees`: it may turn on modes without
+    /// checks. The device with the session keeps the role.
     pub fn make_lead(&self, session: &str, all: bool, frees: bool) -> Reply<()> {
-        if from_computer(session).is_some() {
-            return Err("This can only be done on the device with the session.".into());
-        }
-        let store = self.graph()?.store();
-        if !messaging::says_who(&store, bare(session)).map_err(text)? {
-            return Err("Its agent does not say which session gives an order, so this one cannot lead. A Copilot session can when it runs in a terminal or in AgentMind.".into());
-        }
-        if !store.make_lead(bare(session), all, frees).map_err(text)? {
-            return Err("This session has no project, so it can only lead in all projects.".into());
-        }
-        drop(store);
-        self.team.tell();
-        Ok(())
+        self.lead(session, Some((all, frees)))
     }
 
-    /// Counts at once here, and on another device of the person as soon as that is online.
+    /// Counts at once on the device with the session, and on another one as soon as that is online.
     pub fn end_lead(&self, session: &str) -> Reply<()> {
-        self.graph()?.store().end_lead(bare(session)).map_err(text)?;
+        self.lead(session, None)
+    }
+
+    fn lead(&self, session: &str, role: Option<(bool, bool)>) -> Reply<()> {
+        if let Some((computer, session)) = self.elsewhere(session)? {
+            return self.act(&computer, Deed::Lead { session, role });
+        }
+        set_lead(&self.graph()?.store(), bare(session), role)?;
         self.team.tell();
         Ok(())
     }
@@ -351,28 +336,10 @@ impl App {
 
     /// What the person clicked for one of `Overview::approvals`. A start can take half a minute.
     pub fn answer_approval(&self, approval: &Approval, said: Answered) -> Reply<()> {
-        let store = Store::open(&self.folders.graph()).map_err(text)?;
-        let allow = || {
-            let open = self.agents.keeper.open(&format!("session:{}", approval.session));
-            let since = open.and_then(|open| open.started_at);
-            messaging::allow(&self.folders.data, &approval.session, &approval.program, since).map_err(text)
-        };
-        let answer = match (&approval.what, &approval.plan) {
-            _ if said == Answered::No => Err(NOT_NOW.into()),
-            (Wants::Lead { .. }, _) => allow().map(|()| String::new()),
-            (Wants::Start(_), None) => return Ok(()),
-            (Wants::Start(_), Some(plan)) => {
-                if said == Answered::Always {
-                    messaging::set_always(&store, &approval.session, true).map_err(text)?;
-                    // It counts for this program until that ends, when AgentMind does not run it.
-                    if !approval.known {
-                        allow()?;
-                    }
-                }
-                return self.starter().allow(approval, plan);
-            }
-        };
-        messaging::answer_approval(&store, approval.id, &answer).map_err(text)
+        match self.elsewhere(&format!("session:{}", approval.session))? {
+            Some((computer, _)) => self.act(&computer, Deed::Click { id: approval.id, said }),
+            None => self.starter().answer(approval, said),
+        }
     }
 
     pub(super) fn starter(&self) -> Starts {
@@ -381,6 +348,9 @@ impl App {
 
     /// Takes back an `Answered::Always`.
     pub fn ask_before_starts(&self, session: &str) -> Reply<()> {
+        if let Some((computer, session)) = self.elsewhere(session)? {
+            return self.act(&computer, Deed::AsksFirst { session });
+        }
         messaging::set_always(&self.graph()?.store(), bare(session), false).map_err(text)
     }
 
@@ -397,7 +367,7 @@ impl App {
                 one.from.is_none() && !one.hidden && !ours
             });
             all.extend(waits.map(|one| Own { at: one.at.unwrap_or(0), text: one.text, pictures: None }));
-            let read = graph::own(&store.conn, &id, own_names(&store, &id)?.as_deref(), false).map_err(text)?;
+            let read = graph::own(&store.conn, &id, false).map_err(text)?;
             let by_itself = |time: &String| ran.iter().any(|(_, at)| at.as_ref() == Some(time));
             all.extend(read.into_iter().filter(|(time, _)| !by_itself(time)).map(|(_, own)| own));
         }
@@ -410,7 +380,7 @@ impl App {
         let mut all = Vec::new();
         for session in sessions {
             let Some(first) = graph::chain(&store.conn, session).map_err(text)?.pop() else { continue };
-            let read = graph::own(&store.conn, &first, own_names(&store, &first)?.as_deref(), true).map_err(text)?;
+            let read = graph::own(&store.conn, &first, true).map_err(text)?;
             all.extend(read.into_iter().map(|(_, own)| own));
         }
         Ok(all)
@@ -434,25 +404,16 @@ impl App {
     }
 }
 
-/// For `graph::own`. An agent on the same device has another name.
-fn own_names(store: &Store, session: &str) -> Reply<Option<Vec<String>>> {
-    if from_computer(session).is_none() {
-        return Ok(None);
+/// `session` is the agent's own id of one of this device, and `role` as in `Deed::Lead`.
+pub(crate) fn set_lead(store: &Store, session: &str, role: Option<(bool, bool)>) -> Reply<()> {
+    let Some((all, frees)) = role else { return store.end_lead(session).map_err(text) };
+    if !messaging::says_who(store, session).map_err(text)? {
+        return Err("Its agent does not say which session gives an order, so this one cannot lead. A Copilot session can when it runs in a terminal or in AgentMind.".into());
     }
-    if let Some((computer, ..)) = store.owner(session).map_err(text)?
-        && store.is_mine(&computer).map_err(text)?
-    {
-        return Ok(None);
+    if !store.make_lead(session, all, frees).map_err(text)? {
+        return Err("This session has no project, so it can only lead in all projects.".into());
     }
-    let mut names: Vec<String> = store.my_name().map_err(text)?.into_iter().collect();
-    for (id, name) in store.computers().map_err(text)?.into_values() {
-        if store.is_mine(&id).map_err(text)? {
-            names.push(name);
-        }
-    }
-    // As that device wrote them.
-    let there = |name: String| writer(&signed("Task", &name, "")?).0.map(String::from);
-    Ok(Some(names.into_iter().filter_map(there).collect()))
+    Ok(())
 }
 
 pub(crate) fn no_steps(near: &Near) -> Option<String> {

@@ -380,22 +380,21 @@ fn nobody_gets_more_rights(lab: &mut Lab) {
     let id = lab.finished("workspace-write");
     lab.says(&id, "one");
     assert_eq!(lab.got("thread/settings/update")["sandboxPolicy"]["type"], "workspaceWrite");
-    // What the person allowed in it is not for a teammate, whose words get a program of their own.
+    // What the person allowed in it is not for a stranger, whose words get a program of their own.
     lab.look(&id);
-    lab.store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let before = lab.starts();
-    enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
+    from_stranger(&lab.store, &id, &sam, "from Sam");
     assert_eq!((lab.deliver(), lab.starts() - before), (1, 1));
     lab.rests(&id);
     let id = lab.finished("danger-full-access");
     lab.says(&id, "one");
     lab.look(&id);
-    enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
+    from_stranger(&lab.store, &id, &sam, "from Sam");
     assert_eq!(lab.deliver(), 0);
     assert!(lab.last(&id).contains("Only the person at that computer"), "{}", lab.last(&id));
     let shop = lab.shop.to_str().unwrap();
-    start_from(&lab.store, &lab.homes, Agent::Codex, shop, &sam, "Begin", &Choice::default()).unwrap();
+    start_from(&lab.store, &lab.homes, (Agent::Codex, None), shop, &sam, "Begin", &Choice::default()).unwrap();
     assert_eq!(lab.got("thread/start"), json!({ "approvalPolicy": "never" }));
 }
 
@@ -485,4 +484,13 @@ fn a_notice_starts_nothing(lab: &Lab, id: &str, other: &str) {
     let notice = queued(&lab.store, id).unwrap().into_iter().find(|one| one.status == "waiting").unwrap();
     agentmind_messaging::remove(&lab.store, id, notice.id).unwrap();
     lab.store.note_states(&States::default()).unwrap();
+}
+
+/// Of a device that is not connected any more: what comes from there has the narrower rights of ADR 0003. One that is connected
+/// has those of the session (ADR 0045).
+fn from_stranger(store: &Store, session: &str, sender: &Peer, text: &str) {
+    let member = "INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING";
+    store.conn.execute(member, [&sender.id]).unwrap();
+    enqueue_from(store, session, sender, text, &Choice::default()).unwrap();
+    store.conn.execute("DELETE FROM computer WHERE id = ?1", [&sender.id]).unwrap();
 }

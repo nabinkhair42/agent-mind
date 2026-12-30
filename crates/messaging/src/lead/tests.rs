@@ -211,11 +211,11 @@ fn the_device_with_the_session_looks_at_the_role() {
     runs::begins(&here, "a", "k").unwrap();
     pc.hear_leads("mac", &[]).unwrap();
     assert!(!give().1);
-    // A device that is not the person's own says what it wants, and a session there takes nothing.
+    // A device that was removed says what it wants, and a session there takes nothing.
     pc.hear_leads("mac", &mac.own_leads().unwrap()).unwrap();
-    pc.set_mine("mac", false).unwrap();
+    pc.update_team(&[], &["mac".into()]).unwrap();
     assert_eq!(role(&pc, "session:@1/a", "c", "tell:1", true).unwrap(), (None, false));
-    mac.set_mine("pc", false).unwrap();
+    mac.update_team(&[], &["pc".into()]).unwrap();
     let refused = direct(&mac, &room(), "session:@1/c", &Act::Stop, Duration::ZERO);
     assert_eq!(refused.unwrap_err().to_string(), NO_ROLE);
     drop((mac, pc));

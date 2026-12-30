@@ -203,7 +203,7 @@ fn only_skills_are_offered_within_a_text_and_in_a_new_task(cx: &mut TestAppConte
             chooser.commands = Some(Ok(vec![Command { name: "compact".into(), about: String::new() }]));
             assert_eq!(why(chooser).unwrap(), "Claude Code takes none from here");
             chooser.aim(Some(task(Agent::Claude, "made-up")), window, cx);
-            assert_eq!(why(chooser).unwrap(), "Only on this device");
+            assert_eq!(why(chooser).unwrap(), "Looking for commands", "its device has some too");
             chooser.aim(None, window, cx);
             assert_eq!(why(chooser).unwrap(), "Choose a project first");
         });

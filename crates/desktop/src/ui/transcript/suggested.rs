@@ -5,7 +5,7 @@ use super::rows::Row;
 use crate::theme;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::{OpenSession, icons, panel, secret};
-use agentmind_desktop::app::{InConversation, Login, Plan, Stage, Suggested, from_computer, unchecked};
+use agentmind_desktop::app::{InConversation, Login, Plan, Stage, Suggested, unchecked};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::words;
 use gpui_kit::component::button::Button;
@@ -194,9 +194,7 @@ fn row(one: &Suggested, view: &Entity<Transcript>, cx: &App) -> AnyElement {
     let quiet = theme.muted_foreground;
     let Suggested { one: task, .. } = one;
     let name = |what: &str| ElementId::from(format!("{what}-{}", task.id));
-    // Another device never says with whose login it starts.
-    let account = task.plan.as_ref().filter(|_| from_computer(&one.session).is_none());
-    let account = account.and_then(|plan| this.shared.backend.account_of(plan));
+    let account = task.plan.as_ref().and_then(|plan| this.shared.backend.account_of(plan));
     let busy = this.tasks.busy.contains(&task.id) || task.stage == Stage::Starting;
     let open = this.tasks.open.contains(&task.id);
     let began = match &task.stage {

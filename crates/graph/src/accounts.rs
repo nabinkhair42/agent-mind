@@ -2,8 +2,10 @@
 
 use crate::error::Res;
 use crate::ingest::{Agent, read_json};
-use crate::store::held;
+use crate::secrets::clean;
+use crate::store::{clip, held};
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
@@ -38,7 +40,7 @@ pub struct Account {
     named: bool,
 }
 
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Who {
     pub name: String,
     pub email: String,
@@ -48,7 +50,7 @@ pub struct Who {
 }
 
 /// What the agent's program said when it was asked whose login it has.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Whose {
     #[default]
     NotAsked,
@@ -63,8 +65,8 @@ pub enum Whose {
 #[error("The account of this session was removed from AgentMind.")]
 pub struct Removed;
 
-/// Its names can have an address in them, so they stay in the window (ADR 0029).
-#[derive(Clone, PartialEq, Debug, Default)]
+/// Its names can have an address in them, so they stay in the window, here and on the connected devices (ADR 0029).
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Login {
     /// None is the one that the agent has anyway.
     pub id: Option<String>,
@@ -103,6 +105,14 @@ impl Login {
         let name = [&*who.name, &services, &who.email, state].into_iter().find(|name| !name.is_empty());
         let empty = id.is_some() && whose == Whose::Nobody && !known;
         Self { id, name: name.unwrap_or_default().into(), who, whose, empty }
+    }
+
+    /// For what another computer sent.
+    pub fn checked(self) -> Self {
+        let short = |text: &str| clip(&clean(text), 200);
+        let services = self.who.services.iter().take(20).map(|(service, name)| (short(service), short(name))).collect();
+        let who = Who { name: short(&self.who.name), email: short(&self.who.email), services };
+        Self { name: short(&self.name), who, ..self }
     }
 
     /// For where the address stands beside it. Two accounts of one person have the same name there.

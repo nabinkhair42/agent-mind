@@ -15,7 +15,6 @@ const NOW: Patience = Patience::new(Duration::ZERO, Duration::ZERO);
 pub(crate) fn device(path: &Path, sessions: &[&str], other: &str, theirs: &[&str]) -> Store {
     let mut store = Store::open(path).unwrap();
     store.update_team(&[other.into(), "sam".into()], &[]).unwrap();
-    store.set_mine(other, true).unwrap();
     let tx = store.conn.transaction().unwrap();
     for id in sessions {
         put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();

@@ -36,15 +36,12 @@ impl App {
         self.team.ask(computer, async |team| team.files(computer, folder).await).map(showable)
     }
 
-    /// Like `files`. A teammate's computer gives those that git does not ignore and that hold no keys.
+    /// Like `files`, for a session on any device.
     pub fn session_files(&self, session: &str) -> Reply<Vec<String>> {
         match self.elsewhere(session)? {
             Some((computer, there)) => {
                 self.opens_files(&computer)?;
-                self.team
-                    .ask(&computer, async |team| team.session_files(&computer, &there).await)
-                    .map(showable)
-                    .map_err(|why| self.only_mine(&computer, why))
+                self.team.ask(&computer, async |team| team.session_files(&computer, &there).await).map(showable)
             }
             None => self.files(HERE, &folder(&self.graph()?.main, session)?.to_string_lossy()),
         }
@@ -56,7 +53,7 @@ impl App {
         changes::ignored(folder, open).map(showable).map_err(text)
     }
 
-    /// The same for a session elsewhere. Nothing for one of a teammate, and from an older AgentMind.
+    /// The same for a session elsewhere. Nothing from an older AgentMind.
     pub fn session_ignored(&self, session: &str, open: &[String]) -> Reply<Vec<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         if !self.team.one(&computer).is_some_and(|near| near.live.lists_ignored) {
@@ -69,9 +66,7 @@ impl App {
     pub fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.opens_files(&computer)?;
-        self.team
-            .ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
-            .map_err(|why| self.only_mine(&computer, why))
+        self.team.ask(&computer, async |team| team.find_file(&computer, &there, from, path).await)
     }
 
     fn opens_files(&self, computer: &str) -> Reply<()> {
@@ -82,9 +77,7 @@ impl App {
     pub fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.opens_files(&computer)?;
-        self.team
-            .ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
-            .map_err(|why| self.only_mine(&computer, why))
+        self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
     }
 }
 

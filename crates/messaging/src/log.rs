@@ -5,6 +5,7 @@ use super::{Agent, Blocked, Res, SCHEMA, acp, codex, data_folder_of, plugin_aliv
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// In seconds.
@@ -14,7 +15,7 @@ const PAGE: i64 = 500;
 const LONGEST: usize = 300;
 pub(crate) const NO_ANSWER: &str = "It took this and never answered.";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum What {
     Queued,
     Handed,
@@ -91,7 +92,7 @@ impl What {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Event {
     pub id: i64,
     /// The agent's own id of the session. Empty for a task that did not start.

@@ -1,14 +1,17 @@
-//! Several accounts of one agent on this computer (ADR 0029). Nothing about them ever goes to another computer, also not to
-//! the person's own ones.
+//! Several accounts of one agent on this computer (ADR 0029). Their names and limits go to the connected devices,
+//! and never a login.
 
 use super::subscriptions::GOOD;
 use super::{App, Choice, HERE, Reply, hide, text};
+use crate::agents::{Agents, Folders};
 use crate::graph::Agent;
 use agentmind::store::{Store, held};
 use agentmind::suggested::Plan;
+use agentmind::team::from_computer;
 use agentmind::usage;
 use agentmind_messaging as messaging;
 use agentmind_messaging::accounts;
+use agentmind_sync::{How, Near};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -24,6 +27,24 @@ impl App {
     /// window's thread can call it.
     pub fn accounts(&self, agent: Agent) -> Vec<Login> {
         held(&self.accounts).logins(agent)
+    }
+
+    /// The same on `computer`. Empty where it has only one, or does not tell this device.
+    pub fn accounts_on(&self, computer: &str, agent: Agent) -> Vec<Login> {
+        if computer == HERE {
+            return self.accounts(agent);
+        }
+        let near = self.team.one(computer).filter(|near| near.link.online());
+        near.map(|near| accounts_there(&near, agent)).unwrap_or_default()
+    }
+
+    /// Those that a session can work with, on its device.
+    pub fn accounts_for(&self, session: &str, agent: Agent) -> Vec<Login> {
+        match (from_computer(session), self.on(session)) {
+            (None, _) => self.accounts(agent),
+            (_, Some((computer, _))) => self.accounts_on(&computer, agent),
+            _ => Vec::new(),
+        }
     }
 
     fn changed_accounts(&self) {
@@ -61,10 +82,12 @@ impl App {
         Ok(account.id)
     }
 
-    /// Whose login a session begins with. None on another device, and when the agent has only one account.
+    /// Whose login a session begins with. None when the agent has only one account there.
     pub fn account_of(&self, plan: &Plan) -> Option<Login> {
-        let agent = Agent::named(&plan.agent).filter(|_| plan.computer.is_empty())?;
-        held(&self.accounts).login(agent, plan.account.as_deref())
+        let computer = if plan.computer.is_empty() { HERE } else { &plan.computer };
+        let all = self.accounts_on(computer, Agent::named(&plan.agent)?);
+        let several = all.len() > 1;
+        all.into_iter().find(|login| several && login.id == plan.account)
     }
 
     /// Its folder stays, with its login and its sessions.
@@ -154,37 +177,20 @@ impl App {
         words: &str,
         choice: &Choice,
     ) -> Reply<String> {
-        let store = Store::open(&self.folders.graph()).map_err(text)?;
-        let path = agentmind::steps::transcript(&store.conn, session).map_err(text)?.0;
-        let path = path.ok_or("That session is not on this computer.")?;
-        let (agent, own) = (Agent::of_source(&path), accounts::of(&self.folders.data, Path::new(&path)));
-        let to = self.account(agent, account)?;
-        if accounts::same_session(&path) && own.is_ok_and(|own| own != to) {
-            let bare = session.trim_start_matches("session:");
-            let went = messaging::go_on_as(&store, &self.folders.homes(), bare, to.as_ref(), words, choice);
-            self.agents.wake();
-            return went.map(|()| session.into()).map_err(|e| hide(&text(e)));
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            let how = How::As { account: account.map(String::from), name: name.into(), choice: choice.clone() };
+            return self.begin_there(&computer, &there, words, how);
         }
-        // It gets what another agent would get.
-        let task = format!("{}{name}\n\n{words}\n\n{name}:\n", super::GOES_ON);
-        let task = task.clone() + &self.hand_over(session, task.len())?;
-        let folder = super::folder(&self.graph()?.main, session)?;
-        self.start_task(HERE, agent, account, &folder.to_string_lossy(), &task, choice)
+        go_on_as(&self.folders, &self.graph()?.main, &self.agents, session, (account, name), words, choice)
     }
 
-    /// Whether a session of the usual account would go on without the person's own instructions. Can take ten seconds.
-    pub fn lacks_instructions(&self, agent: Agent, account: Option<&str>) -> bool {
-        let usual = if agent == Agent::Copilot { &self.folders.copilot } else { &self.folders.claude };
-        let to = self.account(agent, account).ok().flatten();
-        to.is_some_and(|to| accounts::lacks_instructions(agent, usual, &to.folder))
-    }
-
-    /// Whether another account goes on with the session itself, and not with a quote of it. Reads a file.
-    pub fn goes_whole(&self, session: &str) -> bool {
-        let path = self.graph().ok().and_then(|graph| {
-            agentmind::steps::transcript(&graph.store().conn, session).ok().and_then(|(path, _)| path)
-        });
-        path.is_some_and(|path| accounts::same_session(&path))
+    /// Whether another account goes on with the session itself, and not with a quote of it, and whether it would do so without the
+    /// person's own instructions, which only one of the usual account can lose. Can take ten seconds.
+    pub fn moving(&self, session: &str, agent: Agent, account: Option<&str>) -> Reply<(bool, bool)> {
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return self.team.ask(&computer, async |team| team.moving(&computer, &there, agent.name(), account).await);
+        }
+        moving(&self.folders, &self.graph()?.main, session, agent, account)
     }
 
     /// The usual account works with the login in this variable in place of the one in its folder.
@@ -197,6 +203,58 @@ impl App {
     }
 }
 
+/// `session` is one of this device, with `session:`, here and below. `to` is the account and how a text names the session.
+pub(crate) fn go_on_as(
+    folders: &Folders,
+    graph: &Mutex<Store>,
+    agents: &Agents,
+    session: &str,
+    (account, name): (Option<&str>, &str),
+    words: &str,
+    choice: &Choice,
+) -> Reply<String> {
+    let store = Store::open(&folders.graph()).map_err(text)?;
+    let path = agentmind::steps::transcript(&store.conn, session).map_err(text)?.0;
+    let path = path.ok_or("That session is not on this computer.")?;
+    let (agent, own) = (Agent::of_source(&path), accounts::of(&folders.data, Path::new(&path)));
+    let to = accounts::chosen(&folders.data, agent, account).map_err(text)?;
+    if accounts::same_session(&path) && own.is_ok_and(|own| own != to) {
+        let bare = session.trim_start_matches("session:");
+        let went = messaging::go_on_as(&store, &folders.homes(), bare, to.as_ref(), words, choice);
+        agents.wake();
+        return went.map(|()| session.into()).map_err(|e| hide(&text(e)));
+    }
+    // It gets what another agent would get.
+    let task = format!("{}{name}\n\n{words}\n\n{name}:\n", super::GOES_ON);
+    let task = task.clone() + &super::queue::hand_over(graph, session, task.len())?;
+    let folder = super::folder(graph, session)?;
+    let folder = super::there(folder.to_str().unwrap_or_default())?;
+    agents.start_in(folders, agent, to.as_ref(), folder, &task, choice).map_err(|e| hide(&text(e)))
+}
+
+pub(crate) fn moving(
+    folders: &Folders,
+    graph: &Mutex<Store>,
+    session: &str,
+    agent: Agent,
+    account: Option<&str>,
+) -> Reply<(bool, bool)> {
+    let path = agentmind::steps::transcript(&held(graph).conn, session).map_err(text)?.0;
+    let usual = if agent == Agent::Copilot { &folders.copilot } else { &folders.claude };
+    let from_usual = path.as_deref().is_some_and(|path| {
+        Agent::of_source(path) == agent && matches!(accounts::of(&folders.data, Path::new(path)), Ok(None))
+    });
+    let to = accounts::chosen(&folders.data, agent, account).map_err(text)?;
+    let lacks = from_usual && to.is_some_and(|to| accounts::lacks_instructions(agent, usual, &to.folder));
+    Ok((path.is_some_and(|path| accounts::same_session(&path)), lacks))
+}
+
+/// Of another device. The names are only shown.
+pub(super) fn accounts_there(near: &Near, agent: Agent) -> Vec<Login> {
+    let all = near.live.accounts.iter().find(|(of, _)| of == agent.name()).map(|(_, all)| &**all);
+    all.unwrap_or_default().iter().take(50).cloned().map(Login::checked).collect()
+}
+
 pub(crate) fn terminal_of(store: &Store, data: &Path, session: &str) -> Vec<(String, String)> {
     let path = agentmind::steps::transcript(&store.conn, session).ok().and_then(|(path, _)| path);
     let account = path.and_then(|path| accounts::of(data, Path::new(&path)).ok().flatten());
@@ -206,7 +264,6 @@ pub(crate) fn terminal_of(store: &Store, data: &Path, session: &str) -> Vec<(Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::Folders;
     use crate::graph::LiveMap;
     use agentmind::live::now;
     use std::fs;
@@ -280,7 +337,7 @@ mod tests {
             ..Plan::default()
         };
         assert_eq!(app.account_of(&plan("")).map(|login| login.full()), name("Zebra (zebra@shop.test)"));
-        assert_eq!(app.account_of(&plan("ben")), None, "that one is on another device");
+        assert_eq!(app.account_of(&plan("ben")), None, "nobody knows that device");
 
         app.remove_account(&work).unwrap();
         assert_eq!(read(), (vec![None, None], vec![(None, Some(10))]), "its sessions stay");

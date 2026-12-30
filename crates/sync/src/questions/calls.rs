@@ -1,5 +1,5 @@
 use super::handler::{Behind, Live, Work};
-use super::{ANY_TIME, Ask, MAX_PICTURE, MOST_OPEN, News, Next, PACE, check, question, said};
+use super::{ANY_TIME, Ask, Deed, How, MAX_PICTURE, MOST_OPEN, News, Next, PACE, check, question, said};
 use crate::contact::why_not;
 use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
@@ -11,6 +11,7 @@ use agentmind::suggested::Told;
 use agentmind::usage::Breakdown;
 use agentmind_changes::{Around, Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
+use serde_json::Value;
 use tokio::time::sleep;
 
 impl Team {
@@ -67,11 +68,12 @@ impl Team {
         &self,
         computer: &str,
         request: &str,
-        agent: &str,
+        (agent, account): (&str, Option<&str>),
         folder: &str,
         text: &str,
         choice: &Choice,
     ) -> Res<String> {
+        self.knows(computer, account).await?;
         let live = if *choice == Choice::default() { None } else { Some(self.live(computer).await?) };
         if let Some(live) = live.filter(|live| !live.chooses || !live.modes && choice.mode.is_some()) {
             let name = self.name_of(computer).await;
@@ -82,7 +84,53 @@ impl Team {
         }
         let (request, agent, folder, text, choice) =
             (request.into(), agent.into(), folder.into(), text.into(), choice.clone());
-        self.ask(computer, &Ask::NewTask { request, agent, folder, text, choice }).await
+        let account = account.map(String::from);
+        self.ask(computer, &Ask::NewTask { request, agent, folder, text, choice, account }).await
+    }
+
+    /// One that is older than its accounts would take the usual one without a word.
+    async fn knows(&self, computer: &str, account: Option<&str>) -> Res<()> {
+        if account.is_none() { Ok(()) } else { self.does_all(computer).await }
+    }
+
+    async fn does_all(&self, computer: &str) -> Res<()> {
+        if self.live(computer).await?.does_all {
+            return Ok(());
+        }
+        Err(format!("{} has an older AgentMind that cannot do this. Update it there.", self.name_of(computer).await)
+            .into())
+    }
+
+    pub async fn act(&self, computer: &str, deed: Deed) -> Res<()> {
+        self.does_all(computer).await?;
+        self.ask(computer, &Ask::Do { deed }).await
+    }
+
+    /// Returns the id there of the session that goes on. `request` works as in `follow_up`.
+    pub async fn begin(&self, computer: &str, request: &str, session: &str, text: &str, how: How) -> Res<String> {
+        self.does_all(computer).await?;
+        let (request, session, text) = (request.into(), session.into(), text.into());
+        self.ask(computer, &Ask::Begin { request, session, text, how }).await
+    }
+
+    /// See `Ask::Moving`.
+    pub async fn moving(&self, computer: &str, session: &str, agent: &str, account: Option<&str>) -> Res<(bool, bool)> {
+        self.does_all(computer).await?;
+        let (session, agent, account) = (session.into(), agent.into(), account.map(String::from));
+        self.ask(computer, &Ask::Moving { session, agent, account }).await
+    }
+
+    /// See `Ask::Commands`. Empty from an older AgentMind, whose sessions take none from here.
+    pub async fn commands(&self, computer: &str, agent: Option<&str>, at: &str) -> Res<Vec<(String, String)>> {
+        if !self.live(computer).await?.does_all {
+            return Ok(Vec::new());
+        }
+        self.ask(computer, &Ask::Commands { agent: agent.map(String::from), at: at.into() }).await
+    }
+
+    pub async fn happened(&self, computer: &str, session: &str) -> Res<Vec<Value>> {
+        self.does_all(computer).await?;
+        self.ask(computer, &Ask::Happened { session: session.into() }).await
     }
 
     pub async fn hands_over(&self, computer: &str) -> Res<()> {
@@ -91,11 +139,7 @@ impl Team {
             return Ok(());
         }
         let name = self.name_of(computer).await;
-        Err(match live.hands_over {
-            true => format!("{name} does not know that this device is yours. Choose “My device” for this one there."),
-            false => format!("{name} has an older AgentMind that cannot do this. Update it there."),
-        }
-        .into())
+        Err(format!("{name} has an older AgentMind that cannot do this. Update it there.").into())
     }
 
     /// Returns the new session id. `request` works as in `follow_up`.
@@ -104,22 +148,25 @@ impl Team {
         computer: &str,
         request: &str,
         session: &str,
-        agent: &str,
+        (agent, account): (&str, Option<&str>),
         text: &str,
         choice: &Choice,
     ) -> Res<String> {
         self.hands_over(computer).await?;
+        self.knows(computer, account).await?;
         let (request, session, agent, text, choice) =
             (request.into(), session.into(), agent.into(), text.into(), choice.clone());
-        self.ask(computer, &Ask::GoOn { request, session, agent, text, choice }).await
+        let account = account.map(String::from);
+        self.ask(computer, &Ask::GoOn { request, session, agent, text, choice, account }).await
     }
 
     /// Empty from an older AgentMind.
-    pub async fn models(&self, computer: &str, agent: &str) -> Res<Vec<Model>> {
+    pub async fn models(&self, computer: &str, agent: &str, account: Option<&str>) -> Res<Vec<Model>> {
+        self.knows(computer, account).await?;
         if !self.live(computer).await?.chooses {
             return Ok(Vec::new());
         }
-        self.ask(computer, &Ask::Models { agent: agent.into() }).await
+        self.ask(computer, &Ask::Models { agent: agent.into(), account: account.map(String::from) }).await
     }
 
     /// Empty from one that takes no mode from here.
@@ -152,7 +199,7 @@ impl Team {
     pub async fn lead(&self, computer: &str, session: &str, by: &str, act: &Act) -> Res<String> {
         if self.live(computer).await?.leads.is_none() {
             let name = self.name_of(computer).await;
-            return Err(format!("{name} has an older AgentMind, or does not call this device its own.").into());
+            return Err(format!("{name} has an older AgentMind that cannot do this. Update it there.").into());
         }
         self.ask(computer, &Ask::Lead { session: session.into(), by: by.into(), act: act.clone() }).await
     }
@@ -327,5 +374,7 @@ pub enum Delivery {
 }
 
 fn no_mode(name: &str) -> String {
-    format!("{name} takes no mode from this device. Choose “My device” for this one there, or send it without a mode.")
+    format!(
+        "{name} has an older AgentMind that takes no mode from this device. Update it there, or send it without a mode."
+    )
 }

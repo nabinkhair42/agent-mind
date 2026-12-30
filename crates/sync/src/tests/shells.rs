@@ -32,14 +32,10 @@ impl Program for Runs {
 
 #[derive(Clone, Default)]
 struct Shells {
-    mine: Arc<AtomicBool>,
     all: Arc<Mutex<Vec<Arc<Stand>>>>,
 }
 
 impl Handler for Shells {
-    fn trusts(&self, _: &Peer) -> bool {
-        self.mine.load(Ordering::SeqCst)
-    }
     fn shell(&self, session: &str, _: &str, grid: Grid, out: Arc<Printed>) -> Result<Box<dyn Program>, String> {
         if session != "s" {
             return Err("that session is not on this computer".into());
@@ -102,22 +98,9 @@ async fn is_here(seen: &Seen) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_device_of_the_person_gets_a_shell_and_loses_it_at_once() {
+async fn a_shell_ends_at_once_with_the_connection_that_a_person_cuts() {
     let net = Net::new();
     let (app, ana, ben) = two(&net).await;
-    let teammate = show(&ben, &ana.id(), "s", Duration::ZERO);
-    eventually("a no", async || teammate.last().starts_with("refused")).await;
-    assert!(teammate.last().contains("Choose “My device” for this one there."), "{}", teammate.last());
-    // It does not depend on what ben asks before.
-    let (conn, _) = ben.connect(&ana.id(), ASK).await.unwrap();
-    let (mut tx, mut rx) = conn.open_bi().await.unwrap();
-    let wanted =
-        crate::shells::Wanted { id: "one".into(), session: "s".into(), mark: "mark".into(), grid: GRID, has: None };
-    send(&mut tx, &Ask::Shell(wanted)).await.unwrap();
-    let answer: Result<(String, u64), String> = receive(&mut rx, 4096, MESSAGE_WAIT).await.unwrap();
-    assert!(answer.is_err() && held(&app.all).is_empty(), "nothing was started");
-
-    app.mine.store(true, Ordering::SeqCst);
     let seen = show(&ben, &ana.id(), "s", Duration::ZERO);
     is_here(&seen).await;
     assert_eq!(seen.last(), format!("here: {}", std::env::consts::OS));
@@ -132,13 +115,6 @@ async fn only_a_device_of_the_person_gets_a_shell_and_loses_it_at_once() {
     })
     .await;
 
-    app.mine.store(false, Ordering::SeqCst);
-    ana.set_mine(&ben.id(), false).await.unwrap();
-    assert!(stand.ended.load(Ordering::SeqCst), "when the call returns");
-    eventually("ben to hear why", async || seen.last().contains("Choose “My device”")).await;
-    assert_eq!(held(&app.all).len(), 1);
-
-    app.mine.store(true, Ordering::SeqCst);
     for act in ["disconnect", "remove"] {
         let seen = show(&ben, &ana.id(), "s", Duration::ZERO);
         is_here(&seen).await;
@@ -160,7 +136,6 @@ async fn only_a_device_of_the_person_gets_a_shell_and_loses_it_at_once() {
 async fn nothing_is_lost_or_comes_twice_when_the_connection_breaks() {
     let net = Net::new();
     let (app, ana, ben) = two(&net).await;
-    app.mine.store(true, Ordering::SeqCst);
     let seen = show(&ben, &ana.id(), "s", Duration::ZERO);
     is_here(&seen).await;
     let stand = held(&app.all)[0].clone();
@@ -198,7 +173,6 @@ async fn nothing_is_lost_or_comes_twice_when_the_connection_breaks() {
 async fn a_flood_waits_and_holds_up_nothing_else() {
     let net = Net::new();
     let (app, ana, ben) = two(&net).await;
-    app.mine.store(true, Ordering::SeqCst);
     let seen = show(&ben, &ana.id(), "s", Duration::from_millis(20));
     is_here(&seen).await;
     let stand = held(&app.all)[0].clone();
@@ -238,7 +212,6 @@ async fn a_flood_waits_and_holds_up_nothing_else() {
 async fn each_device_has_only_so_many() {
     let net = Net::new();
     let (app, ana, ben) = two(&net).await;
-    app.mine.store(true, Ordering::SeqCst);
     let mut all = Vec::new();
     for _ in 0..MOST {
         let seen = show(&ben, &ana.id(), "s", Duration::ZERO);

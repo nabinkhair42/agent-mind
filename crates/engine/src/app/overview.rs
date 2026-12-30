@@ -1,7 +1,9 @@
+use super::accounts::accounts_there;
 use super::begin::starts_there;
+use super::suggested::on;
 use super::wishes::{Wishes, wishes};
 use super::work::shown_path;
-use super::{App, Followup, Reply, hide, text};
+use super::{App, Followup, HERE, Reply, hide, text};
 use crate::graph::{self, Agent, Coming, Paused, Session, Starter, State, Waits, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
@@ -12,7 +14,7 @@ use agentmind::store::{Store, Waiting, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
 use agentmind_messaging::{self as messaging, Approval, Blocked, facts::GoesOn};
-use agentmind_sync::{Link, LiveSession, Near};
+use agentmind_sync::{Link, LiveSession, Near, Wants};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,17 +27,9 @@ pub struct Overview {
     pub projects: Vec<String>,
     /// In local time.
     pub today: String,
-    /// The numbers of the person's own other computers.
-    pub own: Vec<i64>,
-    /// What agents want and only the person can allow, the oldest first.
+    /// What agents want and only a person can allow, here and on the other devices, the oldest first.
     pub approvals: Vec<Approval>,
     pub wishes: Wishes,
-}
-
-impl Overview {
-    pub fn is_mine(&self, session: &Session) -> bool {
-        from_computer(&session.id).is_none_or(|n| self.own.contains(&n))
-    }
 }
 
 impl App {
@@ -60,7 +54,11 @@ impl App {
         let agents_working = graph::agents_working(&store.conn, &live).map_err(text)?;
         let computers = store.computers().map_err(text)?;
         *held(&self.numbers) = computers.iter().map(|(n, (id, _))| (*n, id.clone())).collect();
-        *held(&self.left) = self.subscriptions_on(&store.conn, None)?;
+        let mut left = HashMap::from([(HERE.to_string(), self.subscriptions_on(&store.conn, None)?)]);
+        for near in &near {
+            left.insert(near.peer.id.clone(), self.subscriptions_on(&store.conn, Some(&near.peer.id))?);
+        }
+        *held(&self.left) = left;
         let mut queues = self.agents.queues(&store).map_err(text)?;
         let rights = turns::rights(&store.conn).map_err(text)?;
         let (paused, resumes) = (self.agents.paused(&store, &live).map_err(text)?, self.agents.resumes());
@@ -92,7 +90,7 @@ impl App {
             session.started_by = starters
                 .get(&session.id)
                 .and_then(|id| Some(Starter { id: id.clone(), title: titles.get(id)?.clone() }));
-            session.starts = always.contains(session.id.trim_start_matches("session:"));
+            session.starts |= always.contains(session.id.trim_start_matches("session:"));
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
             }
@@ -142,8 +140,6 @@ impl App {
                 if let Some(agent) = session.agent {
                     session.copies = messaging::copies(&store, &homes, agent, &bare, open.is_some()).map_err(text)?;
                 }
-            } else if let Some(agent) = session.agent {
-                session.copies = messaging::facts::copies_there(agent, open.is_some()).unwrap_or(false);
             }
             let queue = queues.remove(&session.id).unwrap_or_default();
             let about = About {
@@ -173,10 +169,13 @@ impl App {
         let apart = apart(&computers, &removed, &near);
         let (apart, sessions) =
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
-        let called_own = |id: &String| near.iter().any(|near| near.mine && near.peer.id == *id);
-        let own = computers.iter().filter(|(_, (id, _))| called_own(id)).map(|(n, _)| *n).collect();
-        let approvals = messaging::approvals(&store).map_err(text)?;
-        let overview = Overview { sessions, apart, projects, today, own, approvals, wishes: wishes(&store)? };
+        let mut approvals = messaging::approvals(&store).map_err(text)?;
+        for near in near.iter().filter(|near| near.link.online()) {
+            // Without an id here, it was removed from the team a moment ago.
+            approvals.extend(near.live.approvals.iter().take(50).filter_map(|one| approval_there(&store, near, one)));
+        }
+        approvals.sort_by(|a, b| a.at.cmp(&b.at));
+        let overview = Overview { sessions, apart, projects, today, approvals, wishes: wishes(&store)? };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }
@@ -239,9 +238,29 @@ fn show_queue(session: &mut Session, queue: &[Followup]) {
     session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
 }
 
-/// None for a device that is not the person's own, and for one with an older AgentMind.
+/// Its session is named as the graph here knows it, and so `App::answer_approval` finds the device.
+fn approval_there(store: &Store, near: &Near, one: &Wants) -> Option<Approval> {
+    let session = store.theirs(&near.peer.id, &one.session).ok()?;
+    let what = match &one.leads {
+        Some(student) => messaging::Wants::Lead { student: student.clone() },
+        // The plan says all of it.
+        None => messaging::Wants::Start(Box::default()),
+    };
+    Some(Approval {
+        id: one.id,
+        session: session.trim_start_matches("session:").into(),
+        what,
+        plan: one.plan.clone().map(|plan| on(&near.peer, plan)),
+        program: String::new(),
+        known: false,
+        waits: true,
+        at: one.at.clone(),
+    })
+}
+
+/// None for a device with an older AgentMind.
 fn coming_there(near: &Near) -> Option<&BTreeMap<String, Option<String>>> {
-    near.live.coming.as_ref().filter(|_| near.mine && near.link.online())
+    near.live.coming.as_ref().filter(|_| near.link.online())
 }
 
 fn come(why: &Option<String>) -> Coming {
@@ -263,7 +282,8 @@ impl<'a> Teammates<'a> {
         let found = from_computer(&session.id).and_then(|n| self.computers.get(&n));
         let Some((computer, name)) = found else { return Asked::Away };
         let near = self.near.iter().find(|near| near.peer.id == *computer);
-        let own = own_id(&session.id);
+        let id = session.id.clone();
+        let own = own_id(&id);
         let branch = self.worktrees.entry(computer).or_insert_with(|| worktrees_on(self.store, computer)).get(own);
         session.worktree = branch.map(|branch| Worktree {
             root: PathBuf::new(),
@@ -284,27 +304,36 @@ impl<'a> Teammates<'a> {
                 }
             }
         }
-        // Only its own person answers it. That computer decides who that is, and takes modes only from its own person too.
-        session.answers &= near.is_some_and(|near| near.mine || near.live.modes);
-        if let Some(near) = near.filter(|near| near.mine && near.link.online()) {
+        // An older AgentMind takes neither an answer nor a mode from everybody.
+        session.answers &= near.is_some_and(|near| near.live.modes);
+        if let Some(near) = near.filter(|near| near.link.online()) {
+            let live = &near.live;
+            session.older = !live.does_all;
             session.others = starts_there(near);
+            session.starts = live.starts_alone.iter().any(|id| id == own);
+            if let Some(agent) = session.agent {
+                let copies = messaging::facts::copies_there(agent, open.is_some());
+                session.copies = live.does_all && copies.unwrap_or_else(|| live.copies.iter().any(|id| id == own));
+                let account = live.whose.get(own);
+                session.account =
+                    account.and_then(|id| accounts_there(near, agent).into_iter().find(|login| login.id == *id));
+            }
         }
         session.coming = near.and_then(coming_there).and_then(|coming| coming.get(own_id(&session.id))).map(come);
         let able = self.moves(session);
         (session.moves, session.ours) = (session.moves && able, session.ours && able);
-        session.shows = near.is_some_and(|near| near.mine || near.live.shows == Some(true));
-        // It takes a mode from its own person's devices only. An older AgentMind lets everything wait.
+        session.shows = near.is_some_and(|near| near.live.shows == Some(true));
+        // An older AgentMind that calls this device its own takes a mode from it. One before that lets everything wait.
         session.foreign = near.is_some_and(|near| near.live.joined.is_some() && !near.live.modes);
         session.system = self
             .systems
             .entry(computer)
             .or_insert_with(|| {
-                let online = near.filter(|near| near.link.online());
-                let told = match online {
+                match near.filter(|near| near.link.online()) {
+                    // Empty from an older AgentMind that opens no terminal for this device.
                     Some(near) => near.live.system.clone().filter(|system| !system.is_empty()),
-                    None => system_of(self.store, computer),
-                };
-                told.or_else(|| near.is_some_and(|near| near.mine).then(String::new))
+                    None => system_of(self.store, computer).or(Some(String::new())),
+                }
             })
             .clone();
         session.computer = Some(name.clone());
@@ -345,7 +374,7 @@ pub(super) fn finished_there(session: &mut Session, near: &Near) -> Asked {
     if let Some(why) = stuck.and_then(|(why, _)| Blocked::named(why)).filter(|_| session.goes_on) {
         (session.goes_on, session.blocked) = (false, Some(why.to_string()));
     }
-    session.goes_on |= near.mine && near.live.again.iter().any(|again| again == own);
+    session.goes_on |= near.live.again.iter().any(|again| again == own);
     Asked::Yes
 }
 

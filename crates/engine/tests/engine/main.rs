@@ -58,11 +58,11 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     together::an_older_session_gets_what_it_lacks(&here);
     together::a_session_there_says_who_can_go_on(&here, &ben);
     together::it_sees_this_computer_too(&other, &their_changes);
-    together::only_an_own_device_can_do_more(&other, &their_changes);
+    together::another_device_goes_on_with_all_agents(&other, &their_changes);
     together::it_follows_the_agents_of_a_session_here(&here, &other, &their_changes);
     together::another_agent_goes_on_for_an_own_device(&here, &other, &their_changes);
     together::two_sessions_talk(&here, &ben, &other);
-    together::a_session_there_goes_on_in_agentmind(&here, &ben, &other);
+    together::a_session_there_goes_on_in_agentmind(&here, &ben);
     together::it_is_removed(&here, &ben, other, &their_changes);
     together::a_broken_network_stops_only_the_team(&here, &ben);
 

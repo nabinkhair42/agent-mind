@@ -77,12 +77,11 @@ pub fn files_cross(root: &Path) {
     assert!([named, &copies[0]].into_iter().all(|path| Path::new(path).starts_with(&folders.data)), "{got:?}");
     assert_eq!((fs::read(named).unwrap(), fs::read(&copies[0]).unwrap()), (b"made up lines".to_vec(), png.to_vec()));
 
-    ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
     let copy = ana.app.keep_picture(png).unwrap().unwrap();
-    ana.app.send(&there, &pictures::with("From my own", &[copy]), &Choice::default()).unwrap();
+    ana.app.send(&there, &pictures::with("And this", &[copy]), &Choice::default()).unwrap();
     until("the second one is there", 10, || texts().len() == 2);
     let (words, copies) = pictures::taken(&texts()[1]);
-    assert_eq!((words.as_str(), fs::read(&copies[0]).unwrap()), ("From my own", png.to_vec()));
+    assert_eq!((words.as_str(), fs::read(&copies[0]).unwrap()), ("And this", png.to_vec()));
 }
 
 pub fn files_open(root: &Path) {
@@ -119,39 +118,31 @@ pub fn files_open(root: &Path) {
             all
         })
     };
-    assert_eq!(list().unwrap(), ["cart.rs", "docs/guide.md", "shop.png"]);
+    assert_eq!(list().unwrap(), [".env", "cart.rs", "docs/guide.md", "shop.png"]);
     let find = |from: &str, path: &str| ana.app.find_file(&there, from, path).unwrap();
     assert_eq!(find("docs/guide.md", "../cart.rs").as_deref(), Some("cart.rs"));
     let opened = |path: &str| ana.app.open_file(&there, path, None).unwrap();
     let file = opened("cart.rs");
     assert!(file.what == What::Text { cut: false } && !String::from_utf8(file.bytes).unwrap().contains("hunter2"));
     assert_eq!(opened("shop.png").what, What::Picture);
-    for not in [".env", "../outside.rs", &root.join("outside.rs").to_string_lossy()] {
+    fs::write(root.join("key.pem"), "made up").unwrap();
+    for not in ["../outside.rs", "../key.pem", &root.join("outside.rs").to_string_lossy()] {
         assert_eq!(find("", not), None, "{not}");
-        assert!(matches!(opened(not).what, What::Nothing(why) if why.contains("Not shared")), "{not}");
+        assert!(
+            matches!(opened(not).what, What::Nothing(why) if why.contains("Outside of the shared folder")),
+            "{not}"
+        );
     }
 
     fs::create_dir_all(shop.join(".tool")).unwrap();
     fs::write(shop.join(".tool/plan"), "made up").unwrap();
     let ignored = |open: &[String]| ana.app.session_ignored(&there, open).unwrap();
-    assert!(ignored(&[]).is_empty(), "a teammate gets no name of them");
-
-    ben.app.set_mine(&ben.app.computers()[1].id.clone(), true).unwrap();
-    assert_eq!((ben.app.overview().unwrap().own, ana.app.overview().unwrap().own), (vec![1], vec![]));
-    until("ben's other files open", 20, || find("", "../outside.rs").is_some());
-    assert_eq!(list().unwrap(), [".env", "cart.rs", "docs/guide.md", "shop.png"]);
-    until("ben's hidden folders are named", 20, || ignored(&[]) == [".tool/"]);
+    assert_eq!(ignored(&[]), [".tool/"]);
     assert_eq!(ignored(&[".tool".into()]), [".tool/", ".tool/plan"]);
     let keys = String::from_utf8(opened(".env").bytes).unwrap();
     assert!(keys.contains("[secret removed: value]") && !keys.contains("made up"), "{keys}");
     assert_eq!(find("", &shop.join("cart.rs").to_string_lossy()).as_deref(), Some("cart.rs"));
     assert_eq!(find("docs/guide.md", "../shop.png").as_deref(), Some("shop.png"));
-    fs::write(root.join("key.pem"), "made up").unwrap();
-    let outside = find("", &root.join("outside.rs").to_string_lossy()).unwrap();
-    assert!(outside.ends_with("/outside.rs") && find("", "../outside.rs").as_ref() == Some(&outside));
-    assert_eq!(ana.app.open_file(&there, &outside, None).unwrap().what, What::Text { cut: false });
-    assert_eq!(find("", "../key.pem"), None);
-
     let file = ana.app.open_file(&there, "cart.rs", None).unwrap();
     let text = String::from_utf8(file.bytes).unwrap();
     assert!(
@@ -161,7 +152,4 @@ pub fn files_open(root: &Path) {
     assert_eq!(ana.app.open_file(&there, "cart.rs", file.stamp).unwrap().what, What::Same);
     let picture = ana.app.open_file(&there, "shop.png", None).unwrap();
     assert_eq!((picture.what, &picture.bytes[..]), (What::Picture, png));
-    assert!(
-        matches!(ana.app.open_file(&there, "../key.pem", None).unwrap().what, What::Nothing(why) if why.contains("can hold keys"))
-    );
 }

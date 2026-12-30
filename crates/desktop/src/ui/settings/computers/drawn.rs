@@ -5,7 +5,7 @@ use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::settings::{Page, card, heading, row};
 use crate::ui::{Back, now};
 use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, only_nearby};
-use agentmind_desktop::settings::{beginning, status, time_left};
+use agentmind_desktop::settings::{WHOLE, beginning, status, time_left};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -77,7 +77,7 @@ impl Computers {
                 Some(Act::Disconnect) => "Disconnecting",
                 Some(Act::Reconnect) => "Connecting",
                 Some(Act::Remove) => "Removing",
-                Some(Act::Mine(_)) | None => word,
+                None => word,
             };
             let reconnect = (link == Link::Disconnected).then(|| {
                 let (id, name) = (other.id.clone(), format!("Reconnect {}", other.name));
@@ -96,14 +96,6 @@ impl Computers {
                     let (this, asked) = (this.clone(), asked.clone());
                     Item::new(name, icon, move |window, cx| this.update(cx, |this, cx| act(this, &asked, window, cx)))
                 };
-                let mine = match asked.mine {
-                    true => item("Not my device", assets::IconName::Laptop, |this, asked, window, cx| {
-                        this.act(asked.id.clone(), Act::Mine(false), window, cx)
-                    }),
-                    false => item("My device", assets::IconName::Laptop, |this, asked, window, cx| {
-                        this.ask_if_mine(asked, window, cx)
-                    }),
-                };
                 let disconnect = (!apart).then(|| {
                     item("Disconnect", assets::IconName::Unplug, |this, asked, window, cx| {
                         this.act(asked.id.clone(), Act::Disconnect, window, cx)
@@ -115,12 +107,11 @@ impl Computers {
                         this.ask_to_remove(asked, window, cx)
                     })
                 };
-                [Some(mine), disconnect, Some(remove)].into_iter().flatten().map(Row::Item).collect()
+                [disconnect, Some(remove)].into_iter().flatten().map(Row::Item).collect()
             };
             let button = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some());
             let more = Opens::new(("more", ix), "Device", &cx.entity(), entries, button).anchor(Anchor::TopRight);
             let state = h_flex().gap(theme::NEAR).children(reconnect).child(state(word, &link, cx)).child(more);
-            let note = if other.mine { format!("Your device · {note}") } else { note };
             let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
@@ -201,9 +192,9 @@ impl Computers {
                     (None, Reach::Nearby) if age > CONNECTED => "Without internet, it only works on this network.",
                     _ => "Paste it on the other device.",
                 };
-                (self.invite_note.clone().unwrap_or(Ok(how.into())), Some(shown))
+                (self.invite_note.clone().unwrap_or(Ok(format!("{how} {WHOLE}").into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok("It will see your sessions, and you see its.".into())), None),
+            _ => (self.invite_note.clone().unwrap_or(Ok(WHOLE.into())), None),
         };
         let invite = v_flex()
             .child(row("invite-note", "Invite a device on another network", note, button, cx))
@@ -230,7 +221,7 @@ impl Computers {
             );
         let note = match self.joining {
             true => Ok("Connecting to the other device.".into()),
-            false => self.join_note.clone().unwrap_or(Ok("Its whole team will see your sessions.".into())),
+            false => self.join_note.clone().unwrap_or(Ok(WHOLE.into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
         card(

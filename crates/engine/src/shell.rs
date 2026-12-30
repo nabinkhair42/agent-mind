@@ -100,7 +100,7 @@ impl Start<'_> {
         self.shell(shell.as_deref(), screen, ear, heard)
     }
 
-    /// For another device of the same person, which draws the screen and answers what a program asks of it.
+    /// For another device, which draws the screen and answers what a program asks of it.
     pub(crate) fn far(self, out: Arc<Printed>) -> io::Result<Far> {
         // The library wants a screen. Nobody looks at this one.
         let config = Config { scrolling_history: 0, ..Config::default() };

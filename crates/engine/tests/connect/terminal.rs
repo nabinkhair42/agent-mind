@@ -28,7 +28,7 @@ fn show(from: &Computer, id: &str) -> (Types, Heard) {
 }
 
 pub fn a_shell_on_the_other_device(root: &Path) {
-    println!("A terminal on the person's other device:");
+    println!("A terminal on the other device:");
     let folder = root.join("shop");
     fs::create_dir_all(&folder).unwrap();
     // Nobody else looks for this program while this runs.
@@ -41,15 +41,9 @@ pub fn a_shell_on_the_other_device(root: &Path) {
     until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
     let there = format!("session:@1/{}", session(2));
     let system = || ana.app.overview().unwrap().sessions.iter().find(|s| s.id == there).and_then(|s| s.system.clone());
-    let mine = |mine| ben.app.set_mine(&ben.app.computers()[1].id.clone(), mine).unwrap();
     let says = |heard: &Heard, word: &str| heard.lock().unwrap().1.last().is_some_and(|last| last.contains(word));
     let prints = |heard: &Heard, word: &str| heard.lock().unwrap().0.contains(word);
 
-    assert_eq!(system(), None, "a teammate has no terminal");
-    let (_, heard) = show(&ana, &there);
-    until("a teammate is refused", 10, || says(&heard, "My device"));
-
-    mine(true);
     until("ana knows ben's system", 10, || system().as_deref() == Some(std::env::consts::OS));
     let (types, heard) = show(&ana, &there);
     until("the shell is there", 10, || says(&heard, std::env::consts::OS));
@@ -75,13 +69,13 @@ pub fn a_shell_on_the_other_device(root: &Path) {
     until("something runs", 10, || pid().is_some_and(|pid| pid.parse::<u32>().is_ok()));
     let runs = || Command::new("/bin/kill").args(["-0", &pid().unwrap()]).output().unwrap().status.success();
     assert!(runs());
-    mine(false);
+    let ana_id = ben.app.computers()[1].id.clone();
+    ben.app.disconnect(&ana_id).unwrap();
     until("ben's shell has ended", 2, || !runs());
-    until("ana hears that it was taken back", 10, || says(&heard, "My device"));
-    until("ana has no terminal there any more", 10, || system().is_none());
-
-    mine(true);
-    until("ana knows it again", 10, || system().is_some());
+    // First the connection is only gone, and the next try after ten seconds says why.
+    until("ana hears why", 25, || says(&heard, "not connected"));
+    ben.app.reconnect(&ana_id).unwrap();
+    until("they are connected again", 20, || ana.link() == Some(Link::Online));
     let (types, heard) = show(&ana, &there);
     until("a new shell", 10, || says(&heard, std::env::consts::OS));
     types(Typed::Bytes("exit\r".into()));

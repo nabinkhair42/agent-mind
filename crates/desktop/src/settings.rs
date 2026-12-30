@@ -176,6 +176,10 @@ pub fn searching(Search { found, waited, blocked }: Search) -> &'static str {
     }
 }
 
+/// It stands beside every way to connect, because nothing asks again later (ADR 0045).
+pub const WHOLE: &str =
+    "Whoever you connect can do everything on this computer: open a terminal, run agents, delete sessions.";
+
 /// `here` and `there` are the sizes of the two teams, where 1 is no team, and `removed` how many this one ever removed.
 pub fn sharing(here: usize, there: usize, removed: usize) -> String {
     let joins = match (here > 1, there > 1) {
@@ -189,10 +193,11 @@ pub fn sharing(here: usize, there: usize, removed: usize) -> String {
         ),
         (true, true) => "Both devices already have a team. Two different teams cannot be connected.".into(),
     };
+    let whole = if here > 1 && there > 1 { joins } else { format!("{joins} {WHOLE}") };
     if removed > 0 && there > 1 {
-        format!("{joins} Devices that you removed before will be out of that team.")
+        format!("{whole} Devices that you removed before will be out of that team.")
     } else {
-        joins
+        whole
     }
 }
 

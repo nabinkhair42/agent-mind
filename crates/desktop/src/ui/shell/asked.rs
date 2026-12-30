@@ -197,14 +197,14 @@ impl Shell {
             return;
         };
         let (backend, to, id) = (self.shared.backend.clone(), login.id.clone(), session.id.clone());
-        let usual = session.account.as_ref().is_some_and(|account| account.id.is_none());
-        let agent = session.agent.filter(|_| usual);
+        let agent = session.agent;
         let asked = cx.background_spawn(async move {
-            let lacks = agent.filter(|agent| backend.lacks_instructions(*agent, to.as_deref()));
-            (backend.goes_whole(&id), lacks)
+            let (whole, lacks) = backend.moving(&id, agent?, to.as_deref()).ok()?;
+            Some((whole, agent.filter(|_| lacks)))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (whole, lacks) = asked.await;
+            // Its device says why not once it is asked to do it.
+            let (whole, lacks) = asked.await.unwrap_or((true, None));
             let _ = cx.update(|window, cx| {
                 let mut about = words::other_account(&login.full(), whole);
                 if let Some(agent) = lacks {
@@ -373,7 +373,11 @@ impl Shell {
         let list = self.shared.wishes.read(cx);
         let wishes = sessions.iter().map(|session| list.of(session).len()).sum();
         let moved = sessions.iter().filter(|s| s.moved_from.is_some()).count();
-        let about = words::deleting_all(project, left, moved, self.shared.backend.computers().len() > 1, wishes);
+        let mut there: Vec<_> = sessions.iter().filter_map(|s| words::computer(s)).collect();
+        there.sort_unstable();
+        there.dedup();
+        let about =
+            words::deleting_all(project, left, moved, &there, self.shared.backend.computers().len() > 1, wishes);
         let verb = format!("Delete {}", words::count(sessions.len(), "session"));
         let this = cx.weak_entity();
         parts::asking_to_lose(format!("{verb}?"), about, verb).open(window, cx, move |window, cx| {

@@ -435,7 +435,7 @@ pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
         (None, None) if followup.sending => format!("Sending to {who}"),
         (None, None) => holds(session),
         (None, Some((name, Way::There))) if online && session.foreign && session.state == State::Working => {
-            format!("{}. {name} does not call this device “My device”, so it cannot go in earlier", holds(session))
+            format!("{}. {name} has an older AgentMind, so it cannot go in earlier", holds(session))
         }
         (None, Some((_, Way::There))) if online => holds(session),
         (None, Some((name, Way::Here | Way::Leaving))) if online => format!("On its way to {name}"),

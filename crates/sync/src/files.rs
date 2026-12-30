@@ -180,7 +180,7 @@ impl Team {
         let turn = held(&self.carrying).entry((peer.id.clone(), false)).or_default().clone();
         let _one_at_a_time = turn.lock().await;
         let handler = self.handler.clone();
-        let file = tokio::task::spawn_blocking(move || handler.open_file(&session, &path, known, &peer)).await?;
+        let file = tokio::task::spawn_blocking(move || handler.open_file(&session, &path, known)).await?;
         send(tx, &clean(&file.as_ref().map(|file| (file, file.bytes.len())))?).await?;
         match file {
             Ok(file) => write(tx, &file.bytes).await,

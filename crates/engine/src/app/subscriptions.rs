@@ -1,10 +1,10 @@
-use super::accounts::{Accounts, Whose};
-use super::{App, Login, Reply, hide, text};
+use super::accounts::Whose;
+use super::{App, HERE, Login, Reply, hide, text};
 use crate::graph::Agent;
 use agentmind::live;
 use agentmind::store::held;
 use agentmind::usage::{self, Limit};
-use agentmind::usage_by_time::HERE;
+use agentmind::usage_by_time;
 use agentmind_messaging::accounts;
 use rusqlite::{Connection, Result};
 use std::collections::BTreeMap;
@@ -52,11 +52,13 @@ pub(super) const GOOD: Duration = Duration::from_secs(5 * 60);
 pub(super) static ASKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 impl App {
-    /// First the one with the most left, and last those with nothing. `own` is as in `Login::id`. Only looks at what is
-    /// in memory, so the window's thread can call it.
-    pub fn others(&self, agent: Agent, own: Option<&str>) -> Vec<Other> {
-        let logins = self.accounts(agent).into_iter().filter(|login| login.id.as_deref() != own && !login.empty);
-        by_room(logins.collect(), &held(&self.left), agent, live::now())
+    /// The other accounts that can go on with a session, on its device: first the one with the most left, and last those with
+    /// nothing. `own` is as in `Login::id`. Only looks at what is in memory, so the window's thread can call it.
+    pub fn others(&self, session: &str, agent: Agent, own: Option<&str>) -> Vec<Other> {
+        let logins = self.accounts_for(session, agent).into_iter();
+        let logins = logins.filter(|login| login.id.as_deref() != own && !login.empty).collect();
+        let computer = self.on(session).map_or(HERE.to_string(), |(computer, _)| computer);
+        by_room(logins, held(&self.left).get(&computer).map_or(&[], |left| left), agent, live::now())
     }
 
     /// Only for an agent with several accounts: one that nothing was sent to says it nowhere else. Asks also whose an account
@@ -100,7 +102,7 @@ impl App {
             && let Ok(graph) = self.graph()
             && let Ok(left) = self.subscriptions_on(&graph.adder().conn, None)
         {
-            *held(&self.left) = left;
+            held(&self.left).insert(HERE.into(), left);
         }
         asked
     }
@@ -111,11 +113,12 @@ impl App {
         usage::answered(&mut self.graph()?.adder().conn, agent, account, &answer).map_err(text)
     }
 
-    /// By the number of the computer, as in `usage`. A teammate's never comes here.
+    /// By the number of the computer, as in `usage`.
     pub fn subscriptions(&self) -> Reply<Vec<(i64, Allowance)>> {
         let store = self.graph()?.adder();
         let computers = store.computers().map_err(text)?;
-        let mut left: Vec<_> = self.subscriptions_on(&store.conn, None)?.into_iter().map(|left| (HERE, left)).collect();
+        let mut left: Vec<_> =
+            self.subscriptions_on(&store.conn, None)?.into_iter().map(|left| (usage_by_time::HERE, left)).collect();
         for near in self.team.near() {
             if let Some((n, _)) = computers.iter().find(|(_, (id, _))| *id == near.peer.id) {
                 left.extend(
@@ -126,19 +129,18 @@ impl App {
         Ok(left)
     }
 
-    /// `computer` is None for this one. Another one tells this only when the person there called this computer their own,
-    /// and here it counts only when the person says the same.
+    /// `computer` is None for this one. Nothing of another one while that is offline.
     pub(super) fn subscriptions_on(&self, conn: &Connection, computer: Option<&str>) -> Reply<Vec<Allowance>> {
         let limits = match computer {
             None => usage::limits(conn).map_err(text)?,
             Some(id) => {
-                let near = self.team.one(id).filter(|near| near.mine && near.link.online());
-                near.map(|near| near.live.limits.into_iter().take(20).map(Limit::checked).collect()).unwrap_or_default()
+                let near = self.team.one(id).filter(|near| near.link.online());
+                near.map(|near| near.live.limits.into_iter().take(100).map(Limit::checked).collect())
+                    .unwrap_or_default()
             }
         };
-        // Those of another computer never name an account.
-        let known = computer.is_none().then(|| held(&self.accounts));
-        read(conn, limits, known.as_deref()).map_err(text)
+        let logins = |agent| (agent, self.accounts_on(computer.unwrap_or(HERE), agent));
+        read(conn, limits, &Agent::ALL.map(logins)).map_err(text)
     }
 }
 
@@ -162,16 +164,19 @@ fn by_room(logins: Vec<Login>, left: &[Allowance], agent: Agent, now: i64) -> Ve
     all.into_iter().map(|(.., other)| other).collect()
 }
 
-/// `limits` are sorted by agent and account.
-fn read(conn: &Connection, limits: Vec<Limit>, known: Option<&Accounts>) -> Result<Vec<Allowance>> {
+/// `limits` are sorted by agent and account, and `known` has the accounts of the same computer.
+fn read(conn: &Connection, limits: Vec<Limit>, known: &[(Agent, Vec<Login>)]) -> Result<Vec<Allowance>> {
     let now = live::now();
     let mut clock = conn.prepare_cached("SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')")?;
     let mut all: Vec<Allowance> = Vec::new();
     for limit in limits {
         let of = Agent::named(&limit.agent).map(|agent| (agent, None));
-        let added = || known?.account(&limit.agent).map(|account| (account.agent, Some(&*account.id)));
+        let is = |login: &&Login| login.id.as_deref() == Some(&*limit.agent);
+        let added = || known.iter().find_map(|(agent, all)| Some((*agent, all.iter().find(is)?.id.as_deref())));
         let Some((agent, id)) = of.or_else(added) else { continue };
-        let account = known.and_then(|known| known.login(agent, id));
+        // With only one nobody has to know which one it is.
+        let logins = known.iter().find(|(known, all)| *known == agent && all.len() > 1);
+        let account = logins.and_then(|(_, all)| all.iter().find(|login| login.id.as_deref() == id)).cloned();
         let until = limit
             .until
             .map(|until| Ok::<_, rusqlite::Error>((until, clock.query_row([until], |r| r.get(0))?)))

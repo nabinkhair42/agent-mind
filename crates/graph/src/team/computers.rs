@@ -182,17 +182,10 @@ impl Store {
         Ok(self.meta(&format!("apart:{peer}"))?.map(|who| if who == "here" { Apart::Here } else { Apart::There }))
     }
 
-    /// Notes that the person here says another computer is theirs too. What it sends then counts as typed here. Only
-    /// this computer knows that, and nothing that arrives can change it.
-    pub fn set_mine(&self, peer: &str, mine: bool) -> Result<()> {
-        if mine {
-            return self.set_meta(&format!("mine:{peer}"), "1").map(drop);
-        }
-        self.conn.execute("DELETE FROM meta WHERE key = 'mine:' || ?1", [peer]).map(drop)
-    }
-
-    pub fn is_mine(&self, peer: &str) -> Result<bool> {
-        Ok(self.meta(&format!("mine:{peer}"))?.is_some())
+    /// There is one kind of connected device, which can do everything here (ADR 0045). A removed one can do nothing.
+    pub fn is_connected(&self, peer: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM computer WHERE id = ?1 AND NOT removed)";
+        self.conn.prepare_cached(sql)?.query_row([peer], |r| r.get(0))
     }
 
     pub fn name_peer(&mut self, peer: &str, name: &str) -> Result<()> {

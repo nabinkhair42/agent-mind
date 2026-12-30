@@ -173,8 +173,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     fs::write(&left, "").unwrap();
     assert_eq!((gone(), left.exists()), (1, false));
 
-    let mut store = Store::open(&root.join("graph.db")).unwrap();
-    store.update_team(&["sam".into()], &[]).unwrap();
+    let store = Store::open(&root.join("graph.db")).unwrap();
     let homes = Homes {
         data: root.clone(),
         codex: codex_home.clone(),
@@ -299,7 +298,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
     }
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let theirs =
-        start_from(&store, &homes, Agent::Codex, cwd, &sam, "odd", &mode("read-only")).unwrap_err().to_string();
+        start_from(&store, &homes, (Agent::Codex, None), cwd, &sam, "odd", &mode("read-only")).unwrap_err().to_string();
     assert!(theirs.contains("Only the person at that computer"), "{theirs}");
     assert!(!read("said").contains("odd"));
     for odd in ["--yolo", "a b", "high\"\nsandbox_mode=\"danger-full-access"] {
@@ -602,7 +601,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
                 known(); // The reader takes it out when it finds the transcript written anew and empty.
                 tell(&store, &Homes::default(), None, "/made/up", moded, "from an agent", false).map(drop).unwrap()
             } else {
-                enqueue_from(&store, moded, &sam, "from Sam", &Choice::default()).map(drop).unwrap()
+                from_stranger(&store, moded, &sam, "from Sam")
             }
             assert_eq!(deliver(), 0, "{shows} {teller}");
             let status = queued(&store, moded).unwrap().pop().unwrap().status;
@@ -628,7 +627,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         if let Some(rights) = rights {
             store.conn.execute("INSERT INTO turn(session, rights) VALUES (?1, ?2)", [&id, rights]).unwrap();
         }
-        enqueue_from(&store, &id, &sam, "from Sam", &Choice::default()).unwrap();
+        from_stranger(&store, &id, &sam, "from Sam");
         enqueue(&store, &id, "from here").unwrap();
         assert_eq!(deliver(), 1, "{rights:?}: {:?}", queued(&store, &id));
         let first = queued(&store, &id).unwrap().remove(0);
@@ -659,7 +658,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         fs::write(&file, format!("{meta}\n{before}\n")).unwrap();
         Ingester::new().file(&mut Store::open(&root.join("graph.db")).unwrap(), Agent::Codex, &file).unwrap();
         fs::write(&file, format!("{meta}\n{before}\n{since}\n")).unwrap();
-        enqueue_from(&store, &id, &sam, "from Sam", &Choice::default()).unwrap();
+        from_stranger(&store, &id, &sam, "from Sam");
         let goes = status == "started";
         assert_eq!((deliver(), codex("thread/resume")["threadId"] == *id), (goes as usize, goes), "{since}");
         let now = queued(&store, &id).unwrap().remove(0);
@@ -710,4 +709,13 @@ fn removing_takes_the_add_on_out_of_every_account(root: &Path) {
         fs::remove_file(broken.join("broken")).unwrap();
     }
     fs::remove_file(root.join("changed")).unwrap();
+}
+
+/// Of a device that is not connected any more: what comes from there has the narrower rights of ADR 0003. One that is connected
+/// has those of the session (ADR 0045).
+fn from_stranger(store: &Store, session: &str, sender: &Peer, text: &str) {
+    let member = "INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING";
+    store.conn.execute(member, [&sender.id]).unwrap();
+    enqueue_from(store, session, sender, text, &Choice::default()).unwrap();
+    store.conn.execute("DELETE FROM computer WHERE id = ?1", [&sender.id]).unwrap();
 }

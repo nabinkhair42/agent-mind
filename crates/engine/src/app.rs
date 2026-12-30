@@ -20,22 +20,25 @@ mod work;
 mod wrote;
 
 use accounts::Accounts;
-pub(crate) use accounts::terminal_of;
 pub use accounts::{Login, OUT, Who, Whose};
+pub(crate) use accounts::{go_on_as, moving, terminal_of};
 pub use background::{BackgroundTask, TaskState};
 pub(crate) use background::{behind, end_behind};
 pub use begin::STILL_WORKS;
-pub(crate) use begin::{their_models, their_modes};
+pub(crate) use begin::{edit, fork, their_models, their_modes};
+pub(crate) use delete::delete;
 use devices::{not_shown, too_old};
 pub(crate) use files::there;
 pub use log::Log;
+pub(crate) use log::happened;
 pub use overview::Overview;
 use overview::{apart, own_id};
 pub use pictured::Pictured;
+pub(crate) use queue::{commands, goes_on, is_command};
 pub use subscriptions::{Allowance, Other, Span};
 pub use suggested::{InConversation, Suggested};
-pub use talk::{Answered, Talk};
-pub(crate) use talk::{no_steps, note_old_work};
+pub use talk::Talk;
+pub(crate) use talk::{no_steps, note_old_work, set_lead};
 pub use wishes::{Wish, Wishes, wisher};
 pub use work::{GONE, shown_path, whole};
 pub(crate) use work::{around, branches, changed_files, folder};
@@ -74,9 +77,9 @@ pub use agentmind_messaging::{
     CLAUDE_SILENT, COPY, Command, Event, FollowUps, Given, MAX_BYTES, Plan, REFUSED, RUNNING, VSCODE_OFF, Wants,
     What as Happened, can_answer, loads_alone, no_answer, program, speaker, unsure,
 };
-use agentmind_sync::{self as sync, Near, Network};
+use agentmind_sync::{self as sync, Deed, Near, Network};
 pub use agentmind_sync::{
-    Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
+    Answered, Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
 };
 pub use agentmind_sync::{Opened, Shown, Typed, What};
 use std::collections::{HashMap, HashSet};
@@ -110,8 +113,8 @@ pub struct App {
     numbers: Mutex<HashMap<i64, String>>,
     /// Only this engine changes them.
     accounts: Mutex<Accounts>,
-    /// What is left on this computer, for `others`.
-    left: Mutex<Vec<Allowance>>,
+    /// What is left, for `others`: by the computer, and `HERE` for this one.
+    left: Mutex<HashMap<String, Vec<Allowance>>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -165,7 +168,7 @@ pub struct Detail {
     pub queue: Vec<Followup>,
     /// None when its agent writes down no tokens, or not yet.
     pub usage: Option<Usage>,
-    /// Empty for a teammate's.
+    /// Of the device with the session.
     pub left: Vec<Allowance>,
     /// None for this one.
     pub computer: Option<String>,
@@ -214,8 +217,6 @@ pub struct Computer {
     pub synced_at: String,
     /// It answered just now, so a task can start there.
     pub online: bool,
-    /// This one, or one that the person said is theirs too.
-    pub mine: bool,
 }
 
 fn lock_file(folders: &Folders) -> Reply<File> {
@@ -306,8 +307,8 @@ impl App {
         self.folders.data.clone()
     }
 
-    /// A terminal in the folder of a session on another device of this person. What this returns takes what is
-    /// typed, and only `Typed::End` ends it. It says itself when that device does not call this one "My device". `mark` is as in `Start`.
+    /// A terminal in the folder of a session on another device. What this returns takes what is typed, and only `Typed::End` ends
+    /// it. It says itself when that device has an older AgentMind. `mark` is as in `Start`.
     pub fn shell_there(
         &self,
         session: &str,
@@ -466,20 +467,24 @@ impl App {
         graph.search(query, &apart).map_err(text)
     }
 
-    /// Adds what the person can do when that device is their own.
-    fn only_mine(&self, computer: &str, why: String) -> String {
-        if !why.contains(sync::ONLY_MINE) {
-            return why;
-        }
-        let name = self.team.one(computer).map_or("this".into(), |near| near.peer.name);
-        format!(
-            "{CHANGED_ONLY} If {name} is your own device, choose “My device” for this one there, in Settings under Devices."
-        )
-    }
-
-    /// Refuses at once what a device shows only to those of its own person.
+    /// Refuses at once what an older AgentMind does not show.
     fn shows(&self, computer: &str) -> Reply<()> {
         self.team.one(computer).as_ref().and_then(not_shown).map_or(Ok(()), Err)
+    }
+
+    /// Whether that device does for this one all that it does for itself, so far as it is known. Only an older AgentMind does not.
+    pub(crate) fn does_all(&self, computer: &str) -> Reply<()> {
+        let near = self.team.one(computer).ok_or("That device is not connected.")?;
+        match near.link.problem(&near.peer.name) {
+            Some(why) => Err(why),
+            None if near.live.does_all => Ok(()),
+            None => Err(devices::cannot(&near.peer.name)),
+        }
+    }
+
+    /// Its session changes there, and comes here with what that device tells next.
+    fn act(&self, computer: &str, deed: Deed) -> Reply<()> {
+        self.team.ask(computer, async |team| team.act(computer, deed).await)
     }
 
     /// An older AgentMind on that computer would only hang up.
@@ -487,8 +492,6 @@ impl App {
         self.team.one(computer).as_ref().and_then(too_old).map_or(Ok(()), Err)
     }
 }
-
-const CHANGED_ONLY: &str = "Only the files that this session changed open here.";
 
 impl Drop for App {
     fn drop(&mut self) {

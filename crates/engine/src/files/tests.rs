@@ -72,87 +72,52 @@ fn a_file_is_found_as_a_text_names_it_and_one_with_keys_only_in_the_project() {
 }
 
 #[test]
-fn a_teammate_gets_what_git_keeps_of_the_project_and_nothing_that_holds_keys() {
+fn another_device_gets_all_below_the_folder_and_nothing_outside_of_it() {
     let root = std::env::temp_dir().join(format!("agentmind-shared-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let (shop, web) = (root.join("shop"), root.join("shop").join("web"));
+    let web = root.join("shop").join("web");
     for (path, words) in [
-        ("shop/.gitignore", "notes.txt\nbuild/\n"),
+        ("shop/.git/config", "made up"),
         ("shop/money.rs", "made up"),
         ("shop/web/cart.rs", "made up"),
         ("shop/web/docs/guide.md", "made up"),
-        ("shop/web/.github/ci.yml", "made up"),
-        ("shop/web/.env", "made up"),
-        ("shop/web/key.pem", "made up"),
-        ("shop/web/notes.txt", "made up"),
-        ("shop/web/build/out.js", "made up"),
-        ("plain/a.rs", "made up"),
-        ("plain/.npmrc", "made up"),
-        ("plain/.tool/b.rs", "made up"),
+        ("shop/web/.env", "PORT=zebrafish"),
         ("notes.rs", "made up"),
     ] {
         std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
         std::fs::write(root.join(path), words).unwrap();
     }
-    let made = std::process::Command::new("git").arg("init").arg("-q").arg(&shop).status().unwrap();
-    assert!(made.success());
     #[cfg(unix)]
-    for (from, to) in [("notes.txt", "safe.md"), ("../../notes.rs", "out.rs"), ("..", "up"), ("docs", "more")] {
+    for (from, to) in [("../../notes.rs", "out.rs"), ("..", "up"), ("docs", "more")] {
         std::os::unix::fs::symlink(from, web.join(to)).unwrap();
     }
-    let list = |folder: &Path| {
-        let mut files = shared(folder, None).unwrap();
-        files.retain(|path| !["safe.md", "out.rs", "up", "more"].contains(&path.as_str()));
-        files.sort();
-        files
-    };
-    let opens = |folder: &Path, path: &str| match opened_shared(folder, path, None).what {
-        What::Text { .. } => true,
-        What::Nothing(why) => {
-            assert_eq!(why, NOT_SHARED, "{path}");
-            false
-        }
+    let opens = |path: &str| match opened_there(&web, path, None).what {
+        What::Text { .. } => Ok(()),
+        What::Nothing(why) => Err(why),
         _ => panic!("{path}"),
     };
-    assert_eq!(list(&web), [".github/ci.yml", "cart.rs", "docs/guide.md"]);
     let whole = |path: &str| root.join(path).to_string_lossy().into_owned();
-    for path in ["cart.rs", ".github/ci.yml", &whole("shop/web/docs/guide.md")] {
-        assert!(opens(&web, path), "{path}");
-    }
-    #[cfg(unix)]
-    assert!(opens(&web, "more/guide.md"));
-    for not in [
-        ".env",
-        "key.pem",
-        "notes.txt",
-        "build/out.js",
-        "../money.rs",
-        "docs/../.env",
-        "../.git/config",
-        "safe.md",
-        "out.rs",
-        "up/money.rs",
-        "up/.git/config",
-        "docs",
-        "",
-        &whole("notes.rs"),
-        &whole("shop/money.rs"),
-        &whole("shop/web/.env"),
+    for (path, found) in [
+        ("cart.rs", "cart.rs"),
+        (".env", ".env"),
+        ("docs/guide.md", "docs/guide.md"),
+        (&*whole("shop/web/cart.rs"), "cart.rs"),
+        #[cfg(unix)]
+        ("more/guide.md", "more/guide.md"),
     ] {
-        assert!(!opens(&web, not), "{not}");
-        assert_eq!(find_shared(&web, "", not), None, "{not}");
+        assert_eq!((opens(path), find_there(&web, "", path).as_deref()), (Ok(()), Some(found)), "{path}");
     }
-    assert!(!opens(&shop, ".git/config") && !opens(&shop, ".GIT/config"));
-    assert_eq!(find_shared(&web, "docs/guide.md", "../cart.rs").as_deref(), Some("cart.rs"));
-    assert_eq!(find_shared(&web, "", "web/cart.rs").as_deref(), Some("cart.rs"));
-
-    let plain = root.join("plain");
-    assert_eq!(list(&plain), ["a.rs"]);
-    assert!(opens(&plain, "a.rs") && !opens(&plain, ".npmrc") && !opens(&plain, ".tool/b.rs"));
-    // A repository that git cannot read is not one without git.
-    std::fs::create_dir(plain.join(".git")).unwrap();
-    assert!(shared(&plain, None).is_err() && !opens(&plain, "a.rs"));
-    assert_eq!(shared(&home().unwrap(), None).unwrap_err(), NOT_SHARED);
+    let env = String::from_utf8(opened_there(&web, ".env", None).bytes).unwrap();
+    assert!(env.contains("PORT=[secret removed: value]") && !env.contains("zebrafish"), "{env}");
+    for not in ["../money.rs", "docs/../../money.rs", "../.git/config", "", &whole("notes.rs"), &whole("shop/money.rs")]
+    {
+        assert_eq!((opens(not), find_there(&web, "", not)), (Err(OUTSIDE.into()), None), "{not}");
+    }
+    for not in ["out.rs", "up/money.rs", "gone.rs"] {
+        assert!(opens(not).is_err() && find_there(&web, "", not).is_none(), "{not}");
+    }
+    assert_eq!(find_there(&web, "docs/guide.md", "../cart.rs").as_deref(), Some("cart.rs"));
+    assert_eq!(find_there(&web, "", "web/cart.rs").as_deref(), Some("cart.rs"));
     std::fs::remove_dir_all(root).unwrap();
 }
 

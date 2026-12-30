@@ -257,13 +257,12 @@ fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: 
     lab.store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let theirs = |text: &str| {
-        start_from(&lab.store, &lab.homes, Agent::Claude, project.to_str().unwrap(), &sam, text, &choice).unwrap_err()
+        start_from(&lab.store, &lab.homes, (Agent::Claude, None), project.to_str().unwrap(), &sam, text, &choice)
+            .unwrap_err()
     };
-    lab.store.set_mine("sam", true).unwrap();
-    assert!(theirs("/ship").to_string().contains("cannot start with"));
+    assert!(theirs("/clear").to_string().contains("cannot start with"), "only one that Claude Code has");
     assert!(start_in(&lab.store, &lab.homes, Agent::Claude, project, None, "/ship", &choice).is_err());
     assert_eq!(lab.starts(), before);
-    lab.store.set_mine("sam", false).unwrap();
 
     let id = lab.finished(&[]);
     assert_eq!(names(finished_commands(&lab.store, &lab.homes, &id).unwrap()), ["compact", "ship"]);

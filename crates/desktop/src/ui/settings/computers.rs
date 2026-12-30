@@ -20,7 +20,6 @@ const CONNECTED: Duration = Duration::from_secs(20);
 enum Act {
     Disconnect,
     Reconnect,
-    Mine(bool),
     Remove,
 }
 
@@ -328,18 +327,6 @@ impl Computers {
         );
     }
 
-    /// Agents then do what comes from there without a second thought, so the person says so on purpose.
-    fn ask_if_mine(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let id = computer.id.clone();
-        let name = computer.name.clone();
-        let about = "It can then run commands here, open files of your sessions, and send prompts that count as typed by you. For both ways, do the same there.";
-        parts::asking(format!("Is {name} your own device?"), about, "It is mine").open(window, cx, move |_, cx| {
-            this.update(cx, |this, cx| this.work(id.clone(), Act::Mine(true), cx))
-                .unwrap_or_else(|_| Task::ready(Ok(())))
-        });
-    }
-
     fn act(&mut self, id: String, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let working = self.work(id.clone(), act, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -364,14 +351,12 @@ impl Computers {
             match act {
                 Act::Disconnect => backend.disconnect(&asked),
                 Act::Reconnect => backend.reconnect(&asked),
-                Act::Mine(mine) => backend.set_mine(&asked, mine),
                 Act::Remove => backend.remove(&asked),
             }
         });
         let not = match act {
             Act::Disconnect => "It was not disconnected.",
             Act::Reconnect => "It was not connected.",
-            Act::Mine(_) => "Nothing was changed.",
             Act::Remove => "It was not removed.",
         };
         cx.spawn(async move |this, cx| {

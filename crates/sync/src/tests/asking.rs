@@ -31,31 +31,21 @@ async fn requests_reach_one_computer_once() {
     assert_eq!(
         cat.live(&id).await.unwrap(),
         Live {
-            modes: false,
-            limits: Vec::new(),
-            choices: None,
-            leads: None,
-            wish_lists: None,
-            suggests: false,
-            shows: Some(false),
-            system: Some(String::new()),
-            coming: None,
-            sessions: app
-                .live()
-                .sessions
-                .into_iter()
-                .map(|one| LiveSession { moves: false, joins: false, ..one })
-                .collect(),
+            shows: Some(true),
+            lists_ignored: true,
+            system: Some(std::env::consts::OS.into()),
+            does_all: true,
             ..app.live()
         },
-        "a teammate chooses nothing, and hears nothing about the subscription"
+        "a connected device hears all of it"
     );
     for _ in 0..2 {
-        let started = cat.new_task(&id, "r2", "claude", "/work/shop", "add tests", &Choice::default()).await;
+        let started = cat.new_task(&id, "r2", ("claude", None), "/work/shop", "add tests", &Choice::default()).await;
         assert_eq!(started.unwrap(), "new");
     }
     assert_eq!(app.0.lock().unwrap()[1..], ["cat started claude in /work/shop: add tests"]);
-    let error = cat.new_task(&id, "r3", "claude", "/etc", "x", &Choice::default()).await.unwrap_err().to_string();
+    let error =
+        cat.new_task(&id, "r3", ("claude", None), "/etc", "x", &Choice::default()).await.unwrap_err().to_string();
     assert!(error.contains("not available"), "{error}");
     assert_eq!(
         cat.follow_up(&id, "r4", "s", "fail", &Choice::default()).await,
@@ -83,11 +73,7 @@ async fn requests_reach_one_computer_once() {
             && older.goes_on.is_empty()
             && older.refuses.is_empty()
     );
-    assert_eq!(older.system, None);
-
-    for refused in [cat.come(&id, "s", true).await, cat.let_session_go(&id, "s", true).await] {
-        assert!(refused.unwrap_err().to_string().contains("does not accept"), "only its own person may");
-    }
+    assert!(older.system.is_none() && !older.does_all && older.accounts.is_empty());
     stop(a, running).await;
     assert_eq!(cat.follow_up(&id, "r7", "s", "hi", &Choice::default()).await, Delivery::NotSent(Link::Offline));
 }
@@ -143,14 +129,13 @@ async fn a_teammate_sees_the_changes_of_a_session_and_nothing_else() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
+async fn a_connected_device_does_all_that_its_own_person_does_there() {
     let net = Net::new();
     let got = App::default();
     let ana = net.open("ana", Models(got.clone(), true)).await;
     tokio::spawn(ana.clone().run());
-    let (cat, dan) = (net.open("cat", ()).await, net.open("dan", ()).await);
+    let cat = net.open("cat", ()).await;
     cat.join(&invite(&ana)).await.unwrap();
-    dan.join(&invite(&ana)).await.unwrap();
     let plan = Choice { mode: Some("plan".into()), ..Choice::default() };
 
     assert_eq!(
@@ -158,32 +143,50 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
         Modes { now: known(Agent::Claude, "plan"), all: offered(Agent::Claude), ..Modes::default() }
     );
     assert_eq!(cat.task_modes(&ana.id(), "claude").await.unwrap().all, offered(Agent::Codex));
-    // Kiro is there and has no session yet. The person's own device begins the first one.
-    assert_eq!(cat.models(&ana.id(), "kiro").await.unwrap()[0].name, "Opus of kiro");
+    // Kiro is there and has no session yet. Another device begins the first one.
+    assert_eq!(cat.models(&ana.id(), "kiro", None).await.unwrap()[0].name, "Opus of kiro");
+    assert_eq!(cat.models(&ana.id(), "kiro", Some("kiro-2")).await.unwrap()[0].name, "Opus of kiro for kiro-2");
     assert_eq!(cat.task_modes(&ana.id(), "kiro").await.unwrap().all, offered(Agent::Codex));
-    assert_eq!(cat.new_task(&ana.id(), "r0", "kiro", "/work/shop", "hi", &Choice::default()).await.unwrap(), "new");
-    assert!(dan.models(&ana.id(), "kiro").await.is_err());
-    assert!(dan.new_task(&ana.id(), "r0", "kiro", "/work/shop", "hi", &Choice::default()).await.is_err());
-    got.0.lock().unwrap().clear();
-    assert!(cat.task_modes(&ana.id(), "codex").await.is_err() && dan.task_modes(&ana.id(), "claude").await.is_err());
+    let with = ("kiro", Some("kiro-2"));
+    assert_eq!(cat.new_task(&ana.id(), "r0", with, "/work/shop", "hi", &Choice::default()).await.unwrap(), "new");
+    assert_eq!(got.0.lock().unwrap().split_off(0), ["cat started kiro in /work/shop with kiro-2: hi"]);
+    assert!(cat.task_modes(&ana.id(), "codex").await.is_err());
     assert_eq!(cat.follow_up(&ana.id(), "r1", "s", "hi", &plan).await, Delivery::Done);
-    cat.new_task(&ana.id(), "r2", "claude", "/work/shop", "hi", &plan).await.unwrap();
+    cat.new_task(&ana.id(), "r2", ("claude", None), "/work/shop", "hi", &plan).await.unwrap();
     assert_eq!(*got.0.lock().unwrap(), ["cat to s with plan: hi", "cat started claude in /work/shop with plan: hi"]);
 
-    let go_on = |request: &str| Ask::GoOn {
-        request: request.into(),
-        session: "s".into(),
-        agent: "codex".into(),
-        text: "taxes".into(),
-        choice: Choice::default(),
-    };
     for _ in 0..2 {
-        assert_eq!(cat.ask::<String>(&ana.id(), &go_on("r3")).await.unwrap(), "next");
+        let next = cat.go_on(&ana.id(), "r3", "s", ("codex", None), "taxes", &Choice::default()).await;
+        assert_eq!(next.unwrap(), "next");
     }
-    assert!(dan.ask::<String>(&ana.id(), &go_on("r3")).await.is_err(), "ana checks it herself");
-    let refused = dan.go_on(&ana.id(), "r4", "s", "codex", "taxes", &Choice::default()).await.unwrap_err();
-    assert!(refused.to_string().contains("does not know that this device is yours"), "{refused}");
-    assert_eq!(got.0.lock().unwrap().split_off(2), ["cat has codex go on with s: taxes"]);
+    assert_eq!(got.0.lock().unwrap().split_off(2), ["cat has codex go on with s: taxes"], "once");
+
+    // Each request once, and each deed as itself.
+    let fork = || How::Fork { agent: "claude".into(), at: Some("m1".into()) };
+    for _ in 0..2 {
+        assert_eq!(cat.begin(&ana.id(), "r4", "s", "Try password=zebrafish1", fork()).await.unwrap(), "copy");
+    }
+    assert_eq!(
+        got.0.lock().unwrap().split_off(2),
+        [format!("cat begins from s: Try password=[secret removed: password] {:?}", fork())]
+    );
+    let odd = Choice { mode: Some("--odd mode".into()), ..Choice::default() };
+    let how = How::Edit { at: "m1".into(), choice: odd };
+    assert!(cat.begin(&ana.id(), "r5", "s", "hi", how).await.is_err(), "that is no mode");
+    let deeds = [
+        Deed::Delete { sessions: vec!["s".into(), "t".into()] },
+        Deed::Lead { session: "s".into(), role: Some((true, false)) },
+        Deed::Click { id: 7, said: Answered::Always },
+    ];
+    for deed in &deeds {
+        cat.act(&ana.id(), deed.clone()).await.unwrap();
+    }
+    assert_eq!(got.0.lock().unwrap().split_off(2), deeds.map(|deed| format!("{deed:?}")));
+    assert_eq!(cat.moving(&ana.id(), "s", "claude", Some("claude-2")).await.unwrap(), (true, false));
+    let commands = async |agent, at: &str| cat.commands(&ana.id(), agent, at).await;
+    assert_eq!(commands(None, "s").await.unwrap(), [("review".to_string(), "of s".to_string())]);
+    assert_eq!(commands(Some("claude"), "/work/shop").await.unwrap()[0].1, "of /work/shop");
+    assert!(commands(Some("claude"), "/etc").await.is_err(), "only in a folder that ana offers");
 
     cat.permit(&ana.id(), "s", "p1", &Answer::Allow).await.unwrap();
     cat.permit(&ana.id(), "s", "p1", &Answer::AllowSession).await.unwrap();
@@ -192,41 +195,19 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     let long = cat.permit(&ana.id(), "s", "p1", &says(&"x".repeat(MAX_TEXT))).await;
     assert!(long.unwrap_err().to_string().contains("not valid"));
     assert!(cat.permit(&ana.id(), "s", "p1", &Answer::Deny).await.is_err(), "each answer arrives as itself");
-    assert_eq!(
-        (cat.live(&ana.id()).await.unwrap().limits.len(), dan.live(&ana.id()).await.unwrap().limits.len()),
-        (1, 0)
-    );
+    assert_eq!(cat.live(&ana.id()).await.unwrap().limits.len(), 1);
 
     let pick = || Pick::Mode(known(Agent::Claude, "plan").unwrap());
     assert_eq!(cat.choose(&ana.id(), "s", &pick(), true, 5).await.unwrap(), 7);
     let wish = Wish { id: "0".repeat(32), text: "made up".into(), ..Wish::default() };
     assert_eq!(cat.wish(&ana.id(), wish.clone()).await.unwrap(), 9);
-    assert!(cat.wish(&ana.id(), Wish { id: "short".into(), ..wish.clone() }).await.is_err());
-    assert!(dan.wish(&ana.id(), wish).await.is_err());
-    let refused = dan.choose(&ana.id(), "s", &pick(), true, 5).await.unwrap_err();
-    assert!(refused.to_string().contains("does not accept requests"), "{refused}");
-    assert_eq!(
-        (cat.live(&ana.id()).await.unwrap().choices, dan.live(&ana.id()).await.unwrap().choices),
-        (got.live().choices, None)
-    );
-    let leads = [cat.live(&ana.id()).await.unwrap().leads, dan.live(&ana.id()).await.unwrap().leads];
-    assert_eq!(leads.map(|leads| leads.is_some()), [true, false], "only for the person's own device");
-    let act = agentmind::store::Act::Stop;
-    assert!(dan.lead(&ana.id(), "done", "s", &act).await.is_err());
-    assert_eq!(
-        (cat.live(&ana.id()).await.unwrap().wish_lists, dan.live(&ana.id()).await.unwrap().wish_lists),
-        (Some(9), None)
-    );
+    assert!(cat.wish(&ana.id(), Wish { id: "short".into(), ..wish }).await.is_err());
 
     let Told { tasks, links } = cat.suggestions(&ana.id(), "s", &[]).await.unwrap();
     assert_eq!(links, [("local_1".to_string(), "session:b".to_string())]);
     assert_eq!((tasks.len(), tasks[0].brief.as_str()), (1, "password=[secret removed: password]"));
     cat.suggested(&ana.id(), "s", "task_1", true).await.unwrap();
     assert!(cat.suggested(&ana.id(), "s", "task_1", false).await.is_err());
-    assert!(dan.suggestions(&ana.id(), "s", &[]).await.is_err());
-    assert!(dan.suggested(&ana.id(), "s", "task_1", true).await.is_err());
-    let suggests = [cat.live(&ana.id()).await.unwrap().suggests, dan.live(&ana.id()).await.unwrap().suggests];
-    assert_eq!(suggests, [true, false]);
 
     // What runs in the background: the outputs of those that are asked for, and never where they lie.
     let open = ["one".to_string()];
@@ -239,50 +220,13 @@ async fn a_mode_goes_only_to_a_computer_that_calls_this_one_its_own() {
     assert_eq!(cat.branches(&ana.id(), "s").await.unwrap(), ("cents".into(), "main".into()));
     let many: Vec<String> = (0..=MOST_OPEN).map(|n| n.to_string()).collect();
     assert!(check(&Ask::Background { session: "s".into(), open: many }).is_err());
-    for refused in [
-        dan.background(&ana.id(), "s", &open).await.err(),
-        dan.end_background(&ana.id(), "s", "one").await.err(),
-        dan.branches(&ana.id(), "s").await.err(),
-        dan.ignored(&ana.id(), "s", &[]).await.err(),
-    ] {
-        assert!(refused.unwrap().to_string().contains("does not accept requests"));
-    }
-    let (own, theirs) = (cat.live(&ana.id()).await.unwrap(), dan.live(&ana.id()).await.unwrap());
-    assert_eq!((own.shows, theirs.shows), (Some(true), Some(false)));
-    assert_eq!((own.lists_ignored, theirs.lists_ignored), (true, false));
-    assert_eq!((own.sessions[0].helpers.len(), theirs.sessions[0].helpers.len()), (1, 0));
-    let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
-    assert_eq!((older.shows, older.lists_ignored), (None, false));
-
-    for answer in [Answer::Allow, Answer::AllowSession, says("Red")] {
-        assert!(dan.permit(&ana.id(), "s", "p1", &answer).await.is_err());
-    }
-    assert_eq!(dan.session_modes(&ana.id(), "plan").await.unwrap(), Modes::default());
-    assert!(
-        dan.ask::<Modes>(&ana.id(), &Ask::SessionModes { session: "plan".into() }).await.is_err(),
-        "also when it asks all the same"
-    );
-    assert!(
-        matches!(dan.follow_up(&ana.id(), "r3", "s", "hi", &plan).await, Delivery::Refused(why) if why.starts_with("ana takes no mode from this device"))
-    );
-    assert!(
-        dan.new_task(&ana.id(), "r4", "claude", "/work/shop", "hi", &plan)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("My device")
-    );
-    assert_eq!(dan.follow_up(&ana.id(), "r5", "s", "hi", &Choice::default()).await, Delivery::Done);
-    assert_eq!(got.0.lock().unwrap().len(), 3);
+    assert_eq!(cat.live(&ana.id()).await.unwrap().sessions[0].helpers.len(), 1);
 }
 
 /// Knows models, unless it is older than that.
 struct Models(App, bool);
 
 impl Handler for Models {
-    fn trusts(&self, peer: &Peer) -> bool {
-        peer.name == "cat"
-    }
     fn session_modes(&self, session: &str) -> Result<Modes, String> {
         Ok(Modes { now: known(Agent::Claude, session), all: offered(Agent::Claude), ..Modes::default() })
     }
@@ -291,20 +235,42 @@ impl Handler for Models {
     }
     fn new_task(
         &self,
-        agent: &str,
+        with: (&str, Option<&str>),
         folder: &str,
         text: &str,
         choice: &Choice,
         sender: &Peer,
     ) -> Result<String, String> {
-        self.0.new_task(agent, folder, text, choice, sender)
+        self.0.new_task(with, folder, text, choice, sender)
     }
-    fn go_on(&self, session: &str, agent: &str, text: &str, _: &Choice, sender: &Peer) -> Result<String, String> {
+    fn act(&self, deed: &Deed, _: &Peer) -> Result<(), String> {
+        self.0.0.lock().unwrap().push(format!("{deed:?}"));
+        Ok(())
+    }
+    fn begin(&self, session: &str, text: &str, how: &How, sender: &Peer) -> Result<String, String> {
+        self.0.0.lock().unwrap().push(format!("{} begins from {session}: {text} {how:?}", sender.name));
+        Ok("copy".into())
+    }
+    fn moving(&self, _: &str, _: &str, account: Option<&str>) -> Result<(bool, bool), String> {
+        Ok((account == Some("claude-2"), false))
+    }
+    fn commands(&self, _: Option<&str>, at: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(vec![("review".into(), format!("of {at}"))])
+    }
+    fn go_on(
+        &self,
+        session: &str,
+        (agent, _): (&str, Option<&str>),
+        text: &str,
+        _: &Choice,
+        sender: &Peer,
+    ) -> Result<String, String> {
         self.0.0.lock().unwrap().push(format!("{} has {agent} go on with {session}: {text}", sender.name));
         Ok("next".into())
     }
-    fn models(&self, agent: &str) -> Result<Vec<Model>, String> {
-        Ok(vec![Model { id: "opus".into(), name: format!("Opus of {agent}"), ..Model::default() }])
+    fn models(&self, agent: &str, account: Option<&str>) -> Result<Vec<Model>, String> {
+        let account = account.map_or(String::new(), |account| format!(" for {account}"));
+        Ok(vec![Model { id: "opus".into(), name: format!("Opus of {agent}{account}"), ..Model::default() }])
     }
     fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Result<String, String> {
         self.0.follow_up(session, text, choice, sender)
@@ -359,18 +325,15 @@ impl Handler for Models {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stop_from_the_persons_other_device_or_a_teammates_ends_that_turn_at_once() {
+async fn a_stop_from_another_device_ends_that_turn_at_once() {
     let net = Net::new();
     let app = App::default();
     let ana = net.open("ana", Models(app.clone(), true)).await;
     tokio::spawn(ana.clone().run());
     let cat = net.open("cat", ()).await;
     cat.join(&invite(&ana)).await.unwrap();
-    for mine in [false, true] {
-        ana.set_mine(&cat.id(), mine).await.unwrap();
-        cat.stop(&ana.id(), "s", "t1").await.unwrap();
-        assert!(cat.stop(&ana.id(), "s", "t0").await.unwrap_err().to_string().contains("no t0 in s"));
-    }
+    cat.stop(&ana.id(), "s", "t1").await.unwrap();
+    assert!(cat.stop(&ana.id(), "s", "t0").await.unwrap_err().to_string().contains("no t0 in s"));
     assert!(app.0.lock().unwrap().is_empty(), "a stop is no follow-up");
 }
 
@@ -387,16 +350,16 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
     cat.join(&invite(&ana)).await.unwrap();
     cat.join(&invite(&ben)).await.unwrap();
     let start = async |to: &Team, request: &str, choice: &Choice| {
-        cat.new_task(&to.id(), request, "claude", "/work/shop", "hi", choice).await.map_err(|e| e.to_string())
+        cat.new_task(&to.id(), request, ("claude", None), "/work/shop", "hi", choice).await.map_err(|e| e.to_string())
     };
     let opus = Choice::new(Some("opus"), Some("high"));
 
-    assert_eq!(cat.models(&ana.id(), "claude").await.unwrap()[0].name, "Opus of claude");
-    assert!(cat.models(&ana.id(), "codex").await.unwrap_err().to_string().contains("not available there"));
+    assert_eq!(cat.models(&ana.id(), "claude", None).await.unwrap()[0].name, "Opus of claude");
+    assert!(cat.models(&ana.id(), "codex", None).await.unwrap_err().to_string().contains("not available there"));
     start(&ana, "r1", &opus).await.unwrap();
     assert_eq!(*new.0.lock().unwrap(), ["cat started claude in /work/shop with opus with high: hi"]);
 
-    assert_eq!(cat.models(&ben.id(), "claude").await.unwrap(), []);
+    assert_eq!(cat.models(&ben.id(), "claude", None).await.unwrap(), []);
     let why = start(&ben, "r2", &opus).await.unwrap_err();
     assert_eq!(
         why,
@@ -428,6 +391,7 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
         folder: "/work/shop".into(),
         text: "hi".into(),
         choice: odd,
+        account: None,
     };
     let (conn, _) = cat.connect(&ana.id(), ASK).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
@@ -449,7 +413,7 @@ async fn a_task_for_a_teammate_takes_a_model_unless_that_agentmind_is_older() {
 struct Busy(Arc<AtomicBool>);
 
 impl Handler for Busy {
-    fn new_task(&self, _: &str, _: &str, _: &str, _: &Choice, _: &Peer) -> Result<String, String> {
+    fn new_task(&self, _: (&str, Option<&str>), _: &str, _: &str, _: &Choice, _: &Peer) -> Result<String, String> {
         std::thread::sleep(Duration::from_secs(3));
         Ok("new".into())
     }
@@ -473,7 +437,7 @@ async fn a_slow_task_holds_up_no_follow_up() {
     let id = a.id();
     let begun = Instant::now();
     let task = async {
-        b.new_task(&id, "r1", "claude", "/work/shop", "add tests", &Choice::default()).await.unwrap();
+        b.new_task(&id, "r1", ("claude", None), "/work/shop", "add tests", &Choice::default()).await.unwrap();
         begun.elapsed()
     };
     let others = async {
@@ -717,7 +681,7 @@ fn ran(what: &str) -> agentmind::steps::Step {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
+async fn another_device_follows_an_agent_and_hears_only_what_is_new() {
     let net = Net::new();
     let agent = watch::Sender::new(Picture::default());
     let does = |steps: &[&str]| {
@@ -758,14 +722,14 @@ async fn a_teammate_follows_an_agent_and_hears_only_what_is_new() {
     agent.send_modify(|live| live.permission = Some(asks));
     let asked = next(MESSAGE_WAIT).await.unwrap().1.permission.unwrap();
     assert_eq!(
-        (asked.text.as_str(), asked.open, asked.lasting, asked.asks, asked.reads.len()),
-        ("make", false, None, vec![], 1),
-        "a teammate sees it and cannot answer"
+        (asked.text.as_str(), asked.open, asked.lasting.as_deref(), asked.asks.len()),
+        ("make", true, Some("Bash(make *)"), 1),
+        "it can be answered from there"
     );
     let (command, why) = (serde_json::json!({ "command": "make" }), "It looks risky");
     agent.send_modify(|live| live.blocked = Some(agentmind::live::blocked("b1", "Bash", &command, why)));
     let blocked = next(MESSAGE_WAIT).await.unwrap().1.blocked.unwrap();
-    assert_eq!((blocked.text.as_str(), blocked.open), ("make", false), "nor allow what a check stopped");
+    assert_eq!((blocked.text.as_str(), blocked.open), ("make", true), "and so can what a check stopped");
     assert!(next(Duration::from_secs(1)).await.is_err(), "nothing changed");
     conn.close(0u32.into(), b"");
     eventually("nobody reads for one who left", async || agent.receiver_count() == 0).await;

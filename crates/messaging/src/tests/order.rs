@@ -52,10 +52,14 @@ fn a_paused_queue_keeps_its_order_until_the_person_lets_it_go_on() {
         claude_ended(&store, "a", reason).unwrap();
         assert_eq!((take(&store), file(), turns::paused(&store.conn).unwrap()["a"].why), (None, false, why));
     }
-    enqueue_from(&store, "a", &sam("Sam"), "from outside", &Choice::default()).unwrap();
-    assert_eq!(take(&store), None, "a teammate does not end the pause");
+    let told = signed("Follow-up", "Fix it (session:x) on PC", "from outside").unwrap();
+    enqueue_from(&store, "a", &sam("Sam"), &told, &Choice::default()).unwrap();
+    assert_eq!(take(&store), None, "an agent does not end the pause");
     go_on(&store, "a").unwrap();
     assert!(file());
+    // An agent's words stand before those that wait.
+    let agents = take(&store).unwrap();
+    set_status(&store, "a", agents, "sent").unwrap();
     assert_eq!(take(&store), Some(ids[1]));
     // One that failed holds up the others, and sending it again lets them go on.
     set_status(&store, "a", ids[1], "failed: no").unwrap();
@@ -149,9 +153,10 @@ fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
     store.update_team(&["sam".into()], &[]).unwrap();
     let theirs = enqueue_from(&store, "a", &sam("Sam"), "hi", &Choice::default()).unwrap();
     let command = enqueue_command(&store, "a", "/compact", &Choice::default()).unwrap();
-    for id in [theirs, command, 99] {
+    for id in [command, 99] {
         assert!(send_now(&store, "a", id).is_err());
     }
+    send_now(&store, "a", theirs).unwrap(); // It counts as typed here.
 }
 
 #[test]
@@ -167,7 +172,7 @@ fn sending_again_keeps_the_sender() {
     assert!(send_again(&store, "b", id).is_err(), "another session's");
     let again = send_again(&store, "a", id).unwrap();
     let second = next();
-    assert_eq!((&second["text"], &second["asUser"]), (&first["text"], &false.into()));
+    assert_eq!((&second["text"], &second["asUser"]), (&first["text"], &true.into()));
     claude_done(&store, again, "dropped", "a hook said no").unwrap();
     store.update_team(&[], &["sam".into()]).unwrap();
     assert!(send_again(&store, "a", again).is_err(), "its sender was removed");
@@ -309,8 +314,11 @@ fn a_waiting_follow_up_can_be_changed_and_removed_until_it_is_sent() {
     store.update_team(&["sam".into()], &[]).unwrap();
     let theirs = enqueue_from(&store, "a", &sam("Sam"), "tidy up", &Choice::default()).unwrap();
     let shown = queued(&store, "a").unwrap().pop().unwrap();
-    assert_eq!(shown.from(), Some(("Sam", "tidy up")));
-    assert!(reword(&store, "a", theirs, &shown.text, "mine", false).is_err(), "their words are theirs");
+    assert_eq!((shown.from(), shown.theirs), (None, true));
+    assert!(
+        reword(&store, "a", theirs, &shown.text, "mine", false).is_err(),
+        "only the device that sent them changes them"
+    );
     remove(&store, "a", theirs).unwrap();
 }
 

@@ -1,5 +1,5 @@
 //! The control room: a session that the person made one with a click, and what it may do with their other sessions
-//! (ADR 0038). The device with that session keeps the role, and tells the person's own devices. Each device looks here
+//! (ADR 0038). The device with that session keeps the role, and tells the connected ones. Each device looks here
 //! for the sessions that it has itself.
 
 use super::Store;
@@ -92,7 +92,7 @@ impl Store {
         self.keep_leads(KEY, &leads).map(drop)
     }
 
-    /// What another device says of its sessions. It counts only while the person calls that device their own. The newest
+    /// What another device says of its sessions. It counts until that device is removed. The newest
     /// control room of a project is the only one. Returns whether something changed.
     pub fn hear_leads(&self, computer: &str, theirs: &[Lead]) -> Result<bool> {
         let theirs: Vec<Lead> = theirs.iter().filter(|lead| is_id(&lead.session)).take(100).cloned().collect();
@@ -108,7 +108,7 @@ impl Store {
         let own = self.own_leads()?.into_iter().map(|lead| (format!("session:{}", lead.session), lead));
         let mut all: HashMap<_, _> = own.collect();
         for (n, (computer, _)) in self.computers()? {
-            if self.is_mine(&computer)? {
+            if self.is_connected(&computer)? {
                 let theirs = self.leads_in(&format!("{KEY}:{computer}"))?.into_iter();
                 all.extend(theirs.map(|lead| (format!("session:@{n}/{}", lead.session), lead)));
             }
@@ -117,7 +117,7 @@ impl Store {
     }
 
     /// The role with which one session may lead the other one. Both ids are those of the graph here, with `session:`.
-    /// None for a session of a teammate, on either side.
+    /// None for a session of a device that was removed, on either side.
     pub fn lead_of(&self, leader: &str, student: &str) -> Result<Option<Lead>> {
         if leader == student || !self.is_own(student)? {
             return Ok(None);
@@ -127,10 +127,10 @@ impl Store {
         Ok(fits.then_some(lead))
     }
 
-    /// Whether a session is on a device of the person here.
+    /// Whether a session is on this device or on one that is connected.
     pub fn is_own(&self, node: &str) -> Result<bool> {
         match self.owner(node)? {
-            Some((computer, ..)) => self.is_mine(&computer),
+            Some((computer, ..)) => self.is_connected(&computer),
             None => Ok(node.starts_with("session:") && !node.starts_with("session:@")),
         }
     }
@@ -159,7 +159,6 @@ mod tests {
     fn a_control_room_leads_the_sessions_of_its_person_until_they_take_it_back() {
         let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
         store.update_team(&["mac".into(), "sam".into()], &[]).unwrap();
-        store.set_mine("mac", true).unwrap();
         let tx = store.conn.transaction().unwrap();
         for (id, project) in
             [("a", "shop"), ("b", "shop"), ("c", "blog"), ("@1/m", "shop"), ("@2/s", "shop"), ("z", "")]
@@ -176,28 +175,27 @@ mod tests {
         };
         assert!(!leads("a", "b") && !store.make_lead("z", false, false).unwrap(), "it has no project");
         assert!(store.make_lead("a", false, false).unwrap());
-        assert_eq!(["b", "@1/m", "c", "@2/s", "a"].map(|to| leads("a", to)), [true, true, false, false, false]);
+        assert_eq!(["b", "@1/m", "c", "@2/s", "a"].map(|to| leads("a", to)), [true, true, false, true, false]);
         assert!(!leads("b", "a"), "only one way");
         store.make_lead("b", false, true).unwrap();
         assert!(!leads("a", "b") && leads("b", "a"), "one for each project");
         store.make_lead("a", true, false).unwrap();
-        assert!(leads("a", "c") && leads("b", "a") && !leads("a", "@2/s"));
+        assert!(leads("a", "c") && leads("b", "a") && leads("a", "@2/s"));
         store.end_lead("a").unwrap();
         assert!(!leads("a", "c"));
 
-        // What a device says counts only while it is the person's own, and the newest one wins.
+        // What a device says counts until it is removed, and the newest one wins.
         let there = |session: &str, at| {
             [Lead { session: session.into(), project: Some("project:host/shop".into()), frees: false, at }]
         };
         for (computer, session) in [("mac", "m"), ("sam", "s")] {
             store.hear_leads(computer, &there(session, 5)).unwrap();
         }
-        assert!(leads("@1/m", "b") && !leads("@2/s", "b") && leads("b", "a"));
+        assert!(leads("@1/m", "b") && leads("@2/s", "b") && leads("b", "a"));
+        store.conn.execute("UPDATE computer SET removed = 1 WHERE id = 'sam'", []).unwrap();
+        assert!(!leads("@2/s", "b") && !leads("@1/m", "@2/s"));
         assert!(store.hear_leads("mac", &there("m", crate::live::now() + 5)).unwrap());
         assert!(!leads("b", "a"));
-        store.set_mine("mac", false).unwrap();
-        assert!(!leads("@1/m", "b"));
-        store.set_mine("mac", true).unwrap();
         store.hear_leads("mac", &[]).unwrap();
         assert!(!leads("@1/m", "b"));
     }

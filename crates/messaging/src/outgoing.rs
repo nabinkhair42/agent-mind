@@ -1,7 +1,7 @@
 //! Follow-ups on their way to other computers, and what is known about them there.
 
 use super::delivery::change;
-use super::queue::{GONE, check, chosen, kept, numbered, order, room};
+use super::queue::{GONE, check, check_typed, chosen, kept, numbered, order, room};
 use super::{Outcome, Outgoing, Res, SCHEMA};
 use crate::delivery::UNSURE;
 use crate::exchange::Told;
@@ -15,7 +15,7 @@ pub fn enqueue_to(store: &Store, session: &str, text: &str, choice: &Choice) -> 
 }
 
 pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choice, told: Option<&Told>) -> Res<i64> {
-    check(text)?;
+    if told.is_some() { check(text) } else { check_typed(text) }?;
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
     let (computer, name, _) =

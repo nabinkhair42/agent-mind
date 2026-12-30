@@ -156,8 +156,7 @@ fn sessions_run_over_the_protocol() {
         opencode: root.join("opencode"),
         vscode: root.join("vscode"),
     };
-    let mut store = Store::open(&root.join("graph.db")).unwrap();
-    store.update_team(&["sam".into()], &[]).unwrap();
+    let store = Store::open(&root.join("graph.db")).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     let cwd = project.to_str().unwrap().to_string();
     let source = |path: &str, session: &str| {
@@ -211,7 +210,7 @@ fn sessions_run_over_the_protocol() {
     fs::remove_file(root.join("cursor-agent")).unwrap();
 
     for (agent, name, session, mode, path) in all {
-        let said = start_from(&store, &homes, agent, &cwd, &sam, "Add coupons", &none).unwrap_err().to_string();
+        let said = start_from(&store, &homes, (agent, None), &cwd, &sam, "Add coupons", &none).unwrap_err().to_string();
         assert!(said.contains("Only the person at that computer") && got(name).is_empty(), "{said}");
         assert_eq!(start(&store, &homes, agent, &cwd, "Add coupons", &choose(mode)).unwrap(), session);
         assert_eq!(has(name, "prompt Add coupons"), 1);
@@ -450,7 +449,7 @@ fn sessions_run_over_the_protocol() {
                     end_ours();
                     assert_eq!(now(), Some(free.clone()));
                 }
-                enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
+                from_stranger(&store, session, &sam, "from Sam");
                 deliver(&store, &homes, agent).unwrap();
                 assert!(
                     status(session) == format!("failed: {KEPT}")
@@ -494,7 +493,7 @@ fn sessions_run_over_the_protocol() {
         go_on(&store, session).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert_eq!((has(name, "prompt die"), runs(name)), (1, 2));
-        enqueue_from(&store, session, &sam, "from Sam", &none).unwrap();
+        from_stranger(&store, session, &sam, "from Sam");
         deliver(&store, &homes, agent).unwrap();
         assert!(status(session).contains("Only the person at that computer") && runs(name) == 2, "{}", status(session));
 
@@ -623,4 +622,13 @@ fn sessions_run_over_the_protocol() {
     drop(store);
     // Windows does not remove a program that has only just ended.
     let _ = fs::remove_dir_all(root);
+}
+
+/// Of a device that is not connected any more: what comes from there has the narrower rights of ADR 0003. One that is connected
+/// has those of the session (ADR 0045).
+fn from_stranger(store: &Store, session: &str, sender: &Peer, text: &str) {
+    let member = "INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING";
+    store.conn.execute(member, [&sender.id]).unwrap();
+    enqueue_from(store, session, sender, text, &Choice::default()).unwrap();
+    store.conn.execute("DELETE FROM computer WHERE id = ?1", [&sender.id]).unwrap();
 }

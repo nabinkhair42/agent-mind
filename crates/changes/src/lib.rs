@@ -196,7 +196,7 @@ pub fn files(folder: &Path) -> Res<Vec<String>> {
         return Err(format!("The folder {} does not exist.", visible(&folder.to_string_lossy())).into());
     }
     match Repo::open(folder) {
-        Ok(repo) => repo.files(folder, None),
+        Ok(repo) => repo.files(folder),
         Err(_) => Ok(short_enough(walk(folder).0)),
     }
 }
@@ -242,11 +242,6 @@ fn directly_in(folder: &Path, within: &str) -> Vec<String> {
     named.collect()
 }
 
-/// Fails where git cannot say it. With `only` just that file, by its name in the list, or nothing.
-pub fn git_files(folder: &Path, only: Option<&str>) -> Res<Vec<String>> {
-    Repo::open(folder)?.files(folder, only)
-}
-
 /// What was cut off can end in the middle of a name.
 fn names(listed: &Out) -> Vec<String> {
     split(&listed.out[..listed.out.iter().rposition(|b| *b == 0).unwrap_or(0)])
@@ -266,24 +261,16 @@ fn short_enough(listed: Vec<String>) -> Vec<String> {
 }
 
 impl Repo {
-    fn files(self, folder: &Path, only: Option<&str>) -> Res<Vec<String>> {
+    fn files(self, folder: &Path) -> Res<Vec<String>> {
         // From here git lists only this folder, and names each file relative to it.
         let here = Repo { root: folder.to_path_buf(), ..self };
-        let one = only.map(|path| format!(":(literal){path}"));
-        let list = |what: &[&str]| {
-            let mut args = [&["ls-files", "-z"], what, &["--"]].concat();
-            args.extend(one.as_deref());
-            here.need(&args, LIST_BYTES)
-        };
+        let list = |what: &[&str]| here.need(&[&["ls-files", "-z"], what, &["--"]].concat(), LIST_BYTES);
         let (listed, gone) =
             (list(&["--cached", "--others", "--exclude-standard", "--deduplicate"])?, list(&["--deleted"])?);
         let gone: HashSet<String> = split(&gone.out).into_iter().collect();
         let mut files = names(&listed);
         files.retain(|path| !path.ends_with('/') && !gone.contains(path));
-        let mut files = short_enough(files);
-        // The name of a folder fits all that is in it.
-        files.retain(|path| only.is_none_or(|only| path == only));
-        Ok(files)
+        Ok(short_enough(files))
     }
 }
 

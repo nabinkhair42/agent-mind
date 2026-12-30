@@ -16,6 +16,7 @@ use agentmind::steps::transcript;
 use agentmind::store::Store;
 use agentmind::suggested::{How, Suggested, Told};
 use agentmind_messaging::{self as messaging, Approval, Plan, RUNNING, Wanted, Wants};
+use agentmind_sync::Answered;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -128,23 +129,18 @@ impl Starts {
             }
             Some(name) => {
                 let near = near.iter().find(|near| is(name, &[&near.peer.name, &near.peer.id]));
-                Some(
-                    near.filter(|near| near.mine)
-                        .ok_or("That is none of your person's own devices. Nothing was started.")?,
-                )
+                Some(near.ok_or("That is none of the connected devices. Nothing was started.")?)
             }
             // A project of this device is not on another one.
             None if wanted.folder.is_some() || wanted.project.is_some() || wanted.worktree.is_some() => None,
-            None => near.iter().find(|near| near.mine && near.link.online() && near.peer.id == last.computer),
+            None => near.iter().find(|near| near.link.online() && near.peer.id == last.computer),
         };
         if let Some(near) = there {
             if !near.link.online() {
                 return Err(format!("{} is offline. Nothing was started.", near.peer.name));
             }
-            if wanted.account.is_some() || wanted.worktree.is_some() {
-                return Err(
-                    "Another account and a worktree are only possible on this device. Nothing was started.".into()
-                );
+            if wanted.worktree.is_some() {
+                return Err("A worktree is only possible on this device. Nothing was started.".into());
             }
         }
 
@@ -160,7 +156,14 @@ impl Starts {
         if agent == Agent::Cline {
             return Err("AgentMind cannot start a task with Cline. Nothing was started.".into());
         }
-        let account = if there.is_some() { None } else { self.account(agent, wanted, &last)? };
+        let account = match (there, &wanted.account) {
+            (None, _) => self.account(agent, wanted, &last)?,
+            (Some(_), None) => None,
+            (Some(near), Some(name)) => {
+                let all = near.live.accounts.iter().find(|(of, _)| of == agent.name());
+                named(all.map(|(_, logins)| &**logins).unwrap_or_default(), name)?
+            }
+        };
         let (project, folder) = match there {
             Some(near) => {
                 let key = last.folders.get(&near.peer.id);
@@ -260,8 +263,34 @@ impl Starts {
         Ok(leads || !free && messaging::always(store).map_err(text)?.contains(session))
     }
 
+    /// What the person clicked for an approval of this device. A start can take half a minute.
+    pub fn answer(&self, approval: &Approval, said: Answered) -> Reply<()> {
+        let store = self.store()?;
+        let allow = || {
+            let open = self.agents.keeper.open(&format!("session:{}", approval.session));
+            let since = open.and_then(|open| open.started_at);
+            messaging::allow(&self.folders.data, &approval.session, &approval.program, since).map_err(text)
+        };
+        let answer = match (&approval.what, &approval.plan) {
+            _ if said == Answered::No => Err(NOT_NOW.into()),
+            (Wants::Lead { .. }, _) => allow().map(|()| String::new()),
+            (Wants::Start(_), None) => return Ok(()),
+            (Wants::Start(_), Some(plan)) => {
+                if said == Answered::Always {
+                    messaging::set_always(&store, &approval.session, true).map_err(text)?;
+                    // It counts for this program until that ends, when AgentMind does not run it.
+                    if !approval.known {
+                        allow()?;
+                    }
+                }
+                return self.allow(approval, plan);
+            }
+        };
+        messaging::answer_approval(&store, approval.id, &answer).map_err(text)
+    }
+
     /// After the yes of the person, which counts once: they can say it in the dialog and in the conversation.
-    pub fn allow(&self, approval: &Approval, plan: &Plan) -> Reply<()> {
+    fn allow(&self, approval: &Approval, plan: &Plan) -> Reply<()> {
         let (store, id) = (self.store()?, messaging::approval_id(approval.id));
         if !messaging::click(&store, &approval.session, &id, Some(approval)).map_err(text)? {
             return Ok(());
@@ -309,7 +338,7 @@ impl Starts {
         Ok(Told { tasks: all, links })
     }
 
-    /// The click of the person, on this device or on another one of theirs. Can take half a minute. Nothing happens when it
+    /// The click of the person, on this device or on another one. Can take half a minute. Nothing happens when it
     /// was started or put away before.
     pub fn start_suggestion(&self, session: &str, id: &str) -> Reply<()> {
         let store = self.store()?;
@@ -404,7 +433,8 @@ impl Starts {
         let started = if away {
             let to = [&*plan.computer, &plan.folder, &task];
             let new = self.team.send(to, async |team, id| {
-                team.new_task(&plan.computer, id, agent.name(), &plan.folder, &task, &plan.choice).await
+                let with = (agent.name(), plan.account.as_deref());
+                team.new_task(&plan.computer, id, with, &plan.folder, &task, &plan.choice).await
             });
             new.and_then(|id| store.theirs(&plan.computer, &id).map_err(text))
         } else {
@@ -432,8 +462,7 @@ impl Starts {
     }
 }
 
-pub(crate) const NOT_NOW: &str =
-    "Your person said not now, so nothing was done. Do not ask again without a new reason.";
+const NOT_NOW: &str = "Your person said not now, so nothing was done. Do not ask again without a new reason.";
 
 /// The mode of the session that suggests a task, which is never a yes to one without checks. When that is not known, or works
 /// without them, the first one of the provider, in which it asks before it changes anything.

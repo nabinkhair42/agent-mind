@@ -93,12 +93,12 @@ fn what_nobody_saw_happen_is_not_told() {
 }
 
 #[test]
-fn only_sessions_of_this_person_are_told_and_each_once() {
+fn sessions_of_all_devices_are_told_and_each_once() {
     let all = |state| {
         let there = ["session:@1/a", "session:@2/a"]
             .map(|id| Session { computer: Some("There".into()), ..session(id, 1, state) });
         let twice = Session { project: "blog".into(), ..session("session:a", 1, state) };
-        Overview { own: vec![2], ..overview([[session("session:a", 1, state), twice], there].concat()) }
+        overview([[session("session:a", 1, state), twice], there].concat())
     };
     let mut notices = Notices::default();
     assert!(!notices.see(&all(State::Working), at(0)));
@@ -109,7 +109,7 @@ fn only_sessions_of_this_person_are_told_and_each_once() {
         all.into_iter().map(|notice| notice.session).collect::<Vec<_>>()
     };
     assert!(settle(2).is_empty(), "not yet still");
-    assert_eq!(settle(3), ["session:@2/a", "session:a"]);
+    assert_eq!(settle(3), ["session:@1/a", "session:@2/a", "session:a"]);
     assert!(settle(9).is_empty());
 }
 

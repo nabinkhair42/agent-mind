@@ -5,8 +5,7 @@ pub fn movable(followup: &Followup) -> bool {
     followup.failed.is_none() && !followup.sending && followup.to.as_ref().is_none_or(|(_, way)| *way == Way::Here)
 }
 
-/// Into the running turn, here or on the device with the session. A teammate's always waits, and a command is a turn of its
-/// own.
+/// Into the running turn, here or on the device with the session. A command is a turn of its own.
 pub fn joins(followup: &Followup) -> bool {
     let there = followup.to.as_ref().is_some_and(|(_, way)| *way == Way::There);
     (movable(followup) || there && followup.failed.is_none() && !followup.sending)

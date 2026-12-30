@@ -27,8 +27,7 @@ impl App {
         }
     }
 
-    /// The second is the one it is compared with. None for a teammate, whose computer does not say it, and for an older
-    /// AgentMind.
+    /// The second is the one it is compared with. None from an older AgentMind.
     pub fn branches(&self, session: &str) -> Reply<Option<(String, String)>> {
         let (current, base) = match self.elsewhere(session)? {
             Some((computer, _)) if self.shows(&computer).is_err() => return Ok(None),

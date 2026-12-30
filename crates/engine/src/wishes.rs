@@ -1,4 +1,4 @@
-//! The wish lists are the same on all devices of a person. Each tells the others what they do not have yet (ADR 0041).
+//! The wish lists are the same on all connected devices. Each tells the others what they do not have yet (ADR 0041).
 
 mod runs;
 
@@ -46,8 +46,8 @@ impl Others {
     pub(crate) async fn share_wishes(self: Arc<Self>, team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf) {
         loop {
             for near in self.near().iter().filter(|near| near.link.online()) {
-                // Without a number it has an older AgentMind, or does not call this device its own.
-                match near.live.wish_lists.filter(|_| near.mine) {
+                // Without a number it has an older AgentMind.
+                match near.live.wish_lists {
                     Some(at) if block_in_place(|| held(&store).wishes_at()).is_ok_and(|ours| ours != at) => {
                         if let Err(e) = self.tell_wishes(&team, &store, &data, &near.peer.id).await {
                             eprintln!("agentmind: the wish list was not shared: {e}");

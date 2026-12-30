@@ -3,7 +3,7 @@ mod calls;
 mod handler;
 
 pub use calls::Delivery;
-pub use handler::{Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Work};
+pub use handler::{Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Wants, Work};
 
 use crate::contact::{cut, receive, why_closed};
 use crate::kept::{dropped, leave};
@@ -32,9 +32,6 @@ pub(crate) const MAX_TEXT: usize = 30_000;
 /// In characters.
 pub(crate) const MAX_WHY: usize = 300;
 const MAX_ID: usize = 8 * 1024;
-/// What an older AgentMind answers a teammate that asks for a file. Nothing here says it any more.
-pub const ONLY_MINE: &str =
-    "files open only for the person's own devices. Choose \"My device\" for this one there, under Devices";
 /// How many outputs one question asks for.
 pub(crate) const MOST_OPEN: usize = 50;
 const NOT_ACCEPTED: &str = "this computer does not accept requests";
@@ -46,6 +43,70 @@ pub(crate) const MAX_REQUESTS: i64 = 1000;
 /// What it does, the number of its last change, which tells whether to sync, and what became of the requests.
 pub(crate) type News = (Live, i64, Vec<(String, Fate)>);
 
+/// What the person does with sessions of another device. Each works there as it does here, and what becomes of it is
+/// known once this is answered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Deed {
+    Delete {
+        sessions: Vec<String>,
+    },
+    /// `role` has `all` and `frees` of `Store::make_lead`. None takes it back.
+    Lead {
+        session: String,
+        role: Option<(bool, bool)>,
+    },
+    /// It asks again before it starts others.
+    AsksFirst {
+        session: String,
+    },
+    /// What waits behind a pause goes on.
+    GoOn {
+        session: String,
+    },
+    /// As `Ask::Come`, with the first words for another account of that device. None is the usual one.
+    Come {
+        session: String,
+        account: Option<String>,
+        text: String,
+        choice: Choice,
+    },
+    /// The click for one of `Live::approvals`.
+    Click {
+        id: i64,
+        said: Answered,
+    },
+}
+
+/// The click of the person for an approval that an agent wants.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Answered {
+    No,
+    Yes,
+    /// Also what this session wants to start from now on, but never without checks.
+    Always,
+}
+
+/// How a session goes on in another one, or in itself with another account. `at` is the agent's own id of a message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum How {
+    Fork {
+        agent: String,
+        at: Option<String>,
+    },
+    Edit {
+        at: String,
+        choice: Choice,
+    },
+    /// `name` is how the text names the session.
+    As {
+        account: Option<String>,
+        name: String,
+        choice: Choice,
+    },
+}
+
+/// Every question of another computer. Each one passes `check` on the side that answers, before anything there is looked at, so a
+/// limit on what another device may ask belongs there.
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Ask {
     Live {
@@ -75,6 +136,9 @@ pub(crate) enum Ask {
         text: String,
         #[serde(default)]
         choice: Choice,
+        /// One of `Live::accounts`, here and below. None is the usual one.
+        #[serde(default)]
+        account: Option<String>,
     },
     /// Another agent goes on with the work of a session, in its folder. Only for a computer that says `hands_over`.
     GoOn {
@@ -83,10 +147,40 @@ pub(crate) enum Ask {
         agent: String,
         text: String,
         choice: Choice,
+        #[serde(default)]
+        account: Option<String>,
+    },
+    /// Only for a computer that `does_all`, like the next five.
+    Do {
+        deed: Deed,
+    },
+    /// Like `GoOn` it is done once for each request, and answered with the session that goes on.
+    Begin {
+        request: String,
+        session: String,
+        text: String,
+        how: How,
+    },
+    /// Whether another account goes on with the session itself, and whether it lacks the person's own instructions.
+    Moving {
+        session: String,
+        agent: String,
+        account: Option<String>,
+    },
+    /// `at` is a session, or with an `agent` the folder of a new task.
+    Commands {
+        agent: Option<String>,
+        at: String,
+    },
+    /// Its part of the activity log.
+    Happened {
+        session: String,
     },
     /// Only for a computer that `chooses`.
     Models {
         agent: String,
+        #[serde(default)]
+        account: Option<String>,
     },
     SessionModels {
         session: String,
@@ -199,7 +293,7 @@ pub(crate) enum Ask {
         by: String,
         act: Act,
     },
-    /// One wish of the person as it is on the device that tells it, also when it is gone. Only for a computer whose `Live`
+    /// One wish as it is on the device that tells it, also when it is gone. Only for a computer whose `Live`
     /// has `wish_lists`.
     Wish {
         wish: Wish,
@@ -220,7 +314,7 @@ pub(crate) enum Ask {
         session: String,
         turn: String,
     },
-    /// Only for a question that such a picture has open, which it is for the person's own computers alone.
+    /// Only for a question that such a picture has open, which it is not for an AgentMind before 0.9.0 on another person's computer.
     Permit {
         session: String,
         id: String,
@@ -327,6 +421,8 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Move { .. }
         | Ask::Now { .. }
         | Ask::Models { .. }
+        | Ask::Moving { .. }
+        | Ask::Commands { .. }
         | Ask::SessionModels { .. }
         | Ask::SessionModes { .. }
         | Ask::TaskModes { .. } => true,
@@ -334,6 +430,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Steps { message: id }
         | Ask::Pictures { message: id }
         | Ask::Context { session: id }
+        | Ask::Happened { session: id }
         | Ask::SessionFiles { session: id }
         | Ask::Come { session: id, .. }
         | Ask::LetGo { session: id, .. }
@@ -353,6 +450,28 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             open.len() <= MOST_OPEN && session.len() + open.iter().map(String::len).sum::<usize>() <= MAX_ID
         }
         Ask::Shell(wanted) => wanted.fits(),
+        Ask::Do { deed } => match deed {
+            Deed::Delete { sessions } => sessions.iter().map(String::len).sum::<usize>() <= MAX_ASK / 2,
+            Deed::Come { session, text, choice, .. } => {
+                choice.check()?;
+                fits(&[session]) && text.len() <= MAX_TEXT
+            }
+            Deed::Lead { session, .. } | Deed::AsksFirst { session } | Deed::GoOn { session } => fits(&[session]),
+            Deed::Click { .. } => true,
+        },
+        Ask::Begin { request, session, text, how } => {
+            if text.len() > MAX_TEXT {
+                return Err(format!("The message is too long. The limit is {MAX_TEXT} bytes.").into());
+            }
+            if let How::Edit { choice, .. } | How::As { choice, .. } = how {
+                choice.check()?;
+            }
+            let other = match how {
+                How::Fork { at, .. } => at.as_deref().unwrap_or_default(),
+                How::Edit { at: other, .. } | How::As { name: other, .. } => other,
+            };
+            !request.is_empty() && request.len() <= 100 && fits(&[session, other])
+        }
         Ask::Give { file } => fits(&[&file.id, &file.name]),
         Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
         Ask::Wish { wish } => wish.is_sound(),
@@ -400,7 +519,9 @@ pub(crate) fn said(name: &str, why: &str) -> String {
 fn patience(ask: &Ask) -> Duration {
     match ask {
         Ask::Question { aside: true, .. } => ASIDE_WAIT,
-        Ask::Question { .. } | Ask::Lead { .. } | Ask::Suggested { .. } => ANSWER_WAIT,
+        Ask::Question { .. } | Ask::Lead { .. } | Ask::Suggested { .. } | Ask::Do { .. } | Ask::Begin { .. } => {
+            ANSWER_WAIT
+        }
         _ => MESSAGE_WAIT,
     }
 }

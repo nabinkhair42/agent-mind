@@ -8,20 +8,13 @@ use std::path::Path;
 impl App {
     /// This one first. Only looks at what is in memory, so the window's thread can call it.
     pub fn computers(&self) -> Vec<Computer> {
-        let here = Computer {
-            id: HERE.into(),
-            name: THIS_COMPUTER.into(),
-            synced_at: String::new(),
-            online: true,
-            mine: true,
-        };
+        let here = Computer { id: HERE.into(), name: THIS_COMPUTER.into(), synced_at: String::new(), online: true };
         let team = self.team.near().into_iter();
-        let team = team.map(|Near { peer, link, mine, .. }| Computer {
+        let team = team.map(|Near { peer, link, .. }| Computer {
             id: peer.id,
             name: peer.name,
             synced_at: peer.synced_at,
             online: link.online(),
-            mine,
         });
         std::iter::once(here).chain(team).collect()
     }
@@ -82,11 +75,6 @@ impl App {
 
     pub fn reconnect(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.reconnect(computer).await)
-    }
-
-    /// What it sends then counts as typed here.
-    pub fn set_mine(&self, computer: &str, mine: bool) -> Reply<()> {
-        self.team.change(async |team| team.set_mine(computer, mine).await)
     }
 
     /// From the whole team and for good. What it already has cannot be taken back.
@@ -160,15 +148,13 @@ pub(super) fn outdated(name: &str) -> String {
     format!("{name} has an older AgentMind that cannot show this. Update it there.")
 }
 
+pub(super) fn cannot(name: &str) -> String {
+    format!("{name} has an older AgentMind that cannot do this from here. Update it there.")
+}
+
+/// One before 0.9.0 shows it only to a device that its person calls their own.
 pub(super) fn not_shown(near: &Near) -> Option<String> {
-    let name = &near.peer.name;
-    match near.live.shows.filter(|_| near.link.online()) {
-        None if near.link.online() => Some(outdated(name)),
-        Some(false) => Some(format!(
-            "{name} does not know that this device is yours. Choose “My device” for this one there, in Settings under Devices."
-        )),
-        _ => None,
-    }
+    (near.link.online() && near.live.shows != Some(true)).then(|| outdated(&near.peer.name))
 }
 
 pub(super) fn too_old(near: &Near) -> Option<String> {

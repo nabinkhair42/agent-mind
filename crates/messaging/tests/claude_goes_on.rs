@@ -300,9 +300,8 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
 
     fs::write(transcript(IDS[4]), row("bypassPermissions", "Fix the cart")).unwrap();
-    store.update_team(&["sam".into()], &[]).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
-    enqueue_from(&store, IDS[4], &sam, "one", &Choice::default()).unwrap();
+    from_stranger(&store, IDS[4], &sam, "one");
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, "default"));
     while live_sessions(&store, &homes, Agent::Claude).unwrap()[0].busy == Some(true) {}
     let theirs = args().last().unwrap().clone();
@@ -336,7 +335,7 @@ fn a_finished_session_goes_on_once_as_itself() {
         (Some("bypassPermissions"), "Bypass permissions".into())
     );
     let refused = format!("failed: {KEPT}");
-    enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
+    from_stranger(&store, free, &sam, "from Sam");
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "a teammate");
     assert!(
         tell(&store, &homes, None, "/made/up", free, "from an agent", false).unwrap_err().to_string().contains(KEPT)
@@ -346,7 +345,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "another agent");
     let alive = format!("data/claude/{free}.alive");
     write(&alive, "joins 2");
-    enqueue_from(&store, free, &sam, "again", &Choice::default()).unwrap();
+    from_stranger(&store, free, &sam, "again");
     tell(&store, &before, None, "/made/up", free, "again", false).unwrap();
     enqueue(&store, free, "from here").unwrap();
     let next = claude_next(&store, free, false).unwrap().unwrap();
@@ -359,14 +358,14 @@ fn a_finished_session_goes_on_once_as_itself() {
     fs::remove_file(root.join(&alive)).unwrap();
     enqueue_with(&store, free, "six", &plan("acceptEdits")).unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("acceptEdits"));
-    enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
+    from_stranger(&store, free, &sam, "from Sam");
     assert_eq!(goes(&mut store).as_deref(), Some("default"));
     // The person had it in that mode only in Claude Code.
     fs::write(transcript(free), row("bypassPermissions", "Fix the cart")).unwrap();
     assert_eq!(session_modes(&store, &homes, free).unwrap().now.unwrap().name, "Bypass permissions");
     enqueue(&store, free, "seven").unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
-    enqueue_from(&store, free, &sam, "from Sam", &Choice::default()).unwrap();
+    from_stranger(&store, free, &sam, "from Sam");
     assert_eq!((goes(&mut store), last(&store, free).status), (None, refused));
     fs::write(root.join("started"), "{}").unwrap();
 
@@ -376,18 +375,20 @@ fn a_finished_session_goes_on_once_as_itself() {
             .to_string()
             .contains("Only the person at that computer")
     );
-    store.update_team(&["pc".into()], &[]).unwrap();
     let pc = Peer { id: "pc".into(), name: "PC".into(), synced_at: String::new() };
-    for (id, mine) in [("99999999-0000-4000-8000-00000000000b", true), ("99999999-0000-4000-8000-00000000000c", false)]
+    for (id, connected) in
+        [("99999999-0000-4000-8000-00000000000b", true), ("99999999-0000-4000-8000-00000000000c", false)]
     {
         again();
         fs::write(transcript(id), row("default", "Fix the cart")).unwrap();
         reader.file(&mut store, Agent::Claude, &transcript(id)).unwrap();
-        store.set_mine("pc", true).unwrap();
+        store.update_team(&["pc".into()], &[]).unwrap();
         enqueue_from(&store, id, &pc, "one", &plan("auto")).unwrap();
-        store.set_mine("pc", mine).unwrap();
-        assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), mine as usize);
-        assert_eq!(started().map(|_| mode()), mine.then(|| "auto".to_string()));
+        if !connected {
+            store.conn.execute("DELETE FROM computer WHERE id = 'pc'", []).unwrap();
+        }
+        assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), connected as usize);
+        assert_eq!(started().map(|_| mode()), connected.then(|| "auto".to_string()));
         finish(&mut store, id);
         fs::write(root.join("started"), "{}").unwrap();
     }
@@ -399,7 +400,7 @@ fn a_finished_session_goes_on_once_as_itself() {
         let id = format!("88888888-0000-4000-8000-00000000000{n}");
         fs::write(transcript(&id), row(had, "Fix the cart")).unwrap();
         reader.file(&mut store, Agent::Claude, &transcript(&id)).unwrap();
-        enqueue_from(&store, &id, &sam, "one", &Choice::default()).unwrap();
+        from_stranger(&store, &id, &sam, "one");
         assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, gets), "{had}");
         finish(&mut store, &id);
     }
@@ -409,7 +410,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     reader.file(&mut store, Agent::Claude, &transcript(stopped)).unwrap();
     let stop = row("acceptEdits", "[Request interrupted by user]");
     fs::File::options().append(true).open(transcript(stopped)).unwrap().write_all(stop.as_bytes()).unwrap();
-    enqueue_from(&store, stopped, &sam, "one", &Choice::default()).unwrap();
+    from_stranger(&store, stopped, &sam, "one");
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
     assert_eq!(last(&store, stopped).status, "waiting");
 
@@ -500,4 +501,13 @@ fn a_finished_session_goes_on_once_as_itself() {
     assert_eq!(last(&store, IDS[3]).status, "failed: The claude command was not found on this computer.");
     drop(store); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// Of a device that is not connected any more: what comes from there has the narrower rights of ADR 0003. One that is connected
+/// has those of the session (ADR 0045).
+fn from_stranger(store: &Store, session: &str, sender: &Peer, text: &str) {
+    let member = "INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING";
+    store.conn.execute(member, [&sender.id]).unwrap();
+    enqueue_from(store, session, sender, text, &Choice::default()).unwrap();
+    store.conn.execute("DELETE FROM computer WHERE id = ?1", [&sender.id]).unwrap();
 }

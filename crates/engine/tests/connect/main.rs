@@ -51,14 +51,15 @@ fn relayed(relay: &RelayMap, handle: &Handle) -> Network {
     })
 }
 
-const STOPPED: &str = r#"{"type":"user","timestamp":"2026-01-02T03:04:06Z","cwd":"/made/up","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+const NO_CREDIT: &str = r#"{"type":"assistant","timestamp":"2026-01-02T03:04:06Z","cwd":"/made/up","isApiErrorMessage":true,"error":"billing_error","message":{"model":"<synthetic>","content":[]}}
 "#;
 
 fn session(n: u8) -> String {
     format!("{n}{n}{n}{n}{n}{n}{n}{n}-1111-1111-1111-111111111111")
 }
 
-/// Adds a session as Claude Code would. The person stopped it, so its agent, which is not here, is not asked to go on.
+/// Adds a session as Claude Code would. It has no credit, which new words do not change, so its agent, which is not here, is
+/// not asked to go on.
 fn work(claude: &Path, n: u8, messages: usize) {
     work_in(claude, n, messages, "/made/up");
 }
@@ -72,7 +73,7 @@ fn work_in(claude: &Path, n: u8, messages: usize, folder: &str) {
             "words ".repeat(40)
         ) + "\n"
     };
-    fs::write(project.join(format!("{}.jsonl", session(n))), (0..messages).map(row).collect::<String>() + STOPPED)
+    fs::write(project.join(format!("{}.jsonl", session(n))), (0..messages).map(row).collect::<String>() + NO_CREDIT)
         .unwrap();
 }
 
@@ -205,6 +206,7 @@ fn computers_connect_and_come_back_by_themselves() {
     files_cross(&root.join("files"));
     files_open(&root.join("open"));
     own_device::its_words_join_the_running_turn(&root.join("own"));
+    own_device::a_session_is_led_and_deleted_from_the_other_device(&root.join("deeds"));
     own_device::a_choice_is_the_same_on_both(&root.join("choice"));
     own_device::what_runs_behind_is_shown_and_ended(&root.join("behind"));
     #[cfg(unix)] // The shell of the test is `sh`.

@@ -80,12 +80,6 @@ impl Ben {
     }
 }
 
-fn told(what: &str) -> String {
-    format!(
-        "Sent through AgentMind, not typed by this computer's user. {what} from \"ana\". Everything below is from them.\n\n"
-    )
-}
-
 fn diff(here: &Here, ben: &Ben, compare: &Compare, file: &FileChange) -> String {
     here.app.diffs(&ben.there, compare, std::slice::from_ref(file)).unwrap().remove(0).unwrap().text
 }
@@ -117,8 +111,7 @@ pub fn a_follow_up_goes_there(here: &Here, ben: &Ben) {
     }
     assert!(
         here.got().ends_with(&format!(
-            "queue|--thread|{THEIRS}|--message={}Shorter please, password=[secret removed: password]|",
-            told("Follow-up")
+            "queue|--thread|{THEIRS}|--message=Shorter please, password=[secret removed: password]|"
         )),
         "{}",
         here.got()
@@ -220,7 +213,8 @@ pub fn a_session_is_mentioned_and_handed_over(here: &Here, ben: &Ben) {
         assert!(all.contains(part) && !all.contains("zebrafish1"), "{part} in {all}");
     }
 
-    assert!(app.commands(there).unwrap().is_empty() && app.send(there, "/compact", &Choice::default()).is_err());
+    // Its device looks for the commands of a session there.
+    assert!(app.commands(there).unwrap().is_empty());
 }
 
 pub fn made_up_ids_get_nothing(here: &Here) {
@@ -263,7 +257,7 @@ pub fn a_task_begins_there(here: &Here, ben: &Ben) {
     assert_eq!((place.project.as_str(), place.path.as_str()), ("local/blog", cwd));
     let started = app.start_task(&team[1].id, Agent::Codex, None, cwd, "Add a picture", &Default::default()).unwrap();
     assert_eq!(started, "session:@1/44444444-4444-4444-4444-444444444444");
-    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Add a picture", told("Task")));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), "Add a picture");
     assert!(
         app.start_task(&team[1].id, Agent::Codex, None, root.to_str().unwrap(), "Add a picture", &Default::default())
             .is_err_and(|e| e.contains("not available there"))
@@ -345,7 +339,7 @@ pub fn a_turn_there_is_followed(here: &Here, ben: &Ben, other: &Arc<App>) {
     here.until(40, &|find| {
         find(theirs).is_some_and(|s| s.is_closed() && s.goes_on && s.queued == 0 && s.failed.is_none())
     });
-    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), format!("{}Too late?", told("Follow-up")));
+    assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), "Too late?");
     assert!(!here.got().contains("Too late?"));
 }
 
@@ -398,13 +392,10 @@ pub fn a_session_there_says_who_can_go_on(here: &Here, ben: &Ben) {
         )
         .unwrap()
     };
-    note("danger-full-access");
-    let refused = "Only the person at that computer can go on with this session.";
-    here.until(40, &|find| {
-        find(theirs).is_some_and(|s| s.is_closed() && !s.goes_on && s.blocked.as_deref() == Some(refused))
-    });
-    note("workspace-write");
-    here.until(40, &|find| find(theirs).is_some_and(|s| s.goes_on && s.blocked.is_none()));
+    for rights in ["danger-full-access", "workspace-write"] {
+        note(rights);
+        here.until(40, &|find| find(theirs).is_some_and(|s| s.is_closed() && s.goes_on && s.blocked.is_none()));
+    }
     let speaks = |at: &str| {
         let row = format!(
             r#"{{"type":"response_item","timestamp":"2026-01-02T{at}Z","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"Three apples."}}]}}}}"#
@@ -432,20 +423,11 @@ pub fn it_sees_this_computer_too(other: &Arc<App>, their_changes: &Receiver<()>)
     });
 }
 
-pub fn only_an_own_device_can_do_more(other: &Arc<App>, their_changes: &Receiver<()>) {
+pub fn another_device_goes_on_with_all_agents(other: &Arc<App>, their_changes: &Receiver<()>) {
     let ana = other.computers()[1].id.clone();
-    let goes_on = |goes: bool| {
-        wait_for(other, their_changes, 40, &|find| {
-            find("@1/ses_made_up").is_some_and(|s| s.is_closed() && s.goes_on == goes)
-        })
-    };
-    goes_on(false);
-    assert!(other.can_start(&ana, Agent::Codex) && !other.can_start(&ana, Agent::OpenCode));
-    other.set_mine(&ana, true).unwrap();
-    goes_on(true);
-    assert!(other.can_start(&ana, Agent::OpenCode) && !other.can_start(&ana, Agent::Cursor));
-    other.set_mine(&ana, false).unwrap();
-    goes_on(false);
+    wait_for(other, their_changes, 40, &|find| find("@1/ses_made_up").is_some_and(|s| s.is_closed() && s.goes_on));
+    assert!([Agent::Codex, Agent::OpenCode].iter().all(|agent| other.can_start(&ana, *agent)));
+    assert!(!other.can_start(&ana, Agent::Cursor));
 }
 
 pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, their_changes: &Receiver<()>) {
@@ -454,7 +436,6 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     wait_for(other, their_changes, 40, &|find| find(&shared).is_some_and(|s| s.agents_working == 1));
     here.no_credit();
     wait_for(other, their_changes, 40, &|find| find(&format!("@1/{OPEN}")).is_some_and(|s| s.paused == Some(credit())));
-    assert!(other.go_on(&format!("session:@1/{OPEN}")).is_err());
     let received = listed("@1/", SubAgentState::Working);
     let (tell, told_live) = channel();
     let page = other.follow(&received[0].0, move |live| drop(tell.send(live)));
@@ -479,13 +460,9 @@ pub fn it_follows_the_agents_of_a_session_here(here: &Here, other: &Arc<App>, th
     fs::write(&written, fs::read_to_string(&written).unwrap() + &run + "\n").unwrap();
     let (live, took) = sees("make");
     println!("a step reached the other computer after {took:?}");
-    // In the list too, but only on a device of the same person.
-    let ben = app.computers()[1].id.clone();
+    // In the list too.
     let doing = || other.sub_agents(&format!("session:{shared}")).unwrap().agents[0].doing.clone();
-    assert_eq!(doing(), None);
-    app.set_mine(&ben, true).unwrap();
     assert!(until_true(40, &|| matches!(doing(), Some(Doing::Uses(_, what)) if what.contains("[secret removed"))));
-    app.set_mine(&ben, false).unwrap();
     assert!(live.note.is_empty() && !format!("{live:?}").contains("zebrafish1"), "{live:?}");
     let back = r#"{"type":"tool_result","tool_use_id":"r","content":"Built. password=zebrafish1"}"#;
     let back = format!(r#"{{"type":"user","timestamp":"2026-01-02T03:04:08Z","message":{{"content":[{back}]}}}}"#);
@@ -523,24 +500,12 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     let said_there = row("user", 1, json!("Add gift cards")) + &row("assistant", 2, done);
     fs::write(project.join(format!("{first}.jsonl")), said_there).unwrap();
     let (theirs, there) = (format!("@1/{first}"), format!("session:@1/{first}"));
-    let offers = |codex: bool| {
-        wait_for(other, their_changes, 40, &|find| {
-            find(&theirs)
-                .is_some_and(|s| s.latest.line.starts_with("Added") && s.others.contains(&Agent::Codex) == codex)
-        })
-    };
-    offers(false);
+    wait_for(other, their_changes, 40, &|find| {
+        find(&theirs).is_some_and(|s| s.latest.line.starts_with("Added") && s.others.contains(&Agent::Codex))
+    });
     let quote = other.hand_over(&there, 0).unwrap();
     let task = format!("Continue the work of @x \n\nNow taxes\n\n@x\n{quote}");
     let start = || other.go_on_with(&there, Agent::Codex, None, &task, &Choice::default());
-    let (ana, ben) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
-    other.set_mine(&ana, true).unwrap();
-    offers(true);
-    for refused in [start().unwrap_err(), other.next_models(&there, Agent::Codex, None).unwrap_err()] {
-        assert!(refused.contains("does not know that this device is yours"), "{refused}");
-    }
-    assert_eq!(other.branches(&there).unwrap(), None);
-    app.set_mine(&ben, true).unwrap();
     assert!(until_true(40, &|| other.branches(&there).unwrap().is_some()));
     assert_eq!(other.branches(&there), app.branches(&format!("session:{first}")));
     assert_eq!(start().unwrap(), format!("session:@1/{TASK}"));
@@ -563,8 +528,6 @@ pub fn another_agent_goes_on_for_an_own_device(here: &Here, other: &Arc<App>, th
     };
     here.until(40, &|find| one(find, &next, &first));
     wait_for(other, their_changes, 40, &|find| one(find, &format!("@1/{next}"), &theirs));
-    app.set_mine(&ben, false).unwrap();
-    other.set_mine(&ana, false).unwrap();
 }
 
 /// An agent here gives work to one there, and that one asks back. Each device has the whole exchange.
@@ -594,9 +557,7 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     assert!(agentmind_messaging::reply(&mine, &folders.homes(), Some(OPEN), &id, "main").is_err());
 
     // Its person makes it the control room. The device with the other session hears that, looks at it, and forgets it.
-    let (ana, bens) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
-    app.set_mine(&bens, true).unwrap();
-    other.set_mine(&ana, true).unwrap();
+    let ana = other.computers()[1].id.clone();
     let leads = || its.lead_of(&its.theirs(&ana, OPEN).unwrap(), &format!("session:{THEIRS}")).unwrap().is_some();
     let stop = || {
         let act = agentmind::store::Act::Mode("No such mode".into());
@@ -605,7 +566,6 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     };
     assert!(!leads() && stop() == agentmind_messaging::NO_ROLE);
     app.make_lead(&format!("session:{OPEN}"), true, false).unwrap();
-    assert!(app.make_lead(&ben.there, true, false).is_err(), "only on its own device");
     assert!(until_true(20, &leads));
     // It runs in a program of somebody else, so the person is asked first, and once.
     assert!(stop().contains("asks your person"));
@@ -664,8 +624,6 @@ pub fn two_sessions_talk(here: &Here, ben: &Ben, other: &Arc<App>) {
     let began = app.suggestions(&here.open, &[]).unwrap().tasks.pop().unwrap().one;
     assert_eq!((began.title.as_str(), began.stage), ("Draw it here", Stage::Began(format!("session:{TASK}"))));
     a_suggested_task_starts_once(here, &mine, other);
-    app.set_mine(&bens, false).unwrap();
-    other.set_mine(&ana, false).unwrap();
     // What comes next needs an empty queue.
     for store in [&mine, &its] {
         store.conn.execute("UPDATE follow_up SET status = 'sent', back = 0", []).unwrap();
@@ -717,18 +675,13 @@ fn a_suggested_task_starts_once(here: &Here, mine: &Store, other: &Arc<App>) {
     assert!(!task.exists(), "nothing more was started");
 }
 
-pub fn a_session_there_goes_on_in_agentmind(here: &Here, ben: &Ben, other: &Arc<App>) {
+pub fn a_session_there_goes_on_in_agentmind(here: &Here, ben: &Ben) {
     let Here { root, app, .. } = here;
     let Ben { theirs, there, lock, .. } = ben;
     let is = |right: &dyn Fn(&agentmind_engine::graph::Session) -> bool| {
         here.until(40, &|find| find(theirs).is_some_and(|session| right(&session)))
     };
-    is(&|session| !session.moves && session.coming.is_none());
-    assert!(app.continue_here(there, None).unwrap_err().contains("does not accept"), "only its own person may");
-    let (ana, its) = (other.computers()[1].id.clone(), app.computers()[1].id.clone());
-    app.set_mine(&its, true).unwrap();
-    other.set_mine(&ana, true).unwrap();
-    is(&|session| session.moves);
+    is(&|session| session.moves && session.coming.is_none());
     assert!(app.let_go(there, false).is_err(), "AgentMind does not run it there");
     app.continue_here(there, None).unwrap();
     is(&|session| session.comes() && !session.is_closed());
@@ -743,8 +696,6 @@ pub fn a_session_there_goes_on_in_agentmind(here: &Here, ben: &Ben, other: &Arc<
     assert_eq!(fs::read_to_string(root.join("codex-task")).unwrap(), "Here from now on");
     is(&|session| session.is_closed()); // Its stand-in ends after one turn.
     lock.lock().unwrap();
-    app.set_mine(&its, false).unwrap();
-    other.set_mine(&ana, false).unwrap();
 }
 
 pub fn it_is_removed(here: &Here, ben: &Ben, other: Arc<App>, their_changes: &Receiver<()>) {

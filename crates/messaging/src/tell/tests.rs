@@ -351,7 +351,6 @@ fn an_answer_with_a_character_that_no_agent_takes_comes_back_without_it() {
 fn sessions(path: &Path, all: &[&str]) -> Store {
     let mut store = Store::open(path).unwrap();
     store.update_team(&["pc".into(), "sam".into()], &[]).unwrap();
-    store.set_mine("pc", true).unwrap();
     let tx = store.conn.transaction().unwrap();
     for id in all {
         put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
@@ -393,9 +392,9 @@ fn what_an_agent_writes_goes_into_the_running_turn_or_stands_first() {
         went.get().inspect(|(id, _)| set_status(&store, "b", *id, "sent").unwrap())
     };
 
-    let (waits, theirs) = (enqueue(&store, "b", "later").unwrap(), away("sam"));
+    let waits = enqueue(&store, "b", "later").unwrap();
     let (one, two, three) = (tell("one"), away("pc"), tell("three"));
-    assert_eq!(order(), [one, two, three, waits, theirs], "before all others, in their own order");
+    assert_eq!(order(), [one, two, three, waits], "before all others, in their own order");
     assert_eq!(goes(live(true, false, None)), None, "its agent cannot do that");
     assert_eq!(goes(live(true, true, Some("asks"))), None, "it waits for its person");
     let now = enqueue(&store, "b", "now").unwrap();
@@ -407,9 +406,8 @@ fn what_an_agent_writes_goes_into_the_running_turn_or_stands_first() {
     assert_eq!(goes(live(true, true, None)), None, "only the person ends a pause");
     turns::go_on(&store.conn, "b").unwrap();
     assert_eq!(goes(live(true, true, None)), Some((three, true)));
-    assert_eq!(goes(live(true, true, None)), None, "a teammate's agent waits, and so do these words of the person");
+    assert_eq!(goes(live(true, true, None)), None, "these words of the person wait");
     assert_eq!(goes(live(false, true, None)), Some((waits, false)));
-    assert_eq!(goes(live(false, true, None)), Some((theirs, false)));
 }
 
 #[test]

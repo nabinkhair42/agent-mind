@@ -341,26 +341,6 @@ fn files_are_what_git_knows_and_what_is_new_and_not_ignored() {
         "relative to the project's folder, and nothing beside it"
     );
     assert!(files(&t.0.join("none")).is_err());
-
-    t.put("nested/a.rs", "x");
-    t.init("nested");
-    let known = |path: &str| git_files(&t.0, Some(path)).is_ok_and(|files| files == [path]);
-    assert!(["src/cart.rs", "src/new.rs", "src/ünï code.rs", ".gitignore"].into_iter().all(known));
-    for not in [
-        "target/out",
-        "gone.rs",
-        "src",
-        "src/*.rs",
-        "SRC/CART.RS",
-        ".git/config",
-        "nested/a.rs",
-        "nested/.git/config",
-        "../x",
-        "",
-    ] {
-        assert!(!known(not), "{not}");
-    }
-    assert!(git_files(&Temp::folder().0, None).is_err(), "without git it does not guess");
 }
 
 #[test]

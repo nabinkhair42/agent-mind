@@ -234,10 +234,9 @@ fn an_agent_that_takes_pictures_gets_them_beside_the_words() {
     for (text, sender) in [(text.clone(), "f".repeat(32)), (pictures::with("Look", &copy), ana.into())] {
         assert_eq!(with_pictures(&dir, &text, Some(&sender)).unwrap(), (text, vec![]));
     }
-    // From another computer of the same person they come without a sender.
+    // From a connected device they come without a sender.
     let mut mine = memory();
     mine.update_team(&[ana.into()], &[]).unwrap();
-    mine.set_mine(ana, true).unwrap();
     enqueue_from(&mine, "a", &Peer { id: ana.into(), ..sam("PC") }, &text, &Choice::default()).unwrap();
     let claimed = claim(&mine, "a").unwrap().unwrap();
     assert_eq!(

@@ -7,6 +7,7 @@ use crate::shell::Start;
 use crate::states::Works;
 use crate::wanted::Starts;
 use crate::wishes::Told;
+use agentmind::accounts::{self, Accounts, Login, Whose};
 use agentmind::attached::{self, Attached};
 use agentmind::background::{State, Tasks};
 use agentmind::live::Answer;
@@ -14,21 +15,23 @@ use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
-use agentmind::steps::{Output, Step, record, stretch};
+use agentmind::steps::{Output, Step, record, stretch, transcript};
 use agentmind::store::{Act, Store, Wish, held};
 use agentmind::suggested::Told as InConversation;
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Around, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
-use agentmind_sync::{self as sync, Behind, Changed, Fate, Grid, Handler, Live, Opened, Printed, Program, Work};
+use agentmind_sync::{
+    self as sync, Behind, Changed, Deed, Fate, Grid, Handler, How, Live, Opened, Printed, Program, Work,
+};
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Semaphore, watch};
 
-/// What teammates name is checked against what is really here.
+/// What other devices name is checked against what is really here.
 pub(super) struct Here {
     pub(super) folders: Folders,
     pub(super) store: Arc<Mutex<Store>>,
@@ -57,6 +60,8 @@ struct Offered {
     agents: Vec<String>,
     /// See `messaging::again`.
     again: Vec<messaging::Again>,
+    whose: BTreeMap<String, Option<String>>,
+    copies: Vec<String>,
     stuck: BTreeMap<String, Vec<String>>,
     worktrees: BTreeMap<String, Option<String>>,
 }
@@ -68,11 +73,11 @@ const OFFER: Duration = Duration::from_secs(10 * 60);
 const MOST_TASKS: usize = 500;
 
 impl Handler for Here {
-    fn trusts(&self, peer: &Peer) -> bool {
-        held(&self.store).is_mine(&peer.id).unwrap_or(false)
-    }
-
     fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+        // First, because an agent can take ten seconds to list its commands.
+        if messaging::command(text).is_some() && !app::is_command(&self.folders, &self.agents, &own(session), text)? {
+            return Err("the agent of that session does not offer this command".into());
+        }
         let store = held(&self.store);
         let sources = graph::sources(&store.conn).map_err(app::text)?;
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
@@ -88,18 +93,36 @@ impl Handler for Here {
         Ok(id.to_string())
     }
 
-    fn new_task(&self, agent: &str, folder: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+    fn new_task(
+        &self,
+        (agent, account): (&str, Option<&str>),
+        folder: &str,
+        text: &str,
+        choice: &Choice,
+        sender: &Peer,
+    ) -> Reply<String> {
         let agent = known(agent)?;
+        let account = self.account(agent, account)?;
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_from(&store, &self.folders.homes(), agent, folder, sender, &text, choice)
+        let with = (agent, account.as_ref());
+        let id = messaging::start_from(&store, &self.folders.homes(), with, folder, sender, &text, choice)
             .map_err(app::text)?;
         self.agents.wake();
         Ok(id)
     }
 
-    fn go_on(&self, session: &str, agent: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+    fn go_on(
+        &self,
+        session: &str,
+        (agent, account): (&str, Option<&str>),
+        text: &str,
+        choice: &Choice,
+        sender: &Peer,
+    ) -> Reply<String> {
+        let agent = known(agent)?;
+        let account = self.account(agent, account)?;
         let folder = app::folder(&self.store, &own(session))?;
         if !folder.is_dir() {
             return Err(app::GONE.into());
@@ -109,14 +132,76 @@ impl Handler for Here {
         }
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
-        let id = messaging::start_in(&store, &self.folders.homes(), known(agent)?, &folder, None, &text, choice)
+        let homes = self.folders.homes();
+        let id = messaging::start_in(&store, &homes, agent, &folder, account.as_ref(), &text, choice)
             .map_err(|e| clean(&app::text(e)))?;
         self.agents.wake();
         Ok(id)
     }
 
-    fn models(&self, agent: &str) -> Reply<Vec<Model>> {
-        messaging::task_models(&self.folders.homes(), known(agent)?, None).map_err(text)
+    fn act(&self, deed: &Deed, sender: &Peer) -> Reply<()> {
+        match deed {
+            Deed::Delete { sessions } => {
+                let sessions: Vec<String> = sessions.iter().map(|id| own(id)).collect();
+                app::delete(&self.folders, &self.store, &self.agents, &self.choices, &sessions)?
+            }
+            Deed::Lead { session, role } => app::set_lead(&held(&self.store), session, *role)?,
+            Deed::AsksFirst { session } => messaging::set_always(&held(&self.store), session, false).map_err(text)?,
+            Deed::GoOn { session } => app::goes_on(&self.agents, &held(&self.store), &own(session))?,
+            Deed::Come { session, account, text: words, choice } => {
+                let words = attached::unpack(&self.folders.data, &sender.id, words).map_err(text)?;
+                come(&self.folders, session, true, Some((account.as_deref(), &words, choice)))?
+            }
+            Deed::Click { id, said } => {
+                let all = messaging::approvals(&held(&self.store)).map_err(text)?;
+                // Somebody answered it on another device.
+                let Some(approval) = all.iter().find(|one| one.id == *id) else { return Ok(()) };
+                self.starts.answer(approval, *said)?
+            }
+        }
+        self.agents.wake();
+        self.starts.team.tell();
+        Ok(())
+    }
+
+    fn begin(&self, session: &str, text: &str, how: &How, sender: &Peer) -> Reply<String> {
+        let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        let (folders, agents) = (&self.folders, &self.agents);
+        let id = match how {
+            How::Fork { agent, at } => app::fork(folders, agents, known(agent)?, session, at.as_deref(), &text),
+            How::Edit { at, choice } => app::edit(folders, agents, session, at, &text, choice),
+            How::As { account, name, choice } => {
+                let to = (account.as_deref(), &**name);
+                app::go_on_as(folders, &self.store, agents, &own(session), to, &text, choice)
+            }
+        }?;
+        Ok(id.trim_start_matches("session:").into())
+    }
+
+    fn moving(&self, session: &str, agent: &str, account: Option<&str>) -> Reply<(bool, bool)> {
+        app::moving(&self.folders, &self.store, &own(session), known(agent)?, account)
+    }
+
+    fn commands(&self, agent: Option<&str>, at: &str) -> Reply<Vec<(String, String)>> {
+        let all = match agent {
+            Some(agent) => {
+                let store = Store::open(&self.folders.graph()).map_err(text)?;
+                messaging::task_commands(&store, &self.folders.homes(), known(agent)?, None, at.as_ref())
+                    .map_err(text)?
+            }
+            None => app::commands(&self.folders, &self.agents, &own(at))?,
+        };
+        Ok(all.into_iter().map(|command| (command.name, command.about)).collect())
+    }
+
+    fn happened(&self, session: &str) -> Reply<Vec<serde_json::Value>> {
+        app::happened(&held(&self.store), session)
+    }
+
+    fn models(&self, agent: &str, account: Option<&str>) -> Reply<Vec<Model>> {
+        let agent = known(agent)?;
+        let account = self.account(agent, account)?;
+        messaging::task_models(&self.folders.homes(), agent, account.as_ref()).map_err(text)
     }
 
     fn task_modes(&self, agent: &str) -> Reply<Modes> {
@@ -149,10 +234,7 @@ impl Handler for Here {
 
     fn suggestions(&self, session: &str, open: &[String]) -> Reply<InConversation> {
         row(&held(&self.store), &own(session), ["session", "session"])?;
-        let mut told = self.starts.suggestions(session, open)?;
-        // Nothing of an account leaves this computer (ADR 0029).
-        told.tasks.iter_mut().filter_map(|one| one.plan.as_mut()).for_each(|plan| plan.account = None);
-        Ok(told)
+        self.starts.suggestions(session, open)
     }
 
     fn suggested(&self, session: &str, id: &str, start: bool) -> Reply<()> {
@@ -235,13 +317,14 @@ impl Handler for Here {
             agents.dedup();
             let again = messaging::again(&store).unwrap_or_default();
             let stuck = messaging::stuck(&store).unwrap_or_default();
+            let (whose, copies) = self.of_sessions(&store).unwrap_or_default();
             *offer = Some(Offer {
                 at: Instant::now(),
                 change,
-                what: Offered { folders, projects, agents, again, stuck, worktrees },
+                what: Offered { folders, projects, agents, again, whose, copies, stuck, worktrees },
             });
         }
-        let Offered { folders, projects, agents, again, stuck, worktrees } =
+        let Offered { folders, projects, agents, again, whose, copies, stuck, worktrees } =
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
         let goes_on = messaging::facts::FIRST
             .into_iter()
@@ -267,9 +350,18 @@ impl Handler for Here {
             .filter(|agent| !messaging::facts::FIRST.contains(agent))
             .map(|agent| agent.name().into())
             .collect();
-        // Added accounts have an id there and no agent's name. Nothing of them leaves this computer.
-        let mut limits = agentmind::usage::limits(&store.conn).unwrap_or_default();
-        limits.retain(|limit| Agent::named(&limit.agent).is_some());
+        let accounts = Accounts::read(&self.folders.data);
+        let accounts = Agent::ALL.into_iter().map(|agent| (agent.name().into(), accounts.logins(agent)));
+        let known =
+            |(_, all): &(String, Vec<Login>)| all.len() > 1 || all.iter().any(|one| one.whose != Whose::NotAsked);
+        let accounts = accounts.filter(known);
+        let approvals = messaging::approvals(&store).unwrap_or_default().into_iter();
+        let approvals = approvals.filter_map(|one| {
+            let leads = if let messaging::Wants::Lead { student } = one.what { Some(student) } else { None };
+            // The names of a start are still looked up.
+            let known = leads.is_some() || one.plan.is_some();
+            known.then_some(sync::Wants { id: one.id, session: one.session, leads, plan: one.plan, at: one.at })
+        });
         let unknown = silent.into_values().flatten().flatten().map(|(_, open)| open.session).collect();
         Live {
             sessions,
@@ -283,17 +375,21 @@ impl Handler for Here {
             starts,
             goes_on: goes_on.collect(),
             looks,
-            refuses: messaging::refuses(&store).unwrap_or_default(),
             chooses: true,
             switches: true,
             modes: true,
             leads: Some(store.own_leads().unwrap_or_default()),
             suggests: true,
             coming: Some(coming),
-            choices: Some(self.choices.of_here(|id| store.is_mine(id).unwrap_or(false))),
+            choices: Some(self.choices.of_here(|id| store.is_connected(id).unwrap_or(false))),
             wish_lists: store.wishes_at().ok(),
             takes_files: true,
-            limits,
+            limits: agentmind::usage::limits(&store.conn).unwrap_or_default(),
+            approvals: approvals.collect(),
+            accounts: accounts.collect(),
+            whose,
+            copies,
+            starts_alone: messaging::always(&store).unwrap_or_default().into_iter().collect(),
             version: crate::start::VERSION.into(),
             ..Default::default()
         }
@@ -436,29 +532,21 @@ impl Handler for Here {
         changes::files(folder.as_ref()).map_err(text)
     }
 
-    fn session_files(&self, session: &str, sender: &Peer) -> Reply<Vec<String>> {
+    fn session_files(&self, session: &str) -> Reply<Vec<String>> {
         let folder = app::folder(&self.store, &own(session))?;
-        match folder.is_dir() {
-            false => Err(app::GONE.into()),
-            true if self.trusts(sender) => changes::files(&folder).map_err(text),
-            true => files::shared(&folder, None),
-        }
+        if folder.is_dir() { changes::files(&folder).map_err(text) } else { Err(app::GONE.into()) }
     }
 
     fn ignored(&self, session: &str, open: &[String]) -> Reply<Vec<String>> {
         changes::ignored(&app::folder(&self.store, &own(session))?, open).map_err(text)
     }
 
-    fn find_file(&self, session: &str, from: &str, path: &str, sender: &Peer) -> Reply<Option<String>> {
-        let folder = app::folder(&self.store, &own(session))?;
-        let find = if self.trusts(sender) { files::find_from } else { files::find_shared };
-        Ok(find(&folder, from, path))
+    fn find_file(&self, session: &str, from: &str, path: &str) -> Reply<Option<String>> {
+        Ok(files::find_there(&app::folder(&self.store, &own(session))?, from, path))
     }
 
-    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>, sender: &Peer) -> Reply<Opened> {
-        let folder = app::folder(&self.store, &own(session))?;
-        let open = if self.trusts(sender) { files::opened } else { files::opened_shared };
-        Ok(open(&folder, path, known))
+    fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
+        Ok(files::opened_there(&app::folder(&self.store, &own(session))?, path, known))
     }
 
     fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {
@@ -503,6 +591,37 @@ impl Handler for Here {
     }
 }
 
+/// So many sessions, the newest, say more than what their agent alone tells: every device asks every few seconds.
+const MOST_SESSIONS: i64 = 200;
+
+type OfSessions = (BTreeMap<String, Option<String>>, Vec<String>);
+
+impl Here {
+    fn account(&self, agent: Agent, id: Option<&str>) -> Reply<Option<messaging::Account>> {
+        messaging::accounts::chosen(&self.folders.data, agent, id).map_err(text)
+    }
+
+    /// `Live::whose` and `Live::copies`.
+    fn of_sessions(&self, store: &Store) -> crate::error::Res<OfSessions> {
+        let logins = accounts::by_session(&store.conn)?;
+        let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC LIMIT ?1")?;
+        let all = stmt.query_map([MOST_SESSIONS], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let all = all.collect::<Result<Vec<(String, String)>, _>>()?;
+        let (mut whose, mut copies, homes) = (BTreeMap::new(), Vec::new(), self.folders.homes());
+        for (session, path) in all {
+            let agent = Agent::of_source(&path);
+            if let Some(login) = logins.get(&session) {
+                whose.insert(session.clone(), login.id.clone());
+            }
+            let alone = messaging::facts::copies_there(agent, false).is_some();
+            if !alone && messaging::copies(store, &homes, agent, &session, false)? && !copies.contains(&session) {
+                copies.push(session);
+            }
+        }
+        Ok((whose, copies))
+    }
+}
+
 /// With its own connection, because the agent can take ten seconds. What it printed can stand in the error.
 pub(crate) fn session_models(folders: &Folders, session: &str) -> Reply<Vec<Model>> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
@@ -519,14 +638,23 @@ pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
     messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
 }
 
-/// `account` is as in `messaging::continue_here`, and only for the person at this computer.
+/// `account` is as in `messaging::continue_here`, with its id.
 pub(crate) fn come(
     folders: &Folders,
     session: &str,
     on: bool,
-    account: Option<(Option<&messaging::Account>, &str, &Choice)>,
+    account: Option<(Option<&str>, &str, &Choice)>,
 ) -> Reply<()> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
+    let to = match account {
+        Some((id, ..)) => {
+            let path = transcript(&store.conn, &own(session)).map_err(text)?.0;
+            let path = path.ok_or("That session is not on this computer.")?;
+            messaging::accounts::chosen(&folders.data, Agent::of_source(&path), id).map_err(text)?
+        }
+        None => None,
+    };
+    let account = account.map(|(_, words, choice)| (to.as_ref(), words, choice));
     let done = match on {
         true => messaging::continue_here(&store, session, account),
         false => messaging::stay(&store, session),

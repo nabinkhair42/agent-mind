@@ -10,9 +10,6 @@ fn waits(team: &Team, id: &str) -> Option<usize> {
 struct Slow(Arc<AtomicBool>);
 
 impl Handler for Slow {
-    fn trusts(&self, _: &Peer) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
     fn live(&self) -> Live {
         Live { folders: vec!["/slow".into(), "/quick".into()], modes: true, ..Live::default() }
     }
@@ -21,7 +18,7 @@ impl Handler for Slow {
         Ok(vec![folder.into()])
     }
     fn permit(&self, _: &str, _: &str, _: &Answer) -> Result<(), String> {
-        Ok(())
+        if self.0.load(Ordering::SeqCst) { Ok(()) } else { Err("another question".into()) }
     }
 }
 
@@ -38,7 +35,7 @@ async fn the_next_question_takes_the_same_connection_and_is_checked_anew() {
     ben.permit(&a, "s", "p", &Answer::Allow).await.unwrap();
     let first = waits(&ben, &a).unwrap();
     app.0.store(false, Ordering::SeqCst);
-    assert!(ben.permit(&a, "s", "p", &Answer::Allow).await.is_err(), "trust is not remembered");
+    assert!(ben.permit(&a, "s", "p", &Answer::Allow).await.is_err());
     assert_eq!(waits(&ben, &a), Some(first), "and a refusal closes nothing");
 
     let (slow, quick) = tokio::join!(ben.files(&a, "/slow"), async {
@@ -78,24 +75,6 @@ async fn each_look_at_changes_finds_out_anew_what_to_compare() {
         ben.diffs(&ana.id(), "s", &Scope::Uncommitted, &["small.rs"]).await.unwrap();
     }
     assert_eq!(app.0.lock().unwrap().len(), 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_computer_hears_at_once_that_it_was_called_its_persons_own() {
-    let net = Net::new();
-    let app = Slow::default();
-    let ana = net.open("ana", app.clone()).await;
-    tokio::spawn(ana.clone().run());
-    let (ben, _) = net.start("ben").await;
-    ben.join(&invite(&ana)).await.unwrap();
-    let modes = async || ben.computers().await.unwrap()[0].live.modes;
-    both_online(&ana, &ben).await;
-    sleep(Duration::from_secs(1)).await; // What the first contact started is over.
-    for mine in [true, false] {
-        app.0.store(mine, Ordering::SeqCst);
-        ana.set_mine(&ben.id(), mine).await.unwrap();
-        eventually_in(LIVE.as_secs() / 5, "ben to hear of it", async || modes().await == mine).await;
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

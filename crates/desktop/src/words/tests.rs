@@ -125,10 +125,7 @@ fn a_follow_up_for_another_computer_says_where_it_is_and_what_can_be_done() {
     let foreign = Session { foreign: true, ..session(on) };
     assert_eq!(
         [Way::Leaving, Way::There].map(|way| waits(&away(way), &foreign, "")),
-        [
-            "On its way to Ben",
-            "Waits until Claude is done. Ben does not call this device “My device”, so it cannot go in earlier"
-        ]
+        ["On its way to Ben", "Waits until Claude is done. Ben has an older AgentMind, so it cannot go in earlier"]
     );
     assert!(
         says(Way::Leaving, off).starts_with("May have reached Ben")
@@ -573,7 +570,10 @@ fn a_session_says_whose_account_it_has_or_why_nobody_can_tell() {
     assert_eq!(account(&own, None, true), ("Ana Lee".into(), None));
     assert_eq!(account(&claude, Some(&ana), false).0, "Ana Lee");
     assert_eq!(account(&claude, Some(&ana), true).0, "Account removed from AgentMind", "not the usual one");
-    assert_eq!(account(&there, Some(&ana), false).0, "Account known only on Studio", "nor that of this device");
+    assert_eq!(account(&there, Some(&ana), false).0, "Ana Lee", "the only one there");
+    for (usual, several) in [(None, false), (Some(&ana), true)] {
+        assert_eq!(account(&there, usual, several).0, "Account known only on Studio");
+    }
     assert_eq!(account(&claude, Some(&of(Whose::NotAsked)), false).0, "Account not looked up yet");
     assert_eq!(account(&kiro, Some(&of(Whose::Unsaid)), false), (UNSAID.into(), one_account(Agent::Kiro)));
 }
@@ -620,4 +620,17 @@ fn a_session_that_rests_says_what_goes_on_behind_it() {
     assert_eq!(meanwhile(&leads(State::Ready, &[])).unwrap(), "5 agents working");
     assert_eq!(meanwhile(&leads(State::Ready, &["a"])).unwrap(), "5 agents working · In the background: a");
     assert_eq!(meanwhile(&leads(State::Working, &[])), None);
+}
+
+#[test]
+fn a_deletion_names_the_device_of_the_session() {
+    let here = Session { agent: Some(Agent::Claude), ..crate::kept::tests::session("a", 0, State::Ready) };
+    let there = Session { computer: Some("Ben's PC".into()), ..here.clone() };
+    let says = |session: &Session, team| deleting(session, team, 0);
+    assert_eq!(says(&here, false), "It goes from AgentMind. Claude Code keeps its own copy.");
+    assert!(says(&here, true).starts_with("It goes from AgentMind, here and on all connected devices."));
+    assert!(says(&there, true).starts_with("It is on Ben's PC, and goes from AgentMind there and on all"));
+    let all = deleting_all("acme/shop", 1, 0, &["Ben's PC"], true, 0);
+    assert!(all.starts_with("Every session listed under acme/shop, also those on Ben's PC. They go"), "{all}");
+    assert!(all.ends_with(" 1 stays, because it works."), "{all}");
 }

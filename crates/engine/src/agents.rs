@@ -161,7 +161,7 @@ impl Agents {
         held(&self.doing).get(sub_agent).cloned()
     }
 
-    /// For the person's other devices: what each sub-agent of a session does, by its id without `subagent:`.
+    /// For the other devices: what each sub-agent of a session does, by its id without `subagent:`.
     pub fn helpers(&self, session: &str) -> Vec<(String, Doing)> {
         let lead = format!("{session}/");
         let of = |(id, doing): (&String, &Doing)| {

@@ -37,20 +37,8 @@ fn held_back(rights: Option<&Rights>) -> bool {
     rights.is_some_and(|rights| *rights != Rights::Full)
 }
 
-/// The sessions of Codex that no teammate starts again, the newest first, so that nobody writes to one in vain.
-// shortcut: only 200, because every teammate asks every few seconds. An older one refuses after the sending.
-pub fn refuses(store: &Store) -> Res<Vec<String>> {
-    let rights = turns::rights(&store.conn)?;
-    let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
-    let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
-    let refused = all
-        .into_iter()
-        .filter(|(session, path)| Agent::of_source(path) == Agent::Codex && !held_back(rights.get(session)));
-    Ok(refused.map(|(session, _)| session).take(200).collect())
-}
-
 /// The sessions of Claude Code and Codex that cannot go on, under the sentence that says why.
-// shortcut: only the newest 200, for the same reason as in `refuses`.
+// shortcut: only the newest 200, because every device asks every few seconds.
 pub fn stuck(store: &Store) -> Res<BTreeMap<String, Vec<String>>> {
     let mut stmt =
         store.conn.prepare_cached("SELECT session, path, cwd FROM source WHERE cwd <> '' ORDER BY modified DESC")?;
@@ -87,7 +75,7 @@ pub fn start(store: &Store, homes: &Homes, agent: Agent, cwd: &str, text: &str, 
     start_in(store, homes, agent, &known_project(store, cwd)?, None, text, choice)
 }
 
-/// Never with a folder or an account that another device names.
+/// Never with a folder that another device made up.
 pub fn start_in(
     store: &Store,
     homes: &Homes,
@@ -101,7 +89,7 @@ pub fn start_in(
     noted(store, agent, check(text).and_then(|()| starts(homes, agent, folder, begins, text, choice)))
 }
 
-/// Only what the person typed at this computer can begin with a command, one of `task_commands`.
+/// Only what the person typed can begin with a command, one of `task_commands`.
 pub fn start_typed(
     store: &Store,
     homes: &Homes,
@@ -230,7 +218,7 @@ pub struct Again {
 }
 
 /// Not those of Claude Code and Codex. The newest first.
-// shortcut: only 200, for the same reason as in `refuses`. An older one goes on from this computer.
+// shortcut: only 200, for the same reason as in `stuck`. An older one goes on from this computer.
 pub fn again(store: &Store) -> Res<Vec<Again>> {
     let mut stmt = store.conn.prepare_cached("SELECT session, path FROM source ORDER BY modified DESC")?;
     let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(String, String)>, _>>()?;
@@ -242,10 +230,11 @@ pub fn again(store: &Store) -> Res<Vec<Again>> {
     Ok(all.into_iter().filter_map(goes).take(200).collect())
 }
 
+/// For another device. `account` is one of this one.
 pub fn start_from(
     store: &Store,
     homes: &Homes,
-    agent: Agent,
+    (agent, account): (Agent, Option<&Account>),
     cwd: &str,
     sender: &Peer,
     text: &str,
@@ -253,13 +242,19 @@ pub fn start_from(
 ) -> Res<String> {
     may_choose(store, sender, choice)?;
     let (text, told) = named(store, "Task", sender, text)?;
-    // The person's own device sends the task of an agent only after their click, or for their control room (ADR 0039). So it
+    // That device sends the task of an agent only after a click of the person, or for their control room (ADR 0039). So it
     // starts like one that the person typed there.
     let text = if told { runs_here(text) } else { text };
-    let own = store.is_mine(&sender.id)?;
-    // A teammate gets the usual account, and never hears of another one.
-    let begins = Begins { sender: (!own).then_some(&*sender.id), ..Begins::default() };
+    let own = store.is_connected(&sender.id)?;
+    let begins = Begins {
+        sender: (!own).then_some(&*sender.id),
+        own: account.map(|account| &*account.folder),
+        ..Begins::default()
+    };
     let folder = known_project(store, cwd)?;
+    if own && !told {
+        return start_typed(store, homes, agent, &folder, account, &text, choice);
+    }
     let started = check(&text).and_then(|()| starts(homes, agent, &folder, begins, &text, choice));
     let started = noted(store, agent, started)?;
     if told && let Err(e) = began_here(store, &started, sender, &text) {

@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::Path;
 
-/// What a teammate gets who chooses one. Their words go by the rules of ADR 0003, and those know no other mode.
+/// For whoever is no person and no control room of the session.
 pub const NOT_YOURS: &str = "Only the person at that computer can choose the mode.";
 
 const ELSEWHERE: &str = "Open in a program that keeps its mode. Change it there.";

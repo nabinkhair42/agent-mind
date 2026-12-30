@@ -4,9 +4,18 @@
 use super::{App, Reply, text};
 use crate::agents::bare;
 use crate::graph;
-use agentmind::suggested::{Stage, Suggestion};
+use agentmind::suggested::{Plan, Stage, Suggestion};
+use agentmind::team::Peer;
 use rusqlite::OptionalExtension;
 use std::collections::HashMap;
+
+/// A plan of the device `peer`, which calls itself "this device" in it.
+pub(super) fn on(peer: &Peer, plan: Plan) -> Plan {
+    match plan.computer.is_empty() {
+        true => Plan { computer: peer.id.clone(), device: peer.name.clone(), ..plan },
+        false => plan,
+    }
+}
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Suggested {
@@ -25,7 +34,7 @@ pub struct InConversation {
 
 impl App {
     /// Those of a session and of the earlier ones of its chat. `open` has the ids of those whose plan is wanted, which can take
-    /// seconds. Empty for a teammate's session, and while another device of the person cannot be reached.
+    /// seconds. Empty while the other device cannot be reached.
     pub fn suggestions(&self, session: &str, open: &[String]) -> Reply<InConversation> {
         let chain = graph::chain(&self.graph()?.store().conn, session).map_err(text)?;
         let (mut all, mut links) = (Vec::new(), HashMap::new());
@@ -36,10 +45,8 @@ impl App {
                 all.extend(found.tasks.into_iter().map(|one| (session.clone(), one)));
                 continue;
             };
-            let able = |near: &agentmind_sync::Near| near.mine && near.link.online() && near.live.suggests;
-            if !self.team.one(&computer).as_ref().is_some_and(able) {
-                continue;
-            }
+            let able = |near: &agentmind_sync::Near| near.link.online() && near.live.suggests;
+            let Some(near) = self.team.one(&computer).filter(able) else { continue };
             let found = self.team.ask(&computer, async |team| team.suggestions(&computer, &there, open).await)?;
             let store = self.graph()?.store();
             let here = |id: &str, kind: &str| {
@@ -54,6 +61,7 @@ impl App {
                 if let Stage::Began(id) = &mut one.stage {
                     *id = here(id, "session:")?;
                 }
+                one.plan = one.plan.map(|plan| on(&near.peer, plan));
                 all.push((session.clone(), one));
             }
         }

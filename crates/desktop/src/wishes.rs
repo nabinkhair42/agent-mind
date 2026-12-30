@@ -24,7 +24,7 @@ pub fn asked(text: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
-/// Not a session of a teammate, who never gets any.
+/// Not a session of a device with an older AgentMind.
 pub fn has_list(session: &Session) -> bool {
     session.computer.is_none() || session.system.is_some()
 }

@@ -88,7 +88,7 @@ pub struct Shell {
     told: Option<String>,
     update_window: WeakEntity<UpdateWindow>,
     /// The approvals for which the person was asked.
-    asked_already: Vec<i64>,
+    asked_already: Vec<(String, i64)>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
     placing: Task<()>,

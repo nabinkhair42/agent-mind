@@ -13,7 +13,7 @@ impl Shell {
     /// the page of its session shows is asked for once the person leaves that page.
     pub(super) fn ask_approvals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
-        self.asked_already.retain(|id| overview.approvals.iter().any(|approval| approval.id == *id));
+        self.asked_already.retain(|key| overview.approvals.iter().any(|approval| key_of(approval) == *key));
         if window.has_active_dialog(cx) {
             return;
         }
@@ -24,11 +24,11 @@ impl Shell {
         };
         // The engine still looks up the names of a start without a plan.
         let new = |approval: &&Approval| {
-            !self.asked_already.contains(&approval.id)
+            !self.asked_already.contains(&key_of(approval))
                 && (matches!(approval.what, Wants::Lead { .. }) || approval.plan.is_some() && !shown(approval))
         };
         let Some(approval) = overview.approvals.iter().find(new).cloned() else { return };
-        self.asked_already.push(approval.id);
+        self.asked_already.push(key_of(&approval));
         let id = format!("session:{}", approval.session);
         let title = self.sessions.iter().find(|s| s.is(&id)).map_or("A session".into(), |s| hide(&s.title));
         let this = cx.weak_entity();
@@ -88,6 +88,11 @@ fn tell(answering: Task<Reply<()>>, window: &mut Window, cx: &mut App) {
         let _ = cx.update(|window, cx| toast.show(window, cx));
     };
     window.spawn(cx, told).detach();
+}
+
+/// Two devices can give the same number.
+fn key_of(approval: &Approval) -> (String, i64) {
+    (approval.session.clone(), approval.id)
 }
 
 /// All that the person says yes to.

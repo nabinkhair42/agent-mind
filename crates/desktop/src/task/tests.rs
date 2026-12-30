@@ -185,13 +185,7 @@ fn a_fork_waits_for_the_task_that_starts_and_new_task_makes_it_plain() {
 
 #[test]
 fn what_is_in_the_way_is_said_and_an_empty_box_is_not() {
-    let at = |id: &str| Computer {
-        id: id.into(),
-        name: "Studio".into(),
-        synced_at: String::new(),
-        online: true,
-        mine: false,
-    };
+    let at = |id: &str| Computer { id: id.into(), name: "Studio".into(), synced_at: String::new(), online: true };
     let here = at(HERE);
     let there = at("x");
     let some = Ok(vec![folder("shop", "/a/shop")]);

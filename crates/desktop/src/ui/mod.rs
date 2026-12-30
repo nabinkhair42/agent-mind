@@ -50,7 +50,7 @@ pub use icons::Icons;
 pub use shell::Shell;
 
 use crate::theme;
-use agentmind_desktop::app::{App as Backend, Login, Other};
+use agentmind_desktop::app::{App as Backend, HERE, Login, Other};
 use agentmind_desktop::drafts::Drafts;
 use agentmind_desktop::graph::{Agent, Hit, Session};
 use agentmind_desktop::kept::Kept;
@@ -246,16 +246,16 @@ impl Shared {
         next_agents(session, &self.starters.borrow())
     }
 
-    /// The other accounts that can go on with a session, only for one of this device whose agent has several. AgentMind
+    /// The other accounts of its device that can go on with a session, when its agent has several there. AgentMind
     /// offers several only where the terms of the provider do not forbid it (`docs/adr/0029`).
     pub fn other_accounts(&self, session: &Session) -> Vec<Other> {
         let Some((agent, own)) = session.agent.zip(session.account.as_ref()) else { return Vec::new() };
-        self.backend.others(agent, own.id.as_deref())
+        self.backend.others(&session.id, agent, own.id.as_deref())
     }
 
-    /// As far as it is known. `account` is as in `Login::id`.
-    pub fn whose(&self, agent: Agent, account: Option<&str>) -> Option<Login> {
-        self.backend.accounts(agent).into_iter().find(|login| login.id.as_deref() == account)
+    /// As far as it is known. `account` is as in `Login::id`, one of `computer`.
+    pub fn whose(&self, computer: &str, agent: Agent, account: Option<&str>) -> Option<Login> {
+        self.backend.accounts_on(computer, agent).into_iter().find(|login| login.id.as_deref() == account)
     }
 
     /// Asks the agent's program, only when the person looks. An answer is good for some minutes.
@@ -269,10 +269,13 @@ impl Shared {
         .detach();
     }
 
-    /// The added account that the person chose last for a new task. None for the usual one.
-    pub fn last_account(&self, agent: Agent) -> Option<Login> {
-        let last = self.last.borrow().accounts.get(agent.name()).cloned()?;
-        self.backend.accounts(agent).into_iter().find(|login| !login.empty && login.id.as_ref() == Some(&last))
+    /// The added account of `computer` that the person chose last for a new task there. None for the usual one.
+    pub fn last_account(&self, computer: &str, agent: Agent) -> Option<Login> {
+        let last = self.last.borrow().accounts.get(&account_key(computer, agent)).cloned()?;
+        self.backend
+            .accounts_on(computer, agent)
+            .into_iter()
+            .find(|login| !login.empty && login.id.as_ref() == Some(&last))
     }
 
     /// The shells of a session on a device of this person. One starts now if there is none.
@@ -390,6 +393,11 @@ impl Shared {
 pub struct OpenSession {
     pub id: String,
     pub hit: Option<Hit>,
+}
+
+/// Each device has its own accounts. The engine reads those of this one too, see `Last` in `wanted.rs`.
+fn account_key(computer: &str, agent: Agent) -> String {
+    if computer == HERE { agent.name().into() } else { format!("{computer}/{}", agent.name()) }
 }
 
 fn folded(shared: &Shared, window: &Window) -> bool {

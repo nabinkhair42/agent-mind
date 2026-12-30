@@ -148,7 +148,6 @@ pub enum Turn {
 }
 
 pub fn can(session: &Session, turn: Turn) -> Can {
-    let here = session.computer.is_none();
     let runs = matches!(session.state, State::Working | State::NeedsYou);
     let asks = session.state == State::NeedsYou;
     Can {
@@ -178,7 +177,7 @@ pub fn can(session: &Session, turn: Turn) -> Can {
         },
         go_on: match () {
             _ if session.paused.is_none() || session.is_closed() && !session.goes_on => Able::nothing(),
-            _ if !here || session.waits_there && !session.is_closed() => Able::There,
+            _ if session.older || session.waits_there && !session.is_closed() => Able::There,
             _ => Able::Yes,
         },
         come: if session.moves && !session.comes() { Able::Yes } else { Able::nothing() },

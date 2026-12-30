@@ -90,7 +90,7 @@ impl Notices {
         self.today.clone_from(&overview.today);
         let mut before = std::mem::take(&mut self.seen);
         let mut new = false;
-        for session in overview.sessions.iter().filter(|session| overview.is_mine(session)) {
+        for session in &overview.sessions {
             // It stands there once for each of its projects.
             if self.seen.contains_key(&session.id) {
                 continue;

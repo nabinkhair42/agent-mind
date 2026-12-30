@@ -1,16 +1,17 @@
-use super::work::{folder, shown_path};
-use super::{App, Choice, Command, Reply, hide, text};
-use crate::agents::bare;
+use super::work::{branches, folder, shown_path};
+use super::{App, Choice, Command, HERE, Reply, hide, text};
+use crate::agents::{Agents, Folders, bare};
 use crate::graph::Agent;
+use crate::team::give;
 use agentmind::live::Answer;
 use agentmind::store::{Store, held};
 use agentmind::{attached, pictures, turns};
 use agentmind_changes as changes;
 use agentmind_messaging as messaging;
-use agentmind_sync::{self as sync, Near};
+use agentmind_sync::{self as sync, Deed, Near};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Another device never gets this row.
 const SKILLS: &str = "skills";
@@ -57,6 +58,9 @@ impl App {
             self.can_go(&computer, message)?;
             if let Some(near) = self.team.one(&computer).filter(|near| near.link.apart()) {
                 return Err(near.link.problem(&near.peer.name).unwrap_or_default());
+            }
+            if messaging::command(message).is_some() {
+                self.does_all(&computer)?;
             }
             let id = messaging::enqueue_to(&self.graph()?.store(), bare(session), message, choice).map_err(text)?;
             self.team.post();
@@ -159,55 +163,37 @@ impl App {
     }
 
     /// The first one goes when the session can take it. Two agents take nothing after a stop, so it fails for their
-    /// open sessions, and so it does for a teammate's.
+    /// open sessions.
     pub fn go_on(&self, session: &str) -> Reply<()> {
-        if self.elsewhere(session)?.is_some() {
-            return Err("Only the person at that computer can continue these follow-ups.".into());
+        if let Some((computer, session)) = self.elsewhere(session)? {
+            return self.act(&computer, Deed::GoOn { session });
         }
-        let (live, store) = (self.agents.keeper.live(), self.graph()?.store());
-        let paused = self.agents.paused(&store, &live).map_err(text)?;
-        // Some take nothing in an open session before the person writes there, see `Session::waits_there`.
-        let waits = live.get(session).zip(paused.get(session)).is_some_and(|(open, pause)| {
-            pause.why == turns::Why::Stopped
-                && Agent::named(&open.agent).is_some_and(|agent| {
-                    messaging::facts::waits_there(agent, &open.session, open.started_at, pause.since)
-                })
-        });
-        if waits {
-            return Err(
-                "You stopped this session, so its agent takes nothing until you write in the session itself.".into()
-            );
-        }
-        messaging::go_on(&store, bare(session)).map_err(text)?;
-        self.agents.wake();
-        Ok(())
+        goes_on(&self.agents, &self.graph()?.store(), session)
     }
 
-    /// Empty when the agent reads them as plain text, when the session takes nothing, and for a teammate's session:
-    /// there every follow-up begins with who sent it, and nobody may run commands on somebody else's computer. Can take
-    /// ten seconds.
+    /// Empty when the agent reads them as plain text, and when the session takes nothing. Its own device is asked. Can take ten
+    /// seconds.
     pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
-        let live = self.agents.keeper.live();
-        let homes = self.folders.homes();
-        let all = match live.get(session) {
-            Some(open) => match Agent::named(&open.agent).filter(|_| open.can_send) {
-                Some(agent) => messaging::commands(&homes, agent, &open.session),
-                None => Vec::new(),
-            },
-            None => {
-                // Its own connection, because Codex is asked.
-                let store = Store::open(&self.folders.graph()).map_err(text)?;
-                messaging::finished_commands(&store, &homes, bare(session)).map_err(text)?
-            }
-        };
-        Ok(self.know(all))
+        match self.elsewhere(session)? {
+            Some((computer, there)) => self.commands_there(&computer, None, &there),
+            None => Ok(self.know(commands(&self.folders, &self.agents, session)?)),
+        }
     }
 
-    /// Can take ten seconds.
-    pub fn task_commands(&self, agent: Agent, folder: &str) -> Reply<Vec<Command>> {
+    /// `folder` is one of `computer`. Can take ten seconds.
+    pub fn task_commands(&self, computer: &str, agent: Agent, folder: &str) -> Reply<Vec<Command>> {
+        if computer != HERE {
+            return self.commands_there(computer, Some(agent.name()), folder);
+        }
         let store = Store::open(&self.folders.graph()).map_err(text)?;
         let all = messaging::task_commands(&store, &self.folders.homes(), agent, None, Path::new(folder));
         Ok(self.know(all.map_err(text)?))
+    }
+
+    fn commands_there(&self, computer: &str, agent: Option<&str>, at: &str) -> Reply<Vec<Command>> {
+        let all = self.team.ask(computer, async |team| team.commands(computer, agent, at).await)?;
+        let all = all.into_iter().take(MOST_SKILLS).map(|(name, about)| Command { name, about });
+        Ok(self.know(all.collect()))
     }
 
     pub(super) fn know(&self, listed: Vec<Command>) -> Vec<Command> {
@@ -257,29 +243,16 @@ impl App {
     /// The text with which another agent goes on. Asks git for the branch. The folder and the branch are only known for
     /// a session of this computer. `beside` is how many bytes the task has without it, so that the two fit into one.
     pub fn hand_over(&self, session: &str, beside: usize) -> Reply<String> {
-        let place = folder(&self.graph()?.main, session)
-            .map(|folder| folder.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let branch = self.branches(session).ok().flatten().map(|(branch, _)| branch).unwrap_or_default();
-        let text = self
-            .graph()?
-            .store()
-            .hand_over(session, &place, &branch, beside)
-            .map_err(text)?
-            .ok_or("AgentMind does not know this session.")?;
-        Ok(hide(&text).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
+        hand_over(&self.graph()?.main, session, beside)
     }
 
     /// OpenCode and VS Code can take ten seconds to list theirs, so for them a text that begins like one is queued at
     /// once, and `messaging::deliver` asks before it goes.
     fn is_command(&self, session: &str, message: &str) -> Reply<bool> {
-        let Some((name, _)) = messaging::command(message) else { return Ok(false) };
-        let live = self.agents.keeper.live();
-        let agent = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent));
-        if agent.is_some_and(messaging::facts::commands_later) {
-            return Ok(true);
+        if self.elsewhere(session)?.is_some() {
+            return Ok(messaging::command(message).is_some());
         }
-        Ok(self.commands(session)?.iter().any(|command| command.name == name))
+        is_command(&self.folders, &self.agents, session, message)
     }
 
     /// `turn` is from a picture of the session, see `Live::turn`, so it never ends the one after it. A teammate's
@@ -295,24 +268,23 @@ impl App {
     }
 
     /// The session goes on here, or on its own device, once the program that has it open lets go of it (ADR 0034). `account`
-    /// has the words for it too: only for a session of this device, and after the person said yes to it. Can take ten
-    /// seconds.
+    /// has the words for it too, only after the person said yes to it. Can take ten seconds.
     pub fn continue_here(&self, session: &str, account: Option<(Option<&str>, &str, &Choice)>) -> Reply<()> {
         if let Some((computer, there)) = self.elsewhere(session)? {
-            if account.is_some() {
-                return Err("Another account can only be chosen on the device with the session.".into());
-            }
-            self.team.ask(&computer, async |team| team.come(&computer, &there, true).await)?;
-        } else {
-            let to = match account {
-                Some((id, ..)) => {
-                    let path = agentmind::steps::transcript(&self.graph()?.store().conn, session).map_err(text)?.0;
-                    let path = path.ok_or("That session is not on this computer.")?;
-                    Some(self.account(Agent::of_source(&path), id)?)
+            match account {
+                Some((account, words, choice)) => {
+                    self.can_go(&computer, words)?;
+                    self.team.ask(&computer, async |team| {
+                        let given = give(team, &self.folders.data, &computer, words).await;
+                        let text =
+                            given.map_err(|_| sync::Error::Told("The files of this message did not arrive.".into()))?;
+                        let (session, account) = (there.clone(), account.map(String::from));
+                        team.act(&computer, Deed::Come { session, account, text, choice: choice.clone() }).await
+                    })?
                 }
-                None => None,
-            };
-            let account = to.as_ref().zip(account).map(|(to, (_, words, choice))| (to.as_ref(), words, choice));
+                None => self.team.ask(&computer, async |team| team.come(&computer, &there, true).await)?,
+            }
+        } else {
             crate::team::come(&self.folders, bare(session), true, account)?;
         }
         self.agents.wake();
@@ -349,7 +321,7 @@ impl App {
         messaging::open_in_app(&store, &self.folders.homes(), bare(session)).map_err(|e| hide(&text(e)))
     }
 
-    /// `id` is from `Live::permission`. On another computer only when that is the person's own. Can take three seconds.
+    /// `id` is from `Live::permission`. Can take three seconds.
     pub fn permit(&self, session: &str, id: &str, answer: &Answer) -> Reply<()> {
         let elsewhere = self.elsewhere(session)?;
         self.agents.keeper.answer(session, id, || match &elsewhere {
@@ -361,6 +333,63 @@ impl App {
         self.agents.wake();
         Ok(())
     }
+}
+
+/// See `App::hand_over`.
+pub(super) fn hand_over(store: &Mutex<Store>, session: &str, beside: usize) -> Reply<String> {
+    let place = folder(store, session).map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default();
+    let branch = if place.is_empty() { None } else { branches(store, session).ok() };
+    let branch = branch.map(|(branch, _)| branch).unwrap_or_default();
+    let text = held(store).hand_over(session, &place, &branch, beside).map_err(text)?;
+    let text = text.ok_or("AgentMind does not know this session.")?;
+    Ok(hide(&text).lines().map(changes::visible).collect::<Vec<_>>().join("\n"))
+}
+
+/// `session` is one of this device, with `session:`, here and below.
+pub(crate) fn goes_on(agents: &Agents, store: &Store, session: &str) -> Reply<()> {
+    let live = agents.keeper.live();
+    let paused = agents.paused(store, &live).map_err(text)?;
+    // Some take nothing in an open session before the person writes there, see `Session::waits_there`.
+    let waits = live.get(session).zip(paused.get(session)).is_some_and(|(open, pause)| {
+        pause.why == turns::Why::Stopped
+            && Agent::named(&open.agent)
+                .is_some_and(|agent| messaging::facts::waits_there(agent, &open.session, open.started_at, pause.since))
+    });
+    if waits {
+        return Err(
+            "You stopped this session, so its agent takes nothing until you write in the session itself.".into()
+        );
+    }
+    messaging::go_on(store, bare(session)).map_err(text)?;
+    agents.wake();
+    Ok(())
+}
+
+pub(crate) fn commands(folders: &Folders, agents: &Agents, session: &str) -> Reply<Vec<Command>> {
+    let (live, homes) = (agents.keeper.live(), folders.homes());
+    match live.get(session) {
+        Some(open) => Ok(match Agent::named(&open.agent).filter(|_| open.can_send) {
+            Some(agent) => messaging::commands(&homes, agent, &open.session),
+            None => Vec::new(),
+        }),
+        None => {
+            // Its own connection, because Codex is asked.
+            let store = Store::open(&folders.graph()).map_err(text)?;
+            messaging::finished_commands(&store, &homes, bare(session)).map_err(text)
+        }
+    }
+}
+
+pub(crate) fn is_command(folders: &Folders, agents: &Agents, session: &str, message: &str) -> Reply<bool> {
+    let Some((name, _)) = messaging::command(message) else { return Ok(false) };
+    let live = agents.keeper.live();
+    let agent = live.get(session).filter(|live| live.can_send).and_then(|live| Agent::named(&live.agent));
+    if agent.is_some_and(messaging::facts::commands_later) {
+        return Ok(true);
+    }
+    // One whose name cannot be shown was never offered.
+    let all = commands(folders, agents, session)?.into_iter().filter_map(offered);
+    Ok(all.into_iter().any(|command| command.name == name))
 }
 
 pub(super) const MAX_ABOUT: usize = 200;

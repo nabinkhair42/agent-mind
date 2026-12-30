@@ -141,7 +141,7 @@ fn refuse<'a>(
 fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Claimed) -> Res<()> {
     let Claimed { key, text, now, choice, .. } = followup;
     match session.agent {
-        // The person took "My device" or the role back while it waited.
+        // The person took the role back while it waited.
         _ if let Err(why) = lead::may_choose(store, &session.session, followup) => Err(why),
         agent if let Err(why) = free::check(store, homes, agent, &session.session, followup) => Err(why),
         Agent::Codex => {
@@ -486,7 +486,8 @@ pub(super) fn change<T>(
 pub(super) struct Claimed {
     pub(super) id: i64,
     pub(super) text: String,
-    /// The computer of a teammate. None for this one and for another one of the same person.
+    /// A computer that is not connected any more, see `queue::THEIRS`. None for this one and for a connected one, whose words have
+    /// the rights of the session. What comes with a sender gets narrower rights.
     pub(super) sender: Option<String>,
     /// Another agent session here wrote it: it goes by the rules for the person's words, and does not count as theirs.
     told: bool,

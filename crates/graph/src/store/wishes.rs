@@ -1,5 +1,5 @@
-//! What a session does once it is done with its work (ADR 0041). A wish is no node, so no teammate gets it and no search
-//! finds it. The person's own devices tell each other, and of two versions the later one counts.
+//! What a session does once it is done with its work (ADR 0041). A wish is no node, so it is in no change for the team and no search
+//! finds it. The connected devices tell each other, and of two versions the later one counts.
 
 use super::facts::ago;
 use super::{ANSWER, LONGEST_TASK, NOTHING, Store, line, quote};
@@ -379,7 +379,7 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    /// One as another own device has it. Its place counts apart from the rest, so that neither undoes the other.
+    /// One as another device has it. Its place counts apart from the rest, so that neither undoes the other.
     pub fn merge_wish(&self, wish: &Wish) -> Res<()> {
         let text = if wish.text.is_empty() { String::new() } else { checked(&wish.text)? };
         let newer = |column: &str| format!("{column} = iif(excluded.changed > changed, excluded.{column}, {column})");

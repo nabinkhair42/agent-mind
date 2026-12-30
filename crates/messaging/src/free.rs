@@ -1,5 +1,5 @@
 //! The sessions that AgentMind put into a mode without checks after their person said yes (ADR 0016). Such a session goes on
-//! in it with the words of that person. What a teammate or another agent writes never runs there, and a copy asks again.
+//! in it with the words of that person. What another agent writes never runs there, and a copy asks again.
 
 use crate::delivery::{Claimed, source};
 use crate::{Agent, Error, Homes, Res, acp, claude, codex, data_folder, vscode};

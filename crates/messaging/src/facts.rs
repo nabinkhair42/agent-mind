@@ -255,10 +255,18 @@ pub fn copies_there(agent: Agent, open: bool) -> Option<bool> {
 /// None says that they can while it does not work. `open` is whether the session is.
 pub fn keeps_messages(transcript: &str, open: bool) -> Option<&'static str> {
     match Agent::of_source(transcript) {
-        Agent::Claude | Agent::Codex | Agent::OpenCode => None,
         Agent::Copilot if !vscode::wrote(Path::new(transcript)) => Some("Not in Copilot in a terminal"),
         // The editor makes the copy.
         Agent::Copilot => (!open).then_some("Open the session in VS Code first"),
+        agent => keeps_messages_there(agent),
+    }
+}
+
+/// The same for a session of another device, whose transcript is not here.
+pub fn keeps_messages_there(agent: Agent) -> Option<&'static str> {
+    match agent {
+        Agent::Claude | Agent::Codex | Agent::OpenCode => None,
+        Agent::Copilot => Some("Only at its own device"),
         Agent::Antigravity => Some("Not in Antigravity"),
         Agent::Kiro => Some("Not in Kiro"),
         Agent::Cursor => Some("Not in Cursor"),

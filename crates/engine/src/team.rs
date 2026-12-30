@@ -261,9 +261,7 @@ impl Others {
         let now = (team.computers().await?, team.reach().await);
         let shown = |all: &[Near]| {
             all.iter()
-                .map(|n| {
-                    (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.mine, n.live.clone())
-                })
+                .map(|n| (n.peer.id.clone(), n.peer.name.clone(), n.link.online(), n.link.apart(), n.live.clone()))
                 .collect::<Vec<_>>()
         };
         let new = shown(&now.0);
@@ -387,7 +385,7 @@ type Open = BTreeMap<String, Option<String>>;
 /// Keeps what is open on a computer, its system, and which of its sessions are in a worktree, for when it is offline, also after a
 /// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
-    let theirs = near.live.leads.as_deref().filter(|_| near.mine).unwrap_or_default();
+    let theirs = near.live.leads.as_deref().unwrap_or_default();
     // Without a version it has not said anything yet.
     if !near.live.version.is_empty()
         && let Err(e) = store.hear_leads(&near.peer.id, theirs)
@@ -424,7 +422,7 @@ pub fn worktrees_on(store: &Store, computer: &str) -> BTreeMap<String, Option<St
     noted.and_then(|noted| serde_json::from_str(&noted).ok()).unwrap_or_default()
 }
 
-/// Its operating system, as `Live::system`, when it was last online. None when it did not call this one its own.
+/// Its operating system, as `Live::system`, when it was last online. None when it did not say it.
 pub fn system_of(store: &Store, computer: &str) -> Option<String> {
     store.meta(&format!("system:{computer}")).ok().flatten().filter(|system| !system.is_empty())
 }

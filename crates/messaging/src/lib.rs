@@ -51,8 +51,8 @@ pub use ask::{
 };
 use begin::known_project;
 pub use begin::{
-    Again, REFUSED, again, can_start, copies, fork, go_on_as, has_transcript, refuses, start, start_from, start_in,
-    start_modes, start_typed, stuck, task_commands, task_models, task_modes,
+    Again, REFUSED, again, can_start, copies, fork, go_on_as, has_transcript, start, start_from, start_in, start_modes,
+    start_typed, stuck, task_commands, task_models, task_modes,
 };
 pub use behind::{behind, end_behind};
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};

@@ -74,25 +74,24 @@ pub fn other_account(name: &str, whole: bool) -> String {
     format!("{how}, and its organization may be able to read it.")
 }
 
-/// Behind `other_account`, when `App::lacks_instructions` says so.
+/// Behind `other_account`, when `App::moving` says so.
 pub fn no_instructions(agent: Agent) -> String {
     format!("Your personal instructions from ~/.{} do not go along.", agent.name())
 }
 
 /// Whose account a session has, or why nobody can say, and what else there is to know. `usual` is the login that its agent
-/// has anyway. `several`: the agent has more of them here.
+/// has anyway. `several`: the agent has more of them. Both are of the device with the session.
 pub fn account(session: &Session, usual: Option<&Login>, several: bool) -> (String, Option<String>) {
     let login = match &session.account {
-        None if session.computer.is_some() => {
-            let on = computer(session).unwrap_or_default();
-            return (format!("Account known only on {on}"), Some("Whose login it is never leaves its device.".into()));
+        None if session.computer.is_some() && (several || usual.is_none()) => {
+            return (format!("Account known only on {}", computer(session).unwrap_or_default()), None);
         }
         None if several => return ("Account removed from AgentMind".into(), None),
         own => own.as_ref().or(usual),
     };
     match login {
         Some(login) if login.whose == Whose::NotAsked => {
-            ("Account not looked up yet".into(), Some("Providers in Settings shows whose login it is.".into()))
+            ("Account not looked up yet".into(), Some("Providers in Settings shows it on that device.".into()))
         }
         login => (login.map_or(UNSAID.into(), whose), session.agent.and_then(one_account)),
     }
@@ -201,7 +200,7 @@ pub fn control_room(session: &Session) -> Option<&'static str> {
 }
 
 pub const ABOUT_LEADS: &str = "It can read, ask and stop your other sessions, give them work, and change their model and mode, on all \
-your own devices. Its work also runs in a session that works without checks. What a session asks you, it still asks you. \
+the connected devices. Its work also runs in a session that works without checks. What a session asks you, it still asks you. \
 You can take this back at any time.";
 
 pub fn branch(name: &str) -> String {
@@ -250,7 +249,11 @@ fn with_wishes(wishes: usize) -> String {
 }
 
 pub fn deleting(session: &Session, team: bool, wishes: usize) -> String {
-    let from = if team { "It goes from AgentMind, here and for your team." } else { "It goes from AgentMind." };
+    let from = match computer(session) {
+        Some(name) => format!("It is on {name}, and goes from AgentMind there and on all connected devices."),
+        None if team => "It goes from AgentMind, here and on all connected devices.".into(),
+        None => "It goes from AgentMind.".into(),
+    };
     let kept = match agent(session.agent) {
         Some(name) if session.earlier.is_empty() => format!("{name} keeps its own copy."),
         _ => "The providers keep their own copies.".into(),
@@ -259,22 +262,24 @@ pub fn deleting(session: &Session, team: bool, wishes: usize) -> String {
     format!("{from} {kept}{tree}{}", with_wishes(wishes))
 }
 
-/// `left` of them stay.
-/// `moved` of them stand there because the person moved them there.
-pub fn deleting_all(name: &str, left: usize, moved: usize, team: bool, wishes: usize) -> String {
-    let from = if team { "They go from AgentMind, here and for your team." } else { "They go from AgentMind." };
+/// `left` of them stay. `moved` of them stand there because the person moved them there. `there` names the other devices that
+/// have some of them.
+pub fn deleting_all(name: &str, left: usize, moved: usize, there: &[&str], team: bool, wishes: usize) -> String {
+    let from =
+        if team { "They go from AgentMind, here and on all connected devices." } else { "They go from AgentMind." };
     let stay = match left {
         0 => String::new(),
-        1 => " 1 stays, because it works or is on another device.".into(),
-        n => format!(" {n} stay, because they work or are on another device."),
+        1 => " 1 stays, because it works.".into(),
+        n => format!(" {n} stay, because they work."),
     };
+    let there = if there.is_empty() { String::new() } else { format!(", also those on {}", there.join(", ")) };
     let moved = match moved {
         0 => String::new(),
         1 => " 1 of them was moved here from another project.".into(),
         n => format!(" {n} of them were moved here from other projects."),
     };
     format!(
-        "Every session listed under {} on this device.{moved} {from} The providers keep their own copies.{stay}{}",
+        "Every session listed under {}{there}.{moved} {from} The providers keep their own copies.{stay}{}",
         project(name),
         with_wishes(wishes)
     )
@@ -292,10 +297,10 @@ pub fn facts(session: &Session) -> String {
     [agent(session.agent), computer(session)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-/// Why a session has no terminal here. None when it has one, which can be on another device of the person.
+/// Why a session has no terminal here. None when it has one, which can be on another device.
 pub fn no_terminal(session: &Session) -> Option<&'static str> {
     if session.computer.is_some() {
-        return session.system.is_none().then_some("On another device");
+        return session.system.is_none().then_some("Its device has an older AgentMind");
     }
     session.folder.is_none().then_some("Its folder is not known")
 }

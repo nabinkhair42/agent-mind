@@ -58,7 +58,7 @@ impl Handler for App {
     }
     fn new_task(
         &self,
-        agent: &str,
+        (agent, account): (&str, Option<&str>),
         folder: &str,
         text: &str,
         choice: &Choice,
@@ -69,6 +69,8 @@ impl Handler for App {
             .iter()
             .chain(&choice.effort)
             .chain(&choice.mode)
+            .map(String::as_str)
+            .chain(account)
             .map(|id| format!(" with {id}"))
             .collect::<String>();
         self.0.lock().unwrap().push(format!("{} started {agent} in {folder}{with}: {text}", sender.name));
@@ -122,6 +124,7 @@ impl Handler for App {
             system: None,
             coming: Some([("s".into(), None)].into()),
             version: "0.1.0".into(),
+            ..Live::default()
         }
     }
     fn files(&self, folder: &str) -> Result<Vec<String>, String> {

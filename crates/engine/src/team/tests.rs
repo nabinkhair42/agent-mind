@@ -9,7 +9,6 @@ fn a_computer_that_forgot_this_one_is_new_only_once() {
     let near = |link| {
         [Near {
             peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() },
-            mine: false,
             link,
             live: Live::default(),
         }]
@@ -36,7 +35,6 @@ fn a_worktree_there_is_known_also_when_that_computer_is_offline() {
         &store,
         &Near {
             peer: Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() },
-            mine: false,
             link: Link::Online,
             live,
         },
@@ -85,7 +83,7 @@ fn a_follow_up_that_may_have_arrived_says_so_when_this_computer_was_removed() {
 
 fn ben(live: Live) -> Near {
     let peer = Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-    Near { peer, mine: false, link: Link::Online, live }
+    Near { peer, link: Link::Online, live }
 }
 
 #[test]

@@ -27,16 +27,18 @@ pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -
     insert(store, session, text, None, None, choice)
 }
 
-/// Whether the `sender` of a follow-up is another computer that this person did not call their own. For SQL.
+/// Whether the `sender` of a follow-up is a computer that is not connected any more. What comes from one that is counts as typed
+/// here (ADR 0045), and nothing else sets a sender apart now. For SQL.
 pub(super) const THEIRS: &str =
-    "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'mine:' || sender))";
+    "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM computer WHERE id = sender AND NOT removed))";
 
 /// Not a question, an answer or the notice of what came of work: no session that its person closed is started for that
 /// alone. For SQL.
 pub(super) const STARTS: &str = "(again IS NOT NULL OR coalesce(told, '') NOT LIKE 'tell:%'
   AND (mark IS NULL OR mark LIKE 'tell:%' OR mark LIKE 'goes on with tell:%'))";
 
-/// It counts as the words of this computer's user only when that computer is theirs too.
+/// It counts as the words of this computer's user. It can be a command, and whoever calls this has looked whether it is one of
+/// `commands`.
 pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, choice: &Choice) -> Res<i64> {
     may_choose(store, sender, choice)?;
     let agent = arrives(store, session, sender, text)?;
@@ -50,16 +52,22 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, cho
 }
 
 pub(super) fn may_choose(store: &Store, sender: &Peer, choice: &Choice) -> Res<()> {
-    if choice.mode.is_none() || store.is_mine(&sender.id)? { Ok(()) } else { Err(modes::NOT_YOURS.into()) }
+    if choice.mode.is_none() || store.is_connected(&sender.id)? { Ok(()) } else { Err(modes::NOT_YOURS.into()) }
 }
 
 /// Also whether an agent there wrote them: it signed them itself (`tell`), so they are never taken for the person's.
 pub(super) fn named(store: &Store, what: &str, sender: &Peer, text: &str) -> Res<(String, bool)> {
-    if !store.is_mine(&sender.id)? {
+    if !store.is_connected(&sender.id)? {
         return Ok((signed(what, &sender.name, text)?, false));
     }
-    check(text)?;
-    Ok((text.into(), text.starts_with(NOT_TYPED)))
+    let told = text.starts_with(NOT_TYPED);
+    if told { check(text) } else { check_typed(text) }?;
+    Ok((text.into(), told))
+}
+
+/// Of a person, on the way between two devices. The one with the session knows its commands.
+pub(super) fn check_typed(text: &str) -> Res<()> {
+    if command(text).is_some() { check_command(text) } else { check(text) }
 }
 
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
@@ -336,7 +344,7 @@ pub(super) fn insert(
     }
     let choice = kept(choice)?;
     store.conn.execute_batch(SCHEMA)?;
-    let by_person = told.is_none() && sender.map_or(Ok(true), |id| store.is_mine(id))?;
+    let by_person = told.is_none() && sender.map_or(Ok(true), |id| store.is_connected(id))?;
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = format!(

@@ -137,9 +137,10 @@ fn a_button_is_there_only_where_it_works() {
     let paused = Session { paused: Some(crate::graph::Paused::Stopped), ..session(State::Ready) };
     let there = Session { waits_there: true, ..paused.clone() };
     let away = Session { computer: Some("Ben".into()), ..paused.clone() };
+    let older = Session { older: true, ..away.clone() };
     assert_eq!(
-        [&paused, &there, &away].map(|session| can(session, Turn::Open).go_on),
-        [Able::Yes, Able::There, Able::There]
+        [&paused, &there, &away, &older].map(|session| can(session, Turn::Open).go_on),
+        [Able::Yes, Able::There, Able::Yes, Able::There]
     );
     assert!(!can(&Session { state: State::Closed, ..paused }, Turn::Open).go_on.yes(), "nothing starts it again");
 }

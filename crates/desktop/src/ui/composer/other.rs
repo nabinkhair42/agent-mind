@@ -7,7 +7,7 @@ use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
-    Choice, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
+    Choice, HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
 };
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session};
@@ -46,12 +46,12 @@ impl Composer {
 
     /// None where its agent has one account.
     pub(super) fn login(&self, other: &Another) -> Option<Login> {
-        let all = self.shared.backend.accounts(other.agent);
-        let several = all.len() > 1 && self.session.as_ref().is_some_and(|session| session.computer.is_none());
+        let all = self.shared.backend.accounts_for(&self.session.as_ref()?.id, other.agent);
+        let several = all.len() > 1;
         all.into_iter().find(|login| several && login.id == other.account)
     }
 
-    /// Whose login the next message uses, and whose those are that nobody asked yet.
+    /// Whose login the next message uses, and whose those are that nobody asked yet. Those of another device are asked there.
     pub(super) fn ask_whose(&self, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().filter(|session| session.computer.is_none()) else { return };
         let own = || Some((session.agent?, session.account.as_ref().and_then(|login| login.id.clone())));
@@ -93,28 +93,23 @@ impl Composer {
     pub(super) fn ask_other(&mut self, cx: &mut Context<Self>) {
         (self.lacks, self.whole) = (false, true);
         let Some((other, id)) = self.other().zip(self.id()) else { return };
-        let usual =
-            self.session.as_ref().and_then(|session| session.account.as_ref()).is_some_and(|own| own.id.is_none());
-        let asks = usual && self.is_own(&other);
+        let own = self.is_own(&other);
         let Another { agent, account, .. } = other;
         let backend = self.shared.backend.clone();
         self.asking_other = cx.spawn(async move |this, cx| {
-            let (first, session) = (backend.clone(), id.clone());
-            let whole = cx.background_spawn(async move { first.goes_whole(&session) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.whole = whole;
-                cx.notify();
-            });
+            let (first, session, to) = (backend.clone(), id.clone(), account.clone());
+            let ask = async move { first.moving(&session, agent, to.as_deref()).ok() };
+            if let Some((whole, lacks)) = cx.background_spawn(ask).await {
+                let _ = this.update(cx, |this, cx| {
+                    (this.whole, this.lacks) = (whole, own && lacks);
+                    cx.notify();
+                });
+            }
             let of = account.clone();
-            let ask = async move {
-                let lacks = asks && backend.lacks_instructions(agent, of.as_deref());
-                (backend.next_models(&id, agent, of.as_deref()), lacks)
-            };
-            let (models, lacks) = cx.background_spawn(ask).await;
+            let models = cx.background_spawn(async move { backend.next_models(&id, agent, of.as_deref()) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.others.retain(|(other, of, _)| (other, of) != (&agent, &account));
                 this.others.push((agent, account, models));
-                this.lacks = lacks;
                 cx.notify();
             });
         });
@@ -146,7 +141,7 @@ impl Composer {
 
     pub(super) fn switch_agent(&mut self, agent: Agent, cx: &mut Context<Self>) {
         let here = self.session.as_ref().is_some_and(|session| session.computer.is_none());
-        let account = self.shared.last_account(agent).filter(|_| here).and_then(|login| login.id);
+        let account = self.shared.last_account(HERE, agent).filter(|_| here).and_then(|login| login.id);
         self.take_other(Some(Another { agent, picked: Picked::default(), account, mode: None }), cx);
         self.ask_other(cx);
     }
@@ -206,7 +201,7 @@ pub fn go_on(
                 }
                 let Another { agent, account, .. } = &another;
                 let (own, account, mut choice) = (session.agent == Some(*agent), account.as_deref(), another.choice());
-                if own && backend.goes_whole(&old) {
+                if own && backend.moving(&old, *agent, account)?.0 {
                     return backend.go_on_as(&old, account, &name, &text, &choice);
                 }
                 if own {
@@ -295,11 +290,12 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         Item { now, stays: true, ..Item::new(name, icon, take) }
     };
     let whose = |agent: Agent, account: Option<&str>| {
-        let login = composer.shared.whose(agent, account).filter(|_| session.computer.is_none());
+        let mut all = composer.shared.backend.accounts_for(&session.id, agent).into_iter();
+        let login = all.find(|login| login.id.as_deref() == account);
         login.map(|login| SharedString::from(words::whose(&login)))
     };
     let own_account = session.account.as_ref().and_then(|login| login.id.as_deref());
-    let several = session.agent.is_some_and(|agent| composer.shared.backend.accounts(agent).len() > 1);
+    let several = session.agent.is_some_and(|agent| composer.shared.backend.accounts_for(&session.id, agent).len() > 1);
     let removed = several && session.account.is_none();
     let own = words::agent(session.agent).unwrap_or("Its own agent");
     let own = Item {

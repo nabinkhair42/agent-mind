@@ -17,7 +17,6 @@ fn a_computer_says_whether_it_can_be_reached() {
         name: name.into(),
         synced_at: synced_at.into(),
         online: false,
-        mine: false,
     };
     let now = 1_772_323_500; // 2026-03-01T00:05:00Z
     let all = [
@@ -90,7 +89,7 @@ fn who_joins_whom_is_told_before_anybody_types() {
         let all = sharing(here, there, removed);
         assert!(all.starts_with(start) && all.ends_with(end), "{here} and {there}: {all}");
     };
-    let gone = "see each other's sessions.";
+    let gone = WHOLE;
     says(1, 1, 0, "The two devices will", gone);
     says(1, 4, 0, "This device joins a team of 4. All", gone);
     says(3, 1, 0, "The other device joins your team of 3. All", gone);

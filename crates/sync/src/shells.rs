@@ -1,4 +1,4 @@
-//! A terminal on another computer of the same person. The shell runs there, and what it prints waits there until this one
+//! A terminal on another computer. The shell runs there, and what it prints waits there until this one
 //! has it. So nothing is lost when the connection breaks, and a program that prints without end has to wait.
 
 use crate::contact::{cut, receive, send, why_closed};
@@ -30,7 +30,7 @@ const AGAIN: Duration = Duration::from_secs(10);
 
 const TOO_MANY: &str = "too many terminals of this device are open there. Close one first";
 const ENDED: &str = "this terminal has ended there";
-const NOT_MINE: &str = "it does not call this device “My device”";
+const CLOSED: &str = "it is not connected";
 
 /// Columns, lines, and the width and height of a letter.
 pub type Grid = [u16; 4];
@@ -214,7 +214,7 @@ impl Team {
     async fn shell_for(&self, conn: &Connection, peer: &Peer, wanted: Wanted) -> Res<Result<Arc<Shell>, String>> {
         let _one = self.shells.opening.lock().await;
         if !self.shows_shells(peer).await? {
-            return Ok(Err(NOT_MINE.into()));
+            return Ok(Err(CLOSED.into()));
         }
         let (id, grid, has) = (wanted.id.clone(), wanted.grid, wanted.has);
         let known = {
@@ -260,20 +260,17 @@ impl Team {
             conn: Some(conn.clone()),
             since: Instant::now(),
         });
-        // The person can have taken it back while the shell started.
+        // The person can have disconnected it while the shell started.
         if !self.shows_shells(peer).await? {
             self.end_shells(|open| Arc::ptr_eq(&open.shell, &shell));
-            return Ok(Err(NOT_MINE.into()));
+            return Ok(Err(CLOSED.into()));
         }
         Ok(Ok(shell))
     }
 
     async fn shows_shells(&self, peer: &Peer) -> Res<bool> {
-        if *self.closed.borrow() || self.peer(&peer.id).await?.is_none() || self.is_disconnected(&peer.id).await? {
-            return Ok(false);
-        }
-        let (handler, peer) = (self.handler.clone(), peer.clone());
-        Ok(tokio::task::spawn_blocking(move || handler.trusts(&peer)).await?)
+        let gone = *self.closed.borrow() || self.peer(&peer.id).await?.is_none();
+        Ok(!gone && !self.is_disconnected(&peer.id).await?)
     }
 
     fn end_shells(&self, which: impl Fn(&Open) -> bool) {
@@ -350,19 +347,12 @@ impl Team {
         tell: &mut (impl FnMut(Shown) + Send),
     ) -> Res<Result<(), String>> {
         let wanted = held(mine).wanted.clone();
-        if wanted.has.is_none() {
-            let system = self.live(computer).await?.system;
-            let name = || async { self.peer(computer).await.ok().flatten().map_or("It".into(), |peer| peer.name) };
-            match system.as_deref() {
-                None => {
-                    let name = name().await;
-                    return Ok(Err(format!(
-                        "{name} has an older AgentMind that opens no terminal for this device. Update it there."
-                    )));
-                }
-                Some("") => return Ok(Err(not_mine(&name().await))),
-                Some(_) => {}
-            }
+        // An AgentMind before 0.9.0 opens one only for a device that its person calls their own.
+        if wanted.has.is_none() && self.live(computer).await?.system.is_none_or(|system| system.is_empty()) {
+            let name = self.peer(computer).await.ok().flatten().map_or("It".into(), |peer| peer.name);
+            return Ok(Err(format!(
+                "{name} has an older AgentMind that opens no terminal for this device. Update it there."
+            )));
         }
         let ask = Ask::Shell(wanted);
         check(&ask)?;
@@ -406,10 +396,6 @@ impl Mine {
     }
 }
 
-fn not_mine(name: &str) -> String {
-    format!("{name} does not know that this device is yours. Choose “My device” for this one there.")
-}
-
 async fn show(
     conn: &Connection,
     peer: &Peer,
@@ -422,7 +408,6 @@ async fn show(
     send(&mut tx, &clean(ask)?).await?;
     let (system, has) = match receive::<Result<(String, u64), String>>(&mut rx, MAX_WORD, MESSAGE_WAIT).await? {
         Ok(opened) => opened,
-        Err(why) if why == NOT_MINE => return Ok(Err(not_mine(&peer.name))),
         Err(why) if why == ENDED => {
             return Ok(Err(format!(
                 "The terminal on {} has ended. AgentMind was closed there, or this device was away for too long.",

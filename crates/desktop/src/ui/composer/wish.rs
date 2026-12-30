@@ -21,7 +21,11 @@ impl Composer {
         }
         let Some(session) = self.session.clone() else { return };
         if !wishes::has_list(&session) {
-            self.shared.drafts().remark(&id, text, "Only the sessions of your own devices have a wish list.");
+            self.shared.drafts().remark(
+                &id,
+                text,
+                "Its device has an older AgentMind that has no wish list for this one.",
+            );
             return cx.notify();
         }
         let named = self.chooser.read(cx).named(cx);

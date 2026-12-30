@@ -70,10 +70,10 @@ impl Target {
                 all.push(wish);
                 Ok(all)
             }
-            Self::Task { agent: Some(agent), computer, folder, .. } if computer == HERE => {
+            Self::Task { agent: Some(agent), computer, folder, .. } => {
                 // The folder that the task gets does not exist yet, so only what the person has everywhere counts.
                 let home = || std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-                backend.task_commands(*agent, &if folder == ALONE { home() } else { folder.clone() })
+                backend.task_commands(computer, *agent, &if folder == ALONE { home() } else { folder.clone() })
             }
             Self::Task { .. } => Ok(Vec::new()),
         }

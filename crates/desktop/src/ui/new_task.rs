@@ -365,13 +365,8 @@ mod tests {
             assert_eq!(task.words(cx), "Dark icons");
             task.text.update(cx, |text, cx| text.set_value("Dark icons for all", window, cx));
             // A device that nobody knows, so no agent can start.
-            task.computers = vec![Computer {
-                id: "gone".into(),
-                name: "Gone".into(),
-                online: true,
-                synced_at: String::new(),
-                mine: true,
-            }];
+            task.computers =
+                vec![Computer { id: "gone".into(), name: "Gone".into(), online: true, synced_at: String::new() }];
             task.reading = Task::ready(());
             task.folders = Some(Ok(vec![Folder { project: "shop".into(), path: "/none/shop".into() }]));
             for (menu, id) in [(&task.computer, "gone"), (&task.project, "/none/shop")] {

@@ -3,7 +3,7 @@
 use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
-use super::{Shared, icons};
+use super::{Shared, account_key, icons};
 use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
@@ -92,15 +92,14 @@ impl AgentMenu {
         (self.computer.clone(), self.agent.name(), self.account())
     }
 
-    /// Another computer never hears of them.
     fn logins(&self) -> Vec<Login> {
-        let mut all = if self.computer == HERE { self.shared.backend.accounts(self.agent) } else { Vec::new() };
+        let mut all = self.shared.backend.accounts_on(&self.computer, self.agent);
         all.retain(|login| !login.empty);
         if all.len() > 1 { all } else { Vec::new() }
     }
 
     fn whose(&self) -> Option<Login> {
-        self.shared.whose(self.agent, self.account().as_deref()).filter(|_| self.computer == HERE)
+        self.shared.whose(&self.computer, self.agent, self.account().as_deref())
     }
 
     fn look(&self, cx: &mut Context<Self>) {
@@ -109,8 +108,11 @@ impl AgentMenu {
         }
     }
 
-    /// The others only once: asking often can end a login.
+    /// The others only once: asking often can end a login. Those of another device are asked there.
     fn look_at_all(&self, cx: &mut Context<Self>) {
+        if self.computer != HERE {
+            return;
+        }
         for login in self.logins().into_iter().filter(|login| login.whose == Whose::NotAsked) {
             self.shared.ask_whose(self.agent, login.id, cx);
         }
@@ -122,12 +124,12 @@ impl AgentMenu {
     }
 
     pub fn login(&self) -> Option<Login> {
-        self.shared.last_account(self.agent).filter(|_| self.computer == HERE)
+        self.shared.last_account(&self.computer, self.agent)
     }
 
     fn pick_account(&mut self, account: Option<String>, cx: &mut Context<Self>) {
         {
-            let (mut last, agent) = (self.shared.last.borrow_mut(), self.agent.name().to_string());
+            let (mut last, agent) = (self.shared.last.borrow_mut(), account_key(&self.computer, self.agent));
             match account {
                 Some(id) => last.accounts.insert(agent, id),
                 None => last.accounts.remove(&agent),

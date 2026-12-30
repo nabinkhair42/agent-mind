@@ -28,20 +28,21 @@ fn a_diff_keeps_line_numbers_on_both_sides_and_hides_secrets() {
 fn an_older_agentmind_is_not_asked_what_it_does_not_know() {
     let near = |link, lists_and_moves| {
         let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-        too_old(&Near { peer, mine: false, link, live: sync::Live { lists_and_moves, ..Default::default() } })
+        too_old(&Near { peer, link, live: sync::Live { lists_and_moves, ..Default::default() } })
     };
     assert!(near(Link::Online, false).unwrap().starts_with("Ben has an older AgentMind"));
     assert_eq!([near(Link::Online, true), near(Link::Offline, false)], [None, None], "offline has its own reason");
 }
 
 #[test]
-fn what_only_an_own_device_gets_says_why_it_is_not_there() {
+fn what_an_older_agentmind_does_not_show_says_why() {
     let near = |link, shows| {
         let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
-        not_shown(&Near { peer, mine: true, link, live: sync::Live { shows, ..Default::default() } })
+        not_shown(&Near { peer, link, live: sync::Live { shows, ..Default::default() } })
     };
-    assert!(near(Link::Online, None).unwrap().ends_with("Update it there."));
-    assert!(near(Link::Online, Some(false)).unwrap().contains("My device"));
+    for old in [None, Some(false)] {
+        assert!(near(Link::Online, old).unwrap().ends_with("Update it there."));
+    }
     assert_eq!([near(Link::Online, Some(true)), near(Link::Offline, None)], [None, None]);
 }
 
@@ -51,7 +52,6 @@ fn a_computer_with_an_older_version_says_so() {
         let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
         older(&Near {
             peer,
-            mine: false,
             link: Link::Online,
             live: sync::Live { version: version.into(), lists_and_moves, ..Default::default() },
         })
@@ -175,7 +175,7 @@ fn a_finished_session_is_looked_for_until_its_agent_said_whether_it_goes_on() {
         let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
         let mut session = graph::Session::clone(&app.overview().unwrap().sessions[0]);
         (session.goes_on, session.blocked) = (false, None);
-        let asked = finished_there(&mut session, &Near { peer, mine: false, link: Link::Online, live });
+        let asked = finished_there(&mut session, &Near { peer, link: Link::Online, live });
         (asked, session.goes_on)
     };
     assert_eq!(there(&["claude"], &[]), (Asked::NotYet, false));
@@ -319,11 +319,11 @@ fn only_what_the_person_wrote_comes_back() {
             "INSERT INTO follow_up(session, text, status, wish, arrived) VALUES ('new', '', 'sent', 1, '2026-03-01T10:12:00Z')",
         );
     }
-    assert_eq!(own("session:new"), ["It waits", "Now the docs", "Go on", "Like this", "Add coupons"]);
+    assert_eq!(own("session:new"), ["It waits", "Now the docs", "Go on", "Like this", "And the tax?", "Add coupons"]);
     let picture = app.own_messages("session:old").unwrap().remove(0).pictures.unwrap();
     assert_eq!((picture.1, app.pictures_again(picture.0).unwrap()), (1, Vec::new()), "its transcript is gone");
 
-    // Ben is a teammate, and the Mac another device of this person.
+    // An older AgentMind put the name of the device above the words.
     {
         let store = app.graph().unwrap().store();
         store.set_my_name("Ana's \"PC\"").unwrap();
@@ -331,7 +331,6 @@ fn only_what_the_person_wrote_comes_back() {
             store.conn.execute("INSERT INTO computer(id) VALUES (?1)", [id]).unwrap();
         }
         store.hint_name("mac", "Ana's Mac").unwrap();
-        store.set_mine("mac", true).unwrap();
     }
     say("@1/a", 1, "Words of Ben");
     say("@1/a", 2, &from("Follow-up", "Ana's \"PC\"", "Mine from here"));
@@ -339,13 +338,13 @@ fn only_what_the_person_wrote_comes_back() {
     say("@1/a", 4, &from("Follow-up", "Ana's Mac", &from("Follow-up", "Cart (session:x)", "Of an agent")));
     say("@2/a", 1, "Typed on the Mac");
     say("@2/a", 2, &from("Follow-up", "Ben", "Words of Ben"));
-    assert_eq!(own("session:@1/a"), ["Mine from the Mac", "Mine from here"]);
-    assert_eq!(own("session:@2/a"), ["Typed on the Mac"]);
+    assert_eq!(own("session:@1/a"), ["Mine from the Mac", "Mine from here", "Words of Ben"]);
+    assert_eq!(own("session:@2/a"), ["Words of Ben", "Typed on the Mac"]);
 
     say("told", 1, &from("Task", "Cart (session:x)", "Work for an agent"));
     say("told", 2, "Typed later");
     let ids = ["new", "told", "@1/a", "@2/a"].map(|id| format!("session:{id}"));
-    assert_eq!(texts(app.own_tasks(&ids).unwrap()), ["Add coupons", "Typed on the Mac"]);
+    assert_eq!(texts(app.own_tasks(&ids).unwrap()), ["Add coupons", "Words of Ben", "Typed on the Mac"]);
     drop(app);
     let _ = std::fs::remove_dir_all(data);
 }

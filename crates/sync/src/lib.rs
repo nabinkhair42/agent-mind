@@ -18,7 +18,9 @@ pub use error::{Error, Res};
 pub use files::{NEEDS_NEW, Opened, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
-pub use questions::{Behind, Changed, Choices, Delivery, Fate, Handler, Live, LiveSession, ONLY_MINE, Paused, Work};
+pub use questions::{
+    Answered, Behind, Changed, Choices, Deed, Delivery, Fate, Handler, How, Live, LiveSession, Paused, Wants, Work,
+};
 pub use shells::{Grid, Printed, Program, Shown, Typed};
 
 use agentmind::store::{Store, held};
@@ -135,8 +137,6 @@ pub enum Reach {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Near {
     pub peer: Peer,
-    /// The person here said that it is theirs too.
-    pub mine: bool,
     pub link: Link,
     /// Empty while it is not online.
     pub live: Live,
@@ -335,18 +335,6 @@ impl Team {
         Ok(())
     }
 
-    /// The other computer hears at once what it can do here now.
-    pub async fn set_mine(&self, computer: &str, mine: bool) -> Res<()> {
-        let id = computer.to_string();
-        self.peer(computer).await?.ok_or(GONE)?;
-        self.db(move |s| Ok(s.set_mine(&id, mine)?)).await?;
-        if !mine {
-            self.end_shells_of(&[computer.into()]);
-        }
-        self.touch(computer, Touch::sync_now);
-        Ok(())
-    }
-
     pub async fn reconnect(&self, computer: &str) -> Res<()> {
         let id = computer.to_string();
         self.peer(computer).await?.ok_or(GONE)?;
@@ -390,26 +378,25 @@ impl Team {
     }
 
     pub async fn computers(&self) -> Res<Vec<Near>> {
-        let peers: Vec<_> = self
-            .db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, s.is_mine(&peer.id)?, peer))).collect())
-            .await?;
+        let peers: Vec<_> =
+            self.db(|s| s.peers()?.into_iter().map(|peer| Ok((s.apart(&peer.id)?, peer))).collect()).await?;
         let near = held(&self.near);
         Ok(peers
             .into_iter()
-            .map(|(apart, mine, peer)| {
+            .map(|(apart, peer)| {
                 if let Some(who) = apart {
                     let link = if who == Apart::Here { Link::Disconnected } else { Link::DisconnectedThere };
-                    return Near { peer, mine, link, live: Live::default() };
+                    return Near { peer, link, live: Live::default() };
                 }
                 let Some(touch) = near.get(&peer.id) else {
-                    return Near { peer, mine, link: Link::Connecting, live: Live::default() };
+                    return Near { peer, link: Link::Connecting, live: Live::default() };
                 };
                 let link = match (&touch.link, &touch.stuck) {
                     (Link::Online, Some(why)) => Link::Stopped(why.clone()),
                     (Link::Online, None) if peer.synced_at.is_empty() => Link::FirstSync(touch.percent),
                     (link, _) => link.clone(),
                 };
-                Near { peer, mine, link, live: touch.live.clone() }
+                Near { peer, link, live: touch.live.clone() }
             })
             .collect())
     }

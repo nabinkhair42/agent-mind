@@ -20,7 +20,10 @@ async fn an_uninvited_computer_gets_nothing() {
         "{sent:?}"
     );
     for error in [
-        stranger.new_task(&a.id(), "r2", "claude", "/work/shop", "run this", &Choice::default()).await.unwrap_err(),
+        stranger
+            .new_task(&a.id(), "r2", ("claude", None), "/work/shop", "run this", &Choice::default())
+            .await
+            .unwrap_err(),
         stranger.live(&a.id()).await.unwrap_err(),
         stranger.changed_files(&a.id(), "s", Scope::Branch).await.unwrap_err(),
     ] {

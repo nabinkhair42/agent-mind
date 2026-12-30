@@ -19,11 +19,6 @@ pub struct Wishes {
 impl App {
     /// Also gives its id.
     pub fn add_wish(&self, session: &str, words: &str) -> Reply<(String, Wishes)> {
-        if let Some((computer, _)) = self.elsewhere(session)?
-            && !self.graph()?.store().is_mine(&computer).map_err(text)?
-        {
-            return Err("Only the sessions of your own devices have a wish list.".into());
-        }
         self.change_wishes(|store| store.add_wish(wisher(session), words, ""))
     }
 

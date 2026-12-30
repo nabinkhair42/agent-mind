@@ -1,6 +1,6 @@
 use super::work::shown_path;
 use super::{App, Choice, HERE, Mode, Model, Modes, Pick, Reply, hide, text, there};
-use crate::agents::bare;
+use crate::agents::{Agents, Folders, bare};
 use crate::graph::Agent;
 use crate::team::give;
 use agentmind::models::is_id;
@@ -8,20 +8,23 @@ use agentmind::steps;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind_messaging::{self as messaging, facts::FIRST};
-use agentmind_sync::{self as sync, Delivery, Near};
+use agentmind_sync::{self as sync, Delivery, How, Near};
 
 /// Two agents at once would change the same files.
 pub const STILL_WORKS: &str = "This session still works in the folder. Stop it, or wait until it is done.";
 
 impl App {
     /// Empty means that the agent decides. Takes a few seconds the first time, and 10 at most here. After it `modes`
-    /// knows those of this agent too. `account` is None for the usual one.
+    /// knows those of this agent too. `account` is one of that computer, and None for the usual one.
     pub fn models(&self, computer: &str, agent: Agent, account: Option<&str>) -> Reply<Vec<Model>> {
         let homes = self.folders.homes();
         let models = match computer {
             HERE => messaging::task_models(&homes, agent, self.account(agent, account)?.as_ref())
                 .map_err(|e| hide(&text(e))),
-            _ => self.team.ask(computer, async |team| team.models(computer, agent.name()).await).map(their_models),
+            _ => self
+                .team
+                .ask(computer, async |team| team.models(computer, agent.name(), account).await)
+                .map(their_models),
         };
         if !FIRST.contains(&agent) && models.is_ok() {
             // An older AgentMind there says none.
@@ -56,11 +59,11 @@ impl App {
     }
 
     /// For an agent that is to go on with the work of a session, on the computer of that one. The error says why it
-    /// cannot. `account` is as in `models`, and only for a session of this computer.
+    /// cannot. `account` is as in `models`.
     pub fn next_models(&self, session: &str, agent: Agent, account: Option<&str>) -> Reply<Vec<Model>> {
         let Some((computer, _)) = self.elsewhere(session)? else { return self.models(HERE, agent, account) };
         self.team.ask(&computer, async |team| team.hands_over(&computer).await)?;
-        self.models(&computer, agent, None)
+        self.models(&computer, agent, account)
     }
 
     /// The same as `modes`.
@@ -72,8 +75,7 @@ impl App {
         }
     }
 
-    /// With the others than Claude Code and Codex only the person of that computer can. Only looks at what is in
-    /// memory, like `modes`, and names those two where nothing is known.
+    /// Only looks at what is in memory, like `modes`, and names Claude Code and Codex where nothing is known.
     pub fn can_start(&self, computer: &str, agent: Agent) -> bool {
         let starts: Vec<Agent> = match computer {
             HERE => self.agents.starts(),
@@ -101,39 +103,35 @@ impl App {
         crate::team::session_models(&self.folders, bare(session))
     }
 
-    /// What is chosen for the next message of a session, on whichever device of this person that was. None when only
-    /// this window knows it: the session is a teammate's, or its device is offline or has an older AgentMind. Only
-    /// looks at what is in memory, like `modes`.
+    /// What is chosen for the next message of a session, on whichever device that was. None when only this window knows it: the
+    /// device of the session is offline or has an older AgentMind. Only looks at what is in memory, like `modes`.
     pub fn picks(&self, session: &str) -> Option<Vec<Pick>> {
         let near = self.team.near();
         if from_computer(session).is_none() {
-            let mine = |id: &str| near.iter().any(|near| near.mine && near.peer.id == id);
-            return self.choices.here(bare(session), mine);
+            let connected = |id: &str| near.iter().any(|near| near.peer.id == id);
+            return self.choices.here(bare(session), connected);
         }
         let (computer, there) = self.on(session)?;
         self.choices.there(near.iter().find(|near| near.peer.id == computer)?, &there)
     }
 
-    /// The device with the session hears it when it is online. A teammate's never does. Only changes what is in memory.
+    /// The device with the session hears it when it is online. Only changes what is in memory.
     pub fn pick(&self, session: &str, pick: Pick, on: bool) {
         if from_computer(session).is_none() {
             let session = bare(session);
             self.choices.pick(&self.folders, session, pick, on, 0, None);
-        } else if let Some((computer, there)) = self.on(session)
-            && self.team.one(&computer).is_some_and(|near| near.mine)
-        {
+        } else if let Some((computer, there)) = self.on(session) {
             self.choices.choose_there(&computer, &there, pick, on);
         }
     }
 
     /// Like `elsewhere`, from what is in memory.
-    fn on(&self, session: &str) -> Option<(String, String)> {
+    pub(super) fn on(&self, session: &str) -> Option<(String, String)> {
         let computer = held(&self.numbers).get(&from_computer(session)?).cloned()?;
         Some((computer, session.split_once('/')?.1.into()))
     }
 
-    /// Can take half a minute: the agent has to start before it says which session it is. Another computer never hears
-    /// of an `account`.
+    /// Can take half a minute: the agent has to start before it says which session it is. `account` is as in `models`.
     pub fn start_task(
         &self,
         computer: &str,
@@ -145,7 +143,7 @@ impl App {
     ) -> Reply<String> {
         if computer != HERE {
             return self.start_there([computer, folder, task], async |team, id, task| {
-                team.new_task(computer, id, agent.name(), folder, task, choice).await
+                team.new_task(computer, id, (agent.name(), account), folder, task, choice).await
             });
         }
         // Any folder, because the person at this computer chose it.
@@ -155,7 +153,7 @@ impl App {
     }
 
     /// In the folder of the session and on its computer. Returns the new session. `task` has what `hand_over` says. Can
-    /// take as long as `start_task`. `account` is only for a session of this computer.
+    /// take as long as `start_task`. `account` is as in `models`.
     pub fn go_on_with(
         &self,
         session: &str,
@@ -173,7 +171,7 @@ impl App {
             return self.start_task(HERE, agent, account, &folder.to_string_lossy(), task, choice);
         };
         self.start_there([&computer, &there, task], async |team, id, task| {
-            team.go_on(&computer, id, &there, agent.name(), task, choice).await
+            team.go_on(&computer, id, &there, (agent.name(), account), task, choice).await
         })
     }
 
@@ -197,53 +195,95 @@ impl App {
         self.graph()?.store().theirs(computer, &session).map_err(text)
     }
 
-    /// The new session knows this one up to and with the message `at`, or all of it.
+    /// The new session knows this one up to and with the message `at`, or all of it. It begins on the device of this one.
     pub fn fork(&self, agent: Agent, session: &str, at: Option<&str>, task: &str) -> Reply<String> {
-        let store = Store::open(&self.folders.graph()).map_err(text)?;
-        let (homes, session) = (self.folders.homes(), bare(session));
-        let id = match at {
-            Some(at) => messaging::fork_at(&store, &homes, session, at, task),
-            None => messaging::fork(&store, &homes, agent, session, task),
-        };
-        let id = id.map_err(|e| hide(&text(e)))?;
-        self.agents.wake();
-        Ok(format!("session:{id}"))
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            let how = How::Fork { agent: agent.name().into(), at: at.map(String::from) };
+            return self.begin_there(&computer, &there, task, how);
+        }
+        fork(&self.folders, &self.agents, agent, bare(session), at, task)
+    }
+
+    pub(super) fn begin_there(&self, computer: &str, session: &str, words: &str, how: How) -> Reply<String> {
+        self.start_there([computer, session, words], async |team, id, words| {
+            team.begin(computer, id, session, words, how).await
+        })
     }
 
     /// That message of the person, its answer and all later ones are gone from the session. Returns the id of the
     /// session in which it goes on, which may be a new one.
     pub fn edit(&self, session: &str, at: &str, text: &str, choice: &Choice) -> Reply<String> {
-        if let Some(why) = self.keeps_messages(session) {
-            return Err(format!("This message cannot be changed. {why}."));
+        if let Some((computer, there)) = self.elsewhere(session)? {
+            return self.begin_there(&computer, &there, text, How::Edit { at: at.into(), choice: choice.clone() });
         }
-        let store = Store::open(&self.folders.graph()).map_err(self::text)?;
-        let id = messaging::edit(&store, &self.folders.homes(), bare(session), at, text, choice);
-        let id = id.map_err(|e| hide(&self::text(e)))?;
-        self.agents.wake();
-        Ok(format!("session:{id}"))
+        edit(&self.folders, &self.agents, bare(session), at, text, choice)
     }
 
     /// Why the messages of this session cannot be edited now. None: they can.
     pub fn keeps_messages(&self, session: &str) -> Option<&'static str> {
-        const UNKNOWN: Option<&str> = Some("Its transcript is not on this computer");
-        let Ok(graph) = self.graph() else { return UNKNOWN };
-        let path = {
-            let store = graph.store();
-            match (store.owner(session), steps::transcript(&store.conn, session)) {
-                (Ok(Some(_)), _) => return Some("On another device"),
-                (Ok(None), Ok((Some(path), false))) => path,
-                _ => return UNKNOWN,
-            }
-        };
-        let open = self.agents.keeper.open(session);
-        messaging::facts::keeps_messages(&path, open.is_some())
-            .or_else(|| open.is_some_and(|open| open.works()).then_some("While it works"))
+        let Ok(graph) = self.graph() else { return NOT_HERE };
+        let store = graph.store();
+        let Ok(owner) = store.owner(session) else { return NOT_HERE };
+        let Some((computer, ..)) = owner else { return keeps_messages(&store, &self.agents, session) };
+        if self.does_all(&computer).is_err() {
+            return Some("On another device");
+        }
+        // Whether it works, its own device looks when it comes to that.
+        let agent = store.agent_of(session).ok().flatten();
+        agent.map_or(Some("Only at its own device"), messaging::facts::keeps_messages_there)
     }
+}
+
+const NOT_HERE: Option<&str> = Some("Its transcript is not on this computer");
+
+/// `session` is one of this device, with `session:`.
+fn keeps_messages(store: &Store, agents: &Agents, session: &str) -> Option<&'static str> {
+    let Ok((Some(path), false)) = steps::transcript(&store.conn, session) else { return NOT_HERE };
+    let open = agents.keeper.open(session);
+    messaging::facts::keeps_messages(&path, open.is_some())
+        .or_else(|| open.is_some_and(|open| open.works()).then_some("While it works"))
+}
+
+/// `session` is the agent's own id of one of this device, here and below.
+pub(crate) fn fork(
+    folders: &Folders,
+    agents: &Agents,
+    agent: Agent,
+    session: &str,
+    at: Option<&str>,
+    task: &str,
+) -> Reply<String> {
+    let (store, homes) = (Store::open(&folders.graph()).map_err(text)?, folders.homes());
+    let id = match at {
+        Some(at) => messaging::fork_at(&store, &homes, session, at, task),
+        None => messaging::fork(&store, &homes, agent, session, task),
+    };
+    let id = id.map_err(|e| hide(&text(e)))?;
+    agents.wake();
+    Ok(format!("session:{id}"))
+}
+
+pub(crate) fn edit(
+    folders: &Folders,
+    agents: &Agents,
+    session: &str,
+    at: &str,
+    words: &str,
+    choice: &Choice,
+) -> Reply<String> {
+    let store = Store::open(&folders.graph()).map_err(text)?;
+    if let Some(why) = keeps_messages(&store, agents, &format!("session:{session}")) {
+        return Err(format!("This message cannot be changed. {why}."));
+    }
+    let id = messaging::edit(&store, &folders.homes(), session, at, words, choice);
+    let id = id.map_err(|e| hide(&text(e)))?;
+    agents.wake();
+    Ok(format!("session:{id}"))
 }
 
 pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
     let first = near.live.agents.iter().filter(|name| FIRST.iter().any(|agent| agent.name() == *name));
-    first.chain(near.live.starts.iter().filter(|_| near.mine)).filter_map(|name| Agent::named(name)).collect()
+    first.chain(&near.live.starts).filter_map(|name| Agent::named(name)).collect()
 }
 
 pub(crate) fn their_modes(modes: Modes) -> Modes {

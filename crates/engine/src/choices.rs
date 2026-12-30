@@ -206,22 +206,22 @@ impl Choices {
         self.news.notify_one();
     }
 
-    /// `mine` says which devices still are the person's.
-    pub fn of_here(&self, mine: impl Fn(&str) -> bool) -> sync::Choices {
+    /// `connected` says which devices still are.
+    pub fn of_here(&self, connected: impl Fn(&str) -> bool) -> sync::Choices {
         let all = held(&self.all);
-        let ours = all.here.iter().filter(|one| one.from.as_deref().is_none_or(&mine));
+        let ours = all.here.iter().filter(|one| one.from.as_deref().is_none_or(&connected));
         sync::Choices { at: all.at, all: ours.map(|one| (one.session.clone(), one.pick.clone())).collect() }
     }
 
     /// By the agent's own id. None until it was read.
-    pub fn here(&self, session: &str, mine: impl Fn(&str) -> bool) -> Option<Vec<Pick>> {
+    pub fn here(&self, session: &str, connected: impl Fn(&str) -> bool) -> Option<Vec<Pick>> {
         let loaded = held(&self.all).loaded;
-        loaded.then(|| of(self.of_here(mine), session).collect())
+        loaded.then(|| of(self.of_here(connected), session).collect())
     }
 
-    /// None when that device does not say it: it is offline, has an older AgentMind, or does not call this one its own.
+    /// None when that device does not say it: it is offline or has an older AgentMind.
     pub fn there(&self, near: &Near, session: &str) -> Option<Vec<Pick>> {
-        let choices = near.live.choices.clone().filter(|_| near.mine)?;
+        let choices = near.live.choices.clone()?;
         let mut picks: Vec<Pick> = of(choices, session).filter_map(|pick| tidy(pick, None)).collect();
         let all = held(&self.all);
         let own = all.there.iter().filter(|one| one.computer == near.peer.id && one.session == session);
@@ -238,9 +238,8 @@ impl Choices {
         let before = all.there.len();
         let find = |one: &There| near.iter().find(|near| near.peer.id == one.computer);
         all.there.retain(|one| {
-            find(one).map_or(near.is_empty(), |near| {
-                near.mine && (!near.link.online() || near.live.choices.is_some() && one.open(near))
-            })
+            find(one)
+                .map_or(near.is_empty(), |near| !near.link.online() || near.live.choices.is_some() && one.open(near))
         });
         all.unsaved |= all.there.len() != before;
         let there = |one: &&There| one.told.is_none() && find(one).is_some_and(|near| near.link.online());

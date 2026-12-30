@@ -132,7 +132,6 @@ mod tests {
         store.update_team(&["ben".into()], &[]).unwrap();
         let near = Near {
             peer: agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() },
-            mine: false,
             link: agentmind_sync::Link::Online,
             live: agentmind_sync::Live { looks: vec!["codex".into(), "made up".into()], ..Default::default() },
         };

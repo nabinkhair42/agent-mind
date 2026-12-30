@@ -230,7 +230,6 @@ impl Chooser {
     pub(super) fn no_commands(&self) -> Option<SharedString> {
         match (&self.target, &self.commands) {
             (None, _) => Some("Choose a project first".into()),
-            (Some(Target::Task { .. }), _) if self.away() => Some("Only on this device".into()),
             _ if self.copies && !self.codex() => Some("Only inside a text".into()),
             (_, None) => Some("Looking for commands".into()),
             (_, Some(Err(why))) => Some(why.clone().into()),

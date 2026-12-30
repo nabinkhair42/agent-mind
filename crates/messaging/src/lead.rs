@@ -28,7 +28,7 @@ const STOP: &str = "led_stop:";
 
 /// The role with which the session `by` leads the one with the agent's own id `to`, and whether its words go to that one
 /// also when it works without checks. `led`: the command that wrote them showed that it comes from the control room, see
-/// `runs`. A control room without checks hears the answers to what it began, but no teammate.
+/// `runs`. A control room without checks hears the answers to what it began.
 pub(crate) fn role(store: &Store, by: &str, to: &str, mark: &str, led: bool) -> Res<(Option<Lead>, bool)> {
     let answers = mark.starts_with("answers ") || mark.starts_with("end of ");
     let own = by.starts_with(TELL) || store.is_own(by)?;
@@ -42,7 +42,7 @@ pub(crate) fn may_choose(store: &Store, session: &str, followup: &Claimed) -> Re
     let mode = followup.choice.mode.as_deref();
     match &followup.lead {
         _ if followup.by_person() || followup.choice == Choice::default() => Ok(()),
-        // A teammate chooses a model, as before.
+        // One that is not connected any more keeps its model.
         None if mode.is_none() && followup.sender.is_some() => Ok(()),
         None => Err(NOT_YOURS.into()),
         Some(lead) if mode.is_some_and(unchecked) && !lead.frees && !known_free(store, session)? => {

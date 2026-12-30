@@ -31,7 +31,7 @@ async fn a_disconnected_computer_gets_and_gives_nothing_until_the_person_connect
         assert!(
             matches!(team.follow_up(other, "r1", "s", "hi", &Choice::default()).await, Delivery::NotSent(link) if link.apart())
         );
-        assert!(team.new_task(other, "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
+        assert!(team.new_task(other, "r2", ("claude", None), "/work/shop", "hi", &Choice::default()).await.is_err());
         assert!(team.changed_files(other, "s", Scope::Session).await.is_err());
         assert!(team.reconnect("nobody").await.is_err());
     }

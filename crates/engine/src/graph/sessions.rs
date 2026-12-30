@@ -76,7 +76,8 @@ pub struct Session {
     pub at: i64,
     /// Not known for a teammate's session that is not open, when an older AgentMind sent it.
     pub agent: Option<Agent>,
-    /// Which of the accounts of its agent it has. None when there is only one, when it was removed, and on another computer.
+    /// Which of the accounts of its agent it has. None when there is only one, when it was removed, and when another computer
+    /// does not say it.
     pub account: Option<Login>,
     /// None for this one.
     pub computer: Option<String>,
@@ -112,11 +113,11 @@ pub struct Session {
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
-    /// A new session can begin as a copy of it. Not said for Claude Code, Codex and OpenCode, and never for a teammate's session.
+    /// A new session can begin as a copy of it, on its device.
     pub copies: bool,
-    /// The agents that can go on with its work on the person's own other device, while that is online. Empty for all others.
+    /// The agents that can go on with its work on its other device, while that is online. Empty for one of this device.
     pub others: Vec<Agent>,
-    /// Its agent takes a follow-up into a running turn. Never for a teammate's session. What can be done at this moment, only
+    /// Its agent takes a follow-up into a running turn. What can be done at this moment, only
     /// `keeper::can` says, also with these two: a stop reaches it from here, and so does an answer.
     pub joins: bool,
     pub stops: bool,
@@ -129,11 +130,14 @@ pub struct Session {
     pub in_app: bool,
     /// AgentMind runs its program, on its device, and can let it go.
     pub ours: bool,
-    /// It is on a computer that does not call this one "My device", so what is sent there never goes into a running turn.
+    /// It is on a computer with an older AgentMind that keeps this one apart, so what is sent there never goes into a running
+    /// turn.
     pub foreign: bool,
-    /// It is on another device of the person, so its page has what a teammate does not get.
+    /// Its device is there and has an older AgentMind, which does less for this one than for itself.
+    pub older: bool,
+    /// It is on another device that shows what runs beside it, which an older AgentMind does not.
     pub shows: bool,
-    /// For one on another device of this person: the operating system there, as `std::env::consts::OS` names it, or nothing
+    /// For one on another device: the operating system there, as `std::env::consts::OS` names it, or nothing
     /// when that is not known. None for every other one, so it has no terminal here.
     pub system: Option<String>,
     /// Its person stopped it, and it takes nothing until they write where it is open.
@@ -152,7 +156,7 @@ pub struct Session {
     /// Set when the state is that of an earlier session, because it still works, waits for the person or has follow-ups, and
     /// the newest one does not.
     pub speaks: Option<Arc<Speaks>>,
-    /// Its person made it a control room, on this device or on another one of theirs.
+    /// A person made it a control room, on this device or on another one.
     pub lead: Option<Lead>,
     pub started_by: Option<Starter>,
     /// Its agent may start others without a question.

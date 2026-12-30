@@ -103,7 +103,7 @@ pub fn began(store: &Store, number: i64, node: Option<&str>) -> Res<()> {
     Ok(())
 }
 
-/// The same on the device where it began, for a task that an agent on the person's own device `sender` gave.
+/// The same on the device where it began, for a task that an agent on the device `sender` gave.
 pub(crate) fn began_here(store: &Store, session: &str, sender: &Peer, text: &str) -> Res<()> {
     let Some((name, _)) = sent_by("Task", text) else { return Ok(()) };
     let (Some((_, Some(id))), Some((mark, Mark { way: Way::Begins, .. }))) = (teller(name), Mark::of(name)) else {

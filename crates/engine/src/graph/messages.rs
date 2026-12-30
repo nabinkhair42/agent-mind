@@ -29,7 +29,7 @@ pub struct Message {
     pub thought: Option<Thought>,
     /// Only on the last thing an agent said in a turn.
     pub ended: Option<Ended>,
-    /// For `App::fork` and `App::edit`. None when the agent has no id for it, and for a teammate's session.
+    /// For `App::fork` and `App::edit`. None when the agent has no id for it.
     pub id: Option<String>,
     /// A chat can have gone through several agents.
     pub agent: Option<Agent>,
@@ -98,9 +98,9 @@ pub struct Own {
 }
 
 /// The latest first, or only the very `first` message of the session when that is one, each with its time as the graph
-/// has it. `names` are those above the words of the person in a teammate's session, and None where their words have no
-/// name.
-pub fn own(conn: &Connection, session: &str, names: Option<&[String]>, first: bool) -> Result<Vec<(String, Own)>> {
+/// has it. What a person wrote on another device counts too, also where an older AgentMind put the name
+/// of that device above it, and what an agent wrote never.
+pub fn own(conn: &Connection, session: &str, first: bool) -> Result<Vec<(String, Own)>> {
     let order = if first { "ASC" } else { "DESC" };
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT n.rowid, e.at, coalesce(unixepoch(e.at), 0), n.body FROM edge e JOIN node n ON n.id = e.src
@@ -108,7 +108,7 @@ pub fn own(conn: &Connection, session: &str, names: Option<&[String]>, first: bo
     ))?;
     let read = stmt.query_map(params![session, if first { 1 } else { -1 }], |r| {
         let (key, time, at, body): (i64, String, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-        Ok(written(&body, names).map(|(count, words)| {
+        Ok(written(&body).map(|(count, words)| {
             (time, Own { at, text: words.into(), pictures: (count > 0).then_some((key, count)) })
         }))
     })?;
@@ -116,12 +116,9 @@ pub fn own(conn: &Connection, session: &str, names: Option<&[String]>, first: bo
 }
 
 /// How many pictures it had and its words, when the person wrote it and the graph has all of it.
-fn written<'a>(body: &'a str, names: Option<&[String]>) -> Option<(usize, &'a str)> {
+fn written(body: &str) -> Option<(usize, &str)> {
     let (by, words) = writer(body);
-    let own = match names {
-        None => by.is_none(),
-        Some(names) => names.iter().any(|name| Some(name.as_str()) == by),
-    };
+    let own = by.is_none_or(|name| teller(name).is_none());
     let (count, words) = pictures::split(words);
     let words = store::own_words(words);
     let whole = body.chars().count() <= BODY && !secrets::removed(words);

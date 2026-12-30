@@ -159,10 +159,11 @@ impl SessionView {
                 second: model.unwrap_or_default(),
                 ..Line::new("panel-agent", icons::agent(session.agent), name)
             });
-            let several = self.shared.backend.accounts(agent).len() > 1;
-            let (name, why) = words::account(session, self.shared.whose(agent, None).as_ref(), several);
+            let all = self.shared.backend.accounts_for(&session.id, agent);
+            let usual = all.iter().find(|login| login.id.is_none());
+            let (name, why) = words::account(session, usual, all.len() > 1);
             let gone = |folder| self.shared.gone.borrow().contains(folder);
-            let there = session.folder.as_ref().is_some_and(|folder| !gone(folder));
+            let there = session.computer.is_some() || session.folder.as_ref().is_some_and(|folder| !gone(folder));
             let switch = (there && !self.shared.other_accounts(session).is_empty()).then(|| {
                 let (session, shared) = (session.clone(), self.shared.clone());
                 let rows = move |from: &Entity<Self>, _: &mut App| session_menu::accounts(from, &session, &shared);

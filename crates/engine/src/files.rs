@@ -1,5 +1,5 @@
 //! The files that a session names, to read and never to change. A path comes from the text of an agent or from another
-//! device. Outside of the project it counts only for the person's own devices, and when the file is none that holds keys.
+//! device. Outside of the project it counts only for the window of this device, and when the file is none that holds keys.
 
 use crate::app::{self, Diff};
 use agentmind::attached;
@@ -183,7 +183,7 @@ pub(crate) fn top(folder: &Path) -> Option<PathBuf> {
 }
 
 /// What a text in the file `from` names: beside that file, in the folder, or in the repository around it. Below the folder it
-/// is a path from there with `/`, and otherwise the whole path.
+/// is a path from there with `/`, and otherwise the whole path. Only for this device, see `find_there`.
 pub fn find_from(folder: &Path, from: &str, path: &str) -> Option<String> {
     let found = places(folder, from, path).find_map(|place| find(folder, &place))?;
     let Some(inner) = below(folder, found.to_str()?) else {
@@ -202,48 +202,24 @@ fn places<'a>(folder: &'a Path, from: &str, path: &'a str) -> impl Iterator<Item
     places.flatten().map(move |at| if alone { tidy(&at.join(&*path)) } else { path.clone().into_owned() })
 }
 
-/// It does not say which of these it is.
-const NOT_SHARED: &str = "Not shared with the team: ignored by git, outside of the project, gone, or can hold keys.";
+const OUTSIDE: &str = "Outside of the shared folder.";
 
-/// What git keeps or would keep, and none that holds keys. Without git nothing hidden, and never the whole home of the
-/// person here. `only` names one of them.
-pub(crate) fn shared(folder: &Path, only: Option<&str>) -> Result<Vec<String>, String> {
-    let (real, home) = (plain(folder.canonicalize().map_err(|_| app::GONE)?), home());
-    let top = top(folder);
-    let git = top.is_some();
-    // Some keep their settings in a repository that is their whole home.
-    let project = git && top != home;
-    if home.as_ref().is_none_or(|home| home.starts_with(&real)) || !project && of_programs(&real, home.as_deref()) {
-        return Err(NOT_SHARED.into());
-    }
-    let mut files = match only {
-        _ if git => changes::git_files(folder, only).map_err(app::text)?,
-        Some(path) => vec![path.into()],
-        None => changes::files(folder).map_err(app::text)?,
-    };
-    let hidden = |path: &str| path.split('/').any(|part| part.starts_with('.'));
-    files.retain(|path| !has_keys(path) && (git || !hidden(path)));
-    Ok(files)
+/// The border for every file that another device names, and the one place for it (ADR 0045): the path below the folder of the
+/// session. What lies outside is not even looked at, and `find` follows no link that leads there.
+fn reach(folder: &Path, path: &str) -> Option<String> {
+    with_slashes(&below(folder, path)?)
 }
 
-/// The place in the folder where a file really is, when a teammate may open it. A link can lead to one that git ignores.
-fn share(folder: &Path, path: &str) -> Option<String> {
-    let inner = below(folder, path)?;
-    let real = find(folder, inner.to_str()?)?.canonicalize().ok()?;
-    let real = with_slashes(real.strip_prefix(folder.canonicalize().ok()?).ok()?)?;
-    (!has_keys(inner.to_str()?) && shared(folder, Some(&real)).is_ok_and(|files| files == [real.as_str()]))
-        .then_some(real)
+/// What `find_from` finds here, for another device.
+pub(crate) fn find_there(folder: &Path, from: &str, path: &str) -> Option<String> {
+    let mut found = places(folder, from, path).filter_map(|place| reach(folder, &place));
+    found.find(|path| find(folder, path).is_some())
 }
 
-/// For a teammate nothing outside of the folder is even looked at.
-pub(crate) fn find_shared(folder: &Path, from: &str, path: &str) -> Option<String> {
-    places(folder, from, path).find_map(|place| share(folder, &place))
-}
-
-pub(crate) fn opened_shared(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
-    match share(folder, path) {
+pub(crate) fn opened_there(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
+    match reach(folder, path) {
         Some(path) => opened(folder, &path, known),
-        None => Opened { stamp: None, what: What::Nothing(NOT_SHARED.into()), bytes: Vec::new() },
+        None => Opened { stamp: None, what: What::Nothing(OUTSIDE.into()), bytes: Vec::new() },
     }
 }
 
@@ -316,7 +292,7 @@ fn bytes(folder: &Path, path: &str) -> Result<Vec<u8>, &'static str> {
 }
 
 /// `known` is what the other computer has of it.
-pub(crate) fn opened(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
+fn opened(folder: &Path, path: &str, known: Option<(SystemTime, u64)>) -> Opened {
     // A time before 1970 has no form on the way. Windows keeps steps of 100 ns, and sends back only those as `known`.
     let stamp = stamp(folder, path).and_then(|(at, size)| {
         let since = at.duration_since(UNIX_EPOCH).ok()?;

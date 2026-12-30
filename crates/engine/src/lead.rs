@@ -1,5 +1,5 @@
 //! What the control room of the person wants of a session of this device (ADR 0038). The commands of an agent and the
-//! person's other devices end here, and here the role is looked at.
+//! other devices end here, and here the role is looked at.
 
 use crate::agents::{Agents, Folders};
 use crate::app::{Reply, text};

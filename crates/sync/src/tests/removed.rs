@@ -31,7 +31,7 @@ async fn a_removed_computer_is_cut_off_at_once_and_needs_a_new_invite() {
     write(&x, "planted", 3).await;
     assert!(x.sync_with(&a.id()).await.unwrap_err().to_string().contains("no longer knows this device"));
     assert!(x.follow_up(&a.id(), "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
-    assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
+    assert!(x.new_task(&a.id(), "r2", ("claude", None), "/work/shop", "hi", &Choice::default()).await.is_err());
     assert_eq!((messages(&x, "later").await, messages(&a, "planted").await), (0, 0));
     assert!(app.0.lock().unwrap().is_empty());
     assert!(x.join(&unused).await.is_err(), "an invite from before the removal must not work");
@@ -70,7 +70,7 @@ async fn a_removal_reaches_a_computer_that_was_offline() {
     eventually("b to drop the removed device", async || !knows(&b, &id).await).await;
     assert!(x.sync_with(&b_id).await.unwrap_err().to_string().contains("no longer knows this device"));
     assert!(x.follow_up(&b_id, "r1", "s", "hi", &Choice::default()).await != Delivery::Done);
-    assert!(x.new_task(&a.id(), "r2", "claude", "/work/shop", "hi", &Choice::default()).await.is_err());
+    assert!(x.new_task(&a.id(), "r2", ("claude", None), "/work/shop", "hi", &Choice::default()).await.is_err());
     assert!(app.0.lock().unwrap().is_empty());
     assert!(a.remove(&a.id()).await.is_err() && a.remove("nobody").await.is_err());
     assert!(!knows(&a, &id).await && knows(&a, &b_id).await);
