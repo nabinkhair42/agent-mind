@@ -1,4 +1,5 @@
 use super::computers::number;
+use crate::accounts::{self, Accounts};
 use crate::error::Res;
 use crate::ingest::Agent;
 use crate::models::Choice;
@@ -68,12 +69,13 @@ impl Store {
         let tx = self.conn.transaction()?;
         let last: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
         let mut out = Batch { cursor: last.max(after), ..Batch::default() };
+        let known = accounts::added(&tx);
         let mut stmt = tx.prepare_cached("SELECT seq, id FROM change WHERE seq > ?1 ORDER BY seq")?;
         let mut found = stmt.query([after])?;
         let (mut bytes, mut count) = (0, 0);
         while let Some(r) = found.next()? {
             let mut row = read_row(&tx, &r.get::<_, String>(1)?)?;
-            tell_agent(&tx, &mut row)?;
+            tell_agent(&tx, &mut row, known.as_ref())?;
             bytes += size(&row);
             count += 1;
             // The peer would skip anything else.
@@ -152,7 +154,8 @@ fn read_row(tx: &Transaction, id: &str) -> Result<Row> {
 
 /// Which agent a session has. Only the name of its transcript says that, and that stays here, so it goes along as the
 /// third line of the session's body, after the model and the effort. The lines after it say how many tokens it used.
-fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
+/// `known` names the accounts in the lines, as `accounts::added`.
+fn tell_agent(tx: &Transaction, (id, text, _): &mut Row, known: Option<&Accounts>) -> Result<()> {
     let (Some(session), Some([_, body, _])) = (id.strip_prefix("session:"), text) else { return Ok(()) };
     let path: Option<String> = tx
         .prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?
@@ -162,7 +165,7 @@ fn tell_agent(tx: &Transaction, (id, text, _): &mut Row) -> Result<()> {
         let Choice { model, effort, .. } = Choice::from_body(body);
         let mut lines =
             vec![model.unwrap_or_default(), effort.unwrap_or_default(), Agent::of_source(&path).name().into()];
-        lines.extend(usage::tell(tx, id)?);
+        lines.extend(usage::tell(tx, id, &known.map(|known| known.logins_of(&path)).unwrap_or_default())?);
         *body = lines.join("\n");
     }
     Ok(())
@@ -193,10 +196,8 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
             put_edge(tx, &id, "from", &format!("teammate:@{n}"), "")?;
         }
     } else {
+        // Its tokens stay, as on the computer where it was deleted (ADR 0021).
         tx.prepare_cached("DELETE FROM node WHERE id = ?1")?.execute([&id])?;
-        if kind == "session" {
-            counted = usage::hear(tx, &id, None, [].into_iter())?;
-        }
     }
     for [rel, target, at] in &row.2 {
         let stored = stored_id(n, target);

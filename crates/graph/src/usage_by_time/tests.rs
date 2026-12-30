@@ -58,9 +58,15 @@ fn what_a_session_used_counts_for_the_account_it_had_then() {
         let sql = "INSERT INTO usage(key, session, agent, at, model, fresh, cached, written, output, reasoning) VALUES (?1, 'session:a', 'claude', ?2, 'm', ?3, 0, 0, 0, 0)";
         store.conn.execute(sql, params![key, at, tokens]).unwrap();
     }
-    let used = at(&store.conn, Past::Days(2), now + 2, |_| false).unwrap().sums(None, None);
-    let agents: Vec<_> = used.agents.iter().map(|(agent, spent, _)| (&**agent, spent.tokens.total())).collect();
-    assert_eq!(agents, [("claude/Shop", 7), ("claude/Ana Lee", 5)]);
+    let read = at(&store.conn, Past::Days(2), now + 2, |_| false).unwrap();
+    let used = read.sums(None, None);
+    let agents: Vec<_> = used.agents.iter().map(|(agent, spent, n)| (&**agent, spent.tokens.total(), *n)).collect();
+    assert_eq!(agents, [("claude/Shop", 7, 1), ("claude/Ana Lee", 5, 1)]);
+    assert_eq!(used.sessions, 1, "one session, under two accounts");
+    let claude = read.sums(Some("claude"), None);
+    assert_eq!((claude.total.tokens.total(), claude.sessions), (12, 1), "all of its accounts");
+    assert_eq!(read.sums(Some("claude/Shop"), None).total.tokens.total(), 7);
+    assert!(!belongs("claude/Shop", "claude/Sh") && !belongs("claudette", "claude"));
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -86,17 +92,17 @@ fn in_a_zone() {
     if std::env::var("TZ").unwrap() == "Asia/Kathmandu" {
         // 12:20 there, which is 45 minutes past an hour in London.
         let (begins, names) = times(&conn, Past::Hours(3), 1_767_335_700).unwrap();
-        assert_eq!(
-            (begins[2], names),
-            (1_767_334_500, ["2026-01-02 10:00", "2026-01-02 11:00", "2026-01-02 12:00"].map(String::from).to_vec())
-        );
+        let hours = ["2026-01-02 09:00", "2026-01-02 10:00", "2026-01-02 11:00", "2026-01-02 12:00"];
+        assert_eq!((begins[0], begins[3], names), (1_767_324_900, 1_767_334_500, hours.map(String::from).to_vec()));
         return;
     }
     // At 3 in the night to 25 October 2026 the clock is set back to 2. It is 04:30 now.
     let now = 1_792_899_000;
     let (begins, names) = times(&conn, Past::Hours(5), now).unwrap();
-    assert_eq!(names.iter().map(|name| &name[11..]).collect::<Vec<_>>(), ["01:00", "02:00", "02:00", "03:00", "04:00"]);
-    assert!(begins.windows(2).all(|two| two[1] - two[0] == 3600));
+    let hours = ["00:00", "01:00", "02:00", "02:00", "03:00", "04:00"];
+    assert_eq!(names.iter().map(|name| &name[11..]).collect::<Vec<_>>(), hours);
+    assert_eq!((begins[0], begins[1] - begins[0]), (now - 5 * 3600, 1800), "exactly five hours, the first one half");
+    assert!(begins[1..].windows(2).all(|two| two[1] - two[0] == 3600));
     let (begins, names) = times(&conn, Past::Days(3), now + 86400).unwrap();
     assert_eq!(names, ["2026-10-24", "2026-10-25", "2026-10-26"]);
     assert_eq!([begins[1] - begins[0], begins[2] - begins[1]], [86400, 25 * 3600]);

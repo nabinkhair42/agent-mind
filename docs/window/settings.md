@@ -29,7 +29,13 @@ The most important page: people connect, name and remove their computers here.
 ## Usage
 
 - First what is left of each subscription: blue, amber from 75 %, red from 90 %. Numbers older than 15 minutes say so. A window that ended says "Began anew, not known yet", because nobody knows what was used since.
+- Under "All devices" the cards of every device, each with its account and, with more than one device, its device. One login on two devices is one card with both names. Every agent that can start a task on a device has a card, and one that tells no limits says "Does not say what is left".
 - Then the tokens by time, type, agent and model, or what they would cost at API prices. With the costs one line says that these are API prices, and another how many tokens have no known price.
+- "Past 24h" begins exactly 24 hours ago, so its first bar is only part of an hour. Another device tells its sums by the hour, so its edge is rougher.
+- The totals are the sum of the types beside them, in the same words as "By type": Input, Cache read, Cache write, Output, and "Not split" for costs that an agent wrote as one sum.
+- Choosing an agent chooses all of its accounts. Tokens of another device that named no account, from before 0.9.0, say "account not known".
+- A session counts once in the total, also when it went on with another account.
+- The numbers of a device that is offline say how old they are: "Mac: as of 3 h ago".
 - Agents that write down no tokens are named at the end when the person has sessions of them, and never shown as zero.
 
 ## The other pages

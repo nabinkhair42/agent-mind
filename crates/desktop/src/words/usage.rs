@@ -63,6 +63,16 @@ pub fn told(left: &Allowance, now: i64) -> Option<String> {
     (now - left.at >= FRESH).then(|| format!("{} ago", ago(left.at, now)))
 }
 
+/// On the card of an agent that told nothing about its limits. Only Claude Code and Codex tell them.
+pub fn nothing_left(agent: Agent) -> &'static str {
+    if matches!(agent, Agent::Claude | Agent::Codex) { "Not known yet" } else { "Does not say what is left" }
+}
+
+/// "Mac: as of 3 h ago", for another device whose numbers are that old. None while they are fresh.
+pub fn as_of(device: &str, heard: i64, now: i64) -> Option<String> {
+    (now - heard >= FRESH).then(|| format!("{device}: as of {} ago", ago(heard, now)))
+}
+
 /// "5 hours 62%, week 31% used · 3 h ago". None when nothing is known now.
 pub fn left(left: &Allowance, now: i64) -> Option<String> {
     let known = left.windows.iter().filter_map(|window| Some(format!("{} {}%", span(window.minutes), window.used?)));

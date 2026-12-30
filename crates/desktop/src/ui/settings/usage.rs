@@ -2,12 +2,12 @@ mod chart;
 mod drawn;
 mod left;
 
-use drawn::{THIS, agent_row, sign};
+use drawn::{agent_row, sign};
 
 use super::super::picker::{Chosen, Picker};
 use super::super::{Shared, icons};
 use super::archived::offer;
-use agentmind_desktop::app::{Allowance, HERE, Past, Reply, Sums, Used};
+use agentmind_desktop::app::{Allowance, Device, HERE, Past, Reply, Sums, Used};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,8 @@ const TIMES: [(&str, Past); 4] = [
     ("90 days", Past::Days(90)),
 ];
 
-/// The tokens, and the names of the computers by number, this one first.
-type Read = (Used, Vec<(i64, String)>);
+/// The tokens, and the computers, this one first.
+type Read = (Used, Vec<Device>);
 /// By the number of their computer.
 type Left = Vec<(i64, Allowance)>;
 
@@ -137,25 +137,21 @@ impl Usage {
             let ids: Vec<String> = computers
                 .iter()
                 .enumerate()
-                .map(|(ix, (n, _))| if ix == 0 { HERE.into() } else { n.to_string() })
+                .map(|(ix, device)| if ix == 0 { HERE.into() } else { device.n.to_string() })
                 .collect();
             let find = |id: &str| ids.iter().position(|one| one == id).map(|ix| &computers[ix]);
             let row = |id: &str| {
-                (find(id).map(|(_, name)| name.clone()).unwrap_or_default().into(), icons::computer(id == HERE))
+                (find(id).map(|device| device.name.clone()).unwrap_or_default().into(), icons::computer(id == HERE))
             };
             let computer = offer(&self.computer, "All devices", ids.iter().map(String::as_str), row, cx);
-            self.on = computer.and_then(|id| find(&id).map(|(n, _)| *n));
-            // The chosen agent stays when it did nothing in this time. An account is only on this device.
-            let could = |name: &&String| !name.is_empty() && (self.on.is_none_or(|n| n == THIS) || !name.contains('/'));
-            let chosen = self.agent.read(cx).chosen(cx).filter(could).cloned();
+            self.on = computer.and_then(|id| find(&id).map(|device| device.n));
+            // The chosen agent stays when it did nothing in this time.
+            let chosen = self.agent.read(cx).chosen(cx).filter(|name| !name.is_empty()).cloned();
             let all = used.sums(None, self.on).agents;
-            let agent = offer(
-                &self.agent,
-                "All providers",
-                all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref()),
-                agent_row,
-                cx,
-            );
+            // An agent with accounts can be chosen with all of them.
+            let names = all.iter().map(|(name, ..)| name.as_str()).chain(chosen.as_deref());
+            let names = names.flat_map(|name| [name.split('/').next().unwrap_or_default(), name]);
+            let agent = offer(&self.agent, "All providers", names, agent_row, cx);
             self.sums = used.sums(agent.as_deref(), self.on);
             if self.cost() {
                 self.sums.agents.sort_by_key(|(_, spent, _)| -spent.cost.total());

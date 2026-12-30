@@ -10,6 +10,11 @@ Everything comes from public source and was tested with made-up rows. Sources, r
 - "New input" never includes the cache. "Output" always includes the thinking.
 - **An answer counts once**, however often it is read, resumed or forked. So the key of a row is an id that a copy of the answer has too.
 
+## On another device
+
+- A session tells its sums by the hour for the last 26 hours, and by the day before that, with the name of its account when its agent has several there. The other device counts them under that name.
+- A deleted session keeps its tokens on every device, as where it was deleted (decision 0021). What a device threw away before 0.9.0 does not come back. A Codex helper that an older AgentMind took for a session is moved to its lead once, and the other device can then count its tokens twice.
+
 ## Cost
 
 - The table `usage/price.rs` has the public API prices of Anthropic and OpenAI, with its date. The cost is worked out when somebody asks. A model that is not in the table has no price, and a total says how many tokens it leaves out.

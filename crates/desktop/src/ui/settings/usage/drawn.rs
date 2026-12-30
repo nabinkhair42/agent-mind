@@ -3,7 +3,7 @@ use super::super::super::{icons, now, panel, parts};
 use super::super::{Page, choice, heading, say, still_loading};
 use super::{TIMES, Usage, chart, left};
 use crate::theme;
-use agentmind_desktop::app::{HERE, Past, Spent, Used};
+use agentmind_desktop::app::{HERE, Past, Spent, Used, belongs};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::words;
 use agentmind_engine::models;
@@ -14,9 +14,10 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// The number of this computer among those of `App::usage`.
-pub(super) const THIS: i64 = 0;
 const CLEAR: &str = "Clear filters";
+/// As `by_kind` has them, in the totals and below them.
+const NOT_SPLIT: &str = "Not split";
+const KINDS: [&str; 5] = ["Input", "Cache read", "Cache write", "Output", NOT_SPLIT];
 
 impl Usage {
     fn n(&self, spent: &Spent) -> i64 {
@@ -108,6 +109,9 @@ impl Usage {
         let (sums, quiet) = (&self.sums, cx.theme().muted_foreground);
         let counting =
             (!used.complete).then(|| div().id("usage-state").role(Role::Status).child("Still counting older sessions"));
+        let devices = self.read[self.shown].as_ref().map_or(&[][..], |(_, devices)| devices.as_slice());
+        let old = devices.iter().filter(|device| self.on.is_none_or(|on| on == device.n));
+        let old = old.filter_map(|device| words::as_of(&device.name, device.heard?, now()));
         let cost = self.cost();
         let all = self.n(&sums.total);
         let sessions = words::count(sums.sessions, "session");
@@ -118,6 +122,7 @@ impl Usage {
             .text_color(quiet)
             .child(if cost { format!("in {sessions}") } else { format!("tokens in {sessions}") })
             .children(counting)
+            .children(old.map(|old| div().child(old)))
             .children(cost.then(|| v_flex().pt(theme::CLOSE).gap(px(2.)).text_size(theme::SMALL).children(notes)));
         let total = self
             .number("total", all)
@@ -125,7 +130,10 @@ impl Usage {
             .line_height(theme::TOTAL_LINE)
             .font_weight(FontWeight::MEDIUM);
         let agents = sums.agents.iter().enumerate().map(|(ix, (name, spent, sessions))| {
-            let (agent, called) = provider(name);
+            let (agent, mut called) = provider(name);
+            if !name.contains('/') && sums.agents.iter().any(|(other, ..)| other != name && belongs(other, name)) {
+                called = format!("{called} · account not known");
+            }
             let name =
                 h_flex().min_w_0().gap(theme::CLOSE).child(sign(agent, cx)).child(div().truncate().child(called));
             let share = format!("{} · {}", words::share(self.n(spent), all), words::count(*sessions, "session"));
@@ -165,35 +173,43 @@ impl Usage {
     fn sums(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let (line, wide) =
             (cx.theme().sidebar_accent, window.viewport_size().width >= theme::NARROW + self.shared.sidebar());
-        let [fresh, cached, _, output, _] = self.by_kind();
-        let columns = [
-            (if self.cost() { "Total" } else { "Processed" }, self.n(&self.sums.total)),
-            ("Cached input", cached),
-            ("Uncached input", fresh),
-            ("Output", output),
-        ]
-        .map(|(name, n)| {
-            let n = self
-                .number(name, n)
-                .text_size(theme::SUM)
-                .line_height(theme::SUM_LINE)
-                .font_weight(FontWeight::SEMIBOLD);
-            let name = div().truncate().text_color(cx.theme().muted_foreground).child(name);
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .px(theme::APART)
-                .py(px(14.))
-                .gap(theme::TIGHT)
-                .child(h_flex().child(n))
-                .child(name)
-                .border_color(line)
-        });
-        let [one, two, three, four] = columns;
-        let pairs = [[one, two.border_l_1()], [three.when(wide, |d| d.border_l_1()), four.border_l_1()]];
-        let [first, second] = pairs.map(|pair| h_flex().flex_1().min_w_0().items_stretch().children(pair));
-        let card = panel::card(cx).id("totals").role(Role::Group).aria_label("Totals").when(wide, |d| d.flex_row());
-        card.child(first).child(second.when(!wide, |d| d.border_t_1().border_color(line))).test_support()
+        let total = (if self.cost() { "Total" } else { "Processed" }, self.n(&self.sums.total));
+        let parts = KINDS.into_iter().zip(self.by_kind()).filter(|(name, n)| *n > 0 || *name != NOT_SPLIT);
+        // In a narrow window on two lines.
+        let per_line = if wide { usize::MAX } else { 3 };
+        let columns: Vec<_> = std::iter::once(total)
+            .chain(parts)
+            .enumerate()
+            .map(|(ix, (name, n))| {
+                let n = self
+                    .number(("sum", ix), n)
+                    .text_size(theme::SUM)
+                    .line_height(theme::SUM_LINE)
+                    .font_weight(FontWeight::SEMIBOLD);
+                let name = div().truncate().text_color(cx.theme().muted_foreground).child(name);
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .px(theme::APART)
+                    .py(px(14.))
+                    .gap(theme::TIGHT)
+                    .child(h_flex().child(n))
+                    .child(name)
+                    .border_color(line)
+                    .when(ix % per_line > 0, |d| d.border_l_1())
+            })
+            .collect();
+        let card = panel::card(cx).id("totals").role(Role::Group).aria_label("Totals");
+        if wide {
+            return card.flex_row().children(columns).test_support();
+        }
+        let mut columns = columns.into_iter();
+        let first: Vec<_> = columns.by_ref().take(per_line).collect();
+        let [first, second] = [
+            h_flex().flex_1().min_w_0().items_stretch().children(first),
+            h_flex().flex_1().min_w_0().items_stretch().children(columns).border_t_1().border_color(line),
+        ];
+        card.child(first).child(second).test_support()
     }
 
     /// New input, cache read, cache write, output, and the costs that an agent wrote down as one sum.
@@ -209,10 +225,7 @@ impl Usage {
     fn kinds(&self, cx: &App) -> Div {
         let all = self.n(&self.sums.total);
         let colors = theme::kinds(cx.theme()).into_iter().chain([cx.theme().muted_foreground]);
-        let kinds = ["Input", "Cache read", "Cache write", "Output", "Not split"]
-            .into_iter()
-            .zip(self.by_kind())
-            .filter(|(name, n)| *n > 0 || *name != "Not split");
+        let kinds = KINDS.into_iter().zip(self.by_kind()).filter(|(name, n)| *n > 0 || *name != NOT_SPLIT);
         let kinds: Vec<_> = kinds.zip(colors).collect();
         let parts = kinds.iter().filter(|((_, n), _)| *n > 0).map(|((name, n), color)| {
             let says = SharedString::from(format!("{name} {}", words::share(*n, all)));
@@ -337,7 +350,7 @@ impl Usage {
                 }))
         });
         let table = Table::new()
-            .accessibility_label(format!("{unit} by {}", second.to_lowercase()))
+            .accessibility_label(format!("{unit} by {}", if by_time { second } else { "Model" }.to_lowercase()))
             .font_features(theme::numbers());
         let table =
             table.child(TableHeader::new().text_color(quiet).child(head)).child(TableBody::new().children(rows));
@@ -378,17 +391,21 @@ impl Render for Usage {
             .as_ref()
             .map(|why| say("usage-problem", Err(format!("The numbers cannot be read. {why}").into()), cx));
         let top = self.top(window, cx);
-        // Without a choice it is this computer: others of the same person mostly share the subscription.
         let agent = self.agent.read(cx).chosen(cx).cloned().unwrap_or_default();
-        let left = self
+        let shown = |n: i64| self.on.is_none_or(|on| on == n);
+        let takes = |name: &str| agent.is_empty() || belongs(name, &agent);
+        let left: Vec<_> = self
             .left
             .iter()
-            .filter(|(n, left)| *n == self.on.unwrap_or(THIS) && (agent.is_empty() || agent == left.provider()))
-            .map(|(_, left)| left)
+            .filter(|(n, left)| shown(*n) && takes(&left.provider()))
+            .map(|(n, left)| (*n, left))
             .collect();
-        let left = left::cards(left, now(), cx);
-        let left = (!left.is_empty())
-            .then(|| h_flex().id("left").flex_wrap().items_stretch().gap(theme::NEAR).pb(theme::WIDE).children(left));
+        let devices = self.read[self.shown].as_ref().map_or(&[][..], |(_, devices)| devices.as_slice());
+        let silent = devices.iter().filter(|device| shown(device.n)).map(|device| {
+            let agents: Vec<_> = device.agents.iter().filter(|one| takes(one.name())).copied().collect();
+            (device.n, device.name.clone(), agents)
+        });
+        let left = left::cards(left::gather(&left, &silent.collect::<Vec<_>>()), devices.len() > 1, now(), cx);
         let page = v_flex().w_full().child(top).children(left).children(failed);
         let Some((used, _)) = &self.read[self.shown] else {
             return page

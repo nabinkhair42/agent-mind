@@ -397,28 +397,35 @@ pub(crate) type Logins = Vec<(i64, Option<Login>)>;
 
 /// By session. Only those whose agent has several.
 pub(crate) fn by_time(conn: &Connection) -> rusqlite::Result<HashMap<String, Logins>> {
-    let Some(known) = folder_of(conn).map(Accounts::read).filter(|known| !known.all.is_empty()) else {
-        return Ok(HashMap::new());
-    };
-    let logins = |path: &str| -> Logins {
-        let login = |account: Result<Option<&Account>, Removed>| {
-            known.login(Agent::of_source(path), account.ok()?.map(|account| &*account.id))
-        };
-        let transcript = Path::new(path);
-        let later = known.went_on(transcript).iter();
-        let later = later.map(|row| (row["at"].as_i64().unwrap_or(0), login(known.chosen(row))));
-        std::iter::once((0, login(known.beside(transcript)))).chain(later).collect()
-    };
+    let Some(known) = added(conn) else { return Ok(HashMap::new()) };
     let mut rows = conn.prepare_cached("SELECT session, path FROM source ORDER BY modified")?;
     let mut found = HashMap::new();
     for row in rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (session, path) = row?;
-        let logins = logins(&path);
+        let logins = known.logins_of(&path);
         if logins.iter().any(|(_, login)| login.is_some()) {
             found.insert(format!("session:{session}"), logins);
         }
     }
     Ok(found)
+}
+
+/// None without an added account.
+pub(crate) fn added(conn: &Connection) -> Option<Accounts> {
+    folder_of(conn).map(Accounts::read).filter(|known| !known.all.is_empty())
+}
+
+impl Accounts {
+    /// Of the session with this transcript.
+    pub(crate) fn logins_of(&self, path: &str) -> Logins {
+        let login = |account: Result<Option<&Account>, Removed>| {
+            self.login(Agent::of_source(path), account.ok()?.map(|account| &*account.id))
+        };
+        let transcript = Path::new(path);
+        let later = self.went_on(transcript).iter();
+        let later = later.map(|row| (row["at"].as_i64().unwrap_or(0), login(self.chosen(row))));
+        std::iter::once((0, login(self.beside(transcript)))).chain(later).collect()
+    }
 }
 
 fn folder_of(conn: &Connection) -> Option<&Path> {

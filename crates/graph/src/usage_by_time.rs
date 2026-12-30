@@ -2,7 +2,12 @@ use crate::accounts;
 use crate::live;
 use crate::usage::{APART, SPENT, Spent, waits};
 use rusqlite::{Connection, Result, params};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Whether `name`, as in `Part::agent`, is the agent or account `chosen`: an agent has all of its accounts.
+pub fn belongs(name: &str, chosen: &str) -> bool {
+    name == chosen || name.strip_prefix(chosen).is_some_and(|rest| rest.starts_with('/')) && !chosen.contains('/')
+}
 
 /// In the local time of this computer.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -32,11 +37,13 @@ pub struct Part {
     pub spent: Spent,
 }
 
+/// One for each agent or account that a session worked with.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sessions {
     pub computer: i64,
     pub agent: String,
-    pub count: usize,
+    /// The same number is the same session.
+    pub session: usize,
 }
 
 /// This computer, which has no number in the team.
@@ -54,8 +61,9 @@ pub struct Sums {
 
 impl Used {
     pub fn sums(&self, agent: Option<&str>, computer: Option<i64>) -> Sums {
-        let shown =
-            |on: i64, by: &str| computer.is_none_or(|computer| computer == on) && agent.is_none_or(|agent| agent == by);
+        let shown = |on: i64, by: &str| {
+            computer.is_none_or(|computer| computer == on) && agent.is_none_or(|agent| belongs(by, agent))
+        };
         let mut sums = Sums { times: vec![Spent::default(); self.times.len()], ..Sums::default() };
         let (mut agents, mut models) = (BTreeMap::<_, (Spent, usize)>::new(), BTreeMap::<_, Spent>::new());
         for part in self.parts.iter().filter(|part| shown(part.computer, &part.agent)) {
@@ -66,9 +74,11 @@ impl Used {
             let agent = part.agent.split('/').next().unwrap_or_default();
             *models.entry((agent, &part.model)).or_default() += part.spent;
         }
+        let mut counted = HashSet::new();
         for of in self.sessions.iter().filter(|of| shown(of.computer, &of.agent)) {
-            sums.sessions += of.count;
-            agents.entry(&of.agent).or_default().1 += of.count;
+            // One that went on with another account counts for each, and once in all.
+            sums.sessions += usize::from(counted.insert(of.session));
+            agents.entry(&of.agent).or_default().1 += 1;
         }
         sums.agents = agents.into_iter().map(|(agent, (spent, count))| (agent.clone(), spent, count)).collect();
         sums.models =
@@ -80,10 +90,11 @@ impl Used {
 }
 
 /// In seconds since 1970, with the names. When the clock is set back an hour comes twice, and a day can have 23 or 25.
+/// Hours begin exactly so many hours ago, so the first one is only the part of it since then.
 fn times(conn: &Connection, past: Past, now: i64) -> Result<(Vec<i64>, Vec<String>)> {
     let (count, each) = match past {
         // Not every zone is whole hours from the others, so the minutes are those of the local clock.
-        Past::Hours(count) => (count, "at - strftime('%M', at, 'unixepoch', 'localtime') * 60 - strftime('%S', at, 'unixepoch', 'localtime') AS begins, '%Y-%m-%d %H:%M'
+        Past::Hours(count) => (count + 1, "at - strftime('%M', at, 'unixepoch', 'localtime') * 60 - strftime('%S', at, 'unixepoch', 'localtime') AS begins, '%Y-%m-%d %H:%M'
             FROM (SELECT ?1 - n * 3600 AS at FROM ago)"),
         Past::Days(count) => (count, "unixepoch(?1, 'unixepoch', 'localtime', 'start of day', -n || ' days', 'utc') AS begins, '%Y-%m-%d' FROM ago"),
     };
@@ -91,10 +102,13 @@ fn times(conn: &Connection, past: Past, now: i64) -> Result<(Vec<i64>, Vec<Strin
         "WITH RECURSIVE ago(n) AS (SELECT ?2 - 1 UNION ALL SELECT n - 1 FROM ago WHERE n > 0), time(begins, form) AS (SELECT {each})
          SELECT begins, strftime(form, begins, 'unixepoch', 'localtime') FROM time GROUP BY begins ORDER BY begins"
     );
-    let rows = conn
+    let mut rows = conn
         .prepare_cached(&sql)?
         .query_map(params![now, count.max(1)], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<Vec<(i64, String)>>>()?;
+    if let (Past::Hours(hours), Some(first)) = (past, rows.first_mut()) {
+        first.0 = first.0.max(now - i64::from(hours) * 3600);
+    }
     Ok(rows.into_iter().unzip())
 }
 
@@ -132,15 +146,20 @@ fn at(conn: &Connection, past: Past, now: i64, apart: impl Fn(i64) -> bool) -> R
         *parts.entry((computer, agent.clone(), model, row.get::<_, i64>(1)? as usize)).or_default() += spent;
         seen.insert((computer, agent, session));
     }
-    let mut sessions = BTreeMap::<_, usize>::new();
-    seen.into_iter().for_each(|(computer, agent, _)| *sessions.entry((computer, agent)).or_default() += 1);
+    let mut numbers = HashMap::new();
+    let mut sessions: Vec<_> = seen.into_iter().collect();
+    sessions.sort();
+    let sessions = sessions.into_iter().map(|(computer, agent, id)| {
+        let count = numbers.len();
+        Sessions { computer, agent, session: *numbers.entry(id).or_insert(count) }
+    });
     Ok(Used {
         times,
         parts: parts
             .into_iter()
             .map(|((computer, agent, model, time), spent)| Part { computer, agent, model, time, spent })
             .collect(),
-        sessions: sessions.into_iter().map(|((computer, agent), count)| Sessions { computer, agent, count }).collect(),
+        sessions: sessions.collect(),
         complete: !waits(conn)?,
     })
 }

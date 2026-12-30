@@ -379,9 +379,11 @@ fn what_a_session_used_goes_to_teammates() {
         of(&theirs.conn, "session:@1/s1").unwrap().unwrap().models,
         [(String::new(), tokens([0, 1 << 40, 1, 1, 1]))]
     );
+    let before = of(&theirs.conn, "session:@1/s1").unwrap();
+    // Deleted there.
     batch.rows.iter_mut().for_each(|row| (row.1, row.2) = (None, Vec::new()));
     theirs.apply("a", &batch).unwrap();
-    assert_eq!(of(&theirs.conn, "session:@1/s1").unwrap(), None);
+    assert_eq!(of(&theirs.conn, "session:@1/s1").unwrap(), before, "its tokens stay, as there");
 }
 
 #[test]
@@ -396,4 +398,26 @@ fn the_size_that_claude_code_tells_stays_when_more_is_read() {
     sized(&made.1.conn, id, 1_000_000).unwrap();
     let found = written(&made.1.conn, id).unwrap().unwrap().read().unwrap().unwrap();
     assert_eq!((found.used(), found.size), (135, Some(1_000_000)));
+}
+
+#[test]
+fn another_device_hears_the_account_of_each_answer() {
+    let ours = Store::open(Path::new(":memory:")).unwrap();
+    let now = live::now();
+    for (key, at, tokens) in [("1", now - 60, 5), ("2", now - 10, 7)] {
+        let sql = "INSERT INTO usage(key, session, agent, at, model, fresh, cached, written, output, reasoning) VALUES (?1, 'session:a', 'claude', ?2, 'm', ?3, 0, 0, 0, 0)";
+        ours.conn.execute(sql, params![key, at, tokens]).unwrap();
+    }
+    let login = |name: &str| Some(crate::accounts::Login { name: name.into(), ..Default::default() });
+    let lines = tell(&ours.conn, "session:a", &vec![(0, login("Ana\nLee")), (now - 30, login("Shop"))]).unwrap();
+    let mut theirs = Store::open(Path::new(":memory:")).unwrap();
+    let tx = theirs.conn.transaction().unwrap();
+    hear(&tx, "session:@1/a", Some(Agent::Claude), lines.iter().map(String::as_str)).unwrap();
+    tx.commit().unwrap();
+    let mut heard = theirs.conn.prepare("SELECT agent, fresh FROM usage ORDER BY at").unwrap();
+    let heard: Vec<(String, i64)> =
+        heard.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_>>().unwrap();
+    assert_eq!(heard, [("claude/Ana Lee".into(), 5), ("claude/Shop".into(), 7)]);
+    let lines = tell(&ours.conn, "session:a", &Vec::new()).unwrap();
+    assert!(!lines.iter().any(|line| line.contains(ACCOUNT)), "with one account nobody has to know which");
 }

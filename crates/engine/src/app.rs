@@ -43,7 +43,7 @@ pub(crate) use work::{around, branches, changed_files, folder};
 pub use crate::agents::sender;
 use crate::agents::{Agents, Folders};
 use crate::choices::Choices;
-use crate::graph::{self, Commit, Graph, LiveMap, SubAgent, SubAgentState};
+use crate::graph::{self, Agent, Commit, Graph, LiveMap, SubAgent, SubAgentState};
 use crate::import::{self, Import};
 use crate::shell;
 use crate::team::Others;
@@ -63,7 +63,7 @@ pub use agentmind::team::{Mark, sent_by, teller, writer};
 use agentmind::usage;
 pub use agentmind::usage::{Bar, Breakdown, Cost, Part, Spent, Tokens, Usage, Window};
 use agentmind::usage_by_time;
-pub use agentmind::usage_by_time::{Past, Sums, Used};
+pub use agentmind::usage_by_time::{Past, Sums, Used, belongs};
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
 pub use agentmind_changes::{Around, FileChange, Kind, Went};
@@ -192,6 +192,18 @@ pub struct Size {
     pub files: usize,
     pub added: usize,
     pub removed: usize,
+}
+
+/// A computer on the page Usage.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Device {
+    /// As in `usage_by_time::Part`.
+    pub n: i64,
+    pub name: String,
+    /// In seconds since 1970, when its numbers came the last time while it is offline. Else None, also for this one.
+    pub heard: Option<i64>,
+    /// Those that can start a task there, as far as is known: AgentMind reads no login.
+    pub agents: Vec<Agent>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -409,17 +421,28 @@ impl App {
         })
     }
 
-    /// The computers come with their names, this one first.
-    pub fn usage(&self, past: Past) -> Reply<(Used, Vec<(i64, String)>)> {
+    /// This computer first.
+    pub fn usage(&self, past: Past) -> Reply<(Used, Vec<Device>)> {
         let store = self.graph()?.adder();
         let all = store.computers().map_err(text)?;
         let apart = apart(&all, &store.removed().map_err(text)?, &self.team.near());
         let used = usage_by_time::used(&store.conn, past, |n| apart.contains(&n)).map_err(text)?;
-        let mut names: Vec<_> =
-            all.into_iter().filter(|(n, _)| !apart.contains(n)).map(|(n, (_, name))| (n, name)).collect();
-        names.push((usage_by_time::HERE, THIS_COMPUTER.into()));
-        names.sort();
-        Ok((used, names))
+        let sql = "SELECT n, unixepoch(synced_at) FROM computer WHERE synced_at <> ''";
+        let heard: HashMap<i64, Option<i64>> = store
+            .conn
+            .prepare(sql)
+            .and_then(|mut rows| rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .map_err(text)?;
+        let agents = |id: &str| Agent::ALL.into_iter().filter(|agent| self.can_start(id, *agent)).collect();
+        let others = all.into_iter().filter(|(n, _)| !apart.contains(n)).map(|(n, (id, name))| {
+            let online = self.team.one(&id).is_some_and(|near| near.link.online());
+            let heard = heard.get(&n).copied().flatten().filter(|_| !online);
+            Device { n, name, heard, agents: agents(&id) }
+        });
+        let here = Device { n: usage_by_time::HERE, name: THIS_COMPUTER.into(), heard: None, agents: agents(HERE) };
+        let mut devices: Vec<_> = std::iter::once(here).chain(others).collect();
+        devices.sort_by_key(|device| device.n);
+        Ok((used, devices))
     }
 
     /// None when its folder has nothing to compare.

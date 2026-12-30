@@ -47,7 +47,8 @@ pub fn what_the_agents_left_is_shown(here: &Here) {
         .into_iter()
         .map(|(agent, spent, sessions)| (agent, spent.tokens, sessions))
         .collect();
-    assert_eq!((shares, computers), (vec![("claude".into(), usage.total, 1)], vec![(0, THIS_COMPUTER.into())]));
+    let computers: Vec<_> = computers.into_iter().map(|device| (device.n, device.name, device.heard)).collect();
+    assert_eq!((shares, computers), (vec![("claude".into(), usage.total, 1)], vec![(0, THIS_COMPUTER.into(), None)]));
     assert_eq!(app.usage(Past::Hours(24)).unwrap().0.sums(None, None).total.tokens.total(), 0, "that was not today");
     assert!(app.changed_files("session:unknown", &Compare::Session).is_err());
 }

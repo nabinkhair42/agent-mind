@@ -5,11 +5,12 @@ mod limits;
 mod meter;
 mod price;
 
+use crate::accounts::Logins;
 use crate::error::Res;
 use crate::ingest::{Agent, last_used, open, parent_session, session_id};
 use crate::models::{Choice, is_id};
 use crate::secrets::clean;
-use crate::store::Store;
+use crate::store::{Store, clip};
 use crate::{live, rollout, steps};
 pub use context::{Bar, Breakdown, Part, Written, sized, written};
 pub use limits::{Limit, answered, claude as claude_limits, forget_limits, limits, used_up};
@@ -247,33 +248,47 @@ pub fn fills(conn: &Connection, session: &str, used: i64, size: i64) -> Result<(
 
 const TOLD: usize = 200;
 
+/// Before the name of an account at the end of a line, because an older AgentMind reads the costs as long as they are
+/// numbers.
+const ACCOUNT: &str = " @";
+
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
 /// In seconds: a little more than the shortest time on the page Usage.
 const HOURS: i64 = 26 * 3600;
 
-/// As lines of numbers, see `hear`.
+/// As lines of numbers, see `hear`, with the name of the account behind them when `logins` know it.
 // shortcut: older days than fit are left out, about half a year of daily use,
 // add them to the oldest line if somebody has such a session.
-pub(crate) fn tell(conn: &Connection, session: &str) -> Result<Vec<String>> {
+pub(crate) fn tell(conn: &Connection, session: &str, logins: &Logins) -> Result<Vec<String>> {
+    let went_on = serde_json::json!(logins.iter().skip(1).map(|(since, _)| since).collect::<Vec<_>>()).to_string();
     let mut rows = conn.prepare_cached(&format!(
-        "SELECT max(at), strftime(iif(at >= ?2, '%Y-%m-%d %H', '%Y-%m-%d'), at, 'unixepoch', 'localtime') AS time, model, {}
-         FROM usage WHERE session = ?1 GROUP BY time, model, {APART}",
+        "SELECT max(at), strftime(iif(at >= ?2, '%Y-%m-%d %H', '%Y-%m-%d'), at, 'unixepoch', 'localtime') AS time, model,
+           (SELECT count(*) FROM json_each(?3) WHERE value <= at) AS account, {}
+         FROM usage WHERE session = ?1 GROUP BY time, model, account, {APART}",
         *SPENT
     ))?;
-    let mut rows = rows.query(params![session, live::now() - HOURS])?;
-    let mut sums = HashMap::<(Option<String>, String), (i64, Spent)>::new();
+    let mut rows = rows.query(params![session, live::now() - HOURS, went_on])?;
+    let mut sums = HashMap::<(Option<String>, String, usize), (i64, Spent)>::new();
     while let Some(r) = rows.next()? {
         let (at, model): (i64, String) = (r.get(0)?, r.get(2)?);
-        let spent = Spent::of(r, 3, &model, false)?;
-        let sum = sums.entry((r.get(1)?, model)).or_default();
+        let spent = Spent::of(r, 4, &model, false)?;
+        let sum = sums.entry((r.get(1)?, model, r.get::<_, i64>(3)? as usize)).or_default();
         sum.0 = sum.0.max(at);
         sum.1 += spent;
     }
-    let mut sums: Vec<_> = sums.into_iter().map(|((_, model), (at, spent))| (at, model, spent)).collect();
-    sums.sort_by(|a, b| (b.0, &a.1).cmp(&(a.0, &b.1)));
-    let line = |(at, model, Spent { tokens: t, cost: c }): (i64, String, Spent)| {
+    let mut sums: Vec<_> =
+        sums.into_iter().map(|((_, model, account), (at, spent))| (at, model, account, spent)).collect();
+    sums.sort_by(|a, b| (b.0, &a.1, a.2).cmp(&(a.0, &b.1, b.2)));
+    let line = |(at, model, account, Spent { tokens: t, cost: c }): (i64, String, usize, Spent)| {
         let tokens = format!("usage {at} {} {} {} {} {} {model}", t.fresh, t.cached, t.written, t.output, t.reasoning);
-        // An older AgentMind reads no further than the model.
-        format!("{tokens} {} {} {} {} {} {}", c.fresh, c.cached, c.written, c.output, c.whole, c.unpriced)
+        // An older AgentMind reads no further than the model, and then no further than the costs.
+        let costs = format!("{} {} {} {} {} {}", c.fresh, c.cached, c.written, c.output, c.whole, c.unpriced);
+        let login = logins.get(account).and_then(|(_, login)| login.as_ref());
+        let name = login.map(|login| format!("{ACCOUNT}{}", one_line(&clean(&login.name)))).unwrap_or_default();
+        format!("{tokens} {costs}{name}")
     };
     let mut lines: Vec<String> = sums.into_iter().take(TOLD).map(line).collect();
     let window = "SELECT at, used, coalesce(size, 0) FROM context WHERE session = ?1 AND used > 0";
@@ -295,6 +310,7 @@ pub(crate) fn hear<'a>(
     tx.prepare_cached("DELETE FROM context WHERE session = ?1")?.execute([session])?;
     let (mut new, soon) = (0, live::now() + 86400);
     for line in lines.filter(|line| !line.is_empty()).take(TOLD + 1) {
+        let (line, account) = line.split_once(ACCOUNT).map_or((line, None), |(line, name)| (line, Some(name)));
         let mut words = line.split(' ');
         let kind = words.next();
         let mut number = || words.next().and_then(|n| n.parse().ok()).map(sane);
@@ -307,7 +323,12 @@ pub(crate) fn hear<'a>(
                     continue;
                 };
                 let model = words.next().filter(|id| is_id(id)).map(clean).unwrap_or_default();
-                let agent = agent.map_or("", Agent::name);
+                let agent = match (agent, account) {
+                    (Some(agent), Some(name)) if !name.trim().is_empty() => {
+                        format!("{}/{}", agent.name(), clip(&clean(&one_line(name)), 100))
+                    }
+                    (agent, _) => agent.map_or("", Agent::name).into(),
+                };
                 let costs: Vec<i64> = words.map_while(|n| n.parse().ok()).map(sane).collect();
                 // An older AgentMind tells no costs, and what cannot be known from sums is not made up here.
                 let costs: [i64; 6] = costs.try_into().unwrap_or([0, 0, 0, 0, 0, fresh + cached + written + output]);
