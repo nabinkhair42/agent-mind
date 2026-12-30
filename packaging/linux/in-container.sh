@@ -1,12 +1,15 @@
 #!/bin/sh
 # Makes the Linux packages with Docker, on any computer. Usage: in-container.sh <empty folder for them> [amd64 | arm64]
-# What was built before stays in the Docker volume agentmind-linux-<processor>, so the next time is faster.
+# What was built before stays in the Docker volume agentmind-linux-<processor>, so the next time is faster, or in the
+# folder AGENTMIND_LINUX_CACHE, as a full path, which GitHub keeps between runs.
 set -eu
 mkdir -p "$1"
 to=$(cd "$1" && pwd)
 arch=${2:-amd64}
 cd "$(dirname "$0")/../.."
-rust=$(rustc --version | cut -d' ' -f2)
+# RUSTUP_TOOLCHAIN on GitHub, which has no Rust of its own on every computer.
+rust=${RUSTUP_TOOLCHAIN:-$(rustc --version | cut -d' ' -f2)}
+cache=${AGENTMIND_LINUX_CACHE:-agentmind-linux-$arch}
 
 docker build --platform "linux/$arch" -t "agentmind-linux-$arch" - <<DOCKERFILE
 FROM ubuntu:22.04
@@ -18,7 +21,7 @@ RUN cargo install cargo-about --locked --features cli
 DOCKERFILE
 
 # Only what is committed, and nothing in the container can write into this folder.
-git archive HEAD | docker run --rm -i --platform "linux/$arch" -v "agentmind-linux-$arch:/target" -v "$to:/out" \
+git archive HEAD | docker run --rm -i --platform "linux/$arch" -v "$cache:/target" -v "$to:/out" \
     -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS "agentmind-linux-$arch" sh -euc '
         mkdir /work; tar -x -C /work
         sh /work/packaging/linux/build.sh

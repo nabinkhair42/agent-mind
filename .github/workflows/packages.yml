@@ -1,0 +1,174 @@
+name: Packages
+
+# The ten packages of a version, for packaging/release.sh, which signs them on the owner's computer. Only by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: A commit to build instead of the newest one of the branch above
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # The same Rust as check.yml.
+  RUSTUP_TOOLCHAIN: 1.100.1
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  macos:
+    runs-on: macos-26
+    # The first run has no cache.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      # Since Xcode 26 it is a part of its own, and the window library compiles its shaders with it.
+      - name: Install the Metal compiler
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Not the cache of check.yml, which builds another profile.
+          prefix-key: packages
+      - name: Install cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - name: Build
+        run: sh packaging/macos/build.sh
+      - name: Open and quit the app
+        run: sh packaging/macos/check.sh target/macos/AgentMind-*-arm64.dmg
+      - name: Keep the packages
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          cp target/macos/*.dmg target/macos/*.tar.gz "$RUNNER_TEMP/out/"
+          git rev-parse HEAD > "$RUNNER_TEMP/out/macos.commit"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 -- *.dmg *.tar.gz > macos.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # On a Mac with on-mac.sh, as the packages up to 0.8.9 were made, so that an update brings the same kind of program.
+  windows:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      MINGW: llvm-mingw-20261215-ucrt-macos-universal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnullvm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: packages
+      - name: Install cargo-about and NSIS
+        run: |
+          cargo install cargo-about --version 0.9.3 --locked --features cli
+          brew install makensis
+      - name: Download llvm-mingw
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o "$MINGW.tar.xz" "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$MINGW.tar.xz"
+          echo "b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c  $MINGW.tar.xz" | shasum -a 256 -c
+          tar -xJf "$MINGW.tar.xz"
+      - name: Build
+        run: sh packaging/windows/on-mac.sh "$RUNNER_TEMP/$MINGW"
+      - name: Keep the packages
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          cp target/windows/*.exe target/windows/*.tar.gz "$RUNNER_TEMP/out/"
+          git rev-parse HEAD > "$RUNNER_TEMP/out/windows.commit"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 -- *.exe *.tar.gz > windows.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # In the container of in-container.sh, with Ubuntu 22.04, so that the programs also run with its older glibc.
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      # The target folder of the container. Swatinem/rust-cache cannot clean it, because the container's root owns it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/target
+          key: packages-linux-${{ matrix.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: packages-linux-${{ matrix.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
+      - name: Build
+        env:
+          AGENTMIND_LINUX_CACHE: ${{ runner.temp }}/target
+        run: |
+          sh packaging/linux/in-container.sh "$RUNNER_TEMP/out" "$ARCH"
+          # So that the cache can be saved and read back.
+          sudo chown -R "$(id -u):$(id -g)" "$AGENTMIND_LINUX_CACHE" "$RUNNER_TEMP/out"
+      - name: Keep the packages
+        run: |
+          git rev-parse HEAD > "$RUNNER_TEMP/out/linux-$ARCH.commit"
+          cd "$RUNNER_TEMP/out"
+          sha256sum -- *.deb *.rpm *.tar.gz > "linux-$ARCH.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The one list of hashes that release.sh compares, after the same checks it makes, so that a fault shows here first.
+  sums:
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Check and list them
+        working-directory: packages
+        run: |
+          [ "$(sort -u -- *.commit | wc -l)" -eq 1 ] || { echo "The jobs built different commits." >&2; exit 1; }
+          sha256sum --check --strict --quiet -- *.sha256
+          [ "$(cat -- *.sha256 | wc -l)" -eq 10 ] || { echo "These are not the ten packages." >&2; exit 1; }
+          for file in *.tar.gz; do
+              ! tar -xOzf "$file" | LC_ALL=C grep -aqE '/(Users|home)/runner/' || { echo "$file names the runner's folder." >&2; exit 1; }
+          done
+          mkdir ../sums
+          cat -- *.sha256 | sort -k 2 > ../sums/SHA256SUMS
+          cp macos.commit ../sums/commit
+          cat ../sums/SHA256SUMS ../sums/commit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums
+          path: sums/
+          if-no-files-found: error
+          retention-days: 7
