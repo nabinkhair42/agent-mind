@@ -297,12 +297,13 @@ fn sessions_run_over_the_protocol() {
         permit(&store, &homes, session, &asked.id, &Answer::Allow).unwrap();
         assert!(permit(&store, &homes, session, &asked.id, &Answer::Allow).is_err());
         next();
-        let rest: Vec<Did> = page.try_iter().collect();
-        assert!(
-            rest.contains(&Did::Over)
-                && rest.iter().any(|did| matches!(did, Did::Says { text, .. } if text == "Listed")),
-            "{rest:?}"
-        );
+        // The page hears it from a thread of its own, so a moment after the session is free.
+        let mut rest = Vec::new();
+        wait_for("it hears the end", || {
+            rest.extend(page.try_iter());
+            rest.contains(&Did::Over).then_some(())
+        });
+        assert!(rest.iter().any(|did| matches!(did, Did::Says { text, .. } if text == "Listed")), "{rest:?}");
         assert_eq!((has(name, "chosen yes"), has(name, "chosen all")), (1, 0));
 
         enqueue(&store, session, "form").unwrap();
@@ -339,7 +340,13 @@ fn sessions_run_over_the_protocol() {
             assert!(live_sessions(&store, &homes, agent).unwrap()[0].joins);
             send_now(&store, session, later).unwrap();
             deliver(&store, &homes, agent).unwrap();
-            assert_eq!((status(session).as_str(), has(name, "steer later")), ("sent", 1));
+            // Grok says a moment after it took it that it has read it. Meanwhile the rounds go on.
+            wait_for("it has read it", || {
+                live_sessions(&store, &homes, agent).unwrap();
+                deliver(&store, &homes, agent).unwrap();
+                (status(session) == "sent").then_some(())
+            });
+            assert_eq!(has(name, "steer later"), 1, "it goes only once");
             enqueue(&store, session, "later").unwrap();
         }
         stop(&store, &homes, session, "acp-0").unwrap();
