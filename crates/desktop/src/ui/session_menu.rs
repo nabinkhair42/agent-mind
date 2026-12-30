@@ -1,6 +1,6 @@
 use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder};
-use agentmind_desktop::app::{Other, hide, shown_path};
+use agentmind_desktop::app::{Other, hide};
 use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::kept::{project_pin, stays};
@@ -135,9 +135,9 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         })
     };
     let texts = [
-        ("Title", Some(hide(&session.title))),
-        ("Folder", session.folder.as_ref().map(|f| shown_path(&f.to_string_lossy()))),
         ("Session ID", Some(hide(&session.id))),
+        ("Session title", Some(hide(&session.title))),
+        ("Project ID", Some(session.own_project()).filter(|project| *project != NO_PROJECT).map(hide)),
     ];
     let copy = texts.into_iter().filter_map(|(name, text)| {
         let text = text?;
