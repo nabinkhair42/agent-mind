@@ -26,6 +26,8 @@ pub enum Line {
         title: String,
         open: bool,
         child: bool,
+        /// Below a control room: how many finished ones it hides, which one click archives.
+        done: Option<usize>,
     },
     /// The last row, while so many projects are not shown.
     More {
@@ -147,9 +149,9 @@ struct Group<'a> {
     families: Vec<Family<'a>>,
 }
 
-/// Those that `always` have a row, and the first others up to `SOME`. Says whether some are left out.
-fn some<T>(all: Vec<T>, always: impl Fn(&T) -> bool, unfolded: bool) -> (Vec<T>, bool) {
-    let mut free = SOME.saturating_sub(all.iter().filter(|one| always(one)).count());
+/// Those that `always` have a row, and the first others up to `most`. Says whether some are left out.
+fn some<T>(all: Vec<T>, always: impl Fn(&T) -> bool, unfolded: bool, most: usize) -> (Vec<T>, bool) {
+    let mut free = most.saturating_sub(all.iter().filter(|one| always(one)).count());
     let shown: Vec<bool> = all
         .iter()
         .map(|one| {
@@ -206,13 +208,16 @@ pub fn lines(
         };
         lines.push(Line::Session(top.clone(), place));
         let open = unfolded.sessions.contains(&top.id);
+        // A control room shows only what goes on of the work that it gave.
+        let leads = top.lead.is_some();
+        let done = leads.then(|| children.iter().filter(|child| !always(child)).count());
         let (shown, more) = match folded {
             true => (children.into_iter().filter(|child| here(child)).collect(), false),
-            false => some(children, |child| always(child), open),
+            false => some(children, |child| always(child), open, if leads { 0 } else { SOME }),
         };
         lines.extend(shown.into_iter().map(|child| Line::Session(child.clone(), Place::Child)));
         if more {
-            lines.push(Line::Rest { of: top.id.clone(), title: top.title.clone(), open, child: true });
+            lines.push(Line::Rest { of: top.id.clone(), title: top.title.clone(), open, child: true, done });
         }
     };
     let quiet = |(name, group): &(&str, Group)| {
@@ -245,11 +250,11 @@ pub fn lines(
             continue;
         }
         let unfolded = unfolded.sessions.contains(&name);
-        let (shown, more) = some(families, |family| family.any(always), unfolded);
+        let (shown, more) = some(families, |family| family.any(always), unfolded, SOME);
         lines.push(Line::Project { name: name.clone(), open, behind: Vec::new() });
         shown.into_iter().for_each(|family| show(family, &mut lines));
         if more {
-            lines.push(Line::Rest { title: name.clone(), of: name, open: unfolded, child: false });
+            lines.push(Line::Rest { title: name.clone(), of: name, open: unfolded, child: false, done: None });
         }
     }
     if count > FEW {
@@ -260,6 +265,24 @@ pub fn lines(
         lines.push(Line::More { count, open: unfolded.projects });
     }
     lines
+}
+
+/// The finished sessions that `lead` began, and those that they began, that one click may archive.
+pub fn done_below(sessions: &[Arc<Session>], lead: &str, archived: impl Fn(&str) -> bool) -> Vec<Arc<Session>> {
+    let mut family = vec![lead.to_string()];
+    // A session can stand in the list before the one that began it. The limit is for a circle.
+    for _ in 0..64 {
+        let below = sessions.iter().filter(|s| s.started_by.as_ref().is_some_and(|by| family.contains(&by.id)));
+        let below: Vec<String> = below.map(|s| s.id.clone()).filter(|id| !family.contains(id)).collect();
+        if below.is_empty() {
+            break;
+        }
+        family.extend(below);
+    }
+    let done = |s: &&Arc<Session>| {
+        family[1..].contains(&s.id) && !is_open(s) && !archived(&s.id) && crate::kept::stays(s).is_none()
+    };
+    sessions.iter().filter(done).cloned().collect()
 }
 
 /// `new` with the rows in the places of `old`, so that none moves away from below the pointer. With `grows` a row that is

@@ -189,6 +189,27 @@ fn a_session_shows_the_open_and_the_latest_that_it_began() {
 }
 
 #[test]
+fn a_control_room_shows_only_what_goes_on_and_folds_the_done_ones() {
+    let lead =
+        Arc::new(Session { lead: Some(Default::default()), ..(*session("lead", "shop", 1, State::Ready)).clone() });
+    let mut sessions = vec![lead, child("busy", "lead", "shop", 1, State::Working)];
+    sessions.extend((2..=4).map(|at| child(&format!("f{at}"), "lead", "shop", at, State::Closed)));
+    sessions.push(child("deep", "f2", "shop", 5, State::Closed));
+    let mut unfolded = Unfolded::default();
+    let lines = |unfolded: &Unfolded| lines(&sessions, &Kept::default(), None, None, unfolded);
+    assert_eq!(read(lines(&unfolded)), "shop:2 lead -busy -rest:false");
+    assert!(lines(&unfolded).iter().any(|line| matches!(line, Line::Rest { done: Some(4), .. })), "4 done");
+    unfolded.sessions.insert("lead".into());
+    assert_eq!(read(lines(&unfolded)), "shop:2 lead -deep -f4 -f3 -f2 -busy -rest:true");
+    let archived = |id: &str| id == "f3";
+    assert_eq!(
+        ids(&done_below(&sessions, "lead", archived)),
+        "f2,f4,deep",
+        "what works stays, and so does an archived one"
+    );
+}
+
+#[test]
 fn rows_keep_their_places_while_they_are_held() {
     let rows = |sessions: &[Arc<Session>]| lines(sessions, &Kept::default(), None, None, &Unfolded::default());
     let before = [

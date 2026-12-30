@@ -113,3 +113,18 @@ fn a_card_says_who_waits_for_whom() {
     assert_eq!(says(Waits::For("session:gone".into())), Some("Waits for another session".into()));
     assert_eq!(super::waits(&all[0], &all), None);
 }
+
+#[test]
+fn the_tasks_of_a_session_list_what_needs_its_person_first_and_what_is_done_last() {
+    let theirs = Exchange { began: party("c"), ..one("tell:9", "Needs its person", 50) };
+    let all = [
+        one("tell:1", "Answered", 40),
+        one("ask:2", "Needs its person", 30),
+        one("tell:3", "Working", 10),
+        one("tell:4", "Needs its person", 5),
+        one("tell:5", "Working", 20),
+        theirs,
+    ];
+    let ids: Vec<_> = tasks(&all, &session("a")).into_iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["tell:4", "tell:5", "tell:3", "tell:1"], "no question, and none that another session gave");
+}

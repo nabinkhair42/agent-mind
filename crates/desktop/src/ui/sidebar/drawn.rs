@@ -163,8 +163,9 @@ impl Sidebar {
                     .child(button.child(Icon::new(icon).with_size(theme::ICON).flex_none()).child(text).test_support())
                     .into_any_element()
             }
-            Line::Rest { of, title, open, child } => {
-                let text = if *open { "Show less" } else { "Show more" };
+            Line::Rest { of, title, open, child, done } => {
+                let folded = done.filter(|_| !*open).map(|done| format!("{} done", words::number(done)));
+                let text = folded.clone().unwrap_or_else(|| (if *open { "Show less" } else { "Show more" }).into());
                 let (id, label) = (
                     ElementId::Name(format!("rest:{of}").into()),
                     format!("{text} of {}", if *child { title.as_str() } else { words::project(title) }),
@@ -174,7 +175,8 @@ impl Sidebar {
                     .aria_expanded(*open)
                     .pl(if *child { theme::INDENT_BELOW } else { theme::INDENT })
                     .text_color(theme::label(cx.theme()));
-                row.child(button.child(text).test_support()).into_any_element()
+                let archive = folded.map(|_| self.buttons(of, &[What::ArchiveDone], false, cx));
+                row.child(button.child(text).test_support()).children(archive).into_any_element()
             }
             Line::Session(session, place) => {
                 let go = Go::Session(session.id.clone());

@@ -52,6 +52,8 @@ pub enum What {
     CollapseAll,
     ArchiveAll,
     DeleteAll,
+    /// Below a control room: the finished sessions that it began.
+    ArchiveDone,
 }
 
 #[derive(Clone)]
@@ -94,6 +96,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::CollapseAll => ("Collapse all", IconName::ChevronsDownUp),
         What::ArchiveAll => ("Archive all", IconName::Archive),
         What::DeleteAll => ("Delete all sessions", IconName::Trash),
+        What::ArchiveDone => ("Archive the done ones", IconName::Archive),
     };
     (name, Icon::new(icon))
 }
@@ -240,6 +243,12 @@ fn move_to<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: 
         Row::Line("Its folder stays where it is.".into()),
     ];
     back.into_iter().chain(all).chain(end).collect()
+}
+
+/// What `What::ArchiveDone` takes.
+pub fn done_of(lead: &str, shared: &Shared) -> Vec<Arc<Session>> {
+    let (kept, sessions) = (shared.kept(), shared.sessions.borrow());
+    agentmind_desktop::sidebar::done_below(&sessions, lead, |id| kept.archived.contains_key(id))
 }
 
 /// What `What::ArchiveAll` or `What::DeleteAll` takes: of the sessions in the lists, those for which `rows` offers it.

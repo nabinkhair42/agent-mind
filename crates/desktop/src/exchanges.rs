@@ -78,6 +78,19 @@ pub fn last(one: &Exchange) -> String {
     })
 }
 
+/// The work that `session` gave others: what needs its person first, then what goes on, then what is over, each the
+/// latest first.
+pub fn tasks<'a>(all: &'a [Exchange], session: &Session) -> Vec<&'a Exchange> {
+    let mut mine: Vec<_> = all.iter().filter(|one| !one.question && is_mine(one, session)).collect();
+    let rank = |one: &Exchange| match state(one) {
+        ASKS => 0,
+        _ if goes_on(one) => 1,
+        _ => 2,
+    };
+    mine.sort_by_key(|one| (rank(one), Reverse(one.last_at)));
+    mine
+}
+
 /// Those that go on first, then the latest.
 pub fn arrange(mut all: Vec<Exchange>) -> Vec<Exchange> {
     all.sort_by_key(|one| (!goes_on(one), Reverse(one.last_at)));

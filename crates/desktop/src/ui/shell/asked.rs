@@ -5,11 +5,11 @@ use crate::ui::aside;
 use crate::ui::composer::other::go_on;
 use crate::ui::folder;
 use crate::ui::parts::{self, Toast, Tone};
-use crate::ui::session_menu::{Asked, What, all_of};
+use crate::ui::session_menu::{self, Asked, What, all_of};
 use crate::ui::settings::Page;
 use crate::ui::sidebar::Go;
 use crate::ui::{OpenSession, now};
-use agentmind_desktop::app::{App as Backend, Login, Reply, shown_path};
+use agentmind_desktop::app::{App as Backend, Login, Reply, hide, shown_path};
 use agentmind_desktop::export;
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::kept::project_pin;
@@ -43,6 +43,11 @@ impl Shell {
     }
 
     pub(super) fn asked(&mut self, Asked { id, what, at }: &Asked, window: &mut Window, cx: &mut Context<Self>) {
+        if *what == What::ArchiveDone {
+            let lead = self.sessions.iter().find(|s| s.id == *id).map(|s| s.title.clone()).unwrap_or_default();
+            let done = session_menu::done_of(id, &self.shared);
+            return self.archive_these(done, format!("Done below {}", hide(&lead)), window, cx);
+        }
         if let Some(project) = id.strip_prefix(&project_pin("")) {
             if *what == What::NewTask {
                 return self.begin_in(project, None, window, cx);
@@ -125,7 +130,14 @@ impl Shell {
             }
             What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
-            What::NewTask | What::ExpandAll | What::CollapseAll | What::ArchiveAll | What::DeleteAll => return,
+            What::NewTask
+            | What::ExpandAll
+            | What::CollapseAll
+            | What::ArchiveAll
+            | What::DeleteAll
+            | What::ArchiveDone => {
+                return;
+            }
             What::Archive => self.shared.change_marks(|kept| kept.archive(&session, now())),
         }
         self.sort(true, window, cx);
@@ -387,6 +399,16 @@ impl Shell {
 
     fn archive_all(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         let sessions = all_of(What::ArchiveAll, project, &self.shared);
+        self.archive_these(sessions, words::project(project).to_string(), window, cx);
+    }
+
+    fn archive_these(
+        &mut self,
+        sessions: Vec<Arc<Session>>,
+        about: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
         let pinned = self.shared.kept().pinned.clone();
         self.shared.change_marks(|kept| sessions.iter().for_each(|session| kept.archive(session, now())));
@@ -403,10 +425,7 @@ impl Shell {
                 this.sort(true, window, cx);
             });
         };
-        Toast::new("archived all", Tone::Good, title)
-            .about(words::project(project).to_string())
-            .act("Undo", undo)
-            .show(window, cx);
+        Toast::new("archived all", Tone::Good, title).about(about).act("Undo", undo).show(window, cx);
         cx.notify();
     }
 

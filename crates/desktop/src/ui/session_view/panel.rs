@@ -4,8 +4,9 @@ use super::{SessionView, Tab};
 use crate::theme;
 use crate::ui::popup::Opens;
 use crate::ui::session_menu::{self, Asked, What};
-use crate::ui::{background, icons, now, panel, parts, preview, secret};
+use crate::ui::{OpenSession, background, icons, now, panel, parts, preview, secret, talks};
 use agentmind_desktop::app::shown_path;
+use agentmind_desktop::exchanges;
 use agentmind_desktop::{wishes, words};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
@@ -18,6 +19,7 @@ use gpui_kit::*;
 const FEW: usize = 3;
 
 type Act = fn(&mut SessionView, &mut Window, &mut Context<SessionView>);
+type Click = Box<dyn Fn(&mut SessionView, &mut Window, &mut Context<SessionView>)>;
 
 #[derive(Default)]
 struct Line {
@@ -31,6 +33,8 @@ struct Line {
     /// For the pointer.
     about: String,
     act: Option<Act>,
+    /// The session that a click opens, where `act` is None.
+    opens: Option<String>,
     /// A button of its own at the end.
     button: Option<AnyElement>,
 }
@@ -63,7 +67,12 @@ impl Line {
             .child(words)
             .child(value);
         let about = SharedString::from(self.about);
-        let row = match self.act {
+        let act: Option<Click> = match (self.act, self.opens) {
+            (Some(act), _) => Some(Box::new(act)),
+            (None, Some(id)) => Some(Box::new(move |_, _, cx| cx.emit(OpenSession { id: id.clone(), hit: None }))),
+            (None, None) => None,
+        };
+        let row = match act {
             Some(act) => Button::new(self.id)
                 .ghost()
                 .flex_1()
@@ -199,6 +208,35 @@ impl SessionView {
         lines
     }
 
+    /// The work that this session gave others: what needs its person first, then what goes on, then what is done.
+    fn tasks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let session = self.session.clone();
+        let all = self.talks.read(cx).known().to_vec();
+        let mine = exchanges::tasks(&all, &session);
+        let sessions = self.shared.sessions.borrow().clone();
+        let lines = mine.into_iter().map(|one| {
+            let other = exchanges::other(one, &session);
+            let known = exchanges::known(&sessions, other);
+            let name = known.as_ref().map_or_else(|| other.title.clone(), |known| known.title.clone());
+            let state = exchanges::state(one);
+            let drawn = h_flex()
+                .min_w_0()
+                .gap(theme::TIGHT)
+                .child(parts::sign(talks::tone(state), cx))
+                .child(div().min_w_0().child(secret::line("name", &name, cx)))
+                .into_any_element();
+            Line {
+                drawn: Some(drawn),
+                second: exchanges::last(one),
+                value: state.into(),
+                about: [state.to_string(), exchanges::why(one)].join("\n").trim().into(),
+                opens: known.map(|known| known.id.clone()),
+                ..Line::new(format!("panel-task-{}", one.key), assets::IconName::ArrowLeftRight, name)
+            }
+        });
+        self.few("more-tasks", lines.collect(), cx)
+    }
+
     fn sections(&self, cx: &mut Context<Self>) -> Vec<Section> {
         use assets::IconName::{Activity, ArrowLeftRight, Bot, ChartColumn, FileDiff, Gauge, GitCommitHorizontal};
         use assets::IconName::{Layers, Lightbulb, SquareTerminal};
@@ -295,6 +333,7 @@ impl SessionView {
         };
         let section = |title, rows| Section { title, rows, ..Section::default() };
         let mut all = vec![
+            section("Tasks", self.tasks(cx)),
             section("Session", place),
             Section { told, ..section("Usage", usage) },
             section("Changes", changes),
