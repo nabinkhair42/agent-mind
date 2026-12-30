@@ -266,6 +266,7 @@ version = "0.9.0"
 dependencies = [
  "agentmind",
  "agentmind-engine",
+ "agentmind-release",
  "alacritty_terminal",
  "async-channel",
  "ed25519-dalek",
@@ -320,6 +321,15 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "agentmind-release"
+version = "0.9.0"
+dependencies = [
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

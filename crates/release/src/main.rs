@@ -1,9 +1,12 @@
-//! Makes the signed list of versions. packaging/README.md, "Releasing a new version", says how to use it.
+//! Makes the signed list of versions. packaging/release.sh runs it; packaging/README.md says how.
 //!
-//! release <key file>                                      prints the public half of the key
-//! release <key file> <version> <address> <package>...     prints the list, for packages that will be below that address
+//! agentmind-release <key file>                                      prints the public half of the key
+//! agentmind-release <key file> <version> <address> <package>...     prints the list, for packages below that address
 
-use agentmind_desktop::update::{Built, list, notes, public};
+use agentmind_release::{Built, list, public};
+
+/// The same text that the window shows as what is new: crates/desktop/src/update.rs, `notes`.
+const NOTES: &str = include_str!("../../../packaging/notes.md");
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             bytes: std::fs::read(file)?,
         });
     }
-    print!("{}", list(&key, version, notes(), &packages));
+    let notes = NOTES.split_once('\n').map_or("", |(_, notes)| notes.trim());
+    print!("{}", list(&key, version, notes, &packages));
     Ok(())
 }

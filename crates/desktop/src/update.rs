@@ -1,8 +1,8 @@
 //! Nothing here runs on the window's thread.
 
 use agentmind_engine::start::{VERSION, newer};
-use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -33,8 +33,8 @@ const PROGRAM: &str = if cfg!(windows) { "agentmind-desktop.exe" } else { "agent
 
 type Res<T> = Result<T, String>;
 
-/// What follows the signature in the first line of the list.
-#[derive(Serialize, Deserialize)]
+/// What follows the signature in the first line of the list, as crates/release makes it.
+#[derive(Deserialize)]
 struct List {
     version: String,
     /// What is new in it, as Markdown. Lists up to 0.8.9 have none, and AgentMind up to 0.8.9 does not look at it.
@@ -44,7 +44,7 @@ struct List {
     packages: BTreeMap<String, Package>,
 }
 
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Deserialize)]
 struct Package {
     url: String,
     size: u64,
@@ -408,33 +408,6 @@ fn finish(command: &mut Command, limit: Duration, got: impl Fn(u64)) -> Res<Outp
         std::thread::sleep(Duration::from_millis(50));
     };
     Ok(Output { status, stdout: reading.join().unwrap_or_default(), stderr: Vec::new() })
-}
-
-pub struct Built {
-    pub name: String,
-    pub url: String,
-    pub bytes: Vec<u8>,
-}
-
-/// A line with the signature, then the version, what is new in it, and the packages. `examples/release.rs` calls it.
-pub fn list(key: &[u8; 32], version: &str, notes: &str, packages: &[Built]) -> String {
-    let key = SigningKey::from_bytes(key);
-    let sign = |what: &[u8]| hex(&key.sign(what).to_bytes());
-    let package = |Built { name, url, bytes }: &Built| {
-        (name.clone(), Package { url: url.clone(), size: bytes.len() as u64, signature: sign(bytes) })
-    };
-    let packages = packages.iter().map(package).collect();
-    let list = List { version: version.into(), notes: notes.into(), packages };
-    let list = serde_json::to_string_pretty(&list).expect("only text and numbers");
-    format!("{}\n{list}", sign(list.as_bytes()))
-}
-
-pub fn public(key: &[u8; 32]) -> String {
-    hex(SigningKey::from_bytes(key).verifying_key().as_bytes())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn bytes(hex: &str) -> Option<Vec<u8>> {

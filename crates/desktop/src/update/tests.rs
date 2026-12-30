@@ -1,4 +1,5 @@
 use super::*;
+use agentmind_release::{Built, list, public};
 use std::io::Write as _;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;

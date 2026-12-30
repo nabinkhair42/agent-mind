@@ -1,0 +1,20 @@
+[package]
+name = "agentmind-release"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+description = "Signs the list of versions that a running AgentMind reads"
+publish = false
+
+[[bin]]
+name = "agentmind-release"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+# Only these, so that packaging/release.sh compiles little and never the window.
+[dependencies]
+ed25519-dalek = "3"
+serde.workspace = true
+serde_json.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/graph", "crates/messaging", "crates/sync", "crates/engine", "crates/desktop", "crates/cli", "crates/changes"]
+members = ["crates/graph", "crates/messaging", "crates/sync", "crates/engine", "crates/desktop", "crates/cli", "crates/changes", "crates/release"]
 
 # The one place for the version: the app, its packages and the programs take it from here.
 [workspace.package]
@@ -11,6 +11,7 @@ agentmind = { path = "crates/graph" }
 agentmind-changes = { path = "crates/changes" }
 agentmind-engine = { path = "crates/engine" }
 agentmind-messaging = { path = "crates/messaging" }
+agentmind-release = { path = "crates/release" }
 agentmind-sync = { path = "crates/sync" }
 alacritty_terminal = { version = "0.26", default-features = false }
 data-encoding = "2"

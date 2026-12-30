@@ -217,7 +217,7 @@ pub fn name() -> String {
 #[cfg(unix)]
 mod tests {
     use super::*;
-    use agentmind_desktop::update::{Built, list, public};
+    use agentmind_release::{Built, list, public};
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
     use std::io::{Read as _, Write as _};
