@@ -11,7 +11,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const STAYS: Duration = Duration::from_secs(5);
+/// With a button, which takes longer to read and to reach.
+const STAYS_TO_ACT: Duration = Duration::from_secs(10);
 const STEP: Duration = Duration::from_millis(250);
+/// While the line of the time left moves. Each step draws the window, so there are no more than it needs.
+const LINE_STEP: Duration = Duration::from_millis(50);
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -26,12 +30,14 @@ pub struct Toast {
     about: SharedString,
     act: Option<(&'static str, Act)>,
     focus: Option<FocusHandle>,
+    /// Zero for one that stays until it is closed.
+    left: Duration,
     leaving: Task<()>,
 }
 
 #[derive(Default)]
 pub(super) struct Toasts {
-    all: HashMap<SharedString, WeakEntity<Toast>>,
+    pub(super) all: HashMap<SharedString, WeakEntity<Toast>>,
     /// The key of the one under the pointer. It holds all of them.
     pub(super) pointed: Option<SharedString>,
 }
@@ -54,6 +60,7 @@ impl Toast {
             about: SharedString::default(),
             act: None,
             focus: None,
+            left: Duration::ZERO,
             leaving: Task::ready(()),
         }
     }
@@ -108,26 +115,39 @@ impl Toast {
         if !matches!(self.tone, Tone::Good | Tone::Calm) {
             return self.leaving = Task::ready(());
         }
+        self.left = if self.act.is_some() { STAYS_TO_ACT } else { STAYS };
+        let line = self.time_left(cx).is_some();
+        let step = if line { LINE_STEP } else { STEP };
         self.leaving = cx.spawn_in(window, async move |this, cx| {
-            let mut left = STAYS;
-            while !left.is_zero() {
-                cx.background_executor().timer(STEP).await;
-                let held = this.update_in(cx, |this, window, cx| {
+            let (mut held, mut gone) = (false, false);
+            while !gone {
+                cx.background_executor().timer(if held { STEP } else { step }).await;
+                let now = this.update_in(cx, |this, window, cx| {
                     let focused = this.focus.as_ref().is_some_and(|focus| focus.contains_focused(window, cx));
                     // Behind another app nobody has read it.
-                    focused || cx.default_global::<Toasts>().held() || !window.is_window_active()
+                    let held = focused || cx.default_global::<Toasts>().held() || !window.is_window_active();
+                    if !held {
+                        this.left = this.left.saturating_sub(step);
+                        if line {
+                            cx.notify();
+                        }
+                    }
+                    (held, this.left.is_zero())
                 });
-                match held {
-                    Ok(true) => {}
-                    Ok(false) => left = left.saturating_sub(STEP),
-                    Err(_) => return,
-                }
+                let Ok(now) = now else { return };
+                (held, gone) = now;
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 let key = this.key.clone();
                 window.defer(cx, move |window, cx| Self::close(&key, window, cx));
             });
         });
+    }
+
+    /// From 1 down to 0. None where no line shows it.
+    pub(super) fn time_left(&self, cx: &App) -> Option<f32> {
+        let shows = self.act.is_none() && !self.left.is_zero() && !cx.reduce_motion();
+        shows.then(|| self.left.div_duration_f32(STAYS))
     }
 }
 
@@ -143,7 +163,7 @@ impl Render for Toast {
             Tone::Busy => spinner(theme::ICON, color).into_any_element(),
         };
         let line = px(18.);
-        // In a pile of toasts a higher one would stand out behind the others, so only a reason has more lines.
+        // In a pile of toasts a higher one stands out behind the others, so only a reason has more lines.
         let about = if self.tone == Tone::Bad {
             secret::lines("about", &self.about, 5, cx)
         } else {
@@ -151,19 +171,35 @@ impl Render for Toast {
         };
         let said = LiveRegion::new("said", format!("{}. {}", self.title, self.about));
         let said = if self.tone == Tone::Bad { said.assertive() } else { said };
+        let act = self.act.clone().map(|(verb, act)| {
+            let key = key.clone();
+            // Its own words begin where the title does.
+            let button = small(normal("act", verb)).self_start().mt(theme::CLOSE).ml(-theme::BUTTON_SIDE);
+            button.on_click(move |_, window, cx| {
+                Self::close(&key, window, cx);
+                act(window, cx);
+            })
+        });
         let words = v_flex()
             .flex_1()
             .min_w_0()
             .gap(px(2.))
             .line_height(line)
             .child(div().font_weight(FontWeight::MEDIUM).child(self.title.clone()))
-            .when(!self.about.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(about)));
-        let act = self.act.clone().map(|(verb, act)| {
-            let key = key.clone();
-            small(normal("act", verb)).on_click(move |_, window, cx| {
-                Self::close(&key, window, cx);
-                act(window, cx);
-            })
+            .when(!self.about.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(about)))
+            .children(act);
+        let line_left = self.time_left(cx).map(|left| {
+            // Round corners do not cut what is in them. So this is the lowest strip of a surface that is as wide as the
+            // toast and has its corners, inside the border of 1 px that the kit draws.
+            let surface = div().absolute().bottom_0().left_0().w(relative(1. / left)).h(theme::RADIUS * 2.);
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .w(relative(left))
+                .h(theme::TIME_LEFT)
+                .overflow_hidden()
+                .child(surface.rounded(theme::RADIUS - px(1.)).bg(theme.link))
         });
         let cross = Icon::new(IconName::Close).text_color(theme.muted_foreground);
         let close = icon("close", cross, "Close")
@@ -194,7 +230,8 @@ impl Render for Toast {
             .child(h_flex().flex_none().h(line).child(face))
             .child(words)
             // As high as the first line, so that one line of words stands in the middle of the toast.
-            .child(h_flex().flex_none().h(line).gap(theme::TIGHT).children(act).child(close))
+            .child(h_flex().flex_none().h(line).child(close))
+            .children(line_left)
             .child(said.absolute().size_0().overflow_hidden())
     }
 }

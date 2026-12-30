@@ -35,6 +35,7 @@ pub const BUTTON_SIDE: Pixels = px(10.);
 pub const BADGE: Pixels = px(20.);
 pub const TOAST: Pixels = px(356.);
 pub const TOAST_EDGE: Pixels = px(16.);
+pub const TIME_LEFT: Pixels = px(2.);
 pub const MARK: Pixels = px(12.);
 pub const SMALL_ICON: Pixels = px(14.);
 pub const COLUMN_HEADER: Pixels = px(40.);
