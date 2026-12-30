@@ -300,7 +300,7 @@ impl Store {
             None if self.silent(states, node)? => {
                 Stand::new("Working", "as far as known, because its device or its agent cannot be asked now")
             }
-            _ if quiet < if exact { SILENT } else { QUIET } => Stand::new("Working", ""),
+            _ if quiet < if exact { SILENT } else { QUIET } || self.unread(node)? => Stand::new("Working", ""),
             _ if said.is_some() => Stand { ended: said, ..Stand::new("Answered", SEEMS) },
             None if quiet >= SILENT => {
                 Stand { ended: Some(began.into()), ..Stand::new("Failed", "its session ended without an answer") }
@@ -323,6 +323,16 @@ impl Store {
         let Some(path) = steps::transcript(&self.conn, node)?.0 else { return Ok(None) };
         let since = seconds(began).unwrap_or_default();
         Ok(behind(node, Path::new(&path), since).then_some("what it began in the background still runs"))
+    }
+
+    /// The transcript grew since the reader last took it in. A session rests as soon as its turn ends, and its last
+    /// words are written down in that moment, so until they are read the words before them would look like its answer.
+    fn unread(&self, node: &str) -> Result<bool> {
+        let Some(path) = steps::transcript(&self.conn, node)?.0 else { return Ok(false) };
+        let sql = "SELECT size FROM source WHERE path = ?1";
+        let read: Option<i64> = self.conn.prepare_cached(sql)?.query_row([&path], |r| r.get(0)).optional()?;
+        let now = std::fs::metadata(&path).map(|file| file.len());
+        Ok(matches!((read, now), (Some(read), Ok(now)) if now > read as u64))
     }
 
     fn silent(&self, states: &States, node: &str) -> Result<bool> {

@@ -21,6 +21,7 @@ So work that one session gives another is a task with true states, and what come
 
 - A command in the background is known only of Claude Code and Copilot on this device. Claude Code's sub-agents in the background are not counted.
 - A session that stays Working after its turn ended, as the engine says, holds the end back until it rests.
+- A session rests in the moment when its program writes its last words, and the reader takes them in a little later. So an end that only the time tells waits until the transcript is read up to its end, or the words before would count as its answer.
 - The question of a session is heard once for each wording of it. The same question again after an answer is not heard twice.
 
 This changes [decision 0036](0036-two-sessions-talk.md) where the end is reported, [decision 0038](0038-the-control-room.md) for what a control room hears, and [decision 0039](0039-an-agent-starts-a-session.md) for the four at the same time.

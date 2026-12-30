@@ -459,6 +459,58 @@ fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_me
 }
 
 #[test]
+fn an_end_without_a_written_end_waits_until_its_last_words_are_read() {
+    let dir = std::env::temp_dir().join(format!("agentmind-unread-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let transcript = dir.join("b.jsonl");
+    std::fs::write(&transcript, "{}\n").unwrap();
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for (id, path) in [("a", "/x/a.jsonl".into()), ("b", transcript.to_string_lossy().into_owned())] {
+        put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title, size) VALUES (?1, 0, ?2, '/w', '', 0, 3)";
+        tx.execute(sql, [&path, id]).unwrap();
+    }
+    tx.commit().unwrap();
+    let says = |who: &str, text: &str, ago: i64| {
+        let at: String = store
+            .conn
+            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)", [format!("{} seconds", -ago)], |r| r.get(0))
+            .unwrap();
+        let id = format!("message:{who}{ago}");
+        let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Deferred).unwrap();
+        put_node(&tx, &id, "message", who, text, &at).unwrap();
+        put_edge(&tx, &id, "said_in", "session:b", &at).unwrap();
+        tx.commit().unwrap();
+    };
+    let number = tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", true).unwrap().0;
+    let text = queued(&store, "b").unwrap().remove(0).text;
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
+    says("user", &text, 60);
+    says("assistant", "Committing now", 30);
+    let open = [("session:a".to_string(), "Ready".to_string()), ("session:b".to_string(), "Ready".to_string())];
+    store.note_states(&States { open: open.into(), ..States::default() }).unwrap();
+    let heard = || {
+        crate::tend(&store).unwrap();
+        queued(&store, "a").unwrap().into_iter().map(|one| one.text).collect::<Vec<_>>()
+    };
+
+    // Its program wrote the final words when the turn ended, and the reader has not taken them in.
+    std::fs::write(&transcript, "{}\n{\"final\": 1}\n").unwrap();
+    assert!(heard().is_empty(), "nothing yet");
+    says("assistant", "Committed, all tests pass", 11);
+    let size = std::fs::metadata(&transcript).unwrap().len() as i64;
+    store.conn.execute("UPDATE source SET size = ?1 WHERE session = 'b'", [size]).unwrap();
+    let all = heard();
+    assert!(
+        all.len() == 1 && all[0].contains("Committed, all tests pass") && !all[0].contains("Committing now"),
+        "{all:?}"
+    );
+    assert_eq!(heard().len(), 1, "once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn an_answer_with_a_character_that_no_agent_takes_comes_back_without_it() {
     let mut store = Store::open(Path::new(":memory:")).unwrap();
     let tx = store.conn.transaction().unwrap();

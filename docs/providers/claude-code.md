@@ -22,7 +22,7 @@ The recordings of the real program are in `crates/messaging/tests/real/claude-2.
 - Not every `user` row was typed: summaries, interruptions and tool output use the same type.
 - **Claude's app also writes prompts by itself**, such as `<side-sessions-event>` when other sessions ended. Its row has `hostSaysNotTyped` or `turnOrigin: "host_synthetic"`, but a `promptSource` like that of a person (seen on 29 December 2026). The reader leaves it out. No line stands in its place, because the form of its text is not known.
 - The text of a thought is empty unless the person switched on `showThinkingSummaries`.
-- Sessions in an editor and sub-agents write no `turn_duration`. AgentMind counts from the question to the last answer.
+- Sessions in an editor, sub-agents and the direct line (`claude -p`, seen with 2.1.352 on 30 December 2026) write no `turn_duration`. AgentMind counts from the question to the last answer.
 - Transcripts are deleted after 30 days by default. So AgentMind looks for the file before a follow-up or a fork, and refuses without it.
 - **A session can move to another folder.** Its transcript then lies in the folder of that place, and the last row `relocated` names it. Earlier rows keep their old `cwd`, which can be gone (seen in seven moved transcripts, not documented).
 - The app and the VS Code extension write a row `permission-mode` after every prompt, with an old mode: 1,283 times in 60 transcripts, and in a terminal never. So a row that repeats the one before it says nothing, and neither does the first one behind a prompt of these two.
