@@ -224,8 +224,8 @@ impl NewTask {
         self.computer.update(cx, |menu, cx| menu.choose(HERE, cx));
         self.place.update(cx, |menu, cx| menu.choose(FOLDER, cx));
         // The list has this folder then, also when it is a worktree.
-        self.opened.push(Folder { project: session.project.clone(), path: path.clone() });
-        self.turn_to(HERE, session.project.clone(), path, window, cx);
+        self.opened.push(Folder { project: session.own_project().into(), path: path.clone() });
+        self.turn_to(HERE, session.own_project().into(), path, window, cx);
 
         self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
         let before = self.shared.drafts().handed.take().map(|handed| handed.name);

@@ -204,7 +204,7 @@ impl Render for NewTask {
             .child(writing(&self.text, &self.chooser, !busy).aria_label(label).disabled(busy))
             .child(line);
         let project = match &self.from.now {
-            Some(task::Source { session, .. }) => Some(session.project.clone()),
+            Some(task::Source { session, .. }) => Some(session.own_project().to_string()),
             None => self.folder(cx).map(|folder| folder.project.clone()),
         };
         // A wish has words of its own, which are saved in it.

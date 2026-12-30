@@ -243,15 +243,21 @@ pub fn deleting(session: &Session, team: bool, wishes: usize) -> String {
 }
 
 /// `left` of them stay.
-pub fn deleting_all(name: &str, left: usize, team: bool, wishes: usize) -> String {
+/// `moved` of them stand there because the person moved them there.
+pub fn deleting_all(name: &str, left: usize, moved: usize, team: bool, wishes: usize) -> String {
     let from = if team { "They go from AgentMind, here and for your team." } else { "They go from AgentMind." };
     let stay = match left {
         0 => String::new(),
         1 => " 1 stays, because it works or is on another device.".into(),
         n => format!(" {n} stay, because they work or are on another device."),
     };
+    let moved = match moved {
+        0 => String::new(),
+        1 => " 1 of them was moved here from another project.".into(),
+        n => format!(" {n} of them were moved here from other projects."),
+    };
     format!(
-        "Every session listed under {} on this device. {from} The providers keep their own copies.{stay}{}",
+        "Every session listed under {} on this device.{moved} {from} The providers keep their own copies.{stay}{}",
         project(name),
         with_wishes(wishes)
     )

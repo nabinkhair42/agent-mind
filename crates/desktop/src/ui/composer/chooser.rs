@@ -44,7 +44,7 @@ impl Target {
         Self::Session {
             id: session.id.clone(),
             agent: session.agent,
-            project: words::project(&session.project).into(),
+            project: words::project(session.own_project()).into(),
             folder: session.folder.as_ref().map(|folder| folder.to_string_lossy().into()),
             computer: session.computer.clone(),
         }

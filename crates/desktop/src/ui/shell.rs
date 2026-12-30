@@ -385,6 +385,12 @@ impl Shell {
                 self.shared.save_kept(cx);
             }
         }
+        // After `moved`, which gives a chosen project its new name.
+        if let Ok(now) = &overview
+            && self.shared.kept().known(&now.sessions, &now.projects)
+        {
+            self.shared.save_kept(cx);
+        }
         let first = self.overview.is_none();
         self.overview = Some(overview);
         self.sort(false, window, cx);

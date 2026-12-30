@@ -75,7 +75,7 @@ pub fn next(session: &Session, wishes: &[&Wish], paused: bool) -> Option<String>
 
 /// Who works in this project now, for a person who is about to start one more there.
 pub fn working(project: &str, sessions: &[Arc<Session>]) -> Option<Notice> {
-    let works = |s: &&Arc<Session>| project != NO_PROJECT && s.project == project && s.works();
+    let works = |s: &&Arc<Session>| project != NO_PROJECT && s.own_project() == project && s.works();
     let name = |s: &Arc<Session>| match words::computer(s) {
         Some(on) => format!("{} on {on}", s.title),
         None => s.title.clone(),

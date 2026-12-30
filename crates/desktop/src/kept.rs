@@ -22,6 +22,8 @@ pub struct Kept {
     /// The newest pin last. A project stands here as `project_pin` names it.
     pub pinned: Vec<String>,
     pub names: BTreeMap<String, String>,
+    /// The project that the person moved a session to. Only what is shown goes along, never its folder.
+    pub projects: BTreeMap<String, String>,
     /// When each was archived, in seconds since 1970.
     pub archived: BTreeMap<String, i64>,
     /// None of these works or needs the person: that has a sign of its own.
@@ -119,9 +121,11 @@ impl Kept {
                     }
                     some = true;
                 }
-                if let Some(name) = self.names.remove(old) {
-                    self.names.entry(new.clone()).or_insert(name);
-                    some = true;
+                for by_id in [&mut self.names, &mut self.projects] {
+                    if let Some(kept) = by_id.remove(old) {
+                        by_id.entry(new.clone()).or_insert(kept);
+                        some = true;
+                    }
                 }
                 for marks in [&mut self.unread, &mut self.folded] {
                     if marks.remove(old) {
@@ -156,6 +160,10 @@ impl Kept {
                 }
                 some = true;
             }
+            for chosen in self.projects.values_mut().filter(|chosen| **chosen == **old) {
+                chosen.clone_from(new);
+                some = true;
+            }
             if self.folded.remove(*old) {
                 if !were.contains(new.as_str()) {
                     self.folded.insert(new.clone());
@@ -169,6 +177,7 @@ impl Kept {
     pub fn forget(&mut self, ids: &[String]) {
         self.pinned.retain(|id| !ids.contains(id));
         self.names.retain(|id, _| !ids.contains(id));
+        self.projects.retain(|id, _| !ids.contains(id));
         self.archived.retain(|id, _| !ids.contains(id));
         self.unread.retain(|id| !ids.contains(id));
         self.folded.retain(|id| !ids.contains(id));
@@ -266,12 +275,44 @@ impl Kept {
         self.archived.len() < before
     }
 
+    /// Back to its own project with that one.
+    pub fn move_to(&mut self, session: &Session, project: &str) {
+        if project == session.own_project() {
+            self.projects.remove(&session.id);
+        } else {
+            self.projects.insert(session.id.clone(), project.into());
+        }
+    }
+
+    /// A chosen project that is no longer known: neither a folder nor a session has it. Says whether there was one.
+    pub fn known(&mut self, sessions: &[Arc<Session>], projects: &[String]) -> bool {
+        let before = self.projects.len();
+        let known = |p: &String| *p == NO_PROJECT || projects.contains(p) || sessions.iter().any(|s| s.project == *p);
+        self.projects.retain(|_, chosen| known(chosen));
+        self.projects.len() < before
+    }
+
+    /// With the title and the project that the person gave it.
     pub fn named(&self, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
-        let name = |s: &Arc<Session>| match self.names.get(&s.id) {
-            Some(name) => Arc::new(Session { title: name.clone(), ..Session::clone(s) }),
-            None => s.clone(),
+        let mut moved = BTreeSet::new();
+        let name = |s: &Arc<Session>| {
+            let (name, own) = (self.names.get(&s.id), s.own_project());
+            let to = self.projects.get(&s.id).filter(|to| **to != own);
+            if name.is_none() && to.is_none() {
+                return Some(s.clone());
+            }
+            // A session in two projects stands once in the chosen one.
+            if to.is_some() && !moved.insert(s.id.clone()) {
+                return None;
+            }
+            Some(Arc::new(Session {
+                title: name.unwrap_or(&s.title).clone(),
+                project: to.unwrap_or(&s.project).clone(),
+                moved_from: to.map(|_| own.to_string()),
+                ..Session::clone(s)
+            }))
         };
-        sessions.iter().map(name).collect()
+        sessions.iter().filter_map(name).collect()
     }
 
     pub fn listed(&self, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {

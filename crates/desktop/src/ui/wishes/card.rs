@@ -247,7 +247,7 @@ fn rows(this: &Entity<Column>, wish: Wish, cx: &mut App) -> Vec<Row> {
     let (goes, id) = (wish.may_run() && wishes::can_start(&session), wish.id.clone());
     let (open, begin, task) = (this.clone(), this.clone(), this.clone());
     let (edited, started) = (id.clone(), id.clone());
-    let project = session.project.clone();
+    let project = session.own_project().to_string();
     let mut rows = vec![Row::Item(Item {
         letter: Some("E"),
         ..Item::new("Edit", IconName::Pencil, move |window, cx| {

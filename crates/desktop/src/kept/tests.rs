@@ -177,3 +177,31 @@ fn of_two_savings_the_last_one_is_the_newest_in_any_order() {
     let (old, new) = (newest("made-up.json", &1), newest("made-up.json", &2));
     assert_eq!([new(), old()], [Some(2.into()), Some(2.into())]);
 }
+
+#[test]
+fn a_moved_session_is_shown_in_the_chosen_project_only() {
+    let of = |id: &str, project: &str| Arc::new(Session { project: project.into(), ..session(id, 1, State::Closed) });
+    let mut kept = Kept::default();
+    // Listed in two projects, it stands once in the chosen one.
+    let all = [of("a", "home"), of("a", "other"), of("b", "blog")];
+    kept.move_to(&all[0], "blog");
+    let named = kept.named(&all);
+    assert_eq!(
+        named.iter().map(|s| (s.project.as_str(), s.own_project())).collect::<Vec<_>>(),
+        [("blog", "home"), ("blog", "blog")]
+    );
+    assert_eq!(kept.named(&named), named, "twice is once");
+    kept.move_to(&all[0], "home");
+    assert!(kept.projects.is_empty(), "back to its own");
+
+    kept.move_to(&all[0], "blog");
+    assert!(kept.moved(&all, &[of("a", "home"), of("b", "me/blog")]));
+    assert_eq!(kept.projects["a"], "me/blog", "the chosen one follows its new name");
+    let chat = [Arc::new(Session { earlier: vec!["a".into()], ..(*of("c", "home")).clone() })];
+    assert!(kept.follow(&chat) && kept.projects["c"] == "me/blog");
+    assert!(!kept.known(&[of("b", "me/blog")], &[]) && kept.known(&[], &["home".into()]), "nobody has it any more");
+    kept.move_to(&chat[0], NO_PROJECT);
+    assert!(!kept.known(&[], &[]));
+    kept.forget(&["c".into()]);
+    assert_eq!(kept, Kept::default());
+}

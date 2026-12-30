@@ -50,6 +50,7 @@ gpui_kit::assets::icon_assets!(
         FileText,
         FolderDown,
         FolderGit2,
+        FolderInput,
         FolderX,
         Forward,
         Gauge,

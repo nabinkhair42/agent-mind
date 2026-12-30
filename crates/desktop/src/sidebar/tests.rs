@@ -157,6 +157,11 @@ fn sessions_stand_below_the_one_that_began_them() {
     // A pinned child stands with the pins of its own project, with its own children.
     assert_eq!(rows(&sessions, &["alone", "new"], &[], None), "api:0 alone new -deep shop:0 other lead -old blog:0");
     assert_eq!(rows(&sessions, &["other", "lead"], &[], None), "shop:0 other lead -new -deep -old api:0 alone blog:0");
+    // So does a moved child in the chosen project.
+    let mut moved = kept(&[], &[]);
+    moved.move_to(&sessions[2], "blog");
+    let lines = lines(&moved.named(&sessions), &moved, None, None, &Unfolded::default());
+    assert_eq!(read(lines), "blog:0 new -deep shop:0 other lead -old api:0 alone");
     // Without the one that began it, each is a normal row again.
     assert_eq!(rows(&sessions[1..], &[], &[], None), "api:0 new -deep alone shop:0 other old blog:0");
     // One that works brings all of them up.

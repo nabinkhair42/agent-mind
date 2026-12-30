@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::popup::{Item, Row};
 use crate::ui::results::tests::session;
 use crate::ui::shortcuts;
 use agentmind::store::{Store, Wish};
@@ -661,4 +662,48 @@ fn every_row_of_the_shortcuts_does_what_it_says(cx: &mut TestAppContext) {
             assert!(done, "nobody does “{name}” for {keys}");
         }
     }
+}
+
+#[gpui_kit::test]
+fn a_session_moves_to_another_project_with_undo_and_back(cx: &mut TestAppContext) {
+    let (shell, cx) = window("move", 800., cx);
+    let blog = Arc::new(Session { project: "blog".into(), ..(*in_shop("session:d")).clone() });
+    told(&[in_shop("session:c"), blog], &shell, cx);
+    go(Go::Session("session:c".into()), &shell, cx);
+    let to = |project: &str, cx: &mut VisualTestContext| {
+        let asked = crate::ui::session_menu::Asked {
+            id: "session:c".into(),
+            what: crate::ui::session_menu::What::Move,
+            at: Some(project.into()),
+        };
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.asked(&asked, window, cx)));
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let listed = shell.sessions.iter().find(|s| s.id == "session:c").unwrap().project.clone();
+            let page = shell.session.as_ref().map(|page| page.read(cx).session().project.clone());
+            (listed, page)
+        })
+    };
+    let blog = || ("blog".to_string(), Some("blog".to_string()));
+    to("blog", cx);
+    assert_eq!(shown(cx), blog(), "its page stays open");
+    // The toast slides in first.
+    later(500, cx);
+    click("act", cx);
+    assert_eq!(shown(cx), ("shop".to_string(), Some("shop".to_string())), "Undo");
+    to("blog", cx);
+    assert_eq!(shown(cx), blog());
+    let names = shell.update(cx, |shell, cx| {
+        let session = shell.sessions.iter().find(|s| s.id == "session:c").unwrap().clone();
+        let rows = crate::ui::session_menu::rows(&shell.sidebar, &session, &shell.shared, cx);
+        let moving = rows.iter().filter_map(Row::item).find(|item| item.name == "Move to project").unwrap().clone();
+        let name = |item: &Item| format!("{}{}", item.name, if item.now { " ✓" } else { "" });
+        moving.beside.iter().filter_map(Row::item).map(name).collect::<Vec<_>>()
+    });
+    assert_eq!(names, ["Back to shop", "blog ✓", "shop", "No project"]);
+    to("shop", cx);
+    assert_eq!(shown(cx).0, "shop", "back to its own");
+    assert!(shell.read_with(cx, |shell, _| shell.shared.kept().projects.is_empty()));
 }

@@ -110,7 +110,7 @@ impl Chooser {
             Before::In(session) => Box::new(move |backend| backend.own_messages(&session)),
             Before::Of(project) => {
                 let sessions = self.shared.sessions.borrow();
-                let of_it = sessions.iter().filter(|session| session.project == project).take(TASKS);
+                let of_it = sessions.iter().filter(|session| session.own_project() == project).take(TASKS);
                 let ids: Vec<_> = of_it.map(|session| session.id.clone()).collect();
                 Box::new(move |backend| backend.own_tasks(&ids))
             }

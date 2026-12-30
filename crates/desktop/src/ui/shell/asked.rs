@@ -32,7 +32,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         // Where its latest session is, but on this device if there is one.
-        let mut of = self.sessions.iter().filter(|s| s.project == project).map(|s| s.computer.clone());
+        let mut of = self.sessions.iter().filter(|s| s.own_project() == project).map(|s| s.computer.clone());
         let first = of.next().flatten();
         let on = first.filter(|_| of.all(|computer| computer.is_some()));
         self.task.update(cx, |task, cx| task.begin_in(project.into(), on, wish, window, cx));
@@ -61,6 +61,7 @@ impl Shell {
         let id = &session.id;
         match what {
             What::Rename => return self.rename(session, window, cx),
+            What::Move => return self.move_to(session, at.as_deref(), true, window, cx),
             What::BringBack => return self.bring_back(session, window, cx),
             What::Remove => return self.remove_worktree(session, window, cx),
             What::Restore => {
@@ -315,6 +316,32 @@ impl Shell {
         Toast::new(key, Tone::Good, "Archived").about(title).act("Undo", undo).show(window, cx);
     }
 
+    /// `session` is as its agent has it. Undo moves it back and says nothing.
+    fn move_to(
+        &mut self,
+        session: Arc<Session>,
+        to: Option<&str>,
+        tell: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(to) = to else { return };
+        let was = self.shared.kept().projects.get(&session.id).cloned().unwrap_or_else(|| session.project.clone());
+        self.shared.kept().move_to(&session, to);
+        self.sort(true, window, cx);
+        if !tell {
+            return;
+        }
+        let title = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
+        let (this, key) = (cx.weak_entity(), format!("moved {}", session.id));
+        let undo = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.move_to(session.clone(), Some(&was), false, window, cx));
+        };
+        let says = format!("Moved to {}", words::project(to));
+        Toast::new(key, Tone::Good, says).about(title).act("Undo", undo).show(window, cx);
+        cx.notify();
+    }
+
     /// `session` has the title that its agent gave it.
     fn rename(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
@@ -348,7 +375,8 @@ impl Shell {
         let left = self.listed.iter().filter(|s| s.project == project).count().saturating_sub(sessions.len());
         let list = self.shared.wishes.read(cx);
         let wishes = sessions.iter().map(|session| list.of(session).len()).sum();
-        let about = words::deleting_all(project, left, self.shared.backend.computers().len() > 1, wishes);
+        let moved = sessions.iter().filter(|s| s.moved_from.is_some()).count();
+        let about = words::deleting_all(project, left, moved, self.shared.backend.computers().len() > 1, wishes);
         let title = format!("Delete {}?", words::count(sessions.len(), "session"));
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {

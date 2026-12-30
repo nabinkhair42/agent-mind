@@ -4,7 +4,7 @@ use agentmind_desktop::app::{Other, hide, shown_path};
 use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::kept::{project_pin, stays};
-use agentmind_desktop::task::forks;
+use agentmind_desktop::task::{NO_PROJECT, forks};
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ElementExt as _, Icon};
@@ -19,6 +19,8 @@ use std::sync::Arc;
 pub enum What {
     Pin,
     Rename,
+    /// Shows it in another project on this computer. `Asked::at` has that project.
+    Move,
     Mark,
     Fork,
     /// Goes on with it in AgentMind once the program that has it open lets go of it, and the way back.
@@ -66,6 +68,7 @@ pub fn face(what: What, id: &str, shared: &Shared) -> (&'static str, Icon) {
         What::Pin if kept.pinned.iter().any(|pinned| pinned == id) => ("Unpin", IconName::PinOff),
         What::Pin => ("Pin", IconName::Pin),
         What::Rename => ("Rename", IconName::Pencil),
+        What::Move => ("Move to project", IconName::FolderInput),
         What::Mark if kept.unread.contains(id) => ("Mark as read", IconName::Eye),
         What::Mark => ("Mark as unread", IconName::Eye),
         // The kit's one points up.
@@ -144,10 +147,18 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     let beside = |name: &'static str, icon: IconName, beside: Vec<Row>| {
         Row::Item(Item { name: name.into(), icon: Some(Box::new(icon.into())), beside, ..Item::default() })
     };
+    let (name, icon) = face(What::Move, &session.id, shared);
+    let moving = Item {
+        name: name.into(),
+        icon: Some(Box::new(icon)),
+        beside: move_to(from, session, shared),
+        ..Item::default()
+    };
 
     let mut rows = vec![
         item(What::Pin, Some("P"), None),
         item(What::Rename, Some("R"), None),
+        Row::Item(Item { find: Some("Find a project"), ..moving }),
         beside("Copy", IconName::Copy, copy.collect()),
     ];
     rows.extend([Row::Rule, item(What::Mark, Some("U"), stays(session))]);
@@ -233,6 +244,28 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         rows.extend([Row::Rule, item(What::Delete, None, busy(session).then_some("Stop it first"))]);
     }
     rows
+}
+
+/// The projects that the sidebar shows, by their names there, and "No project" last. A moved one can go back first.
+fn move_to<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared: &Shared) -> Vec<Row> {
+    let pick = |project: &str, name: String| {
+        let asked = Asked { id: session.id.clone(), what: What::Move, at: Some(project.into()) };
+        let from = from.clone();
+        let take: Take = Rc::new(move |_, cx| from.update(cx, |_, cx| cx.emit(asked.clone())));
+        Row::Item(Item { name: name.into(), now: project == session.project, take: Some(take), ..Item::default() })
+    };
+    let mut projects: Vec<String> = shared.sessions.borrow().iter().map(|s| s.own_project().to_string()).collect();
+    projects.retain(|project| project != NO_PROJECT);
+    projects.sort_by(|a, b| (words::project(a), a).cmp(&(words::project(b), b)));
+    projects.dedup();
+    let back = session.moved_from.as_deref().map(|own| pick(own, format!("Back to {}", words::project(own))));
+    let all = projects.iter().map(|project| pick(project, words::project(project).into()));
+    let end = [
+        pick(NO_PROJECT, words::project(NO_PROJECT).into()),
+        Row::Rule,
+        Row::Line("Its folder stays where it is.".into()),
+    ];
+    back.into_iter().chain(all).chain(end).collect()
 }
 
 /// What `What::ArchiveAll` or `What::DeleteAll` takes: of the sessions in the lists, those for which `rows` offers it.

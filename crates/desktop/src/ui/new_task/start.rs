@@ -26,7 +26,10 @@ impl NewTask {
         let (project, begin): (String, Begin) = match &self.from.now {
             Some(task::Source { session, at }) => {
                 let (id, at) = (session.id.clone(), at.clone());
-                (session.project.clone(), Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)))
+                (
+                    session.own_project().into(),
+                    Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)),
+                )
             }
             None => {
                 let (Some(computer), Some(folder)) = (self.at(cx), self.folder(cx)) else { return };

@@ -103,7 +103,8 @@ impl Family<'_> {
     }
 }
 
-/// A pinned one stands in its own project, and one whose parent is in no list stands for itself.
+/// A pinned one stands in its own project, a moved one in the chosen one, and one whose parent is in no list stands for
+/// itself.
 fn families<'a>(sessions: &'a [Arc<Session>], pinned: &[String]) -> Vec<Family<'a>> {
     let mut by_id: HashMap<&str, usize> = HashMap::new();
     if sessions.iter().any(|s| s.started_by.is_some()) {
@@ -111,7 +112,9 @@ fn families<'a>(sessions: &'a [Arc<Session>], pinned: &[String]) -> Vec<Family<'
         by_id.extend(sessions.iter().enumerate().flat_map(ids));
     }
     let parent = |ix: &usize| {
-        let by = sessions[*ix].started_by.as_ref().filter(|_| !pinned.contains(&sessions[*ix].id))?;
+        let session = &sessions[*ix];
+        let by =
+            session.started_by.as_ref().filter(|_| !pinned.contains(&session.id) && session.moved_from.is_none())?;
         by_id.get(by.id.as_str()).copied()
     };
     // The limit is for a circle, which nothing rules out.

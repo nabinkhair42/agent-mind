@@ -164,7 +164,7 @@ impl Column {
     fn rows(&self, cx: &App) -> Vec<Rc<Entry>> {
         let list = self.shared.wishes.read(cx);
         let mut all = list.of(&self.session);
-        all.extend(list.of_project(&self.session.project));
+        all.extend(list.of_project(self.session.own_project()));
         all
     }
 

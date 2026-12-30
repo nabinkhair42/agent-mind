@@ -70,6 +70,8 @@ pub struct Session {
     pub id: String,
     pub title: String,
     pub project: String,
+    /// The project of its folder, when the person moved it to `project` on this computer. Only the window sets it.
+    pub moved_from: Option<String>,
     /// Last activity, in seconds since 1970.
     pub at: i64,
     /// Not known for a teammate's session that is not open, when an older AgentMind sent it.
@@ -212,13 +214,21 @@ impl Session {
         matches!(self.state, State::Ready | State::Limit | State::Failed) && !self.is_closed()
     }
 
+    /// What a new task, a fork or another agent goes by, because its folder stays where it is.
+    pub fn own_project(&self) -> &str {
+        self.moved_from.as_deref().unwrap_or(&self.project)
+    }
+
     pub fn is(&self, id: &str) -> bool {
         self.id == id || self.earlier.iter().any(|earlier| earlier == id)
     }
 
     /// Only on its own page can the person answer it or stop it.
     pub fn earlier_one(&self) -> Option<Arc<Self>> {
-        self.speaks.as_ref().map(|speaks| Arc::new(Self { title: self.title.clone(), ..Self::clone(&speaks.earlier) }))
+        self.speaks.as_ref().map(|speaks| {
+            let (title, project, moved_from) = (self.title.clone(), self.project.clone(), self.moved_from.clone());
+            Arc::new(Self { title, project, moved_from, ..Self::clone(&speaks.earlier) })
+        })
     }
 
     /// With its own state. Follow-ups go to that one.
@@ -228,6 +238,8 @@ impl Session {
             |speaks| {
                 Arc::new(Self {
                     title: self.title.clone(),
+                    project: self.project.clone(),
+                    moved_from: self.moved_from.clone(),
                     earlier: self.earlier.clone(),
                     speaks: self.speaks.clone(),
                     ..speaks.newest.clone()
