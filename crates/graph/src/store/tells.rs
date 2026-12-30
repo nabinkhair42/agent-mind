@@ -699,8 +699,10 @@ impl Store {
         Ok(())
     }
 
+    /// A guessed end is not kept: later words of somebody else make it certain, and then it says so.
     fn note_end(&self, row: &Row, stand: &Stand) -> Result<()> {
-        if let Some(ended) = stand.ended.as_ref().filter(|_| stand.over() && row.ended.is_none()) {
+        let sure = stand.over() && row.ended.is_none() && stand.why != SEEMS;
+        if let Some(ended) = stand.ended.as_ref().filter(|_| sure) {
             let note = format!("{}\n{ended}\n{}", stand.state, stand.why);
             self.conn
                 .prepare_cached("UPDATE follow_up SET ended = ?2 WHERE id = ?1 AND ended IS NULL")?
