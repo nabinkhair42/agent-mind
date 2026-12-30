@@ -19,6 +19,20 @@
 - **What a program wrote by itself is no bubble,** such as the news of Claude's app that other sessions ended. Nothing stands in its place.
 - The marks at the left edge stand for the person's messages, as in Codex. The arrows choose one and Enter goes there. Alt+Page Up and Alt+Page Down go to the question before and after.
 
+## Session panel
+
+What matters about the session in one place. The button with the sign of a list, left of the one for the right panel, shows and hides it. It is hidden at first, and the choice is remembered for all sessions.
+
+- **While the right panel is closed it is a column** at the right edge, with one line at its left. **Beside an open right panel, and in a narrow window, it is a card** that floats at the top right of the conversation, never over the prompt box. A click outside leaves the card, and Escape or the button closes it. It is not there on New task, nor while the conversation is out of sight.
+- **A section or a row without content is not there.** Only the account says why nobody knows it: one login for the device, not asked yet, removed, or on another device, because names of accounts never leave theirs ([decision 0029](../adr/0029-several-accounts.md)). More than three rows of a kind end with "Show more".
+- **Session:** the agent with its model, the account, the device, the project with its folder, and the branch. "Switch" lists every other account and chooses it for the next message, as the menu of the prompt box does. It sends nothing, and is there only when another account can go on.
+- **Usage:** how full the context window is, and what is left of the subscription, in the words of the page Usage.
+- **Changes:** the size that the tab Changes has, so it follows the choice there, and the commits that did not go to GitHub yet.
+- **Runs in the background:** agents and commands with their time. A command has the button that ends it, where it can be ended alone. An agent has none, because AgentMind cannot end one alone.
+- **Wishes and Talks:** how many.
+- **What happened here** opens the activity of the session in Diagnostics.
+- It asks only what the tabs Changes, Commits and Background ask too, in the background, and only while it is seen.
+
 ## While the agent works
 
 - One line says what goes on: our mark, a word and how long the turn has run. **Claude Code's own word is shown letter for letter**, and every other agent has "Working". AgentMind invents none.

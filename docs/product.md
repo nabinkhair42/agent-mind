@@ -28,6 +28,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 ### Reading a session
 
 - The conversation, with its steps, thoughts, commits, files, tables, links, and pictures from people and tools.
+- [The session panel](window/session.md#session-panel): agent, account, device, folder, branch, usage, changes and what runs in the background, as a column or as a card. *Tried only in tests, and not looked at by a person.*
 - The turn as it happens, piece by piece where the agent has a stream, also for a teammate's session. *Not tried between two real computers.*
 - Steps that open to the command and what came back. They are read at that moment and never stored.
 - The agent's list of things to do.

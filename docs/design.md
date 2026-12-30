@@ -6,7 +6,7 @@ Rules for every part of the window. **What each part is for and does is in `docs
 |---|---|
 | [Sidebar and window](window/sidebar.md) | sidebar, session menu, control room, unread, tabs, search, menus of the app, window buttons |
 | [Board](window/board.md) | columns, cards, what a card says |
-| [Session page](window/session.md) | conversation, steps, running turn, links, files, pictures, edit and branch |
+| [Session page](window/session.md) | conversation, session panel, steps, running turn, links, files, pictures, edit and branch |
 | [Prompt box and New task](window/prompt-box.md) | box, model, mode, account, Continue here, stop, queue, questions, lists for `@`, `#` and `/` |
 | [Right panel](window/right-panel.md) | changes, commits, files, terminal, agents, talks, wishes, background, context, side chat |
 | [Settings](window/settings.md) | all pages, accounts, devices, usage, diagnostics |

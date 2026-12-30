@@ -166,6 +166,12 @@ _Avoid_: Done, closed, archived
 Said of a sub-agent for which no end was recorded.
 _Avoid_: Unknown
 
+### Parts of a session's page
+
+**Session panel**:
+What matters about one session in one list, as a column beside its conversation or as a card over it.
+_Avoid_: Activity panel, details, right panel (that one has the tabs)
+
 ### What a person does with a session
 
 **Pinned**:
