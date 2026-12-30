@@ -1,19 +1,25 @@
-# AgentMind 0.8.9
+# AgentMind 0.9.0
 
-Better groups and pins in the sidebar, videos in the Files tab, and hidden files.
+**Please read this first: a connected computer can now do everything on yours.** There is no "My device" any more. Whoever is connected, by code or by invite, can open a terminal, run agents, switch your accounts and delete sessions, and sees the names, addresses and limits of your accounts. That also counts for computers that are connected already. **If somebody else's computer is among them, remove it under Settings > Devices first.**
 
 **New**
-- **Sidebar:** sessions that Claude's app or Codex began by itself now stand below the one that began them, and fold with it. Older Codex sessions join their group the next time AgentMind reads them.
-- **Pins:** a pinned session stays in its own project, first in the list. A pinned project stands below "Pinned" at the top of the sidebar. Your pins stay as they are.
-- **Wishes:** the box for a new wish stands below the list, stays at the bottom when the list is long, and is ready for the next one after each.
-- **Files:** videos and sound files play right there, on the computer that has the file.
-- **Files:** what git ignores is listed too, dimmed, on your own computers. Values in files with keys, such as `.env`, stay covered until you click the eye.
-- **Toasts** show how much time they have left.
-- **Control room:** `agentmind archive <session>` puts a finished session away.
+- **Every computer is the same:** Fork, Delete, the control room, "Switch account" and everything else work for a session on another computer too.
+- **Session panel:** agent, account, folder, branch, usage, changes and what runs in the background, as a column at the right or as a card over the conversation. The list button at the top right shows and hides it.
+- **Queue:** while the agent works, Enter puts your message in line, and Cmd or Ctrl+Shift+Enter sends it at once. Settings > General can turn the two around. Pictures in the queue can be seen, and a click opens them.
+- **Changes:** All changes, Uncommitted changes, or compared with any branch. Commits say whether they are on GitHub.
+- **Export** saves a conversation as a Markdown file, with passwords, keys and values of the environment hidden.
+- **Move to project:** a session can stand in another project. Its folder stays where it is.
+- **Pictures and files** also go into a wish and into the Side chat.
+- **Usage** shows every computer and every account, and the numbers add up. Tokens of deleted sessions are kept on all computers.
+- **What is new** opens in a window of its own, here and before each update.
+- **Reveal in Finder** or in File Explorer is in the menu of a project.
+
+**Changed**
+- "Continue in another agent" is gone. Choose another agent in the menu of the prompt box, and it goes on in the same conversation.
+- Copy in the menu of a session has the session ID, the title and the project ID.
 
 **Fixed**
-- Claude Code that closes in the middle of a turn no longer counts as stopped by you, so its queue goes on.
-- `agentmind tell` says at once when an account is at its limit, and until when.
-- A device that you removed from the team can join again on a bad network.
+- A message reaches a session that is open in another app under another login. It failed with "open somewhere else".
+- A file can be dropped right after a key was pressed.
 
-**Not tried by a person yet:** playing videos on Windows and Linux. Linux needs GStreamer, and Windows N needs the Media Feature Pack. [Everything else that was never tried](https://github.com/nabinkhair42/agent-mind/blob/main/docs/product.md) is marked on the product page.
+**Not tried by a person yet:** most of this between two real computers. [What was never tried](https://github.com/nabinkhair42/agent-mind/blob/main/docs/product.md) is marked on the product page.
