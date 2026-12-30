@@ -67,10 +67,6 @@ impl Column {
                         let text = text.read(cx).value().to_string();
                         this.shared.drafts().write(&this.draft(), text);
                         this.shared.save_drafts(cx);
-                        // The field can grow now, and would cover the last wish.
-                        if -this.scroll.offset().y >= this.scroll.max_offset().y - px(1.) {
-                            this.scroll.scroll_to_bottom();
-                        }
                     }
                     cx.notify();
                 }
@@ -395,6 +391,12 @@ impl Render for Column {
             cards.insert(self.own, line.into_any_element());
         }
         let writes_new = matches!(self.writes, Some(Writes::New));
+        // The field grows a frame after its words came, and would cover the last wish.
+        let typed = self.text.focus_handle(cx).is_focused(window) && !self.text.read(cx).value().is_empty();
+        let at_end = -self.scroll.offset().y >= self.scroll.max_offset().y - px(1.);
+        if writes_new && typed && at_end && self.lift.is_none() {
+            self.scroll.scroll_to_bottom();
+        }
         let body = if all.is_empty() && !writes_new {
             vec![self.empty(cx).into_any_element()]
         } else {
