@@ -3,6 +3,7 @@
 use crate::app::hide;
 use crate::board::Column;
 use crate::graph::{Session, State};
+use agentmind_engine::start::{VERSION, newer};
 use agentmind_engine::{Folders, NO_PROJECT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,8 @@ pub struct Kept {
     /// The projects, by name, whose sessions the sidebar does not list, and the sessions, by id, whose children it does
     /// not list.
     pub folded: BTreeSet<String>,
+    /// The version whose news the person has seen. Empty before `begin`, and in a file from up to 0.8.9.
+    pub news: String,
     /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
     #[serde(skip)]
     missed: Option<String>,
@@ -101,6 +104,18 @@ pub(crate) fn save<T: Serialize>(file: &str, what: impl FnOnce() -> T) {
 impl Kept {
     pub fn load() -> Self {
         Folders::find().map(|folders| read(&folders.data.join(FILE))).unwrap_or_default()
+    }
+
+    /// `first` says that no AgentMind ran here before, so nothing is new.
+    pub fn begin(&mut self, first: bool) {
+        if self.news.is_empty() {
+            self.news = if first { VERSION } else { "0.0.0" }.into();
+        }
+    }
+
+    /// Whether this version runs after an update, and the person has not seen what came with it.
+    pub fn has_news(&self) -> bool {
+        newer(VERSION, &self.news)
     }
 
     pub fn save(kept: &Mutex<Self>) {

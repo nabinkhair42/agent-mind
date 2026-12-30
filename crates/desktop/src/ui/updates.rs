@@ -31,6 +31,8 @@ pub struct Updates {
     source: Option<Source>,
     program: Option<Program>,
     looking: bool,
+    /// The newest one that a look found.
+    found: Option<New>,
     pub state: State,
 }
 
@@ -53,7 +55,7 @@ impl Updates {
             .detach();
         }
         let state = failed.map_or(State::Unknown, |why| State::Failed(None, why));
-        Self { source, program: Program::this(), looking: false, state }
+        Self { source, program: Program::this(), looking: false, found: None, state }
     }
 
     pub fn can_look(&self) -> bool {
@@ -74,6 +76,11 @@ impl Updates {
             State::Found(new) | State::Loading(new, _) | State::Failed(Some(new), _) => Some(&new.version),
             _ => self.waiting(),
         }
+    }
+
+    /// The version that is out, with what is new in it. None for one that somebody put here by hand.
+    pub fn found(&self) -> Option<&New> {
+        self.found.as_ref().filter(|new| self.out() == Some(&new.version))
     }
 
     /// Whether the sidebar has a button for it: a version is out, or something failed that the person began.
@@ -104,6 +111,9 @@ impl Updates {
                     return;
                 }
                 let asked = matches!(this.state, State::Checking);
+                if let Ok(Some(new)) = &found {
+                    this.found = Some(new.clone());
+                }
                 match found {
                     Ok(Some(new)) if !asked && !new.by_hand() => this.load(new, cx),
                     Ok(Some(new)) => this.turn(State::Found(new), cx),
@@ -225,7 +235,7 @@ mod tests {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", server.local_addr().unwrap());
         let name = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-        let list = list(&SECRET, version, &[Built { name, url: format!("{address}/package"), bytes: vec![1; 9] }]);
+        let list = list(&SECRET, version, "", &[Built { name, url: format!("{address}/package"), bytes: vec![1; 9] }]);
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
         std::thread::spawn(move || {

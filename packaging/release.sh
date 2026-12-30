@@ -14,6 +14,8 @@ case $key in "$PWD"/*) echo "Keep the key outside of the repository." >&2; exit 
 git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "This is not what origin/main has." >&2; exit 1; }
 
+[ "$(head -n 1 packaging/notes.md)" = "# AgentMind $version" ] || { echo "packaging/notes.md is not about $version." >&2; exit 1; }
+
 mac=$from/AgentMind-$version-macos-aarch64.tar.gz
 windows=$from/AgentMind-$version-windows-x86_64.tar.gz
 # What people download by hand, with the names from the scripts beside this one.
@@ -48,7 +50,17 @@ cargo run -q --release -p agentmind-desktop --example release -- \
 # The website links to these two, so their names must never change.
 cp "$from/AgentMind-$version-arm64.dmg" "$list/AgentMind-mac-arm64.dmg"
 cp "$from/AgentMind-$version-x64-setup.exe" "$list/AgentMind-windows-x64-setup.exe"
+# The list has the same notes, without what only a first install needs.
+{
+    tail -n +3 packaging/notes.md
+    cat <<'END'
+
+**Update:** AgentMind on a Mac or on Windows finds this version by itself. On Linux, and for a first install: [how, for each system](https://github.com/nabinkhair42/agent-mind#install). The Mac refuses the app the first time, because it has no certificate from Apple: System Settings > Privacy & Security > Open Anyway.
+
+Something wrong? [How to report it](https://github.com/nabinkhair42/agent-mind/blob/main/CONTRIBUTING.md#report-a-fault), never with a transcript.
+END
+} > "$list/notes.md"
 # As a draft, because computers must not find the list before the packages are there.
-gh release create "$tag" --draft --target "$(git rev-parse HEAD)" --title "AgentMind $version" --generate-notes \
+gh release create "$tag" --draft --target "$(git rev-parse HEAD)" --title "AgentMind $version" --notes-file "$list/notes.md" \
     "$mac" "$windows" "$@" "$list/versions" "$list/AgentMind-mac-arm64.dmg" "$list/AgentMind-windows-x64-setup.exe"
 echo "Look at the draft. This makes it public: gh release edit $tag --draft=false --latest"

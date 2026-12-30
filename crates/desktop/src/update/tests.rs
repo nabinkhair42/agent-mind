@@ -67,8 +67,13 @@ fn a_signed_newer_version_takes_the_place_of_the_old_one_and_nothing_else_does()
         put("/package", package.to_vec());
         put(
             "/list",
-            list(key, version, &[Built { name: system(), url: format!("{address}/package"), bytes: package.to_vec() }])
-                .into(),
+            list(
+                key,
+                version,
+                "**New**",
+                &[Built { name: system(), url: format!("{address}/package"), bytes: package.to_vec() }],
+            )
+            .into(),
         );
     };
     let look = || source.look_as("0.1.0");
@@ -88,6 +93,7 @@ fn a_signed_newer_version_takes_the_place_of_the_old_one_and_nothing_else_does()
 
     release(&SECRET, "0.2.0", &good);
     let new = look().unwrap().unwrap();
+    assert_eq!((new.notes.as_str(), new.size()), ("**New**", Some(good.len() as u64)));
     let mut changed = good.clone();
     *changed.last_mut().unwrap() ^= 1;
     put("/package", changed);
@@ -212,4 +218,19 @@ fn an_app_that_cannot_be_replaced_stays_whole() {
 fn the_list_is_checked_with_a_key() {
     assert!(LIST.starts_with("https://") && Source::new(LIST, KEY).is_some());
     assert!(["", "00", "no key"].iter().all(|key| Source::new(LIST, key).is_none()));
+}
+
+/// A version that is out has to read the lists of all later ones.
+#[test]
+fn a_list_may_have_more_or_less_than_this_version_knows() {
+    let list = |text: &str| serde_json::from_str::<List>(text).unwrap();
+    assert_eq!(list(r#"{"version":"9.0.0","packages":{},"later":{"a":[1]}}"#).notes, "");
+    assert_eq!(list(r#"{"version":"9.0.0","packages":{},"notes":"New"}"#).notes, "New");
+}
+
+#[test]
+fn the_notes_are_about_this_version() {
+    let (first, _) = NOTES.split_once('\n').unwrap();
+    assert_eq!(first, format!("# AgentMind {VERSION}"), "packaging/notes.md says what is new, also in the window");
+    assert!(!notes().is_empty());
 }

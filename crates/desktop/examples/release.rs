@@ -3,7 +3,7 @@
 //! release <key file>                                      prints the public half of the key
 //! release <key file> <version> <address> <package>...     prints the list, for packages that will be below that address
 
-use agentmind_desktop::update::{Built, list, public};
+use agentmind_desktop::update::{Built, list, notes, public};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +26,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             bytes: std::fs::read(file)?,
         });
     }
-    print!("{}", list(&key, version, &packages));
+    print!("{}", list(&key, version, notes(), &packages));
     Ok(())
 }

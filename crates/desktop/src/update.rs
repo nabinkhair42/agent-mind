@@ -37,6 +37,9 @@ type Res<T> = Result<T, String>;
 #[derive(Serialize, Deserialize)]
 struct List {
     version: String,
+    /// What is new in it, as Markdown. Lists up to 0.8.9 have none, and AgentMind up to 0.8.9 does not look at it.
+    #[serde(default)]
+    notes: String,
     /// By system and processor, as in "macos-aarch64".
     packages: BTreeMap<String, Package>,
 }
@@ -51,6 +54,8 @@ struct Package {
 #[derive(Clone, PartialEq, Debug)]
 pub struct New {
     pub version: String,
+    /// Empty when the list says nothing.
+    pub notes: String,
     /// None when it has to be installed by hand on this system.
     package: Option<Package>,
 }
@@ -58,6 +63,11 @@ pub struct New {
 impl New {
     pub fn by_hand(&self) -> bool {
         self.package.is_none()
+    }
+
+    /// In bytes.
+    pub fn size(&self) -> Option<u64> {
+        self.package.as_ref().map(|package| package.size)
     }
 
     /// What the person does when AgentMind cannot install it.
@@ -85,6 +95,13 @@ fn how(system: &str, arch: &str, program: &Path, version: &str, there: impl Fn(&
     let install = if there("/usr/bin/zypper") { "zypper install --allow-unsigned-rpm" } else { "dnf install" };
     format!("Download {name}, and run: sudo {install} ./{name}")
 }
+
+/// What is new in the version that runs. The release has the same text, and its first line names the version.
+pub fn notes() -> &'static str {
+    NOTES.split_once('\n').map_or("", |(_, notes)| notes.trim())
+}
+
+const NOTES: &str = include_str!("../../../packaging/notes.md");
 
 /// The page that says what is new in it.
 pub fn news(version: &str) -> String {
@@ -136,7 +153,7 @@ impl Source {
             .map_err(|()| "The list of versions is not signed by AgentMind, so it was not used. Try again later.")?;
         let mut list: List = serde_json::from_slice(list).map_err(|_| NO_LIST)?;
         let package = list.packages.remove(&system());
-        Ok(newer(&list.version, this).then_some(New { version: list.version, package }))
+        Ok(newer(&list.version, this).then_some(New { version: list.version, notes: list.notes, package }))
     }
 
     fn check(&self, what: &[u8], signature: &str) -> Result<(), ()> {
@@ -399,14 +416,15 @@ pub struct Built {
     pub bytes: Vec<u8>,
 }
 
-/// A line with the signature, then the version and the packages. `examples/release.rs` calls it.
-pub fn list(key: &[u8; 32], version: &str, packages: &[Built]) -> String {
+/// A line with the signature, then the version, what is new in it, and the packages. `examples/release.rs` calls it.
+pub fn list(key: &[u8; 32], version: &str, notes: &str, packages: &[Built]) -> String {
     let key = SigningKey::from_bytes(key);
     let sign = |what: &[u8]| hex(&key.sign(what).to_bytes());
     let package = |Built { name, url, bytes }: &Built| {
         (name.clone(), Package { url: url.clone(), size: bytes.len() as u64, signature: sign(bytes) })
     };
-    let list = List { version: version.into(), packages: packages.iter().map(package).collect() };
+    let packages = packages.iter().map(package).collect();
+    let list = List { version: version.into(), notes: notes.into(), packages };
     let list = serde_json::to_string_pretty(&list).expect("only text and numbers");
     format!("{}\n{list}", sign(list.as_bytes()))
 }

@@ -18,6 +18,7 @@ A newer version can also come as a package, while the old one runs. Then the new
 - Nothing is installed without a valid signature, when it is not newer, when it does not start on this computer, or when it says another version than the list. A folder that cannot be changed is found out before the download.
 - The swap renames folders on one disk. It works while the old version still runs, also on Windows, and a swap that fails is taken back.
 - It is installed only after the engine stopped cleanly. If a follow-up is being sent and does not end in time, the old version stays, says so at its next start, and downloads the new one again. The same goes for a swap that fails.
+- The list also has `notes`, what is new in that version. AgentMind up to 0.8.9 does not look at it. A version that is out has to read the lists of all later ones, so a new field may only be added, and one that is there stays.
 - `curl` writes to AgentMind and not to a file, so a download ends when AgentMind does. After 30 seconds without a byte the connection counts as lost.
 - A package that somebody installs by hand meanwhile stays, whatever was downloaded.
 - Whoever has the private key can put a program on every computer. Whoever loses it can never send an update again: people then need a new package. A second key would need a version that knows both.

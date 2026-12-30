@@ -205,3 +205,18 @@ fn a_moved_session_is_shown_in_the_chosen_project_only() {
     kept.forget(&["c".into()]);
     assert_eq!(kept, Kept::default());
 }
+
+#[test]
+fn what_is_new_is_told_after_an_update_and_not_on_a_first_installation() {
+    let after = |news: &str, first: bool| {
+        let mut kept = Kept { news: news.into(), ..Kept::default() };
+        kept.begin(first);
+        kept.has_news()
+    };
+    assert!(!after("", true));
+    assert!(after("", false), "0.8.9 kept nothing");
+    assert!(after("0.8.0", false));
+    assert!(!after(VERSION, false), "seen");
+    assert!(!after("99.0.0", false), "an older one was put back");
+    assert!(!Kept::default().has_news());
+}
