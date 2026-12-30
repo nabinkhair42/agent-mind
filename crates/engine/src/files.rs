@@ -91,9 +91,10 @@ pub(crate) fn has_keys(path: &str) -> bool {
             | "ovpn"
             | "keychain"
             | "keychain-db"
+            | "env"
     ) || name.starts_with(".env")
         || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"].iter().any(|key| name.starts_with(key))
-        || matches!(end, "" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "txt" | "env" | "xml")
+        || matches!(end, "" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "txt" | "xml")
             && ["credential", "secret", "token", "password", "auth"].iter().any(|word| stem.contains(word))
 }
 

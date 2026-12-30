@@ -202,10 +202,13 @@ pub fn ignored(folder: &Path, open: &[String]) -> Res<Vec<String>> {
 }
 
 fn directly_in(folder: &Path, within: &str) -> Vec<String> {
+    // On Windows a path can name another computer, and looking connects to it.
+    if !within.is_empty() && !is_inside(within) {
+        return Vec::new();
+    }
     let place = folder.join(within);
     let real = |path: &Path| path.canonicalize().ok();
-    let inside = real(&place).zip(real(folder)).is_some_and(|(place, folder)| place.starts_with(folder));
-    if !inside || !within.is_empty() && !is_inside(within) {
+    if !real(&place).zip(real(folder)).is_some_and(|(place, folder)| place.starts_with(folder)) {
         return Vec::new();
     }
     let above = if within.is_empty() { String::new() } else { format!("{within}/") };
