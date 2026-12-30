@@ -40,6 +40,8 @@ pub(super) struct Toasts {
     pub(super) all: HashMap<SharedString, WeakEntity<Toast>>,
     /// The key of the one under the pointer. It holds all of them.
     pub(super) pointed: Option<SharedString>,
+    /// In the order in which they came, as the kit piles them.
+    order: Vec<(WindowId, SharedString)>,
 }
 
 impl Global for Toasts {}
@@ -48,6 +50,11 @@ impl Toasts {
     /// One that went away with its window no longer has the pointer.
     fn held(&self) -> bool {
         self.pointed.as_ref().and_then(|key| self.all.get(key)).is_some_and(|toast| toast.upgrade().is_some())
+    }
+
+    fn front(&self, window: WindowId) -> Option<&SharedString> {
+        let alive = |key: &SharedString| self.all.get(key).is_some_and(|toast| toast.upgrade().is_some());
+        self.order.iter().rfind(|(at, key)| *at == window && alive(key)).map(|(_, key)| key)
     }
 }
 
@@ -91,7 +98,9 @@ impl Toast {
             self.wait(window, cx);
             self
         });
-        cx.default_global::<Toasts>().all.insert(key.clone(), toast.downgrade());
+        let toasts = cx.default_global::<Toasts>();
+        toasts.all.insert(key.clone(), toast.downgrade());
+        toasts.order.push((window.window_handle().window_id(), key.clone()));
         // The kit stacks them, moves them and tells a screen reader that this is an alert. It would close them by a
         // clock of its own, which cannot be started later.
         let note = Notification::new()
@@ -106,6 +115,7 @@ impl Toast {
     pub fn close(key: &SharedString, window: &mut Window, cx: &mut App) {
         let toasts = cx.default_global::<Toasts>();
         toasts.pointed.take_if(|pointed| pointed == key);
+        toasts.order.retain(|(_, one)| one != key);
         if toasts.all.remove(key).is_some() {
             window.remove_notification1::<Self>(ElementId::Name(key.clone()), cx);
         }
@@ -151,8 +161,25 @@ impl Toast {
     }
 }
 
+impl Toast {
+    /// The kit puts the bottom of one that is behind just above that of the next, so a higher one would show its words
+    /// and its button above that. Until the pointer or the keyboard opens the pile it shows only its title.
+    pub(super) fn behind(&self, window: &Window, cx: &App) -> bool {
+        let Some(toasts) = cx.try_global::<Toasts>() else { return false };
+        let focused = |toast: &WeakEntity<Toast>| {
+            let focus = toast.upgrade().and_then(|toast| toast.read(cx).focus.clone());
+            focus.is_some_and(|focus| focus.contains_focused(window, cx))
+        };
+        let open = toasts.held()
+            || self.focus.as_ref().is_some_and(|focus| focus.contains_focused(window, cx))
+            || toasts.all.iter().any(|(key, toast)| *key != self.key && focused(toast));
+        !open && toasts.front(window.window_handle().window_id()).is_some_and(|front| *front != self.key)
+    }
+}
+
 impl Render for Toast {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let behind = self.behind(window, cx);
         let (theme, key) = (cx.theme(), self.key.clone());
         let color = self.tone.color(theme);
         let mark = |name| Icon::new(name).with_size(theme::ICON).text_color(color).into_any_element();
@@ -163,7 +190,7 @@ impl Render for Toast {
             Tone::Busy => spinner(theme::ICON, color).into_any_element(),
         };
         let line = px(18.);
-        // In a pile of toasts a higher one stands out behind the others, so only a reason has more lines.
+        // Only a reason needs more lines than one.
         let about = if self.tone == Tone::Bad {
             secret::lines("about", &self.about, 5, cx)
         } else {
@@ -171,7 +198,7 @@ impl Render for Toast {
         };
         let said = LiveRegion::new("said", format!("{}. {}", self.title, self.about));
         let said = if self.tone == Tone::Bad { said.assertive() } else { said };
-        let act = self.act.clone().map(|(verb, act)| {
+        let act = self.act.clone().filter(|_| !behind).map(|(verb, act)| {
             let key = key.clone();
             let button = small(normal("act", verb)).self_start().mt(theme::CLOSE);
             button.on_click(move |_, window, cx| {
@@ -184,8 +211,8 @@ impl Render for Toast {
             .min_w_0()
             .gap(px(2.))
             .line_height(line)
-            .child(div().font_weight(FontWeight::MEDIUM).child(self.title.clone()))
-            .when(!self.about.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child(about)))
+            .child(div().font_weight(FontWeight::MEDIUM).when(behind, |d| d.truncate()).child(self.title.clone()))
+            .when(!self.about.is_empty() && !behind, |d| d.child(div().text_color(theme.muted_foreground).child(about)))
             .children(act);
         let line_left = self.time_left(cx).map(|left| {
             // Round corners do not cut what is in them. So this is the lowest strip of a surface that is as wide as the

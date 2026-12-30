@@ -72,6 +72,31 @@ fn a_toast_changes_in_place_and_leaves_only_when_it_worked(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn in_a_pile_those_behind_show_their_title_until_the_pointer_opens_it(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let behind = |key: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let toast = cx.global::<Toasts>().all.get(&SharedString::from(key)).unwrap().upgrade().unwrap();
+            toast.read(cx).behind(window, cx)
+        })
+    };
+    cx.update(|window, cx| {
+        Toast::new("long", Tone::Bad, "Not sent")
+            .about("A reason\nof\nmany\nlines")
+            .act("Retry", |_, _| {})
+            .show(window, cx);
+        Toast::new("short", Tone::Busy, "Sending").show(window, cx);
+    });
+    assert_eq!((behind("long", cx), behind("short", cx)), (true, false));
+    cx.update(|window, cx| Toast::new("long", Tone::Bad, "Still not sent").show(window, cx));
+    assert!(behind("long", cx), "a change keeps its place");
+    cx.update(|_, cx| cx.default_global::<Toasts>().pointed = Some("short".into()));
+    assert!(!behind("long", cx), "the pointer opens the pile");
+    cx.update(|window, cx| Toast::close(&"short".into(), window, cx));
+    assert!(!behind("long", cx), "it is in front now");
+}
+
+#[gpui_kit::test]
 fn a_toast_with_a_button_stays_longer_and_the_time_stands_still_while_it_waits(cx: &mut TestAppContext) {
     let cx = window(cx);
     let left = |key: &'static str, cx: &mut VisualTestContext| {
