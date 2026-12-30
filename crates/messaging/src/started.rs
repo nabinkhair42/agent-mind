@@ -15,7 +15,22 @@ use std::collections::{HashMap, HashSet};
 /// credit, and somebody has to answer what it asks. So the number of those that work is what protects the person, and the
 /// one for an hour only ends a loop of short ones.
 const MOST: i64 = 10;
-const MOST_WORK: usize = 4;
+/// How many may work at the same time when the person chose nothing, and the most that they can choose.
+pub const AT_ONCE: (u8, u8) = (4, 12);
+const AT_ONCE_KEY: &str = "sessions at once";
+
+/// The number that the person chose in the window, which `agentmind start` reads without one.
+pub fn start_at_once(store: &Store, most: u8) -> Res<()> {
+    let most = most.clamp(1, AT_ONCE.1);
+    store.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)", params![AT_ONCE_KEY, most])?;
+    Ok(())
+}
+
+fn at_once(store: &Store) -> Res<usize> {
+    let sql = "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1";
+    let chosen: Option<i64> = store.conn.query_row(sql, [AT_ONCE_KEY], |r| r.get(0)).optional()?;
+    Ok(chosen.map_or(AT_ONCE.0.into(), |most| most.clamp(1, AT_ONCE.1.into()) as usize))
+}
 
 /// What an agent wants to begin, as it said it. The rest is what the person chose last for a new task.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -70,8 +85,9 @@ pub fn room(store: &Store, session: &str) -> Res<()> {
     for one in all {
         works += usize::from(one.is_empty() || store.works(&format!("session:{one}"))?);
     }
-    if works >= MOST_WORK {
-        return Err(format!("{works} sessions that you started still work, and that is the most at the same time. Nothing was started. Wait until one is done, or give one of them the work with `tell`.").into());
+    let most = at_once(store)?;
+    if works >= most {
+        return Err(format!("{works} sessions that you started still work, and {most} at the same time is what your person chose in Settings, General. Nothing was started. Wait until one is done, or give one of them the work with `tell`.").into());
     }
     Ok(())
 }

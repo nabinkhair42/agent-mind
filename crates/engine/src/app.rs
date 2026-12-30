@@ -403,6 +403,11 @@ impl App {
         self.agents.go_on_after_reset(since);
     }
 
+    /// How many sessions that one began may work at the same time. Writes the graph.
+    pub fn start_at_once(&self, most: u8) -> Reply<()> {
+        agentmind_messaging::start_at_once(&self.graph()?.store(), most).map_err(text)
+    }
+
     /// Whether they skip the question whose account is signed in. An answer of the person to it sets that.
     pub fn any_claude_account(&self) -> bool {
         agentmind_messaging::any_claude_account(&self.folders.data)

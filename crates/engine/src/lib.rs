@@ -23,7 +23,7 @@ pub use agentmind::alone::PROJECT as NO_PROJECT;
 pub use agentmind::models;
 pub use agentmind::store::BODY;
 pub use agentmind::{attached, folder, pictures};
-pub use agentmind_messaging::github;
+pub use agentmind_messaging::{AT_ONCE, github};
 pub use agentmind_sync::Network;
 pub use agents::Folders;
 pub use error::{Error, Res};

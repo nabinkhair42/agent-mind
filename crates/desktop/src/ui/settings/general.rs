@@ -20,12 +20,13 @@ const TELL_RUNS: &str = "Send the result of Run to the agent";
 const FINISHED: &str = "Finished turns";
 const NEEDS_YOU: &str = "Needs you";
 const BY_ITSELF: &str = "Update automatically";
+const AT_ONCE: &str = "Sessions that one session starts, working at once";
 
 pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let cards = v_flex()
         .gap(theme::NEAR)
         .child(window(shared.clone(), cx))
-        .child(sessions(shared.clone(), cx))
+        .child(sessions(shared.clone(), page, cx))
         .child(notifications(shared.clone(), page, cx))
         .child(versions(shared.clone(), cx));
     v_flex().child(heading(Page::General)).child(cards)
@@ -66,7 +67,7 @@ fn window(shared: Shared, cx: &App) -> Div {
     card("Window", None, [look, accent].into_iter().chain(closing).map(IntoElement::into_any_element), None, cx)
 }
 
-fn sessions(shared: Shared, cx: &App) -> Div {
+fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let now = shared.layout.get();
     let kept = shared.clone();
     let switch = Switch::new("after-reset")
@@ -99,6 +100,7 @@ fn sessions(shared: Shared, cx: &App) -> Div {
         },
     );
     let runs = line(TELL_RUNS, div(), switch);
+    let at_once = at_once(shared.clone(), page);
     let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
         shared.backend.stay_awake(*on);
@@ -106,7 +108,29 @@ fn sessions(shared: Shared, cx: &App) -> Div {
     });
     let awake =
         row("awake-note", AWAKE, Ok("Only while an agent works, and not with the lid closed.".into()), switch, cx);
-    card("Sessions", None, [enter, after, runs, awake].map(IntoElement::into_any_element), None, cx)
+    card("Sessions", None, [enter, after, runs, at_once, awake].map(IntoElement::into_any_element), None, cx)
+}
+
+/// It counts in the graph, which `agentmind start` reads without a window.
+fn at_once(shared: Shared, page: &Entity<Settings>) -> Div {
+    let now = shared.layout.get().at_once;
+    let kept = shared.clone();
+    let rows = move |_: &Entity<Settings>, _: &mut App| {
+        let row = |most: u8| {
+            let shared = kept.clone();
+            let take = move |window: &mut Window, cx: &mut App| {
+                shared.keep_layout(|layout| layout.at_once = most, cx);
+                let backend = shared.backend.clone();
+                cx.background_spawn(async move { backend.start_at_once(most) }).detach();
+                window.refresh();
+            };
+            let now = kept.layout.get().at_once == most;
+            Row::Item(Item { name: most.to_string().into(), now, take: Some(Rc::new(take)), ..Item::default() })
+        };
+        (1..=agentmind_engine::AT_ONCE.1).map(row).collect()
+    };
+    let button = parts::small(parts::normal("at-once", now.to_string())).dropdown_caret(true).accessibility_label(format!("{AT_ONCE}: {now}"));
+    line(AT_ONCE, div(), Opens::new("at-once", AT_ONCE, page, rows, button).anchor(Anchor::TopRight))
 }
 
 fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {

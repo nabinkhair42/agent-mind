@@ -135,6 +135,8 @@ impl Main {
         let layout = Rc::new(Cell::new(Layout::load()));
         engine.stay_awake(layout.get().awake);
         engine.go_on_after_reset(layout.get().after_reset);
+        let (backend, most) = (engine.clone(), layout.get().at_once);
+        cx.background_spawn(async move { backend.start_at_once(most) }).detach();
         let updates = cx.new(|cx| Updates::new(Source::find(), layout.clone(), failed, cx));
         let shared = ui::Shared {
             backend: engine,

@@ -83,10 +83,14 @@ fn only_so_many_start_in_an_hour_and_work_at_the_same_time() {
         store.note_states(&States { open: open.into_iter().collect(), ..States::default() }).unwrap();
         Ok::<_, String>(())
     };
-    assert_eq!((0..9).take_while(|_| begin(false).is_ok()).count(), MOST_WORK);
-    assert!(begin(false).unwrap_err().contains("still work"));
+    assert_eq!(at_once(&store).unwrap(), usize::from(AT_ONCE.0), "until the person chose");
+    start_at_once(&store, 30).unwrap();
+    assert_eq!(at_once(&store).unwrap(), usize::from(AT_ONCE.1));
+    start_at_once(&store, 3).unwrap();
+    assert_eq!((0..9).take_while(|_| begin(false).is_ok()).count(), 3);
+    assert!(begin(false).unwrap_err().contains("still work, and 3 at the same time is what your person chose"));
     store.note_states(&States::default()).unwrap();
-    assert_eq!((0..20).take_while(|_| begin(true).is_ok()).count(), MOST as usize - MOST_WORK);
+    assert_eq!((0..20).take_while(|_| begin(true).is_ok()).count(), MOST as usize - 3);
     assert!(begin(true).unwrap_err().contains("in the last hour"));
     room(&store, "b").unwrap();
 }

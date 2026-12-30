@@ -88,7 +88,7 @@ pub use resets::go_on_after_reset;
 pub use runs::{Caller, RUN, allow, fresh, tidy};
 pub use silent::{CONTINUE, Does, tell_silent};
 pub use sizes::note_sizes;
-pub use started::{BEGUN, Wanted, always, began, begins, room, set_always, start_session, starters, tell_begun};
+pub use started::{AT_ONCE, BEGUN, Wanted, always, began, begins, room, set_always, start_at_once, start_session, starters, tell_begun};
 pub use suggestions::{approval_id, click, click_began, click_failed, put_away, starts_cut_off, suggestions};
 pub use tell::{tell, tell_with};
 pub use vscode::OFF as VSCODE_OFF;

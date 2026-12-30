@@ -130,6 +130,8 @@ pub struct Layout {
     pub tell_runs: bool,
     pub tell_finished: Tell,
     pub tell_needs: bool,
+    /// How many sessions that one began may work at the same time.
+    pub at_once: u8,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
     /// None until the window was moved or got another size.
@@ -157,6 +159,7 @@ impl Default for Layout {
             tell_runs: true,
             tell_finished: Tell::Behind,
             tell_needs: true,
+            at_once: 4,
             cost: false,
             window: None,
         }
