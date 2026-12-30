@@ -33,8 +33,8 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - Sub-agents with their task, state, conversation and files, for all but Antigravity.
 - Commands in the background, with a button that ends one, for every provider that tells of them, also on the person's other device.
 - All changed files in one scroll: this session, uncommitted, or the whole branch. Also after a merge, and from the conversation when git finds nothing.
-- The session's commits, and its folder as a tree with each file to read, also on another computer, and with what git ignores on the person's own devices. *The ignored files were never tried in the window, and their code was not compiled.* [What a teammate gets](adr/0024-files-for-teammates.md).
-- Videos and sound files of this device play in Files, [with the player of the system](adr/0043-the-players-of-the-systems.md). *Never tried: no file was played yet on macOS, Windows or Linux, the code for Windows and Linux was never compiled as a whole, and the tests were not run.*
+- The session's commits, and its folder as a tree with each file to read, also on another computer, and with what git ignores on the person's own devices. [What a teammate gets](adr/0024-files-for-teammates.md).
+- Videos and sound files of this device play in Files, [with the player of the system](adr/0043-the-players-of-the-systems.md). *Tried on a Mac with an MP4, a video filmed sideways and an MP3. Never played on Windows and Linux.*
 - [A terminal](adr/0023-terminal.md) with the person's own shell, also [on their other device](adr/0035-a-terminal-on-my-other-device.md). *Not tried on Windows and Linux, nor between two real devices.*
 - Run at a block of shell code in an answer: it runs in that terminal, and the agent hears the result. *Tried with zsh and bash 3.2; fish, PowerShell and newer bash were not run.*
 - How full the context window is, and with what.
@@ -69,7 +69,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Side chat: a person asks a session on the side, also with `/btw`, and a copy answers.
 - Read a session for free, and find one by what a person calls it.
 - Give a session work with `agentmind tell`, and hear by itself what came of it. It goes into the running turn where the agent can take it. When the account is known to be at its limit it sends nothing, and says until when. *Not tried with a real limit.*
-- [The control room](adr/0038-the-control-room.md): one session leads the person's others, in every mode and on every own device. Only a click gives the role. It puts finished sessions away with `agentmind archive`, as every session can with those that it began. *Not tried with a real session.*
+- [The control room](adr/0038-the-control-room.md): one session leads the person's others, in every mode and on every own device. Only a click gives the role. It puts finished sessions away with `agentmind archive`, as every session can with those that it began. *Tried with made-up sessions.*
 - [An agent starts a session](adr/0039-an-agent-starts-a-session.md) with `agentmind start`, after the person saw the task and said yes.
 - [Tasks that a session suggests](adr/0042-suggested-tasks.md) are cards in its conversation, with "Start session" and "Start all", and then say what each started session does. Those of Claude's app are read from its transcript. *Tried with stand-ins only.*
 - [A session works through its own wish list](adr/0041-wishes-of-a-session.md): when a turn ended well, the top wish goes to it by itself. The person can change, pause and reorder the list on all of their devices. An agent can add one with `agentmind wish`, which starts only after the person allowed it. *Tried with stand-ins only, never with a real session.*

@@ -173,8 +173,7 @@ impl Render for Toast {
         let said = if self.tone == Tone::Bad { said.assertive() } else { said };
         let act = self.act.clone().map(|(verb, act)| {
             let key = key.clone();
-            // Its own words begin where the title does.
-            let button = small(normal("act", verb)).self_start().mt(theme::CLOSE).ml(-theme::BUTTON_SIDE);
+            let button = small(normal("act", verb)).self_start().mt(theme::CLOSE);
             button.on_click(move |_, window, cx| {
                 Self::close(&key, window, cx);
                 act(window, cx);
