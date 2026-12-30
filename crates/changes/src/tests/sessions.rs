@@ -156,3 +156,51 @@ fn renamed_files_belong_to_whoever_edited_either_name() {
     let kept = |edited: &str| session_files(&t.0, files.to_vec(), &[edited.into()]).unwrap().len();
     assert_eq!(["new", "old", "nested/src/a", "nest"].map(kept), [1, 1, 1, 0]);
 }
+
+#[test]
+fn a_checkout_is_compared_with_another_branch() {
+    let t = Temp::repo();
+    t.put("a", "1\n");
+    t.commit();
+    t.git(&["checkout", "-q", "-b", "dev"]);
+    t.put("dev", "1\n");
+    t.commit();
+    t.git(&["checkout", "-q", "-b", "topic"]);
+    t.put("b", "1\n");
+    t.commit();
+    t.put("new", "1\n");
+    let against = |name: &str| changed_files(&t.0, &Scope::Against(name.into())).map_err(|e| e.to_string());
+    let paths = |name: &str| against(name).unwrap().into_iter().map(|file| file.path).collect::<Vec<_>>();
+    assert_eq!(others(&t.0).unwrap(), ["refs/heads/main", "refs/heads/dev"], "the default one first");
+    assert_eq!(paths("refs/heads/dev"), ["b", "new"]);
+    assert_eq!(paths("refs/heads/main"), ["b", "dev", "new"]);
+    assert_eq!(against("refs/heads/gone").unwrap_err(), "The branch gone is no longer there.");
+    for name in
+        ["main", "--output=x", "refs/heads/main..dev", "refs/heads/main@{1}", "refs/heads/main:a", "refs/tags/x"]
+    {
+        assert!(against(name).unwrap_err().ends_with("is not a branch."), "{name}");
+    }
+    t.git(&["checkout", "-q", "main"]);
+    // Made in the same second, so either of them can be the latest.
+    let mut names = others(&t.0).unwrap();
+    names.sort();
+    assert_eq!(names, ["refs/heads/dev", "refs/heads/topic"], "not with itself");
+    assert_eq!(t.short(&Scope::Branch), ["Added new +1 -0"], "without a remote only what is not committed");
+    assert!(others(&Temp::folder().0).is_err() && went(&Temp::folder().0, &["abcd".into()]).is_err());
+}
+
+#[test]
+fn a_commit_says_how_far_it_went() {
+    let t = Temp::repo();
+    let ids: Vec<String> = (0..3).map(|_| t.commit()).collect();
+    let short: Vec<String> =
+        ids.iter().map(|id| id[..7].to_string()).chain(["deadbee".into(), "HEAD".into()]).collect();
+    let states = || went(&t.0, &short).unwrap().into_iter().map(|(_, went)| went).collect::<Vec<_>>();
+    assert_eq!(states(), [Went::NotPushed; 3], "those that are not here are left out");
+    t.git(&["update-ref", "refs/remotes/mirror/main", &ids[1]]);
+    t.git(&["config", "remote.mirror.url", "https://git.example.com/acme/shop.git"]);
+    assert_eq!(states(), [Went::Pushed, Went::Pushed, Went::NotPushed]);
+    t.git(&["config", "remote.origin.url", "git@github.com:acme/shop.git"]);
+    t.git(&["update-ref", "refs/remotes/origin/main", &ids[0]]);
+    assert_eq!(states(), [Went::GitHub, Went::Pushed, Went::OnlyHere]);
+}

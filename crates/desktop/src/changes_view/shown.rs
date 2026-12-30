@@ -24,14 +24,11 @@ use std::rc::Rc;
 
 impl Changes {
     fn scope(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let now = words::scopes()
-            .into_iter()
-            .find(|scope| scope.compare == self.compare)
-            .map_or("Changes", |scope| scope.title);
+        let now = SharedString::from(words::title(&self.compare));
         let name = h_flex()
             .gap(px(6.))
             .text_size(theme::BODY)
-            .child(now)
+            .child(div().max_w(theme::BRANCH).truncate().child(now.clone()))
             .child(Icon::new(IconName::ChevronDown).with_size(theme::MARK).text_color(cx.theme().muted_foreground));
         // It never reaches past the panel, in which it starts where the button does.
         let most = (self.width - theme::PANEL_SIDE * 2.).max(theme::MENU_LEAST);
@@ -59,10 +56,10 @@ impl Changes {
         let of_commit = matches!(self.compare, Compare::Commit(_));
         // Without git there is nothing to choose. Without a default branch some choices still work.
         let of_folder = matches!(self.of(), Some(Of::Folder(_)));
-        let choice = !of_commit && !of_folder && !(0..3).all(|ix| matches!(self.reads(ix), Some(Err(_))));
+        let choice = !of_commit && !of_folder && !(0..2).all(|ix| matches!(self.reads(ix), Some(Err(_))));
         let bar = bar.children(choice.then(|| self.scope(cx)));
         let only = of_folder && self.content().is_some();
-        let bar = bar.children(only.then(|| div().flex_none().text_size(theme::BODY).child("Uncommitted")));
+        let bar = bar.children(only.then(|| div().flex_none().text_size(theme::BODY).child("Uncommitted changes")));
         let Some(shown) = self.content().filter(|shown| !shown.files.is_empty() && !self.late()) else { return bar };
         let total = if of_commit {
             panel::size(shown.files.len(), shown.added, shown.removed, cx)
@@ -72,8 +69,8 @@ impl Changes {
         } else {
             counts(shown.added, shown.removed, cx)
         };
-        let named =
-            self.branches.as_ref().filter(|_| self.compare == Compare::Branch && self.width >= theme::WITH_BRANCHES);
+        let all = self.compare == Compare::Branch && shown.own.is_none();
+        let named = self.branches.as_ref().filter(|_| all && self.width >= theme::WITH_BRANCHES);
         let named = named.map(|(current, base)| {
             let (quiet, label) =
                 (cx.theme().muted_foreground, SharedString::from(format!("{current} compared with {base}")));
@@ -323,17 +320,11 @@ impl Changes {
                 let buttons = h_flex().mt(theme::CLOSE).gap(theme::NEAR).child(retry).children(self.to_commits(cx));
                 Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
             }
-            Some(Ok(shown)) if shown.files.is_empty() => {
-                let (title, words) = words::no_files(
-                    &self.compare,
-                    words::Did { edited: !self.edited.is_empty(), committed: self.committed },
-                );
-                Some(
-                    note(Some(title), words, cx)
-                        .children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE)))
-                        .into_any_element(),
-                )
-            }
+            Some(Ok(shown)) if shown.files.is_empty() => Some(
+                note(Some("No changes"), words::no_files(&self.compare, self.committed), cx)
+                    .children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE)))
+                    .into_any_element(),
+            ),
             Some(Ok(_)) => None,
         }
     }
@@ -379,7 +370,7 @@ impl Changes {
     }
 
     fn to_commits(&self, cx: &mut Context<Self>) -> Option<Button> {
-        let useful = self.compare == Compare::Session && self.committed;
+        let useful = self.compare == Compare::Branch && self.committed;
         useful.then(|| {
             parts::normal("to-commits", "Show the commits").on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCommits)))
         })

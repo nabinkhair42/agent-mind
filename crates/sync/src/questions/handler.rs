@@ -11,7 +11,7 @@ use agentmind::store::{Act, Does, Lead, Wish};
 use agentmind::suggested::Told;
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
-use agentmind_changes::{Diff, FileChange, Scope};
+use agentmind_changes::{Around, Diff, FileChange, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -102,6 +102,9 @@ pub struct Live {
     /// Another agent can go on with a session of it, for a computer of the same person.
     #[serde(default)]
     pub hands_over: bool,
+    /// It compares a session with another branch, and says how far its commits went. An older AgentMind would hang up.
+    #[serde(default)]
+    pub compares: bool,
     /// It shows what runs in the background of its sessions, ends it, and names their branches. False for a computer that it
     /// does not call its own, and None from an older AgentMind, which would only hang up.
     #[serde(default)]
@@ -346,6 +349,9 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// The branch of a session, and the one it is compared with.
     fn branches(&self, _session: &str) -> Result<(String, String), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    fn around(&self, _session: &str) -> Result<Around, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Can take two minutes, and five for a person who asks `aside`.

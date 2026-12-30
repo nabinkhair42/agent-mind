@@ -6,7 +6,7 @@ mod repo;
 mod run;
 
 pub use error::{Error, Res};
-pub use parse::{is_id, visible, whole};
+pub use parse::{is_branch, is_id, visible, whole};
 use parse::{measure, os_path, parse_list, split, tidy};
 use repo::{COMMAND_CHARS, Repo, owned};
 use run::{Out, line};
@@ -29,6 +29,8 @@ pub enum Scope {
     Uncommitted,
     /// Everything on this branch since it left the default branch, committed or not.
     Branch,
+    /// The same since it left this branch, which is a full name from `others`. An older AgentMind does not know it.
+    Against(String),
     /// A full or shortened commit id.
     Commit(String),
     /// Without `to`, to the files on disk. Only `session_scope` and `of_session` make it.
@@ -90,6 +92,26 @@ pub struct Hunk {
 pub struct Diff {
     pub hunks: Vec<Hunk>,
     pub cut: bool,
+}
+
+/// How far a commit went, as git knows it without the network.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Went {
+    GitHub,
+    /// The repository has a remote on GitHub, and this commit is on none.
+    OnlyHere,
+    /// To a remote that is not on GitHub.
+    Pushed,
+    NotPushed,
+}
+
+/// What git knows about the branches and the commits of a session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Around {
+    /// As `others` has them, or why there is nothing to compare.
+    pub branches: Result<Vec<String>, String>,
+    /// By the ids that the graph has. Without those that are not in the repository.
+    pub commits: Vec<(String, Went)>,
 }
 
 /// Another computer may not have run `visible`, and doing it twice changes nothing.
@@ -308,13 +330,55 @@ pub fn diff(folder: &Path, scope: &Scope, file: &FileChange) -> Res<Diff> {
 /// The branch that is checked out, and the one that "since it left" means. Without a branch the first is a commit's id.
 pub fn branches(folder: &Path) -> Res<(String, String)> {
     let repo = Repo::open(folder)?;
-    let (_, base) = repo.branch_start()?;
-    let base =
-        ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| base.strip_prefix(kind)).unwrap_or(&base).to_string();
+    let base = short_name(&repo.branch_start()?.1).to_string();
     let current = line(&repo.git(&["symbolic-ref", "--quiet", "--short", "HEAD"], LIST_BYTES)?.out);
     let current =
         if current.is_empty() { line(&repo.need(&["rev-parse", "--short", "HEAD"], LIST_BYTES)?.out) } else { current };
     Ok((current, base))
+}
+
+fn short_name(branch: &str) -> &str {
+    ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| branch.strip_prefix(kind)).unwrap_or(branch)
+}
+
+/// Full names for `Scope::Against`, without the branch that is checked out: the one of `Scope::Branch`, then the latest.
+pub fn others(folder: &Path) -> Res<Vec<String>> {
+    let mut all = worktrees::starts(folder)?;
+    let current = all.remove(0);
+    let base = Repo::open(folder)?.branch_start().map(|(_, base)| base).ok();
+    all.retain(|name| base.as_ref() != Some(name));
+    Ok(base.filter(|base| *base != current).into_iter().chain(all).collect())
+}
+
+pub fn went(folder: &Path, commits: &[String]) -> Res<Vec<(String, Went)>> {
+    let ids: Vec<&str> = commits.iter().map(String::as_str).filter(|id| is_id(id)).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let repo = Repo::open(folder)?;
+    let found = repo.known(&ids)?;
+    let own = owned(&found);
+    // It ends with 1 when there is no remote.
+    let remotes = repo.git(&["config", "-z", "--get-regexp", r"^remote\..*\.url$"], LIST_BYTES)?;
+    let remotes = String::from_utf8_lossy(&remotes.out);
+    // shortcut: an address that the person's ssh settings rename is not known as GitHub, read those if people miss it.
+    let on_github = |entry: &&str| entry.contains("github.com/") || entry.contains("github.com:");
+    let names = remotes.split('\0').filter(on_github).filter_map(|entry| entry.lines().next());
+    let names: Vec<&str> = names.filter_map(|key| key.strip_prefix("remote.")?.strip_suffix(".url")).collect();
+    let mut github = HashSet::new();
+    for name in &names {
+        github.extend(repo.part_of(&format!("--remotes={name}"), &own)?);
+    }
+    let pushed: HashSet<_> = repo.part_of("--remotes", &own)?.into_iter().collect();
+    let state = |commit| match () {
+        _ if github.contains(commit) => Went::GitHub,
+        _ if pushed.contains(commit) => Went::Pushed,
+        _ if names.is_empty() => Went::NotPushed,
+        _ => Went::OnlyHere,
+    };
+    let known =
+        ids.iter().filter_map(|id| Some((id.to_string(), state(own.iter().find(|(full, _)| full.starts_with(id))?))));
+    Ok(known.collect())
 }
 
 /// Much faster than one `diff` after the other. A diff has the whole file where that is not too much.

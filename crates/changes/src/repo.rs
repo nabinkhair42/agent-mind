@@ -1,6 +1,8 @@
-use super::parse::{is_id, os_path, parse_diff, visible};
+use super::parse::{is_branch, is_id, os_path, parse_diff, visible};
 use super::run::{Out, TIMEOUT, explain, line, run};
-use super::{DIFF, DIFF_BYTES, Diff, FileChange, Kind, LIST_BYTES, NEAR_CHANGES, Res, Scope, TOGETHER_BYTES};
+use super::{
+    DIFF, DIFF_BYTES, Diff, FileChange, Kind, LIST_BYTES, NEAR_CHANGES, Res, Scope, TOGETHER_BYTES, short_name,
+};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -263,6 +265,17 @@ impl Repo {
         match scope {
             Scope::Uncommitted => Ok((self.commit("HEAD")?.map_or_else(|| self.empty(), Ok)?, None)),
             Scope::Branch => Ok((self.branch_start()?.0, None)),
+            Scope::Against(name) if !is_branch(name) => Err(format!("\"{}\" is not a branch.", visible(name)).into()),
+            Scope::Against(name) => {
+                let branch = visible(short_name(name));
+                let commit = self.commit(name)?.ok_or_else(|| format!("The branch {branch} is no longer there."))?;
+                let out = self.git(&["merge-base", "HEAD", &commit], LIST_BYTES)?;
+                match out.code {
+                    Some(0) => Ok((line(&out.out), None)),
+                    Some(1) => Err(format!("This branch shares no history with {branch}.").into()),
+                    _ => Err(explain(&out.err)),
+                }
+            }
             // Where no branch says where it began, what is not committed yet is still its own.
             Scope::Session => {
                 self.branch_start().map(|(start, _)| (start, None)).or_else(|_| self.range(&Scope::Uncommitted))

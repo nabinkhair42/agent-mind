@@ -44,6 +44,15 @@ pub fn is_id(name: &str) -> bool {
     (4..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The full name of one, and nothing that git reads as a search or as a commit beside it.
+pub fn is_branch(name: &str) -> bool {
+    let signs = |c: char| c.is_control() || " ~^:?*[\\".contains(c);
+    (name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
+        && name.len() <= 1024
+        && !name.contains(signs)
+        && !["..", "@{"].iter().any(|part| name.contains(part))
+}
+
 #[cfg(unix)]
 pub(super) fn os_path(name: &[u8]) -> PathBuf {
     <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name).into()

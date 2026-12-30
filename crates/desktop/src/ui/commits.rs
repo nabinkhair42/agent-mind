@@ -2,7 +2,7 @@ use super::parts::{self, Lit};
 use super::{Back, Down, Open, Up, secret, still};
 use crate::changes_view::{Changes, Of, Place, Source, note};
 use crate::theme;
-use agentmind_desktop::app::shown_path;
+use agentmind_desktop::app::{App as Backend, Went, shown_path};
 use agentmind_desktop::graph::Commit;
 use agentmind_desktop::words;
 use gpui_kit::component::clipboard::Clipboard;
@@ -10,12 +10,26 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A session does many things a second, and a push changes no commit.
+const PACE: Duration = Duration::from_secs(2);
 
 pub struct Commits {
+    backend: Arc<Backend>,
     list: Option<Vec<Commit>>,
     /// It has older ones than those.
     more: bool,
     today: String,
+    /// By the ids of the commits. Without those of which git knows nothing.
+    went: HashMap<String, Went>,
+    /// The commits of which it was asked last, and when.
+    asked: Option<(Instant, Vec<Commit>)>,
+    asking: Task<()>,
+    /// The other device that has the session.
+    on: Option<String>,
     session: String,
     place: Place,
     selected: usize,
@@ -33,12 +47,17 @@ impl Focusable for Commits {
 }
 
 impl Commits {
-    pub fn new(changes: Entity<Changes>, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Arc<Backend>, changes: Entity<Changes>, cx: &mut Context<Self>) -> Self {
         let (focus, scroll) = (cx.focus_handle().tab_stop(true), UniformListScrollHandle::new());
         Self {
+            backend,
             list: None,
             more: false,
             today: String::new(),
+            went: HashMap::new(),
+            asked: None,
+            asking: Task::ready(()),
+            on: None,
             session: String::new(),
             place: Place::Here,
             selected: 0,
@@ -52,6 +71,8 @@ impl Commits {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.list = None;
+        self.went.clear();
+        (self.asked, self.asking) = (None, Task::ready(()));
         self.open = None;
         self.selected = 0;
         self.scroll = UniformListScrollHandle::new();
@@ -80,6 +101,26 @@ impl Commits {
             self.read(&commit, window, cx);
         }
         cx.notify();
+    }
+
+    /// How far the commits went, while somebody looks at them. `on` is the other device that has the session.
+    pub fn look(&mut self, on: Option<String>, cx: &mut Context<Self>) {
+        self.on = on;
+        let Some(list) = self.list.as_ref().filter(|list| !list.is_empty() && self.place == Place::Here) else {
+            return;
+        };
+        if self.asked.as_ref().is_some_and(|(at, of)| at.elapsed() < PACE && of == list) {
+            return;
+        }
+        self.asked = Some((Instant::now(), list.clone()));
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        self.asking = cx.spawn(async move |this, cx| {
+            let Ok(around) = cx.background_spawn(async move { backend.around(&session) }).await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.went = around.commits.into_iter().collect();
+                cx.notify();
+            });
+        });
     }
 
     fn read(&mut self, commit: &Commit, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,21 +182,27 @@ impl Commits {
         let ringed = lit == Lit::Ringed;
         let (quiet, lit) = (theme.muted_foreground, lit != Lit::No && ix == self.selected);
         let whole = SharedString::from(whole(commit));
-        let facts = h_flex().flex_none().gap(theme::NEAR).text_size(theme::SMALL).text_color(quiet);
-        let facts = facts
-            .child(div().font_family(theme.mono_font_family.clone()).child(short(commit)))
-            .child(div().font_features(theme::numbers()).child(when.clone()));
+        let went = self.went.get(&commit.hash).map(|went| says(*went, self.on.as_deref()));
+        let small = || h_flex().gap(theme::CLOSE).text_size(theme::SMALL).text_color(quiet);
+        let first = h_flex()
+            .gap(theme::NEAR)
+            .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
+            .child(small().flex_none().font_features(theme::numbers()).child(when.clone()));
+        let second = small()
+            .child(div().flex_none().font_family(theme.mono_font_family.clone()).child(short(commit)))
+            .children(went.clone().map(|went| div().min_w_0().truncate().child(format!("· {went}"))));
+        let label = [Some(message.clone()), Some(short(commit)), Some(when), went].into_iter().flatten();
         let row = h_flex()
             .id(("commit", ix))
             .test_support()
             .role(Role::ListBoxOption)
-            .aria_label(format!("{message}, {}, {when}", short(commit)))
+            .aria_label(label.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", "))
             .aria_selected(ix == self.selected)
             .aria_position_in_set(ix + 1)
             .aria_size_of_set(self.count())
             .when(ix == self.selected, |d| d.aria_active_descendant())
             .w_full()
-            .h(theme::AGENT_ROW)
+            .h(theme::FINISHED_ROW)
             .px(px(10.))
             .gap(theme::PALETTE_ICON_GAP)
             .rounded(theme::ROW_RADIUS)
@@ -170,8 +217,7 @@ impl Commits {
                     .flex_none()
                     .text_color(quiet),
             )
-            .child(div().flex_1().min_w_0().child(secret::line("commit", &message, cx)))
-            .child(facts)
+            .child(v_flex().flex_1().min_w_0().child(first).child(second))
             .tooltip(move |window, cx| Tooltip::new(whole.clone()).max_w(theme::DIALOG_WIDTH).build(window, cx))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.selected != ix || !this.pointed {
@@ -207,6 +253,15 @@ impl Commits {
     }
 }
 
+fn says(went: Went, on: Option<&str>) -> String {
+    match went {
+        Went::GitHub => "On GitHub".into(),
+        Went::OnlyHere => format!("Only on {}", on.unwrap_or("this device")),
+        Went::Pushed => "Pushed".into(),
+        Went::NotPushed => "Not pushed".into(),
+    }
+}
+
 fn short(commit: &Commit) -> String {
     commit.hash.chars().take(7).collect()
 }
@@ -229,8 +284,9 @@ impl Render for Commits {
         let page = v_flex().id("commits").key_context("Cards").track_focus(&self.focus).size_full();
         let Some(list) = &self.list else {
             let shape = parts::shape("commits", window, cx, |cx| {
-                let row =
-                    |width: f32| h_flex().h(theme::AGENT_ROW).px(theme::APART).child(parts::bar(relative(width), cx));
+                let row = |width: f32| {
+                    h_flex().h(theme::FINISHED_ROW).px(theme::APART).child(parts::bar(relative(width), cx))
+                };
                 v_flex().py(theme::ROW_SIDE).children([0.6, 0.45, 0.7, 0.5].map(row)).into_any_element()
             });
             return page.role(Role::Status).aria_label("Reading the commits").child(shape).into_any_element();
@@ -256,6 +312,15 @@ impl Render for Commits {
             .on_action(cx.listener(|this, _: &Up, _, cx| this.select(this.selected.saturating_sub(1), cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.select(this.selected + 1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open(this.selected, window, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .px(theme::APART)
+                    .pt(theme::NEAR)
+                    .text_size(theme::SMALL)
+                    .text_color(cx.theme().muted_foreground)
+                    .child("What this session committed"),
+            )
             .child(
                 div()
                     .relative()
@@ -286,7 +351,7 @@ mod tests {
         });
         let (commits, cx) = cx.add_window_view(|window, cx| {
             let changes = cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx));
-            Commits::new(changes, cx)
+            Commits::new(shared.backend.clone(), changes, cx)
         });
         let away = Place::Elsewhere { why: "Studio is offline".into(), reconnect: None };
         let mut look = |place: Place, open: bool| {

@@ -72,7 +72,7 @@ impl Changes {
             let found = cx.background_spawn(async move { read::changed(&backend, &of, &compare) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.reading = false;
-                this.number = found.ok().map(|files| files.len()).or(this.number);
+                this.number = found.ok().map(|(files, _)| files.len()).or(this.number);
                 if this.again {
                     this.read(window, cx);
                 }
@@ -225,7 +225,7 @@ impl Changes {
         Some(Ok(DiffLinePosition::new(top.path().clone(), at.side(), line)))
     }
 
-    /// The names of the branches and, with `all`, the numbers in the menu.
+    /// The names of the branches and, with `all`, what else the menu has.
     pub(super) fn read_counts(&mut self, all: bool, cx: &mut Context<Self>) {
         let Some(Of::Session(session)) = self.of().filter(|_| !matches!(self.compare, Compare::Commit(_))) else {
             return;
@@ -238,13 +238,20 @@ impl Changes {
                 this.branches = branches.ok().flatten();
                 cx.notify();
             });
+            if all {
+                let ask = (backend.clone(), session.clone());
+                let around = cx.background_spawn(async move { ask.0.around(&ask.1)?.branches }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.against = Some(around.map_err(Into::into));
+                    cx.notify();
+                });
+            }
             for (ix, words::Scope { compare, .. }) in
                 words::scopes().into_iter().enumerate().filter(|(_, scope)| all && scope.compare != now)
             {
-                let (backend, session) = (backend.clone(), session.clone());
-                let read = cx
-                    .background_spawn(async move { backend.changed_files(&session, &compare).map(|files| files.len()) })
-                    .await;
+                let (backend, of) = (backend.clone(), Of::Session(session.clone()));
+                let read = cx.background_spawn(async move { read::changed(&backend, &of, &compare) }).await;
+                let read = read.map(|(files, _)| files.len());
                 let _ = this.update(cx, |this, cx| {
                     this.counts[ix] = Some(read.map_err(Into::into));
                     cx.notify();

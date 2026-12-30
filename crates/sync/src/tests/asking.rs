@@ -71,7 +71,13 @@ async fn requests_reach_one_computer_once() {
     assert!(cat.move_follow_up(&id, "r8", Some("unknown")).await.unwrap_err().to_string().contains("does not know"));
     assert!(cat.move_follow_up(&id, "unknown", None).await.unwrap_err().to_string().contains("does not know"));
     let older: Live = serde_json::from_str(r#"{"sessions":[],"folders":[],"agents":[]}"#).unwrap();
-    assert!(!older.lists_and_moves && !older.hands_over && older.goes_on.is_empty() && older.refuses.is_empty());
+    assert!(
+        !older.lists_and_moves
+            && !older.hands_over
+            && !older.compares
+            && older.goes_on.is_empty()
+            && older.refuses.is_empty()
+    );
     assert_eq!(older.system, None);
 
     for refused in [cat.come(&id, "s", true).await, cat.let_session_go(&id, "s", true).await] {
@@ -114,9 +120,13 @@ async fn a_teammate_sees_the_changes_of_a_session_and_nothing_else() {
         (outside, "no changes in this session"),
         (b.changed_files(&id, "other", Scope::Branch).await.unwrap_err(), "not on this device"),
         (b.changed_files(&id, "s", Scope::Commit("--output=x".into())).await.unwrap_err(), "not a commit"),
+        (b.changed_files(&id, "s", Scope::Against("--output=x".into())).await.unwrap_err(), "not a branch"),
     ] {
         assert!(error.to_string().contains(want), "{error}");
     }
+    let main = Scope::Against("refs/heads/main".into());
+    assert_eq!(b.changed_files(&id, "s", main).await.unwrap().len(), 3);
+    assert_eq!(b.around(&id, "s").await.unwrap(), app.around("s").unwrap(), "a teammate too");
     // The other side checks too, not only this one.
     let (conn, _) = b.connect(&id, ASK).await.unwrap();
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();

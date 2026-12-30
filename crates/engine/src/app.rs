@@ -38,7 +38,7 @@ pub use talk::{Answered, Talk};
 pub(crate) use talk::{no_steps, note_old_work};
 pub use wishes::{Wish, Wishes, wisher};
 pub use work::{GONE, shown_path, whole};
-pub(crate) use work::{branches, changed_files, folder};
+pub(crate) use work::{around, branches, changed_files, folder};
 
 pub use crate::agents::sender;
 use crate::agents::{Agents, Folders};
@@ -66,7 +66,7 @@ use agentmind::usage_by_time;
 pub use agentmind::usage_by_time::{Past, Sums, Used};
 /// Which changes to show. `Session` leaves only the files this session edited, also after a push or a merge.
 pub use agentmind_changes::Scope as Compare;
-pub use agentmind_changes::{FileChange, Kind};
+pub use agentmind_changes::{Around, FileChange, Kind, Went};
 pub use agentmind_changes::{is_full, visible};
 pub use agentmind_messaging::facts::is_elsewhere;
 pub use agentmind_messaging::{

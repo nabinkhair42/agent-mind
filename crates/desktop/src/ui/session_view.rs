@@ -112,7 +112,7 @@ impl SessionView {
         let composer = cx.new(|cx| Composer::new(shared.clone(), window, cx));
         let [changes, of_commit] =
             [(); 2].map(|_| cx.new(|cx| Changes::new(shared.backend.clone(), shared.layout.get(), window, cx)));
-        let commits = cx.new(|cx| Commits::new(of_commit.clone(), cx));
+        let commits = cx.new(|cx| Commits::new(shared.backend.clone(), of_commit.clone(), cx));
         let of_agent = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Top, cx));
         let agents = cx.new(|cx| Agents::new(shared.clone(), of_agent.clone(), cx));
         let files = cx.new(|cx| FilesView::new(shared.clone(), transcript.clone(), window, cx));

@@ -3,6 +3,7 @@ use agentmind::store::{Store, put_edge, put_node};
 use agentmind::turns;
 use agentmind_engine::app::{
     AgentState, App, Blocked, Choice, Command as Run, Compare, FollowUps, GONE, HERE, Past, STILL_WORKS, THIS_COMPUTER,
+    Went,
 };
 use agentmind_engine::graph::{Agent, Paused, Place, Removed, Rights, Session, State, SubAgentState};
 use std::fs;
@@ -71,6 +72,8 @@ pub fn pushed_work_is_no_change_of_the_branch(here: &Here) {
     tx.commit().unwrap();
     drop(store);
     assert!(app.changed_files(asks, &Compare::Branch).unwrap().is_empty());
+    let around = app.around(asks).unwrap();
+    assert_eq!((around.branches.unwrap()[0].as_str(), around.commits[0].1), ("refs/remotes/origin/main", Went::Pushed));
     let files = app.changed_files(asks, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["cart.rs"]);
     assert!(app.diffs(asks, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+let cents = 0;"));
@@ -305,6 +308,8 @@ pub fn an_agents_own_worktree_stays(here: &Here, written: &Path) {
     let files = app.changed_files(&worker, &Compare::Session).unwrap();
     assert_eq!(files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["page.rs"]);
     assert!(app.diffs(&worker, &Compare::Session, &files).unwrap()[0].as_ref().unwrap().text.contains("+page"));
+    let around = app.around(&worker).unwrap();
+    assert_eq!((around.branches.unwrap_err().as_str(), around.commits), (GONE, vec![(hash.clone(), Went::NotPushed)]));
     assert_eq!([Compare::Uncommitted, Compare::Branch].map(|compare| of_worker(&compare).unwrap_err()), [GONE, GONE]);
     fs::remove_file(written).unwrap();
     fs::remove_file(root.join("codex-task")).unwrap();

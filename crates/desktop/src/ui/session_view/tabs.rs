@@ -335,7 +335,7 @@ impl SessionView {
             }
         }
         self.front(tab, cx);
-        if was != Some(tab) && matches!(tab, Tab::Changes | Tab::Files | Tab::Context) {
+        if was != Some(tab) && matches!(tab, Tab::Changes | Tab::Commits | Tab::Files | Tab::Context) {
             self.show_changes(window, cx);
         }
         if tab == Tab::Terminal {

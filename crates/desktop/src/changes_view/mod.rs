@@ -126,9 +126,11 @@ pub struct Changes {
     later: Task<()>,
     slow_task: Task<()>,
     /// How many files each choice of the menu has, or why it is not possible.
-    counts: [Reads; 3],
+    counts: [Reads; 2],
+    /// The branches for "Compare against", or why there is none.
+    against: Option<Result<Vec<String>, SharedString>>,
     counts_task: Task<()>,
-    /// The session's branch, and the one that "Whole branch" compares it with.
+    /// The session's branch, and the one that "All changes" compares it with.
     branches: Option<(String, String)>,
     jump: Option<Jump>,
     /// Where the headers were drawn. The first one belongs to the file that is read.
@@ -174,7 +176,7 @@ impl Changes {
             source: None,
             edited: Vec::new(),
             committed: false,
-            compare: Compare::Session,
+            compare: Compare::Branch,
             front: true,
             number: None,
             shown: None,
@@ -193,7 +195,8 @@ impl Changes {
             asked: None,
             later: Task::ready(()),
             slow_task: Task::ready(()),
-            counts: [None, None, None],
+            counts: [None, None],
+            against: None,
             counts_task: Task::ready(()),
             branches: None,
             jump: None,
@@ -229,7 +232,7 @@ impl Changes {
         self.compare = match (&source.of, &source.commit) {
             (Of::Folder(_), _) => Compare::Uncommitted,
             (_, Some(commit)) => Compare::Commit(commit.clone()),
-            _ => Compare::Session,
+            _ => Compare::Branch,
         };
         // A file can be asked for before the session was read.
         self.wanted.take_if(|_| self.source.is_some());
@@ -240,7 +243,7 @@ impl Changes {
         self.failed = None;
         self.jump = None;
         self.finder = None;
-        self.counts = [None, None, None];
+        (self.counts, self.against) = ([None, None], None);
         self.branches = None;
         self.list = None;
         self.outdated = true;
@@ -273,7 +276,7 @@ impl Changes {
         self.wanted = Some((path, line));
         let counted = !self.front;
         self.turn(true);
-        self.choose(Compare::Session, window, cx);
+        self.choose(Compare::Branch, window, cx);
         self.show_wanted(window, cx);
         if (counted || self.wanted.is_some()) && !self.reading {
             self.read(window, cx);
@@ -335,10 +338,18 @@ impl Changes {
         self.content().map_or(&[], |shown| &shown.files)
     }
 
+    /// Why nothing else can be read now.
+    fn away(&self) -> Option<SharedString> {
+        match &self.source.as_ref()?.place {
+            Place::Elsewhere { why, .. } => Some(shown_path(why).into()),
+            Place::Here => None,
+        }
+    }
+
     fn reads(&self, ix: usize) -> Reads {
         let other = self.compare != words::scopes()[ix].compare;
-        if let Some(Source { place: Place::Elsewhere { why, .. }, .. }) = self.source.as_ref().filter(|_| other) {
-            return Some(Err(shown_path(why).into()));
+        if let Some(why) = self.away().filter(|_| other) {
+            return Some(Err(why));
         }
         if other || self.outdated {
             return self.counts[ix].clone();
@@ -463,6 +474,7 @@ impl Render for Changes {
                 }
             }))
             .children(failed)
+            .children(shown.own.clone().map(|why| strip(IconName::Info, why, cx)))
             .child(
                 h_flex()
                     .items_start()

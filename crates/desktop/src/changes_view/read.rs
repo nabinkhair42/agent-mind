@@ -61,6 +61,8 @@ pub struct Shown {
     pub added: usize,
     pub removed: usize,
     pub digits: usize,
+    /// Why these are the changes of the session itself and not all changes.
+    pub own: Option<SharedString>,
 }
 
 impl Shown {
@@ -69,7 +71,7 @@ impl Shown {
         let (added, removed) = (sum(|r| r.file.added), sum(|r| r.file.removed));
         let places = files.iter().enumerate().rev().map(|(ix, f)| (f.diff.path().clone(), ix)).collect();
         let digits = files.iter().map(|f| f.last.max(1).ilog10() as usize + 1).max().unwrap_or(1);
-        Self { files, places, added, removed, digits }
+        Self { files, places, added, removed, digits, own: None }
     }
 
     pub fn file(&self, path: &str) -> Option<&File> {
@@ -78,25 +80,36 @@ impl Shown {
 
     pub fn same(&self, other: &Self) -> bool {
         let same = |(a, b): (&File, &File)| a.row == b.row && a.body == b.body && a.text == b.text && a.cut == b.cut;
-        self.files.len() == other.files.len() && self.files.iter().zip(&other.files).all(same)
+        self.own == other.own && self.files.len() == other.files.len() && self.files.iter().zip(&other.files).all(same)
     }
 }
 
-pub fn changed(backend: &App, of: &Of, compare: &Compare) -> Result<Vec<FileChange>, String> {
-    match of {
-        Of::Session(session) => backend.changed_files(session, compare),
-        Of::Folder(folder) => App::uncommitted(folder),
+/// The second is `Shown::own`: a folder that is gone or has no git has nothing to compare, but the session changed files.
+pub fn changed(backend: &App, of: &Of, compare: &Compare) -> Result<(Vec<FileChange>, Option<String>), String> {
+    let session = match of {
+        Of::Session(session) => session,
+        Of::Folder(folder) => return Ok((App::uncommitted(folder)?, None)),
+    };
+    let found = backend.changed_files(session, compare);
+    if let Err(why) = &found
+        && *compare == Compare::Branch
+        && let Ok(own) = backend.changed_files(session, &Compare::Session)
+        && !own.is_empty()
+    {
+        return Ok((own, Some(why.clone())));
     }
+    Ok((found?, None))
 }
 
 /// The changed files without their lines, and which of them are to be read. `open` has those that a person opened.
 pub fn list(backend: &App, of: &Of, compare: &Compare, open: &HashSet<String>) -> Result<(Shown, Vec<usize>), String> {
-    let rows: Vec<Row> = changed(backend, of, compare)?.into_iter().map(Row::new).collect();
+    let (files, own) = changed(backend, of, compare)?;
+    let rows: Vec<Row> = files.into_iter().map(Row::new).collect();
     let closed = words::closed(&rows);
     let files: Vec<File> = rows.into_iter().zip(closed).map(|(row, closed)| waiting(row, closed)).collect();
     let wanted = |f: &File| f.body == Body::Waiting && (f.closed.is_none() || open.contains(&f.row.file.path));
     let wanted = (0..files.len()).filter(|ix| wanted(&files[*ix])).collect();
-    Ok((Shown::new(files), wanted))
+    Ok((Shown { own: own.map(|why| words::instead(&why).into()), ..Shown::new(files) }, wanted))
 }
 
 pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, of: &Of, compare: &Compare) -> Result<(), String> {
@@ -105,13 +118,15 @@ pub fn fill(shown: &mut Shown, wanted: &[usize], backend: &App, of: &Of, compare
     }
     let changes: Vec<FileChange> = wanted.iter().map(|ix| shown.files[*ix].row.file.clone()).collect();
     let diffs = match of {
-        Of::Session(session) => backend.diffs(session, compare, &changes)?,
+        Of::Session(session) => {
+            backend.diffs(session, if shown.own.is_some() { &Compare::Session } else { compare }, &changes)?
+        }
         Of::Folder(folder) => App::uncommitted_diffs(folder, &changes)?,
     };
     for (ix, diff) in wanted.iter().zip(diffs) {
         read(&mut shown.files[*ix], diff);
     }
-    *shown = Shown::new(std::mem::take(&mut shown.files));
+    *shown = Shown { own: shown.own.take(), ..Shown::new(std::mem::take(&mut shown.files)) };
     Ok(())
 }
 

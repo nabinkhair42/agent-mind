@@ -16,7 +16,7 @@ use agentmind::modes::{Modes, known, offered};
 use agentmind::store::{Lead, put_edge, put_node};
 use agentmind::team::{Batch, Row};
 use agentmind::usage::Limit;
-use agentmind_changes::{Diff, FileChange, Hunk, Kind, Line, LineKind, Scope};
+use agentmind_changes::{Around, Diff, FileChange, Hunk, Kind, Line, LineKind, Scope, Went};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
 use iroh::tls::CaTlsConfig;
@@ -107,6 +107,7 @@ impl Handler for App {
             takes_files: true,
             lists_ignored: false,
             hands_over: true,
+            compares: true,
             goes_on: vec!["codex".into()],
             looks: Vec::new(),
             refuses: vec!["old".into()],
@@ -146,6 +147,9 @@ impl Handler for App {
             scope: scope.clone(),
             files: vec![file("small.rs"), file("huge.rs"), file("key.pem")],
         })
+    }
+    fn around(&self, _: &str) -> Result<Around, String> {
+        Ok(Around { branches: Ok(vec!["refs/heads/main".into()]), commits: vec![("1a2b3c4".into(), Went::OnlyHere)] })
     }
     fn diff(&self, _changed: &Changed, file: &FileChange) -> Result<Diff, String> {
         let texts: Vec<String> = match file.path.as_str() {

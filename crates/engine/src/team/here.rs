@@ -19,7 +19,7 @@ use agentmind::store::{Act, Store, Wish, held};
 use agentmind::suggested::Told as InConversation;
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
-use agentmind_changes::{self as changes, Diff, FileChange, Scope};
+use agentmind_changes::{self as changes, Around, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
 use agentmind_sync::{self as sync, Behind, Changed, Fate, Grid, Handler, Live, Opened, Printed, Program, Work};
 use std::collections::BTreeMap;
@@ -374,6 +374,10 @@ impl Handler for Here {
 
     fn branches(&self, session: &str) -> Reply<(String, String)> {
         app::branches(&self.store, &own(session))
+    }
+
+    fn around(&self, session: &str) -> Reply<Around> {
+        app::around(&self.store, &own(session))
     }
 
     fn answer(&self, session: &str, question: &str, aside: bool) -> Reply<String> {

@@ -51,7 +51,36 @@ pub(super) fn compares(this: &Entity<Changes>, cx: &mut App) -> Vec<popup::Row> 
             ..Item::default()
         })
     };
-    words::scopes().into_iter().enumerate().map(row).collect()
+    let mut rows: Vec<_> = words::scopes().into_iter().enumerate().map(row).collect();
+    let chosen = matches!(changes.compare, Compare::Against(_));
+    let (beside, why) = match &changes.against {
+        _ if let Some(why) = changes.away() => (Vec::new(), Some(why)),
+        None => (vec![popup::Row::Soon("Looking for branches".into())], None),
+        Some(Err(why)) => (Vec::new(), Some(why.clone())),
+        Some(Ok(all)) if all.is_empty() => (Vec::new(), Some("There is no other branch".into())),
+        Some(Ok(all)) => (all.iter().map(|name| against(this, changes, name)).collect(), None),
+    };
+    rows.push(popup::Row::Item(Item {
+        name: "Compare against".into(),
+        off: why.is_some(),
+        about: Some(
+            why.unwrap_or_else(|| if chosen { words::title(&changes.compare) } else { "Another branch".into() }.into()),
+        ),
+        now: chosen,
+        beside,
+        find: Some("Find a branch"),
+        ..Item::default()
+    }));
+    rows
+}
+
+fn against(this: &Entity<Changes>, changes: &Changes, name: &str) -> popup::Row {
+    let (this, compare) = (this.clone(), Compare::Against(name.into()));
+    let now = changes.compare == compare;
+    let take =
+        move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.choose(compare.clone(), window, cx));
+    let name = agentmind_desktop::words::branch(name).into();
+    popup::Row::Item(Item { name, now, take: Some(Rc::new(take)), ..Item::default() })
 }
 
 /// The kit draws the arrow before it and the lines around it.

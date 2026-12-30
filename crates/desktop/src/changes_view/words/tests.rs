@@ -56,13 +56,9 @@ fn changed_lines_next_to_each_other_are_one_change() {
 }
 
 #[test]
-fn a_session_that_edited_or_committed_is_never_said_to_have_changed_nothing() {
-    let says = |edited, committed| no_files(&Compare::Session, Did { edited, committed }).1;
-    assert!(says(false, false).contains("has not changed any files"));
-    for (edited, committed) in [(true, false), (false, true), (true, true)] {
-        assert!(!says(edited, committed).contains("has not changed"));
-        assert_eq!(says(edited, committed).contains("commits"), committed);
-    }
+fn the_button_says_what_is_compared() {
+    let says = [Compare::Branch, Compare::Uncommitted, Compare::Against("refs/remotes/origin/dev".into())];
+    assert_eq!(says.map(|compare| title(&compare)), ["All changes", "Uncommitted changes", "Against origin/dev"]);
 }
 
 #[test]

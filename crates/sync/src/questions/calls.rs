@@ -9,7 +9,7 @@ use agentmind::steps::{Output, Step};
 use agentmind::store::{Act, Wish};
 use agentmind::suggested::Told;
 use agentmind::usage::Breakdown;
-use agentmind_changes::{Diff, FileChange, Scope};
+use agentmind_changes::{Around, Diff, FileChange, Scope};
 use iroh::endpoint::VarInt;
 use tokio::time::sleep;
 
@@ -292,6 +292,10 @@ impl Team {
 
     pub async fn branches(&self, computer: &str, session: &str) -> Res<(String, String)> {
         self.ask(computer, &Ask::Branches { session: session.into() }).await
+    }
+
+    pub async fn around(&self, computer: &str, session: &str) -> Res<Around> {
+        self.ask(computer, &Ask::Around { session: session.into() }).await
     }
 
     /// Can take two minutes, and five for a person who asks `aside`.

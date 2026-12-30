@@ -1,6 +1,7 @@
+use super::devices::outdated;
 use super::files::there;
 use super::wrote::wrote;
-use super::{App, Compare, Diff, FileChange, Reply, hide, text};
+use super::{App, Around, Compare, Diff, FileChange, Reply, hide, text};
 use crate::graph;
 use agentmind::ingest::main_of_removed;
 use agentmind::store::{Store, held};
@@ -35,6 +36,14 @@ impl App {
             None => branches(&self.graph()?.main, session)?,
         };
         Ok(Some((shown_path(&current), shown_path(&base))))
+    }
+
+    pub fn around(&self, session: &str) -> Reply<Around> {
+        let Some((computer, there)) = self.elsewhere(session)? else { return around(&self.graph()?.main, session) };
+        if let Some(near) = self.team.one(&computer).filter(|near| near.link.online() && !near.live.compares) {
+            return Err(outdated(&near.peer.name));
+        }
+        self.team.ask(&computer, async |team| team.around(&computer, &there).await)
     }
 
     /// In the order of `files`.
@@ -84,6 +93,17 @@ pub(crate) fn branches(store: &Mutex<Store>, session: &str) -> Reply<(String, St
     changes::branches(&folder(store, session)?).map_err(text)
 }
 
+pub(crate) fn around(store: &Mutex<Store>, session: &str) -> Reply<Around> {
+    let folder = folder(store, session)?;
+    let commits = own(store, session)?.0;
+    if folder.is_dir() {
+        let branches = changes::others(&folder).map_err(text);
+        return Ok(Around { branches, commits: changes::went(&folder, &commits).unwrap_or_default() });
+    }
+    let commits = changes::went(&main_of(store, &folder)?, &commits).unwrap_or_default();
+    Ok(Around { branches: Err(GONE.into()), commits })
+}
+
 pub const GONE: &str = "This session's folder is gone.";
 
 /// The list and its diffs must begin at the same commit, so the diffs only ask this when no list came before them.
@@ -106,6 +126,12 @@ fn own(store: &Mutex<Store>, session: &str) -> Reply<(Vec<String>, Vec<String>)>
     Ok((commits.into_iter().map(|commit| commit.hash).collect(), graph::files(&store.conn, session).map_err(text)?))
 }
 
+/// The main checkout of a worktree that is gone.
+fn main_of(store: &Mutex<Store>, folder: &Path) -> Reply<PathBuf> {
+    let main = main_of_removed(&held(store).conn, &folder.to_string_lossy()).map_err(text)?;
+    Ok(main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?)
+}
+
 /// The commits of a session outlast its worktree, in the main checkout. What lies there on disk is not the session's.
 fn elsewhere_committed(
     store: &Mutex<Store>,
@@ -113,18 +139,10 @@ fn elsewhere_committed(
     compare: &Compare,
     folder: &Path,
 ) -> Reply<(PathBuf, Compare)> {
-    let (main, commits) = {
-        let store = held(store);
-        let main = main_of_removed(&store.conn, &folder.to_string_lossy()).map_err(text)?;
-        (main, graph::commits(&store.conn, session).map_err(text)?)
-    };
-    let main = main.map(PathBuf::from).filter(|main| main.is_dir()).ok_or(GONE)?;
+    let main = main_of(store, folder)?;
     let scope = match compare {
         Compare::Commit(_) => Some(compare.clone()),
-        Compare::Session => {
-            changes::committed_scope(&main, &commits.into_iter().map(|commit| commit.hash).collect::<Vec<_>>())
-                .map_err(text)?
-        }
+        Compare::Session => changes::committed_scope(&main, &own(store, session)?.0).map_err(text)?,
         _ => None,
     };
     Ok((main, scope.ok_or(GONE)?))

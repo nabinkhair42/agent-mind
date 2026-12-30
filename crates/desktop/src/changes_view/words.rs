@@ -1,4 +1,5 @@
 use agentmind_desktop::app::{Compare, FileChange, Kind, shown_path};
+use agentmind_desktop::words::branch;
 
 /// The names are as they may be drawn.
 #[derive(Clone, PartialEq, Debug)]
@@ -82,12 +83,24 @@ pub struct Scope {
     pub about: &'static str,
 }
 
-pub fn scopes() -> [Scope; 3] {
+/// The rows above "Compare against".
+pub fn scopes() -> [Scope; 2] {
     [
-        Scope { compare: Compare::Session, title: "This session", about: "Files it edited, with later work in them" },
-        Scope { compare: Compare::Uncommitted, title: "Uncommitted", about: "All since the last commit" },
-        Scope { compare: Compare::Branch, title: "Whole branch", about: "Since the default branch" },
+        Scope { compare: Compare::Branch, title: "All changes", about: "Since the default branch" },
+        Scope { compare: Compare::Uncommitted, title: "Uncommitted changes", about: "Since the last commit" },
     ]
+}
+
+pub fn title(compare: &Compare) -> String {
+    if let Compare::Against(name) = compare {
+        return format!("Against {}", branch(name));
+    }
+    scopes().into_iter().find(|scope| scope.compare == *compare).map_or("Changes", |scope| scope.title).into()
+}
+
+/// Above the changes of the session itself, where a folder without a checkout has nothing to compare.
+pub fn instead(why: &str) -> String {
+    format!("{why} So these are the changes of this session alone.")
 }
 
 /// A file with more changed lines than this is closed at first.
@@ -224,29 +237,15 @@ pub fn groups(diff: &str) -> Vec<Group> {
     groups
 }
 
-#[derive(Clone, Copy)]
-pub struct Did {
-    pub edited: bool,
-    pub committed: bool,
-}
-
-pub fn no_files(compare: &Compare, did: Did) -> (&'static str, &'static str) {
-    let words = match compare {
-        Compare::Session if did.committed => {
-            return (
-                "No changes found",
-                "AgentMind found no changes in the files this session edited. Its commits show what it did.",
-            );
-        }
-        Compare::Session if did.edited => {
-            return ("No changes found", "This session edited files, but AgentMind found no changes in them.");
-        }
-        Compare::Session | Compare::Between { .. } | Compare::Known(_) => "This session has not changed any files.",
+/// Never that the session changed nothing: its work can be on the default branch already.
+pub fn no_files(compare: &Compare, committed: bool) -> &'static str {
+    match compare {
         Compare::Uncommitted => "Everything is committed.",
-        Compare::Branch => "This branch has not changed any files.",
         Compare::Commit(_) => "This commit did not change any files.",
-    };
-    ("No changes", words)
+        Compare::Against(_) => "Nothing is new since that branch.",
+        _ if committed => "Nothing is new since the default branch. The commits show what this session did.",
+        _ => "Nothing is new since the default branch.",
+    }
 }
 
 /// The graph has the path from the project, from the session's folder, or in full.

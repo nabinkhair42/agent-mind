@@ -215,6 +215,7 @@ fn look_up(
                     answers: true,
                     replies: true,
                     hands_over: true,
+                    compares: true,
                     shows: Some(mine),
                     sessions,
                     refuses,
@@ -304,6 +305,7 @@ fn look_up(
         Ask::Background { session, open } => serde_json::to_value(handler.background(&session, &open)?),
         Ask::EndBackground { session, task } => serde_json::to_value(handler.end_background(&session, &task)?),
         Ask::Branches { session } => serde_json::to_value(handler.branches(&session)?),
+        Ask::Around { session } => serde_json::to_value(handler.around(&session)?),
         Ask::Question { session, text, aside } => serde_json::to_value(handler.answer(&session, &text, aside)?),
         _ => return Err(NOT_ACCEPTED.into()),
     };

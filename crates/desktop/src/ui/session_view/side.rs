@@ -56,6 +56,7 @@ impl SessionView {
             self.toggle_changes(window, cx);
         }
         self.front(Tab::Commits, cx);
+        self.show_changes(window, cx);
         self.commits.update(cx, |commits, cx| commits.open_named(&name, window, cx));
         cx.notify();
     }
@@ -68,6 +69,7 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         self.front(Tab::Commits, cx);
+        self.show_changes(window, cx);
         self.commits.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
@@ -109,7 +111,11 @@ impl SessionView {
         let list = (detail.commits.clone(), detail.more_commits);
         let today = detail.today.clone();
         let (edited, committed) = (detail.files.clone(), !detail.commits.is_empty());
-        self.commits.update(cx, |commits, cx| commits.show(session.clone(), place.clone(), list, today, window, cx));
+        let looks = (self.shown(cx) == Some(Tab::Commits)).then(|| words::computer(&self.session).map(String::from));
+        self.commits.update(cx, |commits, cx| {
+            commits.show(session.clone(), place.clone(), list, today, window, cx);
+            looks.into_iter().for_each(|on| commits.look(on, cx));
+        });
         self.changes.update(cx, |changes, cx| {
             changes.remember(&edited, committed, cx);
             changes.show(Source { of: Of::Session(session), place, commit: None }, window, cx);

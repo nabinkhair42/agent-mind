@@ -14,7 +14,7 @@ use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Pick};
 use agentmind::store::{Act, Wish};
 use agentmind::team::Peer;
-use agentmind_changes::{Diff, Scope, is_id};
+use agentmind_changes::{Diff, Scope, is_branch, is_id};
 use iroh::endpoint::{Connection, VarInt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -136,6 +136,10 @@ pub(crate) enum Ask {
         task: String,
     },
     Branches {
+        session: String,
+    },
+    /// Only for a computer that `compares`, like a `Scope::Against`.
+    Around {
         session: String,
     },
     /// Only for a computer that `takes_files`, like the next one. The bytes follow once it says that it wants them.
@@ -328,7 +332,8 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::SessionFiles { session: id }
         | Ask::Come { session: id, .. }
         | Ask::LetGo { session: id, .. }
-        | Ask::Branches { session: id } => fits(&[id]),
+        | Ask::Branches { session: id }
+        | Ask::Around { session: id } => fits(&[id]),
         Ask::Work { id, from: other }
         | Ask::Output { id, step: other }
         | Ask::StepPictures { id, step: other }
@@ -358,8 +363,9 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::OpenFile { session, path, .. } => fits(&[session]) && fits(&[path]),
         Ask::Question { session, text, .. } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => match scope {
-            // The hash ends up on a git command line.
+            // They end up on a git command line.
             Scope::Commit(hash) if !is_id(hash) => return Err("That is not a commit.".into()),
+            Scope::Against(name) if !is_branch(name) => return Err("That is not a branch.".into()),
             _ => true,
         },
         Ask::FollowUp { request, session: at, text, choice }
