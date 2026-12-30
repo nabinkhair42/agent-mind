@@ -45,7 +45,10 @@ trap 'rm -rf "$list"' EXIT
 repo=$(gh repo view --json url -q .url)
 cargo run -q --release -p agentmind-desktop --example release -- \
     "$key" "$version" "$repo/releases/download/$tag" "$mac" "$windows" > "$list/versions"
+# The website links to these two, so their names must never change.
+cp "$from/AgentMind-$version-arm64.dmg" "$list/AgentMind-mac-arm64.dmg"
+cp "$from/AgentMind-$version-x64-setup.exe" "$list/AgentMind-windows-x64-setup.exe"
 # As a draft, because computers must not find the list before the packages are there.
 gh release create "$tag" --draft --target "$(git rev-parse HEAD)" --title "AgentMind $version" --generate-notes \
-    "$mac" "$windows" "$@" "$list/versions"
+    "$mac" "$windows" "$@" "$list/versions" "$list/AgentMind-mac-arm64.dmg" "$list/AgentMind-windows-x64-setup.exe"
 echo "Look at the draft. This makes it public: gh release edit $tag --draft=false --latest"
