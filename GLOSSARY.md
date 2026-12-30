@@ -172,6 +172,10 @@ _Avoid_: Unknown
 Kept first, on this computer: a session in its own project, also after it has finished, and a project at the top of the sidebar.
 _Avoid_: Favorite, starred
 
+**Moved**:
+Shown in another project than that of its folder, because a person chose it, on this computer. Its folder, its agent, new tasks from it and what teammates see stay with its own project.
+_Avoid_: Reassigned, relocated
+
 **Archived**:
 Taken out of the sidebar and the board by a person, or by the session that began or leads it, on this computer, until something happens in it.
 _Avoid_: Deleted, hidden, closed
