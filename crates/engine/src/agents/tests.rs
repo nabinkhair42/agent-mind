@@ -206,8 +206,11 @@ fn a_sign_of_the_mod_has_the_agents_asked_at_once() {
     assert!(!soon(), "nothing happened, and a sign that is only left behind says nothing");
     std::fs::write(&sign, "waiting").unwrap();
     assert!(soon(), "a session waits");
+    // Windows takes the time of a file from a clock that moves in steps of up to 16 ms.
+    sleep(Duration::from_millis(20));
+    let before = messaging::signs(&root.join("data"));
     std::fs::write(&sign, "busy").unwrap();
-    assert!(soon(), "and goes on");
+    assert!(soon(), "and goes on: {before:?}, {:?}", messaging::signs(&root.join("data")));
     std::fs::remove_file(&sign).unwrap();
     assert!(soon(), "and ends");
     let alive = sign.with_extension("alive");
