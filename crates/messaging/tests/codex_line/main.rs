@@ -241,7 +241,7 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
     lab.store.conn.execute(sql, [&other]).unwrap();
     another_agent_writes_into_the_turn(lab, &id, &other);
     let steered = lab.read("codex-got").lines().filter(|row| row.contains("turn/steer")).collect::<String>();
-    assert!(steered.contains("Round up") && steered.matches(" is over: Failed.").count() == 1, "{steered}");
+    assert!(steered.contains("Round up") && steered.matches(" is over: Failed").count() == 1, "{steered}");
     lab.stops(&id);
     a_notice_starts_nothing(lab, &id, &other);
     for command in ["/review the cart", "/ship it"] {

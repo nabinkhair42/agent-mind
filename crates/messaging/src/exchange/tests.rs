@@ -253,7 +253,7 @@ fn work_on_another_device_says_how_it_goes_and_when_it_is_done() {
         tend(&mac).unwrap();
     }
     let end = hears(&mac, "a").unwrap();
-    assert!(end.contains("tell:2 is over: Failed.") && end.contains("end of tell:2 ("), "{end}");
+    assert!(end.contains(") is over: Failed") && end.contains("end of tell:2 ("), "{end}");
     assert_eq!(hears(&mac, "a"), None);
 
     // Somebody else there, and a teammate, cannot write in it.

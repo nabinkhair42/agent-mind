@@ -99,16 +99,32 @@ fn hears(store: &Store, homes: &Homes, teller: &str, number: i64, back: bool) ->
     Ok(())
 }
 
+/// Several reports for one session come as one message, with the mark of the first.
 pub(crate) fn report(store: &Store) -> Res<()> {
-    for one in store.reports(&in_shell())? {
+    let mut all = store.reports(&in_shell())?;
+    while !all.is_empty() {
+        let to = all[0].to.clone();
+        let (one, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|one| one.to == to);
+        all = rest;
+        let says = one.iter().map(|one| one.says.as_str()).collect::<Vec<_>>().join("\n\n");
         // `check` refuses it, and then nobody hears anything any more.
-        let says = secrets::clean(&one.says).replace('\0', "");
-        let text = signed("Follow-up", &one.from, &says)? + &frame(Way::Ends, None);
-        change(store, &one.to, |db| {
-            if db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0 {
+        let says = secrets::clean(&says).replace('\0', "");
+        let text = signed("Follow-up", &one[0].from, &says)? + &frame(Way::Ends, None);
+        change(store, &to, |db| {
+            let mut news = false;
+            for one in &one {
+                news |= match &one.needs {
+                    Some(why) => {
+                        let sql = "INSERT OR REPLACE INTO meta(key, value) VALUES ('needs ' || ?1, ?2)";
+                        db.execute(sql, [&one.key, why])? > 0
+                    }
+                    None => db.execute("UPDATE follow_up SET back = NULL WHERE id = ?1 AND back = 1", [one.number])? > 0,
+                };
+            }
+            if news {
                 let sql = "INSERT INTO follow_up(session, text, told, thread, mark, at) VALUES (?1, ?2, ?3, ?3, ?4, unixepoch())";
-                db.execute(sql, [&one.to, &text, &one.key, &one.mark])?;
-                agents_first(db, &one.to, db.last_insert_rowid())?;
+                db.execute(sql, [&to, &text, &one[0].key, &one[0].mark])?;
+                agents_first(db, &to, db.last_insert_rowid())?;
             }
             Ok(())
         })?;

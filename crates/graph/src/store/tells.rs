@@ -2,16 +2,19 @@
 //! `tell:<its number>` in the line above its words finds it again in the conversation, on whatever device that is.
 
 use super::facts::{ago, short};
+use crate::background::{State, Tasks};
 use super::find::States;
-use super::{Store, line, quote};
+use super::{Store, clip, line, quote};
 use crate::ingest::Agent;
 use crate::live::{now, seconds};
-use crate::mcp::QUOTES;
 use crate::secrets::clean;
 use crate::steps;
 use crate::team::{Mark, NOT_TYPED, Way, told_agent};
 use crate::turns::{self, Why};
 use rusqlite::{OptionalExtension, Result, params};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 
 pub const TELL: &str = "tell:";
 
@@ -23,11 +26,12 @@ pub const REFUSED: &str = "Only the person at that computer can go on with this 
 /// does not write down the end of a turn, and when it does or nobody knows whether it works.
 const QUIET: i64 = 10;
 const SILENT: i64 = 120;
-/// In characters and lines: for a session that looks, and for one that hears it by itself.
+/// In characters and lines, for the last words.
 const RESULT: (usize, usize) = (8000, 200);
-const HEARD: (usize, usize) = (2000, 60);
 /// In hours. After these a session hears how far its work is, also when that is not over.
 const PATIENCE: i64 = 12;
+/// Where nothing says that a turn is over, only the time without a sign does.
+const SEEMS: &str = "it seems done: its agent writes down no end, and nothing came for a while";
 
 pub struct Report {
     pub number: i64,
@@ -39,6 +43,8 @@ pub struct Report {
     /// As `team::teller` reads it.
     pub from: String,
     pub says: String,
+    /// That it needs its person, and why: then it is no end, and `back` stays.
+    pub needs: Option<String>,
 }
 
 /// What a session did in the time of the work that it got.
@@ -97,6 +103,8 @@ struct Row {
     mark: String,
     /// It went into the running turn.
     now: bool,
+    /// As in `tell:42`.
+    thread: String,
 }
 
 impl Store {
@@ -120,7 +128,8 @@ impl Store {
         }
         let sql = format!(
             "SELECT session, status, computer IS NOT NULL, coalesce(at, 0), ended, (SELECT count(*) FROM follow_up o WHERE o.session = f.session
-               AND o.status IN ('waiting', 'sending', 'given', 'there') AND coalesce(o.place, o.id) < coalesce(f.place, f.id)), id, coalesce(mark, ''), now = 1
+               AND o.status IN ('waiting', 'sending', 'given', 'there') AND coalesce(o.place, o.id) < coalesce(f.place, f.id)), id, coalesce(mark, ''), now = 1,
+               coalesce(thread, 'tell:' || id)
              FROM follow_up f WHERE id = ({id})"
         );
         let row = |r: &rusqlite::Row| {
@@ -134,6 +143,7 @@ impl Store {
                 ahead: r.get(5)?,
                 mark: r.get(7)?,
                 now: r.get::<_, Option<bool>>(8)? == Some(true),
+                thread: r.get(9)?,
             })
         };
         self.conn.prepare_cached(&sql)?.query_row([of], row).optional()
@@ -188,10 +198,15 @@ impl Store {
         if taken || row.status == "there" && row.now {
             return Ok(Stand::new("Taken", "its agent has it and has not begun"));
         }
+        let node = format!("session:{}", row.session);
+        let works = states.and_then(|states| states.open.get(&node)).is_some_and(|state| state == "Working");
+        // Its agent goes on with the same work, and takes these words at its next step.
+        if row.status != "sent" && works && row.mark.starts_with("goes on with ") {
+            return Ok(Stand::new("Working", "it reads your words after its present step"));
+        }
         if row.status != "sent" {
             return Ok(Stand::new("Waiting", self.waits_for(row, states)?));
         }
-        let node = format!("session:{}", row.session);
         let sql = "SELECT e.at FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND instr(n.body, ?2) > 0
                    AND e.at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?3 - 3600, 'unixepoch') ORDER BY e.at LIMIT 1";
         let began: Option<String> = self
@@ -212,13 +227,13 @@ impl Store {
                 let state = ["Answered", "Stopped"].into_iter().find(|one| *one == state).unwrap_or("Failed");
                 Stand { ended: Some(ended.into()), ..Stand::new(state, why) }
             }
-            None => self.turn(&node, &began, states)?,
+            None => self.turn(row, &node, &began, states)?,
         };
         Ok(Stand { began: Some(began), ..stand })
     }
 
     /// From what the transcript says of the turn that began at `began`.
-    fn turn(&self, node: &str, began: &str, states: Option<&States>) -> Result<Stand> {
+    fn turn(&self, row: &Row, node: &str, began: &str, states: Option<&States>) -> Result<Stand> {
         let one = |sql: &str, params: &[&dyn rusqlite::ToSql]| {
             self.conn.prepare_cached(sql)?.query_row(params, |r| r.get::<_, Option<String>>(0))
         };
@@ -229,7 +244,11 @@ impl Store {
                  WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at))",
             &[&node, &began, &NOT_TYPED],
         )?;
-        let end = one("SELECT min(ended) FROM turn_time WHERE owner = ?1 AND exact AND ended >= ?2", &[&node, &began])?;
+        // The last one before somebody else wrote: a command in the background that ends begins another turn.
+        let end = one(
+            "SELECT max(ended) FROM turn_time WHERE owner = ?1 AND exact AND ended >= ?2 AND ended < coalesce(?3, '~')",
+            &[&node, &began, &next],
+        )?;
         let said = one(
             "SELECT max(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'assistant' AND n.body <> '' AND e.at >= ?2 AND e.at < coalesce(?3, '~')",
             &[&node, &began, &next],
@@ -254,7 +273,11 @@ impl Store {
                 Why::Credit => ended("Failed", "it ran out of credit", at),
             };
         }
-        if end.is_some() {
+        let busy = match states.filter(|_| next.is_none()) {
+            Some(states) => self.busy(row, node, began, states)?,
+            None => None,
+        };
+        if end.is_some() && busy.is_none() {
             return ended("Answered", "", end);
         }
         let exact =
@@ -273,16 +296,33 @@ impl Store {
         Ok(match state {
             Some("Needs you") => Stand::new("Needs its person", states.waits.get(node).cloned().unwrap_or_default()),
             Some("Working" | "Stopping") => Stand::new("Working", ""),
+            _ if busy.is_some() => Stand::new("Working", busy.unwrap_or_default()),
             None if self.silent(states, node)? => {
                 Stand::new("Working", "as far as known, because its device or its agent cannot be asked now")
             }
             _ if quiet < if exact { SILENT } else { QUIET } => Stand::new("Working", ""),
-            _ if said.is_some() => Stand { ended: said, ..Stand::new("Answered", "") },
+            _ if said.is_some() => Stand { ended: said, ..Stand::new("Answered", SEEMS) },
             None if quiet >= SILENT => {
                 Stand { ended: Some(began.into()), ..Stand::new("Failed", "its session ended without an answer") }
             }
             _ => Stand::new("Working", ""),
         })
+    }
+
+    /// Why the work goes on after its agent ended a turn, or while it seems to rest: what it began in the background
+    /// still runs, or words of the same work wait in its queue.
+    fn busy(&self, row: &Row, node: &str, began: &str, states: &States) -> Result<Option<&'static str>> {
+        let Some(state) = states.open.get(node) else { return Ok(None) };
+        if matches!(state.as_str(), "Working" | "Stopping" | "Needs you") {
+            return Ok(Some(""));
+        }
+        let queued = "SELECT 1 FROM follow_up WHERE session = ?1 AND thread = ?2 AND id <> ?3 AND status IN ('waiting', 'sending', 'given', 'there')";
+        if self.conn.prepare_cached(queued)?.exists(params![row.session, row.thread, row.id])? {
+            return Ok(Some("more words of this work wait in its queue"));
+        }
+        let Some(path) = steps::transcript(&self.conn, node)?.0 else { return Ok(None) };
+        let since = seconds(began).unwrap_or_default();
+        Ok(behind(node, Path::new(&path), since).then_some("what it began in the background still runs"))
     }
 
     fn silent(&self, states: &States, node: &str) -> Result<bool> {
@@ -356,11 +396,10 @@ impl Store {
             let known = "UPDATE follow_up SET back = NULL WHERE (id = ?1 OR thread = 'tell:' || ?1) AND back = 1 AND told = 'session:' || ?2";
             let _ = self.conn.execute(known, params![number, me]);
         }
-        self.became(&format!("{TELL}{number}"), &row, &stand, true, program)
+        self.became(&format!("{TELL}{number}"), &row, &stand, program)
     }
 
-    /// `whole` for a session that looks, else for one that hears it by itself.
-    fn became(&self, key: &str, row: &Row, stand: &Stand, whole: bool, program: &str) -> Result<String> {
+    fn became(&self, key: &str, row: &Row, stand: &Stand, program: &str) -> Result<String> {
         let node = format!("session:{}", row.session);
         let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
         let mut out = format!("session: {}\ntitle: {}\nstate: {}\n", line(&node, 120), line(&title, 120), stand.says());
@@ -370,7 +409,7 @@ impl Store {
         if let (Some(began), Some(ended)) = (&stand.began, &stand.ended) {
             out += &format!("ended: {}\n", ago(ended));
             out += &match self.said_last(&node, (began, ended))? {
-                Some(said) => format!("it said last:\n{}\n", short(&said, if whole { RESULT } else { HEARD })),
+                Some(said) => format!("it said last:\n{}\n", short(&said, RESULT)),
                 None => "it said nothing\n".into(),
             };
             for (what, rel) in [("commits", "committed"), ("files changed", "edited")] {
@@ -383,7 +422,7 @@ impl Store {
                 out += "somebody else wrote to it before it was done, so not all of this has to be about your work\n";
             }
         }
-        if let Some(one) = self.exchange(key)?.filter(|one| whole && one.said.len() > 1) {
+        if let Some(one) = self.exchange(key)?.filter(|one| one.said.len() > 1) {
             out += &format!("what the two said about it:\n{}", self.said(&one));
         }
         let next = match stand.state {
@@ -417,8 +456,9 @@ impl Store {
             && self.conn.prepare_cached(sql)?.exists(params![session, PATIENCE])?)
     }
 
-    /// What the sessions here can hear now of the work that they gave: those that are open, also in the middle of a turn.
-    /// It starts no session that its person closed. Whoever tells them takes away `back`.
+    /// What the sessions here can hear now of the work that they gave: that it needs its person, once for each question,
+    /// and its end. Only those that are open, also in the middle of a turn: it starts no session that its person closed.
+    /// Whoever tells them takes away `back`, or notes `needs`.
     pub fn reports(&self, program: &str) -> Result<Vec<Report>> {
         let sql = "SELECT id, substr(told, 9), coalesce(thread, 'tell:' || id) FROM follow_up WHERE back = 1 AND told LIKE 'session:%' AND at > unixepoch() - 7 * 86400";
         let waits: Vec<(i64, String, String)> = self
@@ -435,17 +475,23 @@ impl Store {
             }
             let Some(row) = self.told_row(number)? else { continue };
             let stand = self.stand(&row, Some(&states))?;
-            let begins = if stand.over() {
-                format!("{key} is over: {}.", stand.state)
+            let node = format!("session:{}", row.session);
+            let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
+            let named = format!("{key} ({}, {node})", line(&title, 80));
+            let heard = "SELECT 1 FROM meta WHERE key = 'needs ' || ?1 AND value = ?2";
+            let (begins, needs) = if stand.over() {
+                (format!("{named} is over: {}.", stand.says()), None)
+            } else if stand.state == "Needs its person"
+                && !self.conn.prepare_cached(heard)?.exists([&key, &stand.why])?
+            {
+                let says = format!("{named} needs its person: {}. Only they can answer it there. Tell your own person.", stand.why);
+                (says, Some(stand.why.clone()))
             } else if row.at < now() - PATIENCE * 3600 {
-                format!("{key} is not over after {PATIENCE} hours, and you hear no more of it by itself.")
+                (format!("{named} is not over after {PATIENCE} hours, and you hear no more of it by itself: {}.", stand.says()), None)
             } else {
                 continue;
             };
-            let node = format!("session:{}", row.session);
-            let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
-            let became = self.became(&key, &row, &stand, false, program)?;
-            let says = format!("{begins}\n\n{QUOTES}\n\n{became}\nAll that it said: `{program} read {key}`.");
+            let says = if needs.is_some() { begins } else { format!("{begins}\n{}", self.heard(&key, &row, &stand, program)?) };
             let mark = Mark::write(Way::Ends, &key, &number.to_string());
             reports.push(Report {
                 number,
@@ -454,9 +500,55 @@ impl Store {
                 says,
                 key,
                 mark,
+                needs,
             });
         }
         Ok(reports)
+    }
+
+    /// What a session hears by itself of the end: the whole answer up to `RESULT`, then one line of facts. Nothing of the
+    /// words when the session gave the same report in the exchange itself.
+    fn heard(&self, key: &str, row: &Row, stand: &Stand, program: &str) -> Result<String> {
+        let node = format!("session:{}", row.session);
+        let mut out = String::new();
+        if let (Some(began), Some(ended)) = (&stand.began, &stand.ended) {
+            let said = self.said_last(&node, (began, ended))?.map(|said| clean(said.trim())).unwrap_or_default();
+            let since = seconds(began).unwrap_or_default();
+            if said.is_empty() {
+                out += "It said nothing.\n";
+            } else if self.answered(key, since, &said)? {
+                out += "Its own report came in the exchange before this.\n";
+            } else {
+                out += &quote(&clip(&said, RESULT.0));
+                if said.chars().count() > RESULT.0 {
+                    out += &format!("The rest: `{program} read {key}`.\n");
+                }
+            }
+            let mut facts = Vec::new();
+            for (what, rel) in [("commits", "committed"), ("files", "edited")] {
+                facts.extend(self.since(&node, rel, (began, ended), 20)?.map(|all| format!("{what}: {all}")));
+            }
+            let took = seconds(ended).unwrap_or(since) - since;
+            facts.push(format!("it took {}", if took < 120 { format!("{took} seconds") } else { format!("{} minutes", took / 60) }));
+            out += &quote(&facts.join(" · "));
+            let others = "SELECT 1 FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2 AND e.at < ?3 LIMIT 1";
+            if self.conn.prepare_cached(others)?.exists([&node, began, ended])? {
+                out += "Somebody else wrote to it before it was done, so not all of this has to be about your work.\n";
+            }
+        }
+        if stand.state == "Answered" {
+            out += &format!("To ask back: `{program} reply {key} \"<words>\"`.");
+        }
+        Ok(format!("{}{}", out.trim_end(), self.without_credit(row, program)?))
+    }
+
+    /// Whether the session gave this report itself with `reply`, after the work began at `since` in seconds since 1970:
+    /// its last words were short, or that reply holds their beginning.
+    fn answered(&self, key: &str, since: i64, said: &str) -> Result<bool> {
+        let begins: String = said.chars().take(100).collect();
+        let sql = "SELECT 1 FROM follow_up WHERE thread = ?1 AND mark LIKE 'answers %' AND at >= ?2 AND (?3 OR instr(text, ?4) > 0)";
+        let short = said.chars().count() < 400;
+        self.conn.prepare_cached(sql)?.exists(params![key, since, short, begins])
     }
 
     pub(super) fn told_last(&self, session: &str, me: &str, program: &str) -> Result<String> {
@@ -540,6 +632,20 @@ impl Store {
             .filter(|states| !states.open.contains_key(node))
             .and_then(|mut states| states.blocked.remove(node)))
     }
+}
+
+/// Whether a command that the agent began in the background since `since`, in seconds since 1970, still runs. Only
+/// Claude Code and Copilot write that down. A look reads only what was added to the transcript since the last one.
+fn behind(node: &str, path: &Path, since: i64) -> bool {
+    static READ: LazyLock<Mutex<HashMap<String, Tasks>>> = LazyLock::new(Mutex::default);
+    let agent = Agent::of_source(&path.to_string_lossy());
+    if !matches!(agent, Agent::Claude | Agent::Copilot) || !path.exists() {
+        return false;
+    }
+    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Its session is open, so what runs belongs to the program that has it now.
+    let all = read.entry(node.into()).or_default().read(agent, path, Some(0)).unwrap_or_default();
+    all.iter().any(|task| task.state == State::Runs && task.began >= since)
 }
 
 pub(super) fn number(text: &str) -> Option<i64> {

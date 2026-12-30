@@ -228,7 +228,7 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     let other = lab.finished(&[]);
     another_agent_writes_into_the_turn(lab, &id, &other);
     let said = lab.read("said");
-    assert!(said.contains("Round up") && said.matches(" is over: Failed.").count() == 1, "{said}");
+    assert!(said.contains("Round up") && said.matches(" is over: Failed").count() == 1, "{said}");
     stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
     assert!(lab.live(&id).is_none(), "nobody needs the program any more");
     a_notice_starts_nothing(lab, &id, &other);

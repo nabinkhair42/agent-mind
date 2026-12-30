@@ -174,7 +174,7 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     says("b", "assistant", "I look.", 390);
     says("b", "assistant", "Done, password=zebrafish1", 380);
     open(&[("b", "Ready")], &[]);
-    let done = is(one, "Answered\n");
+    let done = is(one, "Answered: it seems done");
     assert!(
         done.contains("> it said last:\n>   Done, password=[secret")
             && !done.contains("I look.")
@@ -225,6 +225,8 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     is(exact, "Working\n");
     says("d", "assistant", "Both work", 200);
     store.borrow().conn.execute("INSERT INTO turn_time VALUES ('session:d', ?1, 100000, 1)", [now(199)]).unwrap();
+    is(exact, "Working\n");
+    open(&[("d", "Ready")], &[]);
     assert!(is(exact, "Answered\n").contains(">   Both work\n"));
 
     let away = tell("theirs");
@@ -235,7 +237,7 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     is(away, "Working: as far as known");
     says("@1/t", "assistant", "Looks good", 200);
     open(&[], &[]);
-    assert!(is(away, "Answered\n").contains(">   Looks good\n"));
+    assert!(is(away, "Answered: it seems done").contains(">   Looks good\n"));
 
     store.borrow().note_blocked(&[("Its folder is gone.".to_string(), vec!["session:d"])].into()).unwrap();
     let refused =
@@ -286,12 +288,9 @@ fn a_session_hears_once_what_came_of_its_work() {
     open(&[("a", "Working")]);
     let text = heard().remove(0);
     let begins = format!(
-        "Work b (session:b), end of tell:{asked} ({asked})\". Everything below is from them.\n\ntell:{asked} is over: Failed."
+        "Work b (session:b), end of tell:{asked} ({asked})\". Everything below is from them.\n\ntell:{asked} (Work b, session:b) is over: Failed: no answer."
     );
-    assert!(
-        text.contains(&begins) && text.contains("> state: Failed: no answer") && text.contains(FOR_AGENT),
-        "{text}"
-    );
+    assert!(text.contains(&begins) && text.contains(FOR_AGENT), "{text}");
     let next = claude_next(&store, "a", true).unwrap().unwrap();
     assert!(next.contains(r#""asUser":false"#) && next.contains(r#""now":true"#), "no person wrote it: {next}");
     assert_eq!(heard().len(), 1, "once");
@@ -327,6 +326,116 @@ fn a_session_hears_once_what_came_of_its_work() {
             && text.contains("read session:b`"),
         "{text}"
     );
+}
+
+#[test]
+fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_message() {
+    let dir = std::env::temp_dir().join(format!("agentmind-heard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let transcript = dir.join("b.jsonl");
+    let _ = std::fs::remove_file(&transcript);
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for (id, path) in [("a", "/x/a.jsonl".into()), ("b", transcript.to_string_lossy().into_owned()), ("c", "/x/c.jsonl".into())]
+    {
+        put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+        tx.execute(sql, [&path, id]).unwrap();
+    }
+    tx.commit().unwrap();
+    let store = std::cell::RefCell::new(store);
+    let now = |ago: i64| {
+        let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)";
+        store.borrow().conn.query_row(sql, [format!("{} seconds", -ago)], |r| r.get::<_, String>(0)).unwrap()
+    };
+    let count = std::cell::Cell::new(0);
+    let says = |session: &str, who: &str, text: &str, ago: i64| {
+        let (at, id) = (now(ago), format!("message:{}", count.replace(count.get() + 1)));
+        let mut store = store.borrow_mut();
+        let tx = store.conn.transaction().unwrap();
+        put_node(&tx, &id, "message", who, text, &at).unwrap();
+        put_edge(&tx, &id, "said_in", &format!("session:{session}"), &at).unwrap();
+        tx.commit().unwrap();
+    };
+    let open = |states: &[(&str, &str)]| {
+        let open = states.iter().map(|(id, state)| (format!("session:{id}"), state.to_string())).collect();
+        let waits = [("session:b".to_string(), "Wants to run ls".to_string())].into();
+        store.borrow().note_states(&States { open, waits, ..States::default() }).unwrap();
+    };
+    let tell = |to: &str| {
+        super::tell(&store.borrow(), &Homes::default(), Some("a"), "shop", to, "Round once", true).unwrap().0
+    };
+    let goes = |session: &str, number: i64, ago: i64| {
+        let text = queued(&store.borrow(), session).unwrap().into_iter().find(|q| q.id == number).unwrap().text;
+        store.borrow().conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
+        says(session, "user", &text, ago);
+    };
+    let ends = |session: &str, ago: i64| {
+        let sql = "INSERT INTO turn_time VALUES (?1, ?2, 1000, 1)";
+        store.borrow().conn.execute(sql, [format!("session:{session}"), now(ago)]).unwrap();
+    };
+    let row = |ago: i64, mut row: serde_json::Value| {
+        use std::io::Write;
+        row["timestamp"] = now(ago).into();
+        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(&transcript).unwrap();
+        file.write_all(format!("{row}\n").as_bytes()).unwrap();
+    };
+    let heard = || {
+        crate::tend(&store.borrow()).unwrap();
+        queued(&store.borrow(), "a").unwrap().into_iter().map(|one| one.text).collect::<Vec<_>>()
+    };
+    let state = |number: i64| {
+        let look = store.borrow().read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
+        look.lines().find_map(|line| line.strip_prefix("> state: ").map(String::from)).unwrap()
+    };
+
+    let (one, two) = (tell("b"), tell("c"));
+    goes("b", one, 300);
+    open(&[("a", "Ready"), ("b", "Needs you"), ("c", "Working")]);
+    let first = heard();
+    assert!(first.len() == 1 && first[0].contains("needs its person: Wants to run ls."), "at once: {first:?}");
+    assert_eq!(heard().len(), 1, "once for each question");
+
+    let call = serde_json::json!({ "type": "tool_use", "id": "c1", "name": "Bash", "input": { "command": "cargo test" } });
+    row(250, serde_json::json!({ "type": "assistant", "message": { "content": [call] } }));
+    let result = serde_json::json!({ "type": "tool_result", "tool_use_id": "c1", "content": "Running" });
+    row(249, serde_json::json!({ "type": "user", "message": { "content": [result] }, "toolUseResult": { "backgroundTaskId": "t1" } }));
+    says("b", "assistant", "The tests run", 240);
+    ends("b", 230);
+    open(&[("a", "Ready"), ("b", "Ready"), ("c", "Working")]);
+    assert_eq!(state(one), "Working: what it began in the background still runs");
+    assert_eq!(heard().len(), 1, "it is not over");
+
+    let words = "<task-notification><task-id>t1</task-id><status>completed</status></task-notification>";
+    row(100, serde_json::json!({ "type": "user", "origin": { "kind": "task-notification" }, "message": { "content": words } }));
+    says("b", "assistant", "All tests pass, and it is pushed.", 90);
+    ends("b", 80);
+    let reply = "INSERT INTO follow_up(session, text, told, thread, mark, at) VALUES ('a', 'All tests pass', 'session:b', ?1, ?2, unixepoch())";
+    store.borrow().conn.execute(reply, [format!("tell:{one}"), format!("answers tell:{one} (2)")]).unwrap();
+    goes("c", two, 60);
+    let long = "word ".repeat(2000);
+    says("c", "assistant", &long, 50);
+    ends("c", 40);
+    open(&[("a", "Ready"), ("b", "Ready"), ("c", "Ready")]);
+    let all = heard();
+    assert_eq!(all.len(), 3, "the question, the reply of b, and both ends in one message: {all:?}");
+    let end = all.iter().find(|text| text.contains("is over")).unwrap();
+    assert!(
+        end.contains(&format!("tell:{one} (Work b, session:b) is over: Answered."))
+            && end.contains("Its own report came in the exchange before this.")
+            && !end.contains("The tests run")
+            && end.contains(&format!("tell:{two} (Work c, session:c) is over: Answered."))
+            && end.contains("The rest: `")
+            && end.contains("it took"),
+        "{end}"
+    );
+    assert!(end.len() < long.len(), "the whole answer goes only up to 8000 letters");
+
+    let more = "INSERT INTO follow_up(session, text, told, thread, mark, at) VALUES ('b', 'And the docs', 'session:a', ?1, ?2, unixepoch())";
+    store.borrow().conn.execute(more, [format!("tell:{one}"), format!("goes on with tell:{one} (3)")]).unwrap();
+    open(&[("a", "Ready"), ("b", "Working")]);
+    assert_eq!(state(one), "Working: it reads your words after its present step");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
