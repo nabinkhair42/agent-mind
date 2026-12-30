@@ -33,6 +33,8 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
                                       because one in tell is answered late or never. You hear by itself what came of it
   agentmind tell --quiet <session> <text>  the same without that. A control room can also give --mode, --model and
                                       --effort, each with its value, before the session
+  agentmind tell --from <tell:42> <session> <text>  give that work again to another session, with what was done so far
+  agentmind tasks                     all work that your session gave, with its state and last words: free
   agentmind reply <ask:57> <text>     write in an exchange of your session: an answer, a question back, how far it is
   agentmind read <ask:57>             how far a question or work is, and what both said
   agentmind start [options] <task>    begin a new session, after your person said yes. What is left out is what they chose
@@ -72,6 +74,7 @@ fn run() -> Res<()> {
         "read",
         "ask",
         "tell",
+        "tasks",
         "reply",
         "start",
         "mode",
@@ -137,7 +140,7 @@ fn run() -> Res<()> {
             print!("{}", messaging::ask_session(&store, &homes, &caller, arg(1), &question, &messaging::COMMAND)?)
         }
         "tell" => {
-            let (mut at, mut back, mut choice) = (1, true, Choice::default());
+            let (mut at, mut back, mut choice, mut from) = (1, true, Choice::default(), String::new());
             loop {
                 let value = || Some(arg(at + 1).to_string());
                 at += match arg(at) {
@@ -148,6 +151,10 @@ fn run() -> Res<()> {
                     }
                     "--mode" => {
                         choice.mode = value();
+                        2
+                    }
+                    "--from" => {
+                        from = arg(at + 1).into();
                         2
                     }
                     "--model" => {
@@ -162,8 +169,14 @@ fn run() -> Res<()> {
                 };
             }
             let text = args.get(at + 1..).unwrap_or_default().join(" ");
+            let text = handed(&store, &caller, &text, &from)?;
             println!("{}", tell(&store, &folders, &caller, arg(at), &text, back, &choice)?)
         }
+        "tasks" => println!(
+            "{}\n\n{}",
+            mcp::QUOTES,
+            store.tasks(me.as_deref().unwrap_or_default(), &messaging::in_shell())?
+        ),
         "start" => {
             let (mut at, mut wanted) = (1, Wanted::default());
             while let Some(option) = arg(at).strip_prefix("--") {
@@ -331,7 +344,9 @@ fn act(folders: &Folders, name: &str, args: &mcp::Value, caller: &Caller) -> Res
         )?,
         mcp::TELL => {
             let back = args["quiet"] != true;
-            tell(&store, folders, caller, text("session")?, text("work")?, back, &chosen(args)?)?
+            let from = mcp::text(args, "from", false)?;
+            let work = handed(&store, caller, text("work")?, from)?;
+            tell(&store, folders, caller, text("session")?, &work, back, &chosen(args)?)?
         }
         mcp::START => {
             let mut wanted = Wanted { task: text("task")?.into(), ..Wanted::default() };
@@ -397,6 +412,14 @@ fn log(store: &Store, session: &str) -> Res<()> {
         println!("{}  {}{why}", event.at, event.line(title.as_deref()));
     }
     Ok(())
+}
+
+/// The words, and what was done so far in the work `from` that another session began, such as `tell:42`.
+fn handed(store: &Store, caller: &Caller, text: &str, from: &str) -> Res<String> {
+    Ok(match from {
+        "" => text.into(),
+        from => format!("{text}\n\n{}", store.task_so_far(from, caller.session.unwrap_or_default())??),
+    })
 }
 
 fn tell(

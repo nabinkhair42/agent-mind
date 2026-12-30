@@ -435,6 +435,15 @@ fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_me
     store.borrow().conn.execute(more, [format!("tell:{one}"), format!("goes on with tell:{one} (3)")]).unwrap();
     open(&[("a", "Ready"), ("b", "Working")]);
     assert_eq!(state(one), "Working: it reads your words after its present step");
+
+    let tasks = store.borrow().tasks("a", "agentmind").unwrap();
+    assert!(tasks.starts_with("0 need their person, 1 go on, 1 are over.\n\ntell:"), "{tasks}");
+    assert!(tasks.find(&format!("tell:{one} ")) < tasks.find(&format!("tell:{two} ")), "what goes on first: {tasks}");
+    assert!(tasks.contains("> last: word word"), "{tasks}");
+    assert_eq!(store.borrow().tasks("b", "agentmind").unwrap(), "You gave no session work in the last 7 days.");
+    let handed = store.borrow().task_so_far(&format!("tell:{two}"), "a").unwrap().unwrap();
+    assert!(handed.starts_with(&format!("This goes on with tell:{two}, which Work c (session:c) in the project")) && handed.contains("Its last words:\n> word"));
+    assert!(store.borrow().task_so_far(&format!("tell:{two}"), "b").unwrap().is_err(), "only the one that gave it");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

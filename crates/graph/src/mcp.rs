@@ -94,6 +94,7 @@ pub const CHANGE: &str = "change_session";
 pub const STOP: &str = "stop_session";
 pub const START: &str = "start_session";
 pub const ARCHIVE: &str = "archive_session";
+pub const TASKS: &str = "list_tasks";
 const ACTS: [&str; 7] = [ASK, TELL, REPLY, CHANGE, STOP, START, ARCHIVE];
 const WISH: &str = "add_wish";
 const WISHES: &str = "wishes";
@@ -152,6 +153,7 @@ fn call(store: &Store, program: &str, name: &str, args: &Value, me: &str) -> Res
             return store.wish_of_agent(text(args, "words", true)?, me).map_err(|e| e.to_string());
         }
         WISHES => store.read_wishes(me, text(args, "project", false)?),
+        TASKS => store.tasks(me, program),
         "search_knowledge" => store.search(text(args, "query", true)?, text(args, "project", false)?),
         _ => {
             let messages = if args["limit"].is_null() { None } else { Some(number(args, "limit", 30, 200)?) };
@@ -187,7 +189,7 @@ fn handle(store: &Store, program: &str, act: &Act, req: &Value) -> Result<Value,
             if ACTS.contains(&name) {
                 return Ok(acted(act, req, me.as_deref()));
             }
-            if !["recent_work", FIND, "search_knowledge", "read_session", EXCHANGE, WISH, WISHES].contains(&name) {
+            if !["recent_work", FIND, "search_knowledge", "read_session", EXCHANGE, WISH, WISHES, TASKS].contains(&name) {
                 return Err((-32602, format!("Unknown tool: {name}")));
             }
             Ok(told(call(store, program, name, &params["arguments"], &me.unwrap_or_default())))
@@ -249,6 +251,7 @@ fn tools() -> Value {
                 "session": {"type": "string", "description": "What the person called it, or its id."},
                 "work": {"type": "string", "description": "It gets these words and nothing of your conversation: what it is about, the goal, the files, the limits and what to hand back."},
                 "quiet": {"type": "boolean", "description": "True when you do not want to hear what came of it."},
+                "from": {"type": "string", "description": "The number of work that you gave another session, such as tell:42, when this one goes on with it. It gets what was done so far."},
                 "mode": mode, "model": model, "effort": effort}, "required": ["session", "work"]},
             "annotations": writes
         },
@@ -293,6 +296,12 @@ fn tools() -> Value {
                 "exchange": {"type": "string", "description": "Its number, such as ask:57 or tell:42."},
                 "words": {"type": "string"}}, "required": ["exchange", "words"]},
             "annotations": writes
+        },
+        {
+            "name": TASKS,
+            "description": "All work that your session gave others in the last 7 days, each with its state and last words, what needs a person first. Free.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": read_only
         },
         {
             "name": EXCHANGE,
@@ -343,7 +352,7 @@ mod tests {
             String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(replies.len(), 4);
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 14);
+        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 15);
         assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
         assert_eq!(replies[3]["error"]["code"], -32601);
     }

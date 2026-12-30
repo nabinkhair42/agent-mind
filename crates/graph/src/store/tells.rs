@@ -551,6 +551,91 @@ impl Store {
         self.conn.prepare_cached(sql)?.exists(params![key, since, short, begins])
     }
 
+    /// All work that the session `me` gave in the last seven days, with its state and last words: what needs its person
+    /// first, then what goes on, then what is over. Free.
+    pub fn tasks(&self, me: &str, program: &str) -> Result<String> {
+        if me.is_empty() {
+            return Ok("AgentMind cannot tell which session you are, so it cannot list your tasks.".into());
+        }
+        if !self.conn.table_exists(None, "follow_up")? {
+            return Ok("You gave no session work in the last 7 days.".into());
+        }
+        let sql = "SELECT id FROM follow_up WHERE told = 'session:' || ?1 AND sender IS NULL AND again IS NULL AND mark LIKE 'tell:%' AND at > unixepoch() - 7 * 86400 ORDER BY id DESC";
+        let numbers = self.conn.prepare_cached(sql)?.query_map([me], |r| r.get(0))?.collect::<Result<Vec<i64>>>()?;
+        let states = self.states()?;
+        let mut all = Vec::new();
+        for number in numbers {
+            let Some(row) = self.told_row(number)? else { continue };
+            let stand = self.stand(&row, states.as_ref())?;
+            let node = format!("session:{}", row.session);
+            let title = self.about(&node)?.map_or(String::new(), |(_, title, _)| title);
+            let mut out = format!("{TELL}{number} {} ({node}): {}\n", line(&title, 80), stand.says());
+            if let Some(began) = &stand.began {
+                let ended = stand.ended.clone().unwrap_or_else(|| "~".into());
+                if let Some(said) = self.said_last(&node, (began, &ended))? {
+                    out += &quote(&format!("last: {}", line(&clean(&said), 200)));
+                }
+                let facts: Vec<String> = [("commits", "committed"), ("files", "edited")]
+                    .into_iter()
+                    .map(|(what, rel)| Ok((what, self.names_since(&node, rel, (began, &ended))?.len())))
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter()
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(what, n)| format!("{n} {what}"))
+                    .collect();
+                if !facts.is_empty() {
+                    out += &quote(&facts.join(", "));
+                }
+            }
+            let order = match stand.state {
+                "Needs its person" => 0,
+                _ if !stand.over() => 1,
+                _ => 2,
+            };
+            all.push((order, out));
+        }
+        if all.is_empty() {
+            return Ok("You gave no session work in the last 7 days.".into());
+        }
+        all.sort_by_key(|(order, _)| *order);
+        let count = |n| all.iter().filter(|(order, _)| *order == n).count();
+        let head = format!("{} need their person, {} go on, {} are over.", count(0), count(1), count(2));
+        let list: String = all.into_iter().map(|(_, out)| out).collect::<Vec<_>>().join("\n");
+        Ok(format!("{head}\n\n{list}\nAll of one: `{program} read tell:<number>`."))
+    }
+
+    /// What was done so far in work that the session `me` gave, for another session that goes on with it: its state, the
+    /// commits, the files and the last words. Err with the reason when `me` did not give it.
+    pub fn task_so_far(&self, key: &str, me: &str) -> Result<std::result::Result<String, String>> {
+        let Some(number) = number(key) else { return Ok(Err(format!("{key} is no number of work, such as tell:42."))) };
+        let Some(row) = self.told_row(number)?.filter(|_| !me.is_empty()) else {
+            return Ok(Err(format!("There is no {key} of your session.")));
+        };
+        let mine = "SELECT 1 FROM follow_up WHERE id = ?1 AND told = 'session:' || ?2";
+        if !self.conn.prepare_cached(mine)?.exists(params![number, me])? {
+            return Ok(Err(format!("Your session did not give {key}.")));
+        }
+        let stand = self.stand(&row, self.states()?.as_ref())?;
+        let node = format!("session:{}", row.session);
+        let (title, project) = self.about(&node)?.map_or_else(Default::default, |(_, title, project)| (title, project));
+        let mut out = format!(
+            "This goes on with {key}, which {} ({node}) in the project {} began. Its state: {}.\n",
+            line(&title, 80),
+            line(&project, 80),
+            stand.says()
+        );
+        if let Some(began) = &stand.began {
+            let ended = stand.ended.clone().unwrap_or_else(|| "~".into());
+            for (what, rel) in [("Its commits", "committed"), ("The files it changed", "edited")] {
+                out += &self.since(&node, rel, (began, &ended), 40)?.map_or(String::new(), |all| format!("{what}: {all}\n"));
+            }
+            if let Some(said) = self.said_last(&node, (began, &ended))? {
+                out += &format!("Its last words:\n{}\n", quote(&clip(&clean(said.trim()), RESULT.0)));
+            }
+        }
+        Ok(Ok(out))
+    }
+
     pub(super) fn told_last(&self, session: &str, me: &str, program: &str) -> Result<String> {
         let last = "SELECT id FROM follow_up WHERE session = ?1 AND told = 'session:' || ?2 AND sender IS NULL AND again IS NULL AND (mark IS NULL OR mark LIKE 'tell:%') ORDER BY id DESC LIMIT 1";
         if me.is_empty() || !self.conn.table_exists(None, "follow_up")? {
