@@ -56,8 +56,8 @@ impl Line {
             .min_w_0()
             .gap(theme::TIGHT)
             .child(div().min_w_0().child(name))
-            // It gives way first.
-            .children(second.map(|second| div().min_w_0().flex_shrink(8.).text_color(quiet).child(second)));
+            // From no width it takes only what the name leaves, so the name is cut only when it alone does not fit.
+            .children(second.map(|second| div().flex_1().min_w_0().text_color(quiet).child(second)));
         let words = h_flex()
             .w_full()
             .min_w_0()
