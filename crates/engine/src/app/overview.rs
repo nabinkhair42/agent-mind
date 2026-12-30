@@ -169,7 +169,7 @@ impl App {
         let projects = graph::projects(&store.conn).map_err(text)?;
         let today = graph::today(&store.conn).map_err(text)?;
         let apart = apart(&computers, &removed, &near);
-        let (apart, sessions) =
+        let (apart, sessions): (Vec<_>, Vec<_>) =
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
         let mut approvals = messaging::approvals(&store).map_err(text)?;
         for near in near.iter().filter(|near| near.link.online()) {

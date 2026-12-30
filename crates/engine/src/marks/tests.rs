@@ -10,7 +10,7 @@ fn near(id: &str, link: Link, marks: &Marks) -> Near {
 }
 
 fn nowhere() -> PathBuf {
-    std::env::temp_dir().join("agentmind-marks-none")
+    std::env::temp_dir().join("agentmind-session-marks-none")
 }
 
 fn opened() -> Marks {
@@ -97,7 +97,7 @@ fn an_older_agentmind_keeps_its_own_and_a_removed_device_gets_nothing() {
 
 #[test]
 fn what_the_window_kept_before_goes_to_the_device_with_the_session_once() {
-    let dir = std::env::temp_dir().join(format!("agentmind-marks-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("agentmind-session-marks-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let before =
         r#"{"names":{"session:a":"Mine","session:@1/b":"Theirs","session:@7/c":"Gone"},"archived":{"session:a":5}}"#;

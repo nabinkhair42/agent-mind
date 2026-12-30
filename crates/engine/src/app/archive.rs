@@ -49,9 +49,9 @@ impl App {
         // Asked twice, it must not bring the session back. The clock of another device can be ahead of this one.
         if !overview.marks.as_ref().is_some_and(|marks| marks.archived.contains_key(node)) {
             self.mark(node, Marked::Archived(Some(crate::marks::now_s().max(session.at))))?;
+            let store = self.graph()?.store();
+            messaging::note(&store.conn, node.trim_start_matches("session:"), What::Archived, "");
         }
-        let store = self.graph()?.store();
-        messaging::note(&store.conn, node.trim_start_matches("session:"), What::Archived, "");
         Ok("It is in the archive now. Nothing was deleted, and it comes back when something happens in it.".into())
     }
 }

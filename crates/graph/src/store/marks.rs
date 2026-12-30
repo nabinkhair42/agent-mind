@@ -54,7 +54,7 @@ impl SessionMark {
 
     pub fn tidy(mut self) -> Self {
         if let Marked::Name(Some(name)) | Marked::Project(Some(name)) = &mut self.marked {
-            *name = clean(name).into_owned();
+            *name = clean(name);
         }
         self
     }
