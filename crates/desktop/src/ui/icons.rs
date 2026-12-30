@@ -45,6 +45,8 @@ gpui_kit::assets::icon_assets!(
         FileDiff,
         FileBraces,
         FileCode,
+        FileMusic,
+        FilePlay,
         FileText,
         FolderDown,
         FolderGit2,
@@ -95,6 +97,8 @@ gpui_kit::assets::icon_assets!(
         UnfoldVertical,
         Unplug,
         Wrench,
+        Volume2,
+        VolumeX,
     ]
 );
 

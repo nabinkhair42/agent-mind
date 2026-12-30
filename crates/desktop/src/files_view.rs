@@ -611,6 +611,7 @@ mod tests {
             })
         };
         files.update_in(cx, |files, window, cx| {
+            files.width = px(900.); // It is measured with the next frame, which never comes in a test.
             files.show(Some(Root::Here(folder)), window, cx);
             files.refresh(window, cx);
             files.open(".env".into(), None, window, cx);

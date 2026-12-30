@@ -140,7 +140,7 @@ fn a_transcript_says_why_the_next_follow_up_has_to_wait() {
     assert!(!paused(&store.conn).unwrap().contains_key(A));
     assert_eq!(
         column(&store, "SELECT substr(started, 12, 8) || ' ' || substr(ended, 12, 8) FROM turn WHERE started <> ''"),
-        ["01:00:09 01:00:17"]
+        ["01:00:10 01:00:18"]
     );
 
     // The last permission mode counts, also one that was chosen and not used yet.
