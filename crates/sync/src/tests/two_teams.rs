@@ -273,13 +273,21 @@ async fn a_removed_computer_comes_back_also_when_its_first_two_tries_are_lost() 
     let old = ana.id();
     ben.remove(&old).await.unwrap();
     let open = invite(&ben);
-    // Ben gives up on each try after `KNOCK_WAIT`, and ana waits up to two seconds between two. So this ends in the third.
+    // Ben gives up on each try after `KNOCK_WAIT`, and ana has a third one. Each try holds a place at ben's door until then.
     let busy = ben.admitting.lock().await;
     let joins = tokio::spawn({
         let ana = ana.clone();
         async move { ana.join(&open).await.map_err(|e| e.to_string()) }
     });
-    sleep(Duration::from_millis(9500)).await;
+    let places = ben.joining.available_permits();
+    for _ in 0..2 {
+        for at_the_door in [true, false] {
+            while (ben.joining.available_permits() < places) != at_the_door {
+                assert!(!joins.is_finished(), "it has tries left");
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
     assert!(ana.id() == old, "nobody has told it yet that it needs a new key");
     drop(busy);
     assert_eq!(joins.await.unwrap().as_deref(), Ok("ben"));
