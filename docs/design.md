@@ -66,7 +66,7 @@ Only our mark moves. A ring turns only in a button or a toast, for a wait of sec
 
 **Toasts** are for a result that the page does not show, and for nothing else. "Done" goes after five seconds, or ten when it has a button, but waits under the pointer, under the keyboard and while another app is in front. "Failed" stays until it is closed. The button is grey, because blue belongs to the page. It stands below the words and begins where the title does. A line of 2 px along the bottom edge, in the accent, shows the time that is left and stands still while the toast waits. One that has a button or stays has no line, and nobody has one who asks the system for less motion.
 
-**Notifications of the system** name the session, what happened and the project. **Never what the agent said or wants to run**, because a locked screen shows it too. One comes when a session stayed that way for two seconds. None comes for a sub-agent, a teammate's session, a turn that the person stopped, or what was so before AgentMind saw it. "Needs you" comes only while another app is in front. The system is asked for its permission with the first one, not at the start.
+**Notifications of the system** name the session, what happened and the project. **Never what the agent said or wants to run**, because a locked screen shows it too. One comes when a session stayed that way for two seconds. Sessions of connected devices have them too. None comes for a sub-agent, a turn that the person stopped, or what was so before AgentMind saw it. "Needs you" comes only while another app is in front. The system is asked for its permission with the first one, not at the start.
 
 **Loading.** After 150 ms a page shows its shape. A shorter wait shows nothing.
 

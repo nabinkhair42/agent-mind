@@ -41,7 +41,8 @@ On a Mac and on Windows, AgentMind then updates itself, and takes only what is s
 **This is an early version.** One person uses it every day on a Mac and a Windows PC. Most of it was tested with made-up sessions and stand-in agents.
 
 - **Never tried by a person:** Linux on a real desktop, two computers in different houses, and most of what agents do with each other in real sessions. [The product page](docs/product.md) says so line by line.
-- **Everyone in a team sees everything the team shares.** Secrets are taken out before anything is stored, but no filter finds every secret. Connect only with people you trust.
+- **Whoever you connect can do everything on your computer**: see your sessions, run agents, open a terminal, delete sessions. Connect only your own computers, and those of people whom you would let sit at yours. You can disconnect or remove one at any time.
+- Secrets are taken out before anything is stored, but no filter finds every secret.
 - **Not there:** a Mac with an Intel chip, Windows on ARM, phones.
 
 Something is wrong? [How to report it](CONTRIBUTING.md#report-a-fault)

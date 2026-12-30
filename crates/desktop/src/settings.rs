@@ -1,6 +1,6 @@
 use crate::app::{
     AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Reply, Step,
-    Why, loads_alone, program,
+    WHOLE, Why, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
 use crate::import::{Import, Imported, Unread};
@@ -175,10 +175,6 @@ pub fn searching(Search { found, waited, blocked }: Search) -> &'static str {
         false => "No device found yet. Use an invite instead.",
     }
 }
-
-/// It stands beside every way to connect, because nothing asks again later (ADR 0045).
-pub const WHOLE: &str =
-    "Whoever you connect can do everything on this computer: open a terminal, run agents, delete sessions.";
 
 /// `here` and `there` are the sizes of the two teams, where 1 is no team, and `removed` how many this one ever removed.
 pub fn sharing(here: usize, there: usize, removed: usize) -> String {

@@ -16,13 +16,13 @@
 
 - **Each commit says how far it went**, as git knows it without the network: "On GitHub" or "Only on this device", and without a remote on GitHub "Pushed" or "Not pushed". One that git does not find any more says nothing.
 - An open commit, agent or file has the same row on top: back, its title, and what is short and matters.
-- **Files** is the session's folder as a tree, to read only. What git ignores is dimmed, never `.git`: an ignored folder is read once it is open, and the filter finds such a file only by its whole name. In a file whose name says that it can hold keys, such as `.env`, every value is covered. "Show the values" uncovers them on this device only, until the file is out of sight ([decision 0044](../adr/0044-covered-values-can-be-seen.md)). Markdown shows as in the conversation, but at a named line the source comes first. On a teammate's device neither what git ignores nor files that can hold keys are there.
+- **Files** is the session's folder as a tree, to read only. What git ignores is dimmed, never `.git`: an ignored folder is read once it is open, and the filter finds such a file only by its whole name. In a file whose name says that it can hold keys, such as `.env`, every value is covered. "Show the values" uncovers them on this device only, until the file is out of sight ([decision 0044](../adr/0044-covered-values-can-be-seen.md)). Markdown shows as in the conversation, but at a named line the source comes first. On another device nothing outside of the folder of the session opens.
 - **A video or a sound file plays there** with the player of the system ([decision 0043](../adr/0043-the-players-of-the-systems.md)), and never by itself. Space plays and pauses, and the left and right arrows go five seconds. It ends when another file, the list in place of the file, another tab or another session is shown. Where it cannot play, one line says why, with "Open in your usual app". One on another device plays only there, and one line says so.
 - **Agents** lists those that work on top, with what they do now. Finished ones are one row that opens. One without a recorded end is "unfinished", never "unknown". An agent's instructions stand in a grey box, "From the session", because no person wrote them. It takes no follow-ups.
 
 ## Terminal
 
-The person's own shell and nothing else ([decision 0023](../adr/0023-terminal.md)). The 16 colors have a set for each look, all readable. Bold is brighter, not thicker. After the last `exit` the panel goes back to Changes. A shell that cannot start says so with "Try again". Run types into the terminal in front when its prompt is empty, and else opens one more. For a session on another device of the person a line says "On" with its name ([decision 0035](../adr/0035-a-terminal-on-my-other-device.md)).
+The person's own shell and nothing else ([decision 0023](../adr/0023-terminal.md)). The 16 colors have a set for each look, all readable. Bold is brighter, not thicker. After the last `exit` the panel goes back to Changes. A shell that cannot start says so with "Try again". Run types into the terminal in front when its prompt is empty, and else opens one more. For a session on another device a line says "On" with its name ([decision 0035](../adr/0035-a-terminal-on-my-other-device.md)).
 
 ## Talks
 
@@ -34,7 +34,7 @@ A person asks something about the session, also while it works, and a copy of it
 
 ## Wishes
 
-What the session does next, by itself, once it is done ([decision 0041](../adr/0041-wishes-of-a-session.md)). It is on the page of every session of the person's own devices, not of a teammate's, and not on New task.
+What the session does next, by itself, once it is done ([decision 0041](../adr/0041-wishes-of-a-session.md)). It is on the page of every session, also on another device, and not on New task.
 
 - The top line says in one sentence what happens next, or what the list waits for. Beside it are a pause, which is remembered, and the plus. Where nothing can be sent, the line has the reason of the prompt box.
 - "Next" stands on the row that goes next. A click edits a row in its place, and Escape leaves it as it was. While the next one is edited, the list waits. Rows move by dragging, or with Alt and the arrows. A right click has "Start as a new task" and in red Delete, which has Undo.
@@ -46,5 +46,5 @@ What the session does next, by itself, once it is done ([decision 0041](../adr/0
 
 ## Background and Context
 
-- **Background** has what the agent runs beside its work: "Running" with a button that ends a command, and "Finished" with what each printed. One that cannot be ended alone has no button, and says why. For an agent that does not tell, one sentence stands in place of the list. It is there for the person's own other device too, and not for a teammate's session.
+- **Background** has what the agent runs beside its work: "Running" with a button that ends a command, and "Finished" with what each printed. One that cannot be ended alone has no button, and says why. For an agent that does not tell, one sentence stands in place of the list. It is there for sessions of other devices too.
 - **Context** shows how full the window is, a map of its parts, and what each answer added. It is the one place with a color for each kind, because nine greys cannot be told apart. The colors are tested for people who do not see every color, a name stands with each, and red is not among them, because it means an error. One sentence says that the total is the agent's and the parts are worked out.

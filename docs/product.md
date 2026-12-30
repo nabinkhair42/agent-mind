@@ -35,7 +35,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - Sub-agents with their task, state, conversation and files, for all but Antigravity.
 - Commands in the background, with a button that ends one, for every provider that tells of them, also on the person's other device.
 - All changed files in one scroll: since the branch left the default one, uncommitted, or against another branch. When the folder is gone or has no git, the changes of the session alone. *"Compare against" was not tried between two real devices.*
-- The session's commits, with whether each is on GitHub, and its folder as a tree with each file to read, also on another computer, and with what git ignores on the person's own devices. [What a teammate gets](adr/0024-files-for-teammates.md).
+- The session's commits, with whether each is on GitHub, and its folder as a tree with each file to read, also on another computer and with what git ignores.
 - Videos and sound files of this device play in Files, [with the player of the system](adr/0043-the-players-of-the-systems.md). *Tried on a Mac with an MP4, a video filmed sideways and an MP3. Never played on Windows and Linux.*
 - [A terminal](adr/0023-terminal.md) with the person's own shell, also [on their other device](adr/0035-a-terminal-on-my-other-device.md). *Not tried on Windows and Linux, nor between two real devices.*
 - Run at a block of shell code in an answer: it runs in that terminal, and the agent hears the result. *Tried with zsh and bash 3.2; fish, PowerShell and newer bash were not run.*
@@ -72,10 +72,10 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Side chat: a person asks a session on the side, also with `/btw`, and a copy answers. It takes pictures and text files. *Tried with stand-ins only.*
 - Read a session for free, and find one by what a person calls it.
 - Give a session work with `agentmind tell`, and hear by itself what came of it. It goes into the running turn where the agent can take it. When the account is known to be at its limit it sends nothing, and says until when. *Not tried with a real limit.*
-- [The control room](adr/0038-the-control-room.md): one session leads the person's others, in every mode and on every own device. Only a click gives the role. It puts finished sessions away with `agentmind archive`, as every session can with those that it began. *Tried with made-up sessions.*
+- [The control room](adr/0038-the-control-room.md): one session leads the others, in every mode and on every connected device. Only a click gives the role, on any of them. It puts finished sessions away with `agentmind archive`, as every session can with those that it began. *Tried with made-up sessions.*
 - [An agent starts a session](adr/0039-an-agent-starts-a-session.md) with `agentmind start`, after the person saw the task and said yes.
 - [Tasks that a session suggests](adr/0042-suggested-tasks.md) are cards in its conversation, with "Start session" and "Start all", and then say what each started session does. Those of Claude's app are read from its transcript. *Tried with stand-ins only.*
-- [A session works through its own wish list](adr/0041-wishes-of-a-session.md): when a turn ended well, the top wish goes to it by itself. The person can change, pause and reorder the list on all of their devices. An agent can add one with `agentmind wish`, which starts only after the person allowed it. The field of a wish takes pictures, files, sessions and the agent's commands as the prompt box does. *Tried with stand-ins only, never with a real session.*
+- [A session works through its own wish list](adr/0041-wishes-of-a-session.md): when a turn ended well, the top wish goes to it by itself. A person can change, pause and reorder the list on all connected devices. An agent can add one with `agentmind wish`, which starts only after the person allowed it. The field of a wish takes pictures, files, sessions and the agent's commands as the prompt box does. *Tried with stand-ins only, never with a real session.*
 
 *All of this was tested with stand-ins and made-up devices, not between real sessions.*
 
@@ -85,7 +85,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Stores messages, commits, edited files and projects. A secret filter cleans everything before that, and cleans an older graph again when it improves.
 - Answers agents through MCP.
 - Goes on without a window, and as `agentmind run` without a screen. *Not tried on a real Windows computer.*
-- Usage: tokens by time, type, agent, account and model, what they would cost at API prices, and what is left of each subscription on every device. *The names and limits of added accounts on another device come with issue 77; not tried with two real devices.*
+- Usage: tokens by time, type, agent, account and model, what they would cost at API prices, and what is left of each subscription on every device. *Not tried with two real devices.*
 - Diagnostics: what AgentMind did for each session in the last 14 days, without any words of a conversation.
 - Keeps the computer awake while an agent works, when the person turns that on. *Not tried on Windows and Linux.*
 
@@ -93,7 +93,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 - Computers [connect directly](adr/0004-direct-team-sync.md) and encrypted, with a six-digit code on one network or an invite from far away. Used between a Mac and a Windows PC on one network. *Through a relay it was tried only on one computer.*
 - See sessions on another computer, send to them, stop them, and start tasks there.
-- ["My device"](adr/0017-my-other-computer.md): what comes from it counts as typed here.
+- [A connected device can do everything here](adr/0045-one-kind-of-connected-device.md) that a person can do at this one: write, answer, stop, delete, copy and change a session, open a terminal, switch the account, and give or allow the control room. *Tried with made-up devices only, and not yet: names, pins, archive and unread are still of each device.*
 - Disconnect and reconnect a computer, or remove it for good.
 - Follow-ups for a computer that is off wait for 7 days.
 
@@ -118,7 +118,7 @@ Tried on 30 December 2026 with two real packages, a key for the test and a list 
 
 ## Limits we accept
 
-- **Everyone in a team sees everything the team shares.** There are no roles and no private sessions.
+- **Everyone in a team can do everything on its computers**, and sees everything there that AgentMind shows. There are no roles and no private sessions. Files open only below the folder of a session, but a terminal is not held there.
 - **The secret filter cannot recognize every secret**, and cannot read a picture or a file.
 - The graph can miss files that an agent changed through shell commands, and commits whose message is not in the command.
 - **Quitting AgentMind ends the turns that it runs.** Closing the window does not. Those of Claude Code and Codex go on at the next start.

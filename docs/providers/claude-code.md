@@ -90,7 +90,6 @@ The names of the requests are in the types of the Agent SDK 0.3.358 (`sdk.d.ts`)
 - **Two programs can write into one session.** `--resume` refuses only one that runs in Claude Code's own background. So AgentMind looks into the list first, and ends its own free program when the person opens the session in a window.
 - **`-p` does not ask whether a folder is trusted**, and starts the project's hooks and servers all the same ([documentation](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder)). AgentMind refuses such a folder, by `hasTrustDialogAccepted` in `.claude.json`. A worktree is trusted when its main checkout is.
 - **Limits given as options are lost** when a session from a terminal goes on: after `--disallowedTools Bash` it has Bash again. The mode still decides whether it asks. Nothing documented says what the options were, so AgentMind cannot tell the person. Rules in a settings file stay. A session from the background keeps its options, from `respawnFlags` in `jobs/<short id>/state.json` (not documented). When that cannot be read, AgentMind does not start the session.
-- Because of those lost limits, a teammate's follow-up goes on in `default` when the session was in `acceptEdits` or `auto`.
 - **Silence:** nothing for ten minutes, no tool and no question means that the turn failed. AgentMind ends the program.
 
 ## Stop

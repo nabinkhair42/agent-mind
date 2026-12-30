@@ -179,7 +179,7 @@ Kept first, on this computer: a session in its own project, also after it has fi
 _Avoid_: Favorite, starred
 
 **Moved**:
-Shown in another project than that of its folder, because a person chose it, on this computer. Its folder, its agent, new tasks from it and what teammates see stay with its own project.
+Shown in another project than that of its folder, because a person chose it, on this computer. Its folder, its agent, new tasks from it and what other computers see stay with its own project.
 _Avoid_: Reassigned, relocated
 
 **Archived**:
@@ -270,7 +270,7 @@ The part of the session view with the tabs beside the conversation, such as Chan
 _Avoid_: Drawer, inspector
 
 **Terminal**:
-The person's own shell in the folder of a session, on this device or on another one of theirs. No agent uses it. A session hears only what a command of the button Run printed.
+The person's own shell in the folder of a session, on this device or on a connected one. No agent uses it. A session hears only what a command of the button Run printed.
 _Avoid_: Console, command line
 
 ### Team
@@ -279,12 +279,12 @@ _Avoid_: Console, command line
 A machine that runs agents and AgentMind. Every session belongs to exactly one computer. The window calls it a device.
 _Avoid_: Node, host
 
-**My device**:
-Another computer that the person here called their own. What it sends counts as typed here.
-_Avoid_: Trusted computer, paired
+**Connected device**:
+Another computer of the team that this one is connected with. There is one kind: its person can do everything here that can be done at this one.
+_Avoid_: My device, own device, trusted computer, teammate's device, paired
 
 **Team**:
-The computers that share one knowledge graph. Everyone in a team sees all of it.
+The computers that share one knowledge graph. Everyone in a team sees all of it, and can do everything on each of its computers.
 _Avoid_: Organization, group
 
 **Invite**:

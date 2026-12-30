@@ -1,5 +1,7 @@
 # An account of a provider is a folder of its own
 
+> Changed by [decision 0045](0045-one-kind-of-connected-device.md): names, addresses and limits of all accounts go to the connected devices, and a task or a session there can use any of them.
+
 People can have a work login and a personal login with the same provider. AgentMind gives each added account a folder of its own. It selects that folder with `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. [Provider settings](../providers/README.md) can override where credentials and state come from.
 
 Changed on 29 December 2026: a Claude Code session goes on with another account as the same session, and AgentMind remembers its account ([decision 0033](0033-the-same-session-under-another-account.md)). On the same day Codex followed, and Copilot in a terminal and Grok Build got several accounts ([decision 0040](0040-the-same-session-for-every-provider.md)).

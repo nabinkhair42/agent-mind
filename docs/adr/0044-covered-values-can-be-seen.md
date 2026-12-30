@@ -1,5 +1,7 @@
 # The person can see the values of a file with keys
 
+> Changed by [decision 0045](0045-one-kind-of-connected-device.md): every connected device sees the names in such a file, and none sees the values.
+
 Files also shows what git ignores, and so `.env`. All text goes through the filter for secrets before it is shown, but whoever opens their own `.env` often wants to read a value.
 
 - **First every value is covered,** also a harmless one, in each file whose name says that it can hold keys (`covered` in `crates/engine/src/files.rs`). The filter knows only some forms of a secret.

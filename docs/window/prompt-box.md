@@ -37,7 +37,7 @@ One small button with the same words wherever only the program that has the sess
 - One that another program kept out says "Open in Claude's app on this Mac", with "Send it there" and "Continue here". The first is there only where that program takes words. All that fail for this reason fail alike, and none waits behind another. A message is for one account only when the person chose the account with it ([decision 0033](../adr/0033-the-same-session-under-another-account.md)), and then its name stands there.
 - **The first one that waits says what keeps it**, when nothing else on the tray does: "Waits until Claude and its 2 agents are done", or "You stopped Codex" with "Continue".
 - The pictures of a message stand small in its row, also in a failed one and in one for another device. A click opens them large, with the arrows of the viewer for all of that message. From the fifth on, the last tile says how many more there are.
-- Edit is dimmed when a teammate wrote it, when it holds a hidden secret, and once it may have left for another device.
+- Edit is dimmed when it came from another device, when it holds a hidden secret, and once it may have left for another device.
 - Rows that surely wait here can change places, by dragging or with Alt and the arrows.
 - **While the agent works, Enter puts the message into the queue, and Cmd or Ctrl+Shift+Enter sends it into the running turn**, where the agent can take it. Settings > General can turn the two around. From an empty box those keys send the first one that waits, and each row has "Send now". It is the same for a session on another device. A command, and a text with another mode, always wait. So does one with another model, except where [the running turn takes it](../agents.md#models-and-efforts) ([decision 0007](../adr/0007-send-now.md)). What another session of the person writes goes there by itself, or stands first.
 - A message that an agent took and never answered comes back here in red.
@@ -47,7 +47,7 @@ One small button with the same words wherever only the program that has the sess
 - A card at the top of the tray says who wants what and where, with the whole command, and Deny, "Allow for this session" and Allow. Above the middle one stands what it allows, in the agent's own rule.
 - A question in words shows each choice as a card, and own words last. A click answers a single question at once. Several are sent together with "Send answers". What was chosen stays when the person leaves the session.
 - A plan stands with its ways to go on, and own words there mean "Keep planning".
-- **Blocked:** when the agent's own check stopped something, a card says "Auto mode blocked this", with the whole command, the reason, "Leave it" and "Allow once". "Allow once" is a message of the person and stands in the conversation. Where not all was shown, or the session is a teammate's, there is only "Leave it".
+- **Blocked:** when the agent's own check stopped something, a card says "Auto mode blocked this", with the whole command, the reason, "Leave it" and "Allow once". "Allow once" is a message of the person and stands in the conversation. Where not all was shown, there is only "Leave it".
 - "Answer it in …" is there only when the buttons are not.
 
 ## Lists, chips and pictures
@@ -62,7 +62,7 @@ One small button with the same words wherever only the program that has the sess
 ## Earlier messages
 
 - **Up before the first letter brings back what the person wrote before**, the latest first, and Down goes forward to what they were writing. Everywhere else, and while a list is open or an input method composes a word, the arrows do what they always do. Down also works from the end of an earlier message, as in Codex.
-- Only their own words count, in this session and those that it goes on with, also from another device or the provider's program. Not those of an agent, a teammate or AgentMind, such as "Continue" and "Allow once", nor a wish that ran by itself. Another device does not say which wishes did, so those of a session there come back too.
+- Only their own words count, in this session and those that it goes on with, also from another device or the provider's program. Not those of an agent or AgentMind, such as "Continue" and "Allow once", nor a wish that ran by itself. Another device does not say which wishes did, so those of a session there come back too.
 - On New task they are the first messages of the latest 100 sessions of the chosen project.
 - **Nothing written is lost.** The draft waits while an earlier message stands in the box. Who changes that one or sends it finds the draft with Up, also after a restart.
 - Enter sends with what is chosen now, not with the model or the mode of then.

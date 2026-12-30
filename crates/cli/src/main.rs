@@ -3,7 +3,7 @@ use agentmind::models::Choice;
 use agentmind::store::{self, Act, Store};
 use agentmind::{accounts, mcp};
 use agentmind_engine::Folders;
-use agentmind_engine::app::{App, only_nearby};
+use agentmind_engine::app::{App, WHOLE, only_nearby};
 use agentmind_messaging::{self as messaging, Caller, Wanted};
 use std::path::Path;
 use std::time::Duration;
@@ -238,12 +238,13 @@ fn work(folders: Folders, command: &str, words: &str) -> Res<()> {
                 eprintln!("agentmind: {limit}");
             }
             eprintln!("agentmind: use this invite on one other computer within ten minutes: agentmind join <invite>");
+            eprintln!("agentmind: {WHOLE}");
         }
         "join" => match engine.join(words)? {
             name if team.iter().any(|peer| peer.name == name) => {
                 eprintln!("agentmind: found {name} again, which is in your team already")
             }
-            name => eprintln!("agentmind: joined the team of {name}"),
+            name => eprintln!("agentmind: joined the team of {name}. {WHOLE}"),
         },
         _ => {}
     }

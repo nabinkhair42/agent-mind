@@ -47,7 +47,6 @@ The recordings of the real 0.180.0 are in `crates/messaging/tests/real/codex-0.1
 - **`thread/resume` forgets a sandbox without a name**, except the read-only one ([source](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/persisted_resume_settings.rs)). It would take that of the person's settings, which can allow more. So AgentMind compares the answer with the last `turn_context` and says the old one again. Folders that were added to it are lost.
 - What the page cannot show whole is refused: tools of MCP servers that want a yes, wider rights for a whole turn, input for a running command, and secrets. Nobody else has the session open, so it would wait for ever.
 - **Without a connection Codex tries for ever.** AgentMind shows its words, "Reconnecting... 2/5", and only the person ends the turn.
-- A teammate's task has the approval rule `never`: what its sandbox does not allow fails. Their follow-ups get a program of their own, so that nothing counts for them which the person allowed for the session.
 - Our program holds the session's lock too. For up to thirty seconds after a turn no other program can go on with it.
 - A session that `codex exec` began has the approval rule `never`, and asks nothing until the person chooses a mode.
 - In a folder that is not trusted, a task without a mode can only read. That a new worktree counts as trusted with its main checkout was not tried.

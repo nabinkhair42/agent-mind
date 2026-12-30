@@ -12,7 +12,7 @@
 - No step shows the raw name of a tool that we know. Tools of other programs keep their name.
 - What an agent does with other sessions reads as that: "Asked **Fix the cart**", "Gave work to", "Answered", "Looked at", "Looked for". A small sign with two arrows opens the exchange in the tab Talks. The name is a link when only one session has it. An id is never shown.
 - **A message from another agent session is no bubble**, because no person wrote it: one quiet line, "Message from **Fix the cart**: …", which opens.
-- What a teammate sent shows only its words, and "From" with the name. The note that the agent reads above them never shows.
+- What a person sent from another device stands there like their own words. Only messages that AgentMind before 0.9.0 sent have "From" with the name.
 - A line goes through the conversation where another provider or another model goes on: "Opus 5.5 goes on from here". When something other than AgentMind changed the model, it says "(changed outside AgentMind)".
 - Another mode from the control room is one quiet line: "Mode: Auto, by Fix the cart".
 - **Tasks that the session suggests** stand in one card below that answer: "2 suggested tasks". The title opens the brief as plain text, and how it would start. Once started, the row says what that session does, with the mark of its agent, and a click opens it. One that nobody can start any more says why, and one that was dismissed is gone ([decision 0042](../adr/0042-suggested-tasks.md)).
@@ -24,7 +24,7 @@
 What matters about the session in one place. The button with the sign of a list, left of the one for the right panel, shows and hides it. It is hidden at first, and the choice is remembered for all sessions.
 
 - **While the right panel is closed it is a column** at the right edge, with one line at its left. **Beside an open right panel, and in a narrow window, it is a card** that floats at the top right of the conversation, never over the prompt box. A click outside leaves the card, and Escape or the button closes it. It is not there on New task, nor while the conversation is out of sight.
-- **A section or a row without content is not there.** Only the account says why nobody knows it: one login for the device, not asked yet, removed, or on another device, because names of accounts never leave theirs ([decision 0029](../adr/0029-several-accounts.md)). More than three rows of a kind end with "Show more".
+- **A section or a row without content is not there.** Only the account says why nobody knows it: one login for the device, not asked yet, removed, or on another device that does not say it, such as one with an older AgentMind ([decision 0029](../adr/0029-several-accounts.md)). More than three rows of a kind end with "Show more".
 - **Session:** the agent with its model, the account, the device, the project with its folder, and the branch. "Switch" lists every other account and chooses it for the next message, as the menu of the prompt box does. It sends nothing, and is there only when another account can go on.
 - **Usage:** how full the context window is, and what is left of the subscription, in the words of the page Usage.
 - **Changes:** the size that the tab Changes has, so it follows the choice there, and the commits that did not go to GitHub yet.
@@ -46,7 +46,7 @@ What matters about the session in one place. The button with the sign of a list,
 
 ## Edit and branch
 
-- **Edit** is a pencil below the person's own message. A box takes the place of the bubble and says: "The chat goes on from here in a new session. This one keeps its later messages." What was typed stays until Cancel. It is dimmed for a message with a hidden secret and for one that the graph has only in part. A teammate's words have none.
+- **Edit** is a pencil below the person's own message. A box takes the place of the bubble and says: "The chat goes on from here in a new session. This one keeps its later messages." What was typed stays until Cancel. It is dimmed for a message with a hidden secret and for one that the graph has only in part.
 - **Branch in new chat** stands in "…" below an answer, only for an agent whose sessions can be forked.
 - Fork and branch open New task and send nothing before the person does.
 

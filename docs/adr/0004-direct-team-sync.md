@@ -1,5 +1,7 @@
 # Computers in a team connect directly
 
+> Changed by [decision 0045](0045-one-kind-of-connected-device.md): every connected device can do everything on the others, also with pictures and files.
+
 Computers in a team exchange the knowledge graph directly through iroh, encrypted from one computer to the other, and every computer keeps a full copy. A central server would be simpler to reason about, but someone would have to run it, pay for it and be trusted with everybody's conversations.
 
 ## Who may write what

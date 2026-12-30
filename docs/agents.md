@@ -92,7 +92,7 @@ Who may answer is in [decision 0019](adr/0019-answer-a-question.md), and what ca
 
 - **The list of commands comes from the agent, never from folders.** Plugins, settings and versions change what a session has. Names and descriptions are untrusted text.
 - Inside a text a `/name` is only words. Claude Code uses the skill by itself, and for Codex the window writes `$name`.
-- A new task begins with a command only when the person typed it at this computer. A teammate's session offers none.
+- A new task begins with a command only when a person typed it. Another device lists those of its sessions and folders, and looks again when one arrives.
 - A picture is copied ([decision 0011](adr/0011-pictures-for-an-agent.md)). OpenCode, Copilot, the agents of the protocol and Claude Code on the direct line get the picture itself. Codex and an open Claude Code get its path. A command has no place for a picture, so there it is always the path.
 
 ## Models and efforts

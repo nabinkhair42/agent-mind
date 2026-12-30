@@ -19,7 +19,7 @@ AgentMind uses its own messages over iroh between computers, MCP between an agen
 | Which agents | its own sessions | every provider that takes follow-ups |
 | On one computer | a socket with an undocumented format | the queue |
 | Between computers | Anthropic's servers and a claude.ai login | our own encrypted connection, also between accounts |
-| A busy session | reads it between two tools | the same where its agent can, else it comes first after the turn. A teammate's waits |
+| A busy session | reads it between two tools | the same where its agent can, else it comes first after the turn. |
 | Hearing the end | `notify_when_idle`, on the same computer | `tell --notify`, on every computer, with the result |
 | Out of credit | not described | the graph answers |
 

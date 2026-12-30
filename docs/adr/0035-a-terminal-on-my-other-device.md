@@ -1,5 +1,7 @@
 # A terminal can run on the person's other device
 
+> Changed by [decision 0045](0045-one-kind-of-connected-device.md): every connected device gets a terminal, not only the person's own.
+
 The tab Terminal of a session on another device of the same person shows a shell that runs there, in the folder of the session. The owner wants every feature on every device, without another question. Whoever controls a device that is called "My device" can have the agents here run anything, so a shell gives it no new power, only a shorter way ([decision 0017](0017-my-other-computer.md)). The question that a person answers with "My device" now says that this device can then run commands here.
 
 ## How it behaves
