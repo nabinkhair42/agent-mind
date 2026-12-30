@@ -12,7 +12,7 @@ use crate::{ANSWER_WAIT, ASIDE_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
 use agentmind::attached::Attached;
 use agentmind::live::{Answer, Live as Picture};
 use agentmind::models::{Choice, Pick};
-use agentmind::store::{Act, Wish};
+use agentmind::store::{Act, SessionMark, Wish};
 use agentmind::team::Peer;
 use agentmind_changes::{Diff, Scope, is_branch, is_id};
 use iroh::endpoint::{Connection, VarInt};
@@ -298,6 +298,10 @@ pub(crate) enum Ask {
     Wish {
         wish: Wish,
     },
+    /// The name, the project or the archive of a session there. Only for a computer whose `Live` has `marks`.
+    Mark {
+        mark: SessionMark,
+    },
     /// The tasks that a session suggests, with the sessions that it links, and what the person does with one. `open` has the ids of those whose plan is wanted.
     /// Only for a computer whose `Live` says `suggests`.
     Suggestions {
@@ -475,6 +479,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         Ask::Give { file } => fits(&[&file.id, &file.name]),
         Ask::Choose { session, pick, .. } => fits(&[session]) && pick.choice().check().map(|()| true)?,
         Ask::Wish { wish } => wish.is_sound(),
+        Ask::Mark { mark } => mark.is_sound(),
         Ask::Lead { session, by, act } => {
             let words = match act {
                 Act::Mode(mode) => mode.len(),

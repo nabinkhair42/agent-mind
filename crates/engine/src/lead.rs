@@ -84,7 +84,7 @@ pub(crate) fn act(
             "It was stopped. What you tell it now begins at once.".into()
         }
         // Never asked for from another device, see `Act`.
-        Act::Archive => return Err("Each device has an archive of its own. Nothing was put away.".into()),
+        Act::Archive => return Err("The archive goes to this device as a mark. Nothing was put away.".into()),
     };
     agents.wake();
     Ok(done)

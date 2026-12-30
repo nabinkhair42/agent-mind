@@ -4,6 +4,7 @@ use super::{App, Reply, text};
 use crate::agents::{Agents, Folders};
 use crate::choices::Choices;
 use crate::graph;
+use crate::marks::Marks;
 use agentmind::pictures;
 use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
@@ -28,7 +29,7 @@ impl App {
             self.does_all(computer)?;
         }
         if !here.is_empty() {
-            delete(&self.folders, &self.graph()?.main, &self.agents, &self.choices, &here)?;
+            delete(&self.folders, &self.graph()?.main, &self.agents, (&self.choices, &self.team.marks), &here)?;
             held(&self.known).take_if(|(of, ..)| here.contains(of));
         }
         for (computer, sessions) in there {
@@ -43,7 +44,7 @@ pub(crate) fn delete(
     folders: &Folders,
     store: &Mutex<Store>,
     agents: &Agents,
-    choices: &Choices,
+    (choices, marks): (&Choices, &Marks),
     sessions: &[String],
 ) -> Reply<()> {
     if sessions.iter().any(|id| from_computer(id).is_some()) {
@@ -76,6 +77,7 @@ pub(crate) fn delete(
     }
     drop(store);
     choices.forget(&ids);
+    marks.forget(&ids);
     ids.iter().for_each(|id| messaging::delete_ours(&folders.data, id));
     for copy in copies {
         // One that cannot go now goes with the old ones, see `pictures::clean_up`.

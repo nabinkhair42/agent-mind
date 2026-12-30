@@ -8,7 +8,7 @@ use agentmind::live::{Answer, Doing, Live as Picture};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::store::{Act, Does, Lead, Wish};
+use agentmind::store::{Act, Does, Lead, SessionMark, Wish};
 use agentmind::suggested::{Plan, Told};
 use agentmind::team::Peer;
 use agentmind::usage::{Breakdown, Limit};
@@ -84,6 +84,10 @@ pub struct Live {
     /// would only hang up when a control room wants something of a session there.
     #[serde(default)]
     pub leads: Option<Vec<Lead>>,
+    /// The names, moved projects and archive of its sessions, with the number of their last change. None from an
+    /// AgentMind before 0.9.0, which keeps its own and would only hang up when it is told one.
+    #[serde(default)]
+    pub marks: Option<(i64, Vec<SessionMark>)>,
     /// It shows the tasks that its sessions suggest, and starts them.
     #[serde(default)]
     pub suggests: bool,
@@ -334,6 +338,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Returns `Live::wish_lists` after it.
     fn wish(&self, _wish: &Wish, _sender: &Peer) -> Result<i64, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// For a session here. Returns the number of `Live::marks` after it.
+    fn mark(&self, _mark: SessionMark, _sender: &Peer) -> Result<i64, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Ends one turn, by the name that a picture from `follow` gave it, and never another one.

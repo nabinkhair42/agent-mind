@@ -371,6 +371,10 @@ impl Shell {
             return cx.notify();
         }
         if let Ok(overview) = &overview {
+            // Only a mirror of the engine: nothing to save.
+            if let Some(marks) = &overview.marks {
+                self.shared.kept().take(marks);
+            }
             self.shared.wishes.update(cx, |list, cx| list.take(overview.wishes.clone(), cx));
             notify::see(overview, &self.shared.layout, &self.shared.kept, cx);
             self.shared
@@ -390,11 +394,10 @@ impl Shell {
                 self.shared.save_kept(cx);
             }
         }
-        // After `moved`, which gives a chosen project its new name.
-        if let Ok(now) = &overview
-            && self.shared.kept().known(&now.sessions, &now.projects)
-        {
-            self.shared.save_kept(cx);
+        // After `moved`, which gives a chosen project its new name. Only for what is shown here: another device can
+        // know the project.
+        if let Ok(now) = &overview {
+            self.shared.kept().known(&now.sessions, &now.projects);
         }
         let first = self.overview.is_none();
         self.overview = Some(overview);
@@ -431,8 +434,9 @@ impl Shell {
     /// `now` says that the person just asked for a change, so the rows move although the pointer is over them.
     fn sort(&mut self, now: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(overview)) = &self.overview else { return };
-        let woken = self.shared.kept().wake(&overview.sessions);
-        if now || woken {
+        // The device with the session takes it out of the archive for every device. This shows it at once.
+        self.shared.kept().wake(&overview.sessions);
+        if now {
             self.shared.save_kept(cx);
         }
         self.sessions = self.shared.kept().named(&overview.sessions);

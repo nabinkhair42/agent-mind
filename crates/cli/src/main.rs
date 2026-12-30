@@ -225,7 +225,8 @@ fn work(folders: Folders, command: &str, words: &str) -> Res<()> {
     let give_way = stop.clone();
     ctrlc::set_handler(move || stop.send(()).unwrap_or_default())?;
     let team = Store::open(&folders.graph())?.peers()?;
-    let engine = App::open(folders)?;
+    let engine = std::sync::Arc::new(App::open(folders)?);
+    engine.on_archive();
     engine.start(|| {});
     engine.renew_claude_mods();
     // It has no window to show, so an AgentMind that is not newer waits.

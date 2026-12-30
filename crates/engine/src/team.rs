@@ -5,6 +5,7 @@ use crate::app::{self, Reply, text};
 use crate::choices::Choices;
 use crate::error::Res;
 use crate::graph;
+use crate::marks::{Marks, last_did};
 use crate::states::{Works, note_states};
 use crate::wanted::Starts;
 use crate::wishes::Told;
@@ -32,7 +33,7 @@ const ASKED: Duration = Duration::from_secs(1);
 /// So many sessions here answer other computers at the same time. Each is an agent that starts and spends credit.
 const ANSWERING: usize = 2;
 
-const NO_WINDOW: &str = "AgentMind runs without its window here, which keeps the archive. Nothing was put away.";
+const NO_ARCHIVE: &str = "AgentMind is still starting here. Nothing was put away.";
 
 /// Gets the session as the graph here knows it. Returns a sentence for the agent that wants it.
 type Archive = Box<dyn Fn(&str) -> Reply<String> + Send + Sync>;
@@ -50,7 +51,7 @@ pub struct Others {
     unsure: Mutex<HashMap<[String; 3], String>>,
     choices: Arc<Choices>,
     pub(crate) wishes: Arc<Told>,
-    /// Only where there is a window.
+    pub(crate) marks: Arc<Marks>,
     archive: OnceLock<Archive>,
 }
 
@@ -67,6 +68,7 @@ impl Others {
             unsure: Mutex::default(),
             choices,
             wishes: Arc::default(),
+            marks: Arc::default(),
             archive: OnceLock::new(),
         }
     }
@@ -85,9 +87,11 @@ impl Others {
         let store = Arc::new(Mutex::new(Store::open(&folders.graph())?));
         // Before another device can ask.
         self.choices.load(&held(&store));
+        self.marks.load(&held(&store), &folders.data);
         let here = Here {
             choices: self.choices.clone(),
             wishes: self.wishes.clone(),
+            marks: self.marks.clone(),
             // It ends with `running`, so the two do not hold each other for ever.
             starts: Starts { folders: folders.clone(), agents: agents.clone(), team: self.clone() },
             folders: folders.clone(),
@@ -110,6 +114,8 @@ impl Others {
             runtime.spawn(self.clone().send_all(team.clone(), store.clone(), folders.data.clone(), changed.clone()));
         let choosing = runtime.spawn(self.clone().share_choices(team.clone(), store.clone(), changed.clone()));
         let wishing = runtime.spawn(self.clone().share_wishes(team.clone(), store.clone(), folders.data.clone()));
+        let marking =
+            runtime.spawn(self.clone().share_marks(team.clone(), store.clone(), agents.clone(), changed.clone()));
         let acts = (folders.clone(), store.clone(), agents.clone());
         let asking = runtime.spawn(self.clone().ask_all(team.clone(), Store::open(&folders.graph())?, acts));
         let mut noted = None;
@@ -120,14 +126,17 @@ impl Others {
             if let Err(e) = note_states(&held(&store), agents, &self.near(), &mut noted) {
                 eprintln!("agentmind: the states of the sessions were not noted: {e}");
             }
-            if [&syncing, &watching, &sending, &choosing, &wishing, &asking].iter().any(|task| task.is_finished()) {
+            if [&syncing, &watching, &sending, &choosing, &wishing, &marking, &asking]
+                .iter()
+                .any(|task| task.is_finished())
+            {
                 break Err("the connection to the team ended".into());
             }
         };
         *held(&self.running) = None;
         let _ = runtime.block_on(async { timeout(WAIT, team.close()).await });
         // One that is busy with the graph would go on after the runtime is gone, and panic at its next pause.
-        for task in [syncing, watching, sending, choosing, wishing, asking] {
+        for task in [syncing, watching, sending, choosing, wishing, marking, asking] {
             task.abort();
             let _ = runtime.block_on(task);
         }
@@ -217,6 +226,34 @@ impl Others {
         }
     }
 
+    async fn share_marks(
+        self: Arc<Self>,
+        team: Arc<Team>,
+        store: Arc<Mutex<Store>>,
+        agents: Arc<Agents>,
+        changed: impl Fn(),
+    ) {
+        loop {
+            let near = self.near();
+            self.marks.hear(&near);
+            let live = agents.keeper.live();
+            let works = |session: &str| live.get(&format!("session:{session}")).is_some_and(|open| open.works());
+            block_in_place(|| {
+                let store = held(&store);
+                self.marks.wake(|session| (last_did(&store, session).unwrap_or(0), works(session)));
+            });
+            if block_in_place(|| self.marks.save(&held(&store))) {
+                changed();
+                team.tell();
+            }
+            for one in self.marks.to_tell(&near) {
+                let said = team.mark(&one.computer, one.mark.clone()).await;
+                self.marks.told(&one, said);
+            }
+            let _ = timeout(PAUSE, self.marks.news.notified()).await;
+        }
+    }
+
     /// For `agentmind ask`, which wrote them down here.
     async fn ask_all(self: Arc<Self>, team: Arc<Team>, store: Store, acts: (Folders, Arc<Mutex<Store>>, Arc<Agents>)) {
         let store = Arc::new(Mutex::new(store));
@@ -230,7 +267,7 @@ impl Others {
                 tokio::spawn(async move {
                     let answer = match (others.apart(&asked.computer), &asked.act) {
                         (_, Some((_, Act::Archive))) => {
-                            block_in_place(|| others.archive.get().ok_or(NO_WINDOW)?(&asked.session))
+                            block_in_place(|| others.archive.get().ok_or(NO_ARCHIVE)?(&asked.session))
                         }
                         (_, Some((by, act))) if asked.computer.is_empty() => block_in_place(|| {
                             let (folders, store, agents) = &acts;

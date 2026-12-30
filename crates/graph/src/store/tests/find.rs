@@ -310,7 +310,7 @@ fn a_session_is_found_by_every_name_it_had_and_only_the_one_that_is_meant_is_lis
     put_node(&tx, "session:a", "session", "Total in cents", "", "").unwrap();
     tx.commit().unwrap();
     store.disconnect("eve").unwrap();
-    std::fs::write(folder.join("sessions.json"), r#"{"names":{"session:b":"Turbo"},"pinned":[]}"#).unwrap();
+    store.set_meta(MARKS, r#"{"here":[{"session":"b","marked":{"Name":"Turbo"},"at":1}]}"#).unwrap();
 
     let found = |words: &str| {
         let answer = store.find(words, "me", "agentmind").unwrap();
@@ -363,8 +363,8 @@ fn a_session_is_found_by_every_name_it_had_and_only_the_one_that_is_meant_is_lis
             "{name}: {refused}"
         );
     }
-    std::fs::write(folder.join("sessions.json"), "half a f").unwrap();
-    assert_eq!(found("turbo").0, "", "a broken file has no names, and breaks nothing");
+    store.set_meta(MARKS, "half a f").unwrap();
+    assert_eq!(found("turbo").0, "", "a broken row has no names, and breaks nothing");
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(folder).unwrap();
 }

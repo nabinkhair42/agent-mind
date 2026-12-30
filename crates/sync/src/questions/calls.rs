@@ -6,7 +6,7 @@ use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model, Pick};
 use agentmind::modes::Modes;
 use agentmind::steps::{Output, Step};
-use agentmind::store::{Act, Wish};
+use agentmind::store::{Act, SessionMark, Wish};
 use agentmind::suggested::Told;
 use agentmind::usage::Breakdown;
 use agentmind_changes::{Around, Diff, FileChange, Scope};
@@ -219,6 +219,11 @@ impl Team {
     /// Returns `Live::wish_lists` there.
     pub async fn wish(&self, computer: &str, wish: Wish) -> Res<i64> {
         self.ask(computer, &Ask::Wish { wish }).await
+    }
+
+    /// Returns the number of `Live::marks` there after it.
+    pub async fn mark(&self, computer: &str, mark: SessionMark) -> Res<i64> {
+        self.ask(computer, &Ask::Mark { mark }).await
     }
 
     /// It counts only now, so nothing is kept for one that cannot be reached.

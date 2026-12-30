@@ -165,7 +165,9 @@ fn a_wish_waits_while_something_else_is_open() {
         lab.sql("INSERT INTO edge(src, rel, dst) VALUES ('subagent:a/b', 'part_of', 'session:a')");
     };
     let archived = |lab: &Lab| {
-        std::fs::write(lab.dir.join("sessions.json"), r#"{"archived":{"session:a":5}}"#).unwrap();
+        lab.store
+            .set_meta(agentmind::store::MARKS, r#"{"here":[{"session":"a","marked":{"Archived":5},"at":1}]}"#)
+            .unwrap();
     };
     type Change<'a> = (&'a str, Box<dyn Fn(&Lab) + 'a>);
     let cases: Vec<Change> = vec![

@@ -169,7 +169,7 @@ impl Store {
         let states = self.states()?;
         let state = states.as_ref().map_or("not known, AgentMind does not run".into(), |states| states.of(&id, agent));
         let mut out = format!("title: {}\n", line(&title, 120));
-        let given = self.given().remove(&id).filter(|given| *given != title);
+        let given = self.given()?.remove(&id).filter(|given| *given != title);
         for name in
             name.map(|name| line(name, 120)).into_iter().chain(given.filter(|given| Some(given.as_str()) != name))
         {

@@ -2,7 +2,7 @@ use super::*;
 use agentmind::background::Task;
 use agentmind::live::{Answer, AskedQuestion, Doing, Said};
 use agentmind::steps::Output;
-use agentmind::store::Wish;
+use agentmind::store::{Marked, SessionMark, Wish};
 use agentmind::suggested::{Stage, Suggestion, Told};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -202,6 +202,13 @@ async fn a_connected_device_does_all_that_its_own_person_does_there() {
     let wish = Wish { id: "0".repeat(32), text: "made up".into(), ..Wish::default() };
     assert_eq!(cat.wish(&ana.id(), wish.clone()).await.unwrap(), 9);
     assert!(cat.wish(&ana.id(), Wish { id: "short".into(), ..wish }).await.is_err());
+    let name = |session: &str| SessionMark {
+        session: session.into(),
+        marked: Marked::Name(Some("Cart password=zebrafish1".into())),
+        at: 1,
+    };
+    assert_eq!(cat.mark(&ana.id(), name("s")).await.unwrap(), 3, "it arrived without the password");
+    assert!(cat.mark(&ana.id(), name("@1/s")).await.is_err(), "only a session of that device");
 
     let Told { tasks, links } = cat.suggestions(&ana.id(), "s", &[]).await.unwrap();
     assert_eq!(links, [("local_1".to_string(), "session:b".to_string())]);
@@ -292,6 +299,10 @@ impl Handler for Models {
     }
     fn wish(&self, _: &Wish, _: &Peer) -> Result<i64, String> {
         Ok(9)
+    }
+    fn mark(&self, mark: SessionMark, _: &Peer) -> Result<i64, String> {
+        let Marked::Name(Some(name)) = mark.marked else { return Err("not a name".into()) };
+        if name.contains("zebrafish1") { Err("not filtered".into()) } else { Ok(3) }
     }
     fn choose(&self, _: &str, _: Pick, _: bool, _: u64, _: &Peer) -> Result<i64, String> {
         Ok(7)

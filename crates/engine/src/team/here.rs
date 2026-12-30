@@ -3,6 +3,7 @@ use crate::app::{self, Reply, text};
 use crate::choices::{Choices, tidy};
 use crate::files;
 use crate::graph;
+use crate::marks::{Marks, last_did};
 use crate::shell::Start;
 use crate::states::Works;
 use crate::wanted::Starts;
@@ -16,7 +17,7 @@ use agentmind::modes::Modes;
 use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::steps::{Output, Step, record, stretch, transcript};
-use agentmind::store::{Act, Store, Wish, held};
+use agentmind::store::{Act, SessionMark, Store, Wish, held};
 use agentmind::suggested::Told as InConversation;
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
@@ -38,6 +39,7 @@ pub(super) struct Here {
     pub(super) agents: Arc<Agents>,
     pub(super) choices: Arc<Choices>,
     pub(super) wishes: Arc<Told>,
+    pub(super) marks: Arc<Marks>,
     pub(super) starts: Starts,
     pub(super) offer: Mutex<Option<Offer>>,
     pub(super) works: Works,
@@ -143,7 +145,7 @@ impl Handler for Here {
         match deed {
             Deed::Delete { sessions } => {
                 let sessions: Vec<String> = sessions.iter().map(|id| own(id)).collect();
-                app::delete(&self.folders, &self.store, &self.agents, &self.choices, &sessions)?
+                app::delete(&self.folders, &self.store, &self.agents, (&self.choices, &self.marks), &sessions)?
             }
             Deed::Lead { session, role } => app::set_lead(&held(&self.store), session, *role)?,
             Deed::AsksFirst { session } => messaging::set_always(&held(&self.store), session, false).map_err(text)?,
@@ -225,6 +227,13 @@ impl Handler for Here {
         let (agent, _) = sources.get(&own(session)).ok_or("that session is not on this computer")?;
         let pick = tidy(pick, Some(*agent)).ok_or("that cannot be chosen here")?;
         Ok(self.choices.pick(&self.folders, session, pick, on, ago, Some(&sender.id)))
+    }
+
+    fn mark(&self, mark: SessionMark, _sender: &Peer) -> Reply<i64> {
+        if last_did(&held(&self.store), &mark.session).is_none() {
+            return Err("that session is not on this computer".into());
+        }
+        Ok(self.marks.take(mark))
     }
 
     fn lead(&self, session: &str, by: &str, act: &Act, sender: &Peer) -> Reply<String> {
@@ -379,6 +388,7 @@ impl Handler for Here {
             switches: true,
             modes: true,
             leads: Some(store.own_leads().unwrap_or_default()),
+            marks: self.marks.of_here(),
             suggests: true,
             coming: Some(coming),
             choices: Some(self.choices.of_here(|id| store.is_connected(id).unwrap_or(false))),

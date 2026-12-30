@@ -126,7 +126,7 @@ impl Shell {
             What::Mark => self.shared.kept().mark(&session),
             What::Pin => self.shared.kept().pin(id),
             What::NewTask | What::ExpandAll | What::CollapseAll | What::ArchiveAll | What::DeleteAll => return,
-            What::Archive => self.shared.kept().archive(&session, now()),
+            What::Archive => self.shared.change_marks(|kept| kept.archive(&session, now())),
         }
         self.sort(true, window, cx);
         let gone = self.shared.kept().archived.contains_key(id);
@@ -327,7 +327,7 @@ impl Shell {
         if was == to {
             return;
         }
-        self.shared.kept().move_to(&session, to);
+        self.shared.change_marks(|kept| kept.move_to(&session, to));
         self.sort(true, window, cx);
         if !tell {
             return;
@@ -346,11 +346,11 @@ impl Shell {
     fn rename(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.sessions.iter().find(|s| s.id == session.id).map_or(String::new(), |s| s.title.clone());
         let this = cx.weak_entity();
-        let about = "Only on this device. Without a name, it has the title from its agent.";
+        let about = "On every connected device. Without a name, it has the title from its agent.";
         let names = (now, session.title.clone().into());
         parts::ask_for_name("Rename session", about, names, window, cx, move |name, window, cx| {
             let _ = this.update(cx, |this, cx| {
-                this.shared.kept().rename(&session, &name);
+                this.shared.change_marks(|kept| kept.rename(&session, &name));
                 this.sort(true, window, cx);
                 cx.notify();
             });
@@ -389,18 +389,17 @@ impl Shell {
         let sessions = all_of(What::ArchiveAll, project, &self.shared);
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
         let pinned = self.shared.kept().pinned.clone();
-        sessions.iter().for_each(|session| self.shared.kept().archive(session, now()));
+        self.shared.change_marks(|kept| sessions.iter().for_each(|session| kept.archive(session, now())));
         self.sort(true, window, cx);
         self.close_all(&sessions, window, cx);
         let title = format!("{} archived", words::count(ids.len(), "session"));
         let this = cx.weak_entity();
         let undo = move |window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
-                let mut kept = this.shared.kept();
-                kept.archived.retain(|id, _| !ids.contains(id));
-                let back = pinned.iter().filter(|pin| ids.contains(pin)).cloned().collect::<Vec<_>>();
-                kept.pinned.extend(back);
-                drop(kept);
+                this.shared.change_marks(|kept| {
+                    kept.archived.retain(|id, _| !ids.contains(id));
+                    kept.pinned.extend(pinned.iter().filter(|pin| ids.contains(pin)).cloned());
+                });
                 this.sort(true, window, cx);
             });
         };

@@ -93,15 +93,31 @@ fn a_session_that_finished_behind_another_app_is_unread_until_the_person_is_back
 }
 
 #[test]
-fn an_agent_puts_a_session_away_and_never_brings_one_back() {
+fn the_person_changes_what_every_device_shows_and_an_older_word_of_the_engine_waits() {
     let mut kept = Kept::default();
-    for state in [State::Working, State::NeedsYou] {
-        assert!(kept.put_away(&session("a", 1, state), 2).is_err() && kept.archived.is_empty());
-    }
-    for now in [2, 3] {
-        kept.put_away(&session("a", 1, State::Closed), now).unwrap();
-        assert_eq!(kept.archived["a"], 2);
-    }
+    kept.names.insert("session:@1/b".into(), "Cart".into());
+    let before = kept.three();
+    kept.rename(&session("session:@1/b", 1, State::Closed), "");
+    kept.archive(&session("session:a", 1, State::Closed), 5);
+    kept.move_to(&session("session:a", 1, State::Closed), "blog");
+    let marks = kept.marks_since(&before);
+    assert_eq!(
+        marks,
+        [
+            ("session:@1/b".into(), Marked::Name(None)),
+            ("session:a".into(), Marked::Project(Some("blog".into()))),
+            ("session:a".into(), Marked::Archived(Some(5))),
+        ]
+    );
+    kept.sent(4);
+    let old = SessionMarks {
+        names: BTreeMap::from([("session:@1/b".into(), "Cart".into())]),
+        changes: 3,
+        ..Default::default()
+    };
+    assert!(!kept.take(&old), "it was read before the change");
+    let new = SessionMarks { changes: 4, ..old };
+    assert!(kept.take(&new) && kept.names["session:@1/b"] == "Cart" && kept.archived.is_empty());
 }
 
 #[test]

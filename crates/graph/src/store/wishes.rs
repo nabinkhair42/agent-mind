@@ -295,7 +295,7 @@ impl Store {
         if all.is_empty() {
             return Ok(lists);
         }
-        let archived = self.archived();
+        let archived = self.archived()?;
         let newest = |session: &str| self.newest(&format!("session:{session}"));
         let paused = self.paused_wishes()?.iter().map(|session| newest(session)).collect::<Result<Vec<_>>>()?;
         for wish in all {

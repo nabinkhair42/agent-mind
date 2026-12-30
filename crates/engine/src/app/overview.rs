@@ -3,7 +3,7 @@ use super::begin::starts_there;
 use super::suggested::on;
 use super::wishes::{Wishes, wishes};
 use super::work::shown_path;
-use super::{App, Followup, HERE, Reply, hide, text};
+use super::{App, Followup, HERE, Reply, SessionMarks, hide, text};
 use crate::graph::{self, Agent, Coming, Paused, Session, Starter, State, Waits, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
@@ -30,6 +30,8 @@ pub struct Overview {
     /// What agents want and only a person can allow, here and on the other devices, the oldest first.
     pub approvals: Vec<Approval>,
     pub wishes: Wishes,
+    /// Names, moved projects and the archive, of the sessions of every device. None until they were read.
+    pub marks: Option<SessionMarks>,
 }
 
 impl App {
@@ -175,7 +177,12 @@ impl App {
             approvals.extend(near.live.approvals.iter().take(50).filter_map(|one| approval_there(&store, near, one)));
         }
         approvals.sort_by(|a, b| a.at.cmp(&b.at));
-        let overview = Overview { sessions, apart, projects, today, approvals, wishes: wishes(&store)? };
+        let marks = &self.team.marks;
+        marks.load(&store, &self.folders.data);
+        marks.follow(&sessions);
+        let numbers = computers.iter().map(|(n, (id, _))| (id.clone(), *n)).collect();
+        let marks = marks.said(&numbers);
+        let overview = Overview { sessions, apart, projects, today, approvals, wishes: wishes(&store)?, marks };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }

@@ -1,23 +1,42 @@
 use super::{App, Compare, Reply};
-use crate::graph::{Session, State};
+use crate::agents::bare;
+use crate::graph::State;
+use agentmind::store::Marked;
+use agentmind::team::from_computer;
 use agentmind_messaging::{self as messaging, What};
 use std::sync::Arc;
 
 impl App {
-    /// `keep` archives a session in the window, which alone keeps the archive, or says why not. Until this is called an
-    /// agent hears that there is no window.
-    pub fn on_archive(self: &Arc<Self>, keep: impl Fn(&Session) -> Reply<()> + Send + Sync + 'static) {
+    /// Until this is called an agent hears that nothing can be put away.
+    pub fn on_archive(self: &Arc<Self>) {
         let app = Arc::downgrade(self);
-        self.team.on_archive(move |node| app.upgrade().ok_or("AgentMind is closing.")?.put_away(node, &keep));
+        self.team.on_archive(move |node| app.upgrade().ok_or("AgentMind is closing.")?.put_away(node));
+    }
+
+    /// Renames, moves or archives a session of this device or of a connected one, see `marks`. Only changes what is
+    /// in memory. Returns `SessionMarks::changes` after it.
+    pub fn mark(&self, session: &str, marked: Marked) -> Reply<u64> {
+        let marks = &self.team.marks;
+        if from_computer(session).is_none() {
+            return Ok(marks.set(None, bare(session), marked));
+        }
+        let (computer, there) = self.on(session).ok_or("That device is not connected any more.")?;
+        Ok(marks.set(Some(&computer), &there, marked))
     }
 
     /// For an agent that may do it, see `messaging::archive`. Returns a sentence for it.
-    fn put_away(&self, node: &str, keep: impl Fn(&Session) -> Reply<()>) -> Reply<String> {
-        let sessions = self.overview()?.sessions;
-        let session = sessions.iter().find(|session| session.id == node);
+    fn put_away(&self, node: &str) -> Reply<String> {
+        let overview = self.overview()?;
+        let session = overview.sessions.iter().find(|session| session.id == node);
         let session = session.ok_or("It stands in no list of AgentMind here, so nothing was put away.")?;
         if matches!(session.state, State::Elsewhere | State::Looking | State::Unknown) {
             return Err("AgentMind cannot tell now whether it works, so it was not put away. Try again later.".into());
+        }
+        if session.state == State::NeedsYou || session.failed.is_some() {
+            return Err("It needs your person, so it was not put away.".into());
+        }
+        if session.works() || session.agents_working > 0 {
+            return Err("It still works, so it was not put away.".into());
         }
         if session.worktree.is_some() {
             let left = self.changed_files(node, &Compare::Uncommitted).map_err(|why| {
@@ -27,7 +46,10 @@ impl App {
                 return Err("Its worktree has changes that are not committed, so it was not put away.".into());
             }
         }
-        keep(session)?;
+        // Asked twice, it must not bring the session back. The clock of another device can be ahead of this one.
+        if !overview.marks.as_ref().is_some_and(|marks| marks.archived.contains_key(node)) {
+            self.mark(node, Marked::Archived(Some(crate::marks::now_s().max(session.at))))?;
+        }
         let store = self.graph()?.store();
         messaging::note(&store.conn, node.trim_start_matches("session:"), What::Archived, "");
         Ok("It is in the archive now. Nothing was deleted, and it comes back when something happens in it.".into())
@@ -39,7 +61,6 @@ mod tests {
     use super::*;
     use agentmind::store::{put_edge, put_node};
     use std::process::Command;
-    use std::sync::Mutex;
 
     #[test]
     fn an_agent_puts_away_only_what_rests_and_has_committed_its_work() {
@@ -70,21 +91,17 @@ mod tests {
             put_edge(&tx, "session:a", "in", "project:host/shop", at).unwrap();
             tx.commit().unwrap();
         }
-        let kept = Mutex::new(Vec::new());
-        let put = |node: &str| {
-            app.put_away(node, |session| {
-                kept.lock().unwrap().push(session.id.clone());
-                Ok(())
-            })
-        };
+        let put = |node: &str| app.put_away(node);
+        let archived = || app.overview().unwrap().marks.unwrap().archived.into_keys().collect::<Vec<_>>();
         assert!(put("session:b").unwrap_err().contains("in no list"));
         assert!(put("session:a").unwrap_err().contains("cannot tell"), "its agent was not asked yet");
         app.agents.set_open("session:a", Default::default());
         assert!(put("session:a").unwrap_err().contains("not committed"));
-        assert!(kept.lock().unwrap().is_empty());
+        assert!(archived().is_empty());
         std::fs::remove_file(tree.join("new.txt")).unwrap();
         put("session:a").unwrap();
-        assert_eq!(*kept.lock().unwrap(), ["session:a"]);
+        put("session:a").unwrap();
+        assert_eq!(archived(), ["session:a"], "also without a window");
         let log = app.log(&["session:a".into()]).unwrap().events;
         assert_eq!(log.iter().map(|event| event.what).collect::<Vec<_>>(), [What::Archived]);
         drop(app);

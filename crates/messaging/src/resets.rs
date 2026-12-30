@@ -139,7 +139,8 @@ mod tests {
             .conn
             .execute("UPDATE follow_up SET status = 'sent', claimed_at = unixepoch() WHERE session = 'written'", [])
             .unwrap();
-        std::fs::write(dir.join("sessions.json"), r#"{"archived":{"session:archived":5}}"#).unwrap();
+        let archived = r#"{"here":[{"session":"archived","marked":{"Archived":5},"at":1}]}"#;
+        store.set_meta(agentmind::store::MARKS, archived).unwrap();
 
         assert_eq!(
             go_on_after_reset(&store, now, |_| false).unwrap(),

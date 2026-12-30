@@ -1,6 +1,8 @@
-//! What the person pinned, named, archived, left unread or folded. Only on this computer, never in an agent's files.
+//! What the person pinned, left unread or folded, only on this computer and never in an agent's files. Names, moved
+//! projects and the archive belong to the session, and the engine keeps them for every device: here they are what it
+//! said last, with the person's newest changes.
 
-use crate::app::hide;
+use crate::app::{Marked, SessionMarks, hide};
 use crate::board::Column;
 use crate::graph::{Session, State};
 use agentmind_engine::start::{VERSION, newer};
@@ -37,7 +39,13 @@ pub struct Kept {
     /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
     #[serde(skip)]
     missed: Option<String>,
+    /// `SessionMarks::changes` after the last change of the person. What the engine says from before it waits.
+    #[serde(skip)]
+    sent: u64,
 }
+
+/// The names, moved projects and archive, see `Kept::marks_since`.
+pub type Three = (BTreeMap<String, String>, BTreeMap<String, String>, BTreeMap<String, i64>);
 
 /// A project among the pins. No id of a session begins like this.
 pub fn project_pin(name: &str) -> String {
@@ -222,19 +230,6 @@ impl Kept {
         }
     }
 
-    /// For an agent. It can ask twice, and must not bring the session back by that.
-    pub fn put_away(&mut self, session: &Session, now: i64) -> Result<(), &'static str> {
-        match Column::of(session) {
-            Column::NeedsYou => return Err("It needs your person, so it was not put away."),
-            Column::Working => return Err("It still works, so it was not put away."),
-            Column::Ready | Column::Finished => {}
-        }
-        if !self.archived.contains_key(&session.id) {
-            self.archive(session, now);
-        }
-        Ok(())
-    }
-
     pub fn mark(&mut self, session: &Session) {
         if !self.unread.remove(&session.id) && stays(session).is_none() {
             self.unread.insert(session.id.clone());
@@ -328,6 +323,44 @@ impl Kept {
             }))
         };
         sessions.iter().filter_map(name).collect()
+    }
+
+    pub fn three(&self) -> Three {
+        (self.names.clone(), self.projects.clone(), self.archived.clone())
+    }
+
+    /// What the person changed since `before`, by the ids of the sessions, for the engine.
+    pub fn marks_since(&self, (names, projects, archived): &Three) -> Vec<(String, Marked)> {
+        fn changed<'a, T: PartialEq + Clone>(
+            before: &'a BTreeMap<String, T>,
+            now: &'a BTreeMap<String, T>,
+            marked: impl Fn(Option<T>) -> Marked + 'a,
+        ) -> impl Iterator<Item = (String, Marked)> + 'a {
+            let ids: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+            let ids = ids.into_iter().filter(|id| before.get(*id) != now.get(*id));
+            ids.map(move |id| (id.clone(), marked(now.get(id).cloned())))
+        }
+        let names = changed(names, &self.names, Marked::Name);
+        let projects = changed(projects, &self.projects, Marked::Project);
+        names.chain(projects).chain(changed(archived, &self.archived, Marked::Archived)).collect()
+    }
+
+    pub fn sent(&mut self, changes: u64) {
+        self.sent = self.sent.max(changes);
+    }
+
+    /// What the engine says for all devices, unless it is from before the person's last change. Says whether it
+    /// changed something.
+    pub fn take(&mut self, marks: &SessionMarks) -> bool {
+        if marks.changes < self.sent {
+            return false;
+        }
+        let now = (marks.names.clone(), marks.projects.clone(), marks.archived.clone());
+        if self.three() == now {
+            return false;
+        }
+        (self.names, self.projects, self.archived) = now;
+        true
     }
 
     pub fn listed(&self, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {

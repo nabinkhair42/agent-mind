@@ -187,6 +187,21 @@ impl Shared {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// A rename, a move or the archive: what changes in names, projects and archive goes to the engine, which tells
+    /// every connected device. Only memory, as `kept`.
+    pub fn change_marks<T>(&self, change: impl FnOnce(&mut Kept) -> T) -> T {
+        let mut kept = self.kept();
+        let before = kept.three();
+        let done = change(&mut kept);
+        for (session, marked) in kept.marks_since(&before) {
+            match self.backend.mark(&session, marked) {
+                Ok(changes) => kept.sent(changes),
+                Err(why) => eprintln!("agentmind: a change of a session stays on this device: {why}"),
+            }
+        }
+        done
+    }
+
     /// Never hold two at once: the second one would wait for ever.
     pub fn drafts(&self) -> MutexGuard<'_, Drafts> {
         self.drafts.lock().unwrap_or_else(PoisonError::into_inner)

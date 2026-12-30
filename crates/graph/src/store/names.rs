@@ -1,6 +1,6 @@
 //! The graph shows one name of a session, but a person speaks of it by the one they remember.
 
-use super::{Store, before, line};
+use super::{Marked, Store, before, line};
 use crate::secrets::clean;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::collections::{BTreeMap, HashMap};
@@ -44,7 +44,7 @@ impl Store {
     /// The one that the person gave a session in AgentMind first, then the earlier ones.
     pub(super) fn other_names(&self) -> Result<HashMap<String, Vec<String>>> {
         let mut all: HashMap<String, Vec<String>> =
-            self.given().into_iter().map(|(session, name)| (session, vec![name])).collect();
+            self.given()?.into_iter().map(|(session, name)| (session, vec![name])).collect();
         let mut stmt = self.conn.prepare_cached("SELECT session, name FROM called")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
@@ -53,26 +53,22 @@ impl Store {
         Ok(all)
     }
 
-    /// The window keeps this in a file beside the graph. Without one, or with a broken one, there is nothing.
-    fn kept(&self) -> Kept {
-        let file = self
-            .conn
-            .path()
-            .filter(|path| !path.is_empty())
-            .map(|path| std::path::Path::new(path).with_file_name("sessions.json"));
-        file.and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok()).unwrap_or_default()
-    }
-
     pub fn stands(&self, session: &str) -> Result<bool> {
-        Ok(!self.kept().archived.contains_key(session) && self.newest(session)? == session)
+        Ok(!self.archived()?.contains_key(session) && self.newest(session)? == session)
     }
 
-    pub(super) fn archived(&self) -> BTreeMap<String, i64> {
-        self.kept().archived
+    pub(super) fn archived(&self) -> Result<BTreeMap<String, i64>> {
+        let marked = self.marked()?.into_iter();
+        Ok(marked
+            .filter_map(|(id, marked)| if let Marked::Archived(Some(at)) = marked { Some((id, at)) } else { None })
+            .collect())
     }
 
-    pub(super) fn given(&self) -> BTreeMap<String, String> {
-        self.kept().names.into_iter().map(|(session, name)| (session, line(&clean(&name), 120))).collect()
+    pub(super) fn given(&self) -> Result<BTreeMap<String, String>> {
+        let marked = self.marked()?.into_iter();
+        let names = marked
+            .filter_map(|(id, marked)| if let Marked::Name(Some(name)) = marked { Some((id, name)) } else { None });
+        Ok(names.map(|(session, name)| (session, line(&clean(&name), 120))).collect())
     }
 
     /// The newest session of a chat that went on with another agent, which stands for all of it. `engine::graph::chats`
@@ -86,13 +82,6 @@ impl Store {
         }
         Ok(now)
     }
-}
-
-#[derive(serde::Deserialize, Default)]
-#[serde(default)]
-struct Kept {
-    names: BTreeMap<String, String>,
-    archived: BTreeMap<String, i64>,
 }
 
 fn goes_on_in(conn: &Connection, session: &str) -> Result<Option<String>> {

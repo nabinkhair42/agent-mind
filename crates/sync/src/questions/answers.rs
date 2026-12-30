@@ -229,6 +229,7 @@ fn look_up(
         Ask::SessionModes { session } => serde_json::to_value(handler.session_modes(&session)?),
         Ask::TaskModes { agent } => serde_json::to_value(handler.task_modes(&agent)?),
         Ask::Wish { wish } => serde_json::to_value(handler.wish(&wish, peer)?),
+        Ask::Mark { mark } => serde_json::to_value(handler.mark(mark.tidy(), peer)?),
         Ask::Choose { session, pick, on, ago } => serde_json::to_value(handler.choose(&session, pick, on, ago, peer)?),
         Ask::Suggestions { session, open } => serde_json::to_value(handler.suggestions(&session, &open)?),
         Ask::Suggested { session, id, start } => serde_json::to_value(handler.suggested(&session, &id, start)?),
