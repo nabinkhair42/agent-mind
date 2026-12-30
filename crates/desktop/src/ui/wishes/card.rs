@@ -264,7 +264,10 @@ fn rows(this: &Entity<Column>, wish: Wish, cx: &mut App) -> Vec<Row> {
             task.update(cx, |_, cx| cx.emit(OpenWish { id: id.clone(), project: project.clone() }))
         })),
         Row::Rule,
-        Row::Item(Item::new("Delete", IconName::Trash, move |window, cx| shared.delete_wish(wish.clone(), window, cx))),
+        Row::Item(Item {
+            loses: true,
+            ..Item::new("Delete", IconName::Trash, move |window, cx| shared.delete_wish(wish.clone(), window, cx))
+        }),
     ]);
     rows
 }

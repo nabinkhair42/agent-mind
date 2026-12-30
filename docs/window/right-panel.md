@@ -35,7 +35,7 @@ A person asks something about the session, also while it works, and a copy of it
 What the session does next, by itself, once it is done ([decision 0041](../adr/0041-wishes-of-a-session.md)). It is on the page of every session of the person's own devices, not of a teammate's, and not on New task.
 
 - The top line says in one sentence what happens next, or what the list waits for. Beside it are a pause, which is remembered, and the plus. Where nothing can be sent, the line has the reason of the prompt box.
-- "Next" stands on the row that goes next. A click edits a row in its place, and Escape leaves it as it was. While the next one is edited, the list waits. Rows move by dragging, or with Alt and the arrows. A right click has "Start as a new task" and Delete, which has Undo and so is not red.
+- "Next" stands on the row that goes next. A click edits a row in its place, and Escape leaves it as it was. While the next one is edited, the list waits. Rows move by dragging, or with Alt and the arrows. A right click has "Start as a new task" and in red Delete, which has Undo.
 - The field for a new wish stands below the last one, and at the bottom of the tab when the list is long: the wishes scroll above it. After Add or Enter it stays open and empty for the next one, and Escape closes it.
 - "Start now" is there only while the session rests.
 - **A row of an agent has "Allow".** Before that click it is passed over and never starts.
