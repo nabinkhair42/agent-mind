@@ -3,7 +3,7 @@
 use super::accounts::Whose;
 use super::claude::Begins;
 use super::delivery::with_pictures;
-use super::queue::{check, check_command, command, enqueue, enqueue_with, go_on, may_choose, named};
+use super::queue::{check, check_command, command, enqueue, enqueue_as, go_on, may_choose, named};
 use super::{
     Account, Agent, AgentState, Blocked, Command, Homes, Res, What, accounts, acp, agents, claude, codex, cut, cut_off,
     free, is_id, note_of, opencode, runs_itself, source, vscode,
@@ -343,7 +343,10 @@ pub fn go_on_as(
         check(text)?;
         choice.check()?;
         let own = accounts::own(&homes.data, Path::new(&path))?;
-        if !accounts::same_session(&path) || own.as_ref() == account.map(|account| &account.folder) {
+        let folder = account.map(|account| account.folder.clone());
+        // It can have that account, and be open under another one: then `moves` says so.
+        let has = own == folder && accounts::there(&homes.data, session, &path).is_none_or(|there| there == folder);
+        if !accounts::same_session(&path) || has {
             return Err("This session cannot go on with that account.".into());
         }
         if steps::file(&path).is_none() {
@@ -351,7 +354,7 @@ pub fn go_on_as(
         }
         let (folder, choice) = (known_project(store, &cwd)?, keeps(store, session, &path, choice)?);
         moves(homes, session, &path, &folder, account)?;
-        enqueue_with(store, session, text, &choice)?;
+        enqueue_as(store, session, text, &choice)?;
         go_on(store, session)
     };
     went().inspect_err(|why| note_of(&store.conn, Some(agent), session, What::NotStarted, &why.to_string()))

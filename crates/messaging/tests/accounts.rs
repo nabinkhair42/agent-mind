@@ -15,10 +15,13 @@ use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::turns;
-use agentmind_messaging::accounts::{Who, environment, lacks_instructions, signed_in, token, usage, who};
+use agentmind_messaging::accounts::{
+    Who, environment, lacks_instructions, login_there, note_who, signed_in, token, usage, who,
+};
 use agentmind_messaging::{
-    Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, attach, claude_next, coming, continue_here,
-    deliver, end_ours, enqueue, fork, go_on_as, live_sessions, models, queued, session_modes, start_in, stop,
+    Agent, AgentState, Blocked, FollowUps, Homes, agent as state_of, attach, claude_done, claude_next, coming,
+    continue_here, deliver, end_ours, enqueue, events, fork, go_on_as, live_sessions, models, queued, send_again,
+    send_there, session_modes, start_in, stop,
 };
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -122,7 +125,7 @@ fn agent(name: &str, args: &[String]) {
         }
         ("claude", "agents") => println!("{}", fs::read_to_string(folder.join("rows")).unwrap_or("[]".into())),
         ("codex", "login") if folder.join("signed-out").exists() => std::process::exit(1),
-        ("claude", "stop") | ("codex", "login") => {}
+        ("claude", "stop") | ("codex", "login" | "queue") => {}
         ("claude", "-p") => stand_in::claude(args),
         ("claude", "--safe-mode") if args.contains(&"--fork-session".into()) => {
             let after = |name: &str| &args[args.iter().position(|arg| arg == name).unwrap() + 1];
@@ -310,12 +313,38 @@ fn two_accounts_never_mix() {
 
     // Also in a program that starts later, and not while somebody has it open in the usual folder.
     end_ours();
+    go_on(&lab, None, "For the usual one").unwrap();
+    go_on(&lab, Some(&work), "For this one only").unwrap();
     enqueue(&lab.store, &first, "More").unwrap();
     fs::write(root.join("rows"), open.to_string()).unwrap();
+    assert_eq!(login_there(&lab.store, &data, &first).unwrap(), None);
     assert_eq!(deliver(&lab.store, &lab.homes, Agent::Claude).unwrap(), 0);
-    // The add-on in there has the usual login.
+    live_sessions(&lab.store, &lab.homes, Agent::Claude).unwrap();
+    assert_eq!(login_there(&lab.store, &data, &first).unwrap(), Some(None));
+    let ana = Who { name: "Ana Lee".into(), ..Who::default() };
+    note_who(&data, Agent::Claude, Some(&work.id), Some(&ana)).unwrap();
+    // The add-on in there has the usual login. What was written for the account goes in only when the person says so, and
+    // holds up nothing else.
+    let there = |lab: &Lab| {
+        let next = claude_next(&lab.store, &first, false).unwrap().unwrap();
+        let next: Value = serde_json::from_str(&next).unwrap();
+        claude_done(&lab.store, next["id"].as_i64().unwrap(), "sent", "").unwrap();
+        next["text"].as_str().unwrap().to_string()
+    };
+    assert_eq!(there(&lab), "More");
+    let failed = queued(&lab.store, &first).unwrap().into_iter().filter(|one| one.status.starts_with("failed"));
+    let failed: Vec<_> = failed.map(|one| (one.id, one.text, one.status)).collect();
+    let why = |name: &str| format!("failed: This is for {name}. {}", Blocked::OpenElsewhere);
+    assert_eq!(failed.len(), 2, "both were for the account that the person chose last");
+    assert!(failed.iter().all(|(_, _, status)| *status == why("Ana Lee")), "{failed:?}");
+    let logged = events(&lab.store, Some(&first), 0).unwrap();
+    assert!(logged.iter().all(|event| !event.why.contains("Ana")), "no name gets into the log");
+    send_again(&lab.store, &first, failed[1].0).unwrap();
     assert_eq!(claude_next(&lab.store, &first, false).unwrap(), None);
-    assert_eq!(lab.last(&first), format!("failed: {}", Blocked::OpenElsewhere));
+    assert_eq!(lab.last(&first), why("Ana Lee"));
+    let last = queued(&lab.store, &first).unwrap().pop().unwrap().id;
+    send_there(&lab.store, &first, last).unwrap();
+    assert_eq!(there(&lab), "For this one only");
     fs::remove_file(root.join("rows")).unwrap();
     enqueue(&lab.store, &first, "And more").unwrap();
     assert_eq!(goes(&mut lab, &first).0, added);
@@ -508,9 +537,18 @@ fn codex_goes_on(lab: &mut Lab, account: &Account, id: &str) {
     end_ours();
     for home in [&usual, &account.folder] {
         let open = terminal(home).unwrap();
-        enqueue(&lab.store, id, "More").unwrap();
+        let set = |set: &str| lab.store.conn.execute(&format!("UPDATE follow_up SET {set}"), []).unwrap();
+        enqueue(&lab.store, id, "For that one").unwrap();
+        set("login = 1");
         assert_eq!(deliver(&lab.store, &lab.homes, Agent::Codex).unwrap(), 0);
         assert_eq!(lab.last(id), format!("failed: {elsewhere}"));
+        // Without that choice it goes where the session is open.
+        enqueue(&lab.store, id, "More").unwrap();
+        lab.asked("codex");
+        assert_eq!(deliver(&lab.store, &lab.homes, Agent::Codex).unwrap(), 1, "{}", lab.last(id));
+        let queue = lab.asked("codex").into_iter().rfind(|row| row["args"][0] == "queue").unwrap();
+        assert!(queue["account"].is_null() && queue["args"].to_string().contains("--message=More"), "{queue}");
+        set("status = 'sent'");
         drop(open);
     }
 

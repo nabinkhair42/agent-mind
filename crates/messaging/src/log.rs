@@ -1,7 +1,7 @@
 //! The activity log: what AgentMind did for each session, and what came of it. It is private to this computer, and holds no
 //! words of a conversation, a command or a file.
 
-use super::{Agent, Res, SCHEMA, acp, codex, data_folder_of, plugin_alive, vscode};
+use super::{Agent, Blocked, Res, SCHEMA, acp, codex, data_folder_of, plugin_alive, vscode};
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -234,6 +234,9 @@ pub(crate) fn follow(db: &Connection, session: Option<&str>) -> rusqlite::Result
         if let Some(what) = what {
             let why = status.strip_prefix("failed: ").unwrap_or_default();
             let why = why.strip_suffix(NO_ANSWER).unwrap_or(why);
+            // The name of an account can stand before it.
+            let open = Blocked::OpenElsewhere.to_string();
+            let why = if why.ends_with(&open) { open.as_str() } else { why };
             write(db, None, &session, what, why, Some(id), arrived.filter(|_| what == What::Arrived))?;
         }
     }

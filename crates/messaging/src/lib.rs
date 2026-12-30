@@ -81,7 +81,7 @@ pub use outgoing::{
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
     enqueue_with, finished_commands, forget, go_on, hold, move_from, move_to, queued, ran_wishes, remove, reword,
-    run_wish, send_again, send_now, standstill, tend,
+    run_wish, send_again, send_now, send_there, standstill, tend,
 };
 use queue::{check, check_session, offered, signed};
 pub use resets::go_on_after_reset;
@@ -280,7 +280,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   mark TEXT, -- what it is in there, see `team::Mark`
   began INTEGER, -- 1 when `session` began with it
   led INTEGER, -- 1 when the control room of the session wrote it and showed who it is, see `runs`
-  wish INTEGER); -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do
+  wish INTEGER, -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do
+  login INTEGER); -- 1 when the person chose the account of the session with it, so it runs under no other one
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN

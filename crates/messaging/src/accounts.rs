@@ -7,6 +7,7 @@ use crate::agents::{Output, QUICK, agent as state_of, ask_claude, ask_codex, old
 use crate::{Agent, AgentState, Homes, Res, acp};
 pub use agentmind::accounts::{Account, Removed, Who, add, all, note_who, of, remove, variable};
 pub(crate) use agentmind::accounts::{WentOn, go_on_with, home, went_on};
+use agentmind::store::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -184,6 +185,26 @@ pub(crate) fn owns(data: &Path, agent: Agent) -> Vec<Option<PathBuf>> {
 
 pub(crate) fn own(data: &Path, transcript: &Path) -> Result<Option<PathBuf>, Removed> {
     Ok(of(data, transcript)?.map(|account| account.folder))
+}
+
+/// Whose login a session has in the program that has it open and is none of ours. None while nobody knows it. Asks nobody.
+pub(crate) fn there(data: &Path, session: &str, transcript: &str) -> Option<Option<PathBuf>> {
+    match Agent::of_source(transcript) {
+        _ if crate::line::has(session) => None,
+        Agent::Claude => crate::claude::listed_by(session),
+        // It finds a session only in its own home.
+        Agent::Codex => {
+            crate::codex::is_open_by(Path::new(transcript), session).then(|| home(data, Path::new(transcript)))
+        }
+        _ => None,
+    }
+}
+
+/// The id of that account, None inside for the usual one.
+pub fn login_there(store: &Store, data: &Path, session: &str) -> Res<Option<Option<String>>> {
+    let Some((path, _)) = crate::source(store, session)? else { return Ok(None) };
+    let id = |folder: PathBuf| all(data).into_iter().find(|account| account.folder == folder).map(|account| account.id);
+    Ok(there(data, session, &path).map(|folder| folder.and_then(id)))
 }
 
 /// How Claude Code finds a session with the login of `own`: its id is only known in the folder where its transcript lies.

@@ -6,7 +6,7 @@ mod arrived;
 use super::begin::{REFUSED, may_start};
 use super::queue::{chosen, command, commands, offered};
 use super::{
-    Agent, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, here, lead,
+    Agent, Blocked, Error, Homes, LiveSession, Res, SCHEMA, acp, claude, codex, cut_off, data_folder, free, here, lead,
     live_sessions, log, opencode, runs_itself, unsure, vscode,
 };
 use crate::line::has;
@@ -150,7 +150,8 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
                 Some((path, _)) => homes.codex_of(&path)?,
                 None => codex::home_of(homes, &session.session),
             };
-            if *now && !has(&session.session) && codex::join(&home, &session.session, key, text)? {
+            let elsewhere = !has(&session.session);
+            if *now && elsewhere && !(followup.login && home.moved()) && codex::join(&home, &session.session, key, text)? {
                 return Ok(());
             }
             let may_start = followup.sender.is_none() || may_start(store, Agent::Codex, &session.session)?;
@@ -205,6 +206,7 @@ pub(crate) fn open(store: &Store, homes: &Homes, live: &LiveSession, job: Option
         key: String::new(),
         now: false,
         choice: Choice::default(),
+        login: false,
     };
     match live.agent {
         Agent::Claude => claude::go_on(store, &homes.data, live, job, &nothing),
@@ -398,8 +400,10 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
             params![id, status],
         )?;
         let others = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'waiting')";
-        // What a teammate may not do says nothing about the next one.
-        let stops = status.starts_with("failed") && !status.ends_with(REFUSED) && !status.ends_with(free::KEPT);
+        // What a teammate may not do says nothing about the next one. One for another account neither, and where nothing at
+        // all goes in, the next one says so itself.
+        let open = Blocked::OpenElsewhere.to_string();
+        let stops = status.starts_with("failed") && ![REFUSED, free::KEPT, open.as_str()].iter().any(|why| status.ends_with(why));
         if changed > 0 && stops && db.query_row(others, [session], |r| r.get(0))? {
             turns::stops(db, session, Why::Error)?;
         }
@@ -491,6 +495,8 @@ pub(super) struct Claimed {
     pub(super) key: String,
     pub(super) now: bool,
     pub(super) choice: Choice,
+    /// The person chose the account of the session with it.
+    pub(super) login: bool,
 }
 
 impl Claimed {
@@ -523,7 +529,7 @@ fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', now = {now}, claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1, login IS NOT NULL"
     );
     let row = |r: &rusqlite::Row| {
         let claimed = Claimed {
@@ -534,6 +540,7 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> 
             now: true,
             choice: chosen(r.get(4)?),
             told: r.get(5)?,
+            login: r.get(9)?,
             by: r.get(6)?,
             lead: None,
             pushed: false,

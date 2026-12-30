@@ -1,6 +1,7 @@
-use super::{UNSURE, change, claim, claim_now, set_status, source};
+use super::{Claimed, UNSURE, change, claim, claim_now, set_status, source};
 use crate::queue::{chosen, command};
 use crate::{Agent, Blocked, Res, SCHEMA, accounts, claude, data_folder, free, lead};
+use agentmind::accounts::Accounts;
 use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::turns;
@@ -41,7 +42,7 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
             Some(c) if let Err(why) = lead::may_choose(store, session, &c) => {
                 lead::without_choice(store, session, &c, &why.to_string())?
             }
-            Some(c) => match holds(store, session, &c.choice)? {
+            Some(c) => match holds(store, session, &c)? {
                 Holds::Yes => {
                     lead::note_choice(store, session, &c, agentmind::live::now())?;
                     break Some(c);
@@ -52,9 +53,12 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
                 }
                 Holds::No if c.chosen_by_agent() => lead::without_choice(store, session, &c, CLAUDE_KEEPS)?,
                 Holds::No => set_status(store, session, c.id, &format!("failed: {CLAUDE_KEEPS}"))?,
-                Holds::OtherAccount => {
-                    set_status(store, session, c.id, &format!("failed: {}", Blocked::OpenElsewhere))?
-                }
+                Holds::OtherAccount(name) => set_status(
+                    store,
+                    session,
+                    c.id,
+                    &format!("failed: This is for {name}. {}", Blocked::OpenElsewhere),
+                )?,
             },
             None => break None,
         }
@@ -77,18 +81,26 @@ enum Holds {
     Yes,
     Later,
     No,
-    /// The person opened it in Claude Code, with another login than the one that they chose for it.
-    OtherAccount,
+    /// The person chose that account for this one, and has the session open in Claude Code with another login.
+    OtherAccount(String),
 }
 
 /// Its transcript says the mode, which can change there at any time.
-fn holds(store: &Store, session: &str, choice: &Choice) -> Res<Holds> {
-    // Claude Code gives its own folder to what it starts.
-    let program = accounts::variable(Agent::Claude).and_then(std::env::var_os).map(PathBuf::from).unwrap_or_default();
-    if let Some((data, (path, _))) = data_folder(store).zip(source(store, session)?)
-        && accounts::own(data, &program).ok() != accounts::own(data, Path::new(&path)).ok()
+fn holds(store: &Store, session: &str, followup: &Claimed) -> Res<Holds> {
+    let choice = &followup.choice;
+    if followup.login
+        && let Some((data, (path, _))) = data_folder(store).zip(source(store, session)?)
     {
-        return Ok(Holds::OtherAccount);
+        // Claude Code gives its own folder to what it starts.
+        let program = accounts::variable(Agent::Claude).and_then(std::env::var_os).map(PathBuf::from);
+        let Ok(chosen) = accounts::of(data, Path::new(&path)) else {
+            return Ok(Holds::OtherAccount("an account that was removed".into()));
+        };
+        if accounts::own(data, &program.unwrap_or_default()).ok() != Some(chosen.as_ref().map(|one| one.folder.clone()))
+        {
+            let login = Accounts::read(data).login(Agent::Claude, chosen.as_ref().map(|one| &*one.id));
+            return Ok(Holds::OtherAccount(login.map_or("another account".into(), |login| login.full())));
+        }
     }
     let able = data_folder(store).is_some_and(|data| mod_is_new(data, session));
     if let Some(mode) = &choice.mode {

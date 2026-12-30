@@ -6,7 +6,7 @@ use crate::agents::{QUICK, run_set};
 use crate::begin::{keeps, moves};
 use crate::delivery::{change, goes, open};
 use crate::line::{has, ours};
-use crate::queue::{check, check_session, enqueue_with, go_on, remove};
+use crate::queue::{check, check_session, enqueue_as, go_on, remove};
 use crate::{
     Agent, Blocked, Error, Homes, LiveSession, Res, SCHEMA, What, acp, claude, cut_off, goes_on, known_project, line,
     note, program, source,
@@ -101,7 +101,7 @@ pub fn continue_here(store: &Store, session: &str, account: Option<(Option<&Acco
     note(&store.conn, session, What::ComesHere, "");
     if let Some((_, text, choice)) = account {
         let choice = keeps(store, session, &path, choice)?;
-        row.words = Some(enqueue_with(store, session, text, &choice)?);
+        row.words = Some(enqueue_as(store, session, text, &choice)?);
         save(store, session, &row)?;
     }
     Ok(())
@@ -120,7 +120,7 @@ pub(crate) fn forget(db: &Connection, session: &str) -> rusqlite::Result<()> {
     db.execute("DELETE FROM meta WHERE key IN ('here:' || ?1, 'not-here:' || ?1)", [session]).map(drop)
 }
 
-/// It stays where it is open. What waits goes there as before, but for the words to another account.
+/// It stays where it is open, and what waits goes there, also the words that were for another account.
 pub fn stay(store: &Store, session: &str) -> Res<()> {
     check_session(session)?;
     store.conn.execute_batch(SCHEMA)?;
@@ -128,7 +128,7 @@ pub fn stay(store: &Store, session: &str) -> Res<()> {
     let row: Option<String> = store.conn.query_row(sql, [session], |r| r.get(0)).optional()?;
     let row: Waits = row.map(|row| Waits::read(&row)).unwrap_or_default();
     if let Some(words) = row.words {
-        let _ = remove(store, session, words); // The person can have removed them.
+        store.conn.execute("UPDATE follow_up SET login = NULL WHERE id = ?1", [words])?;
     }
     change(store, session, |db| forget(db, session))
 }

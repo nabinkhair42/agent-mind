@@ -178,10 +178,6 @@ pub fn note_joins(home: &Path, live: &mut [LiveSession]) {
 /// The model reads the words after its present step. A command runs to its end, but what the model is writing it begins
 /// again. False means that nothing was sent, because no turn runs in this server or it takes none.
 pub fn join(place: &Place, session: &str, key: &str, text: &str) -> Res<bool> {
-    // This server has the login of that home.
-    if place.moved() {
-        return Ok(false);
-    }
     // Until the words leave, every fault means that they go the normal way.
     let Ok(Some(mut host)) = with(&place.home, session) else { return Ok(false) };
     let turn = last_turn(&mut host, session).unwrap_or_default();

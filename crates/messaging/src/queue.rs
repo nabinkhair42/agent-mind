@@ -63,6 +63,15 @@ pub(super) fn named(store: &Store, what: &str, sender: &Peer, text: &str) -> Res
 }
 
 pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
+    again(store, session, id, false)
+}
+
+/// Where the session is open, with the login and the mode that it has there.
+pub fn send_there(store: &Store, session: &str, id: i64) -> Res<i64> {
+    again(store, session, id, true)
+}
+
+fn again(store: &Store, session: &str, id: i64, there: bool) -> Res<i64> {
     store.conn.execute_batch(SCHEMA)?;
     let saved = change(store, session, |db| {
         // Pressed twice before the window showed it.
@@ -70,11 +79,11 @@ pub fn send_again(store: &Store, session: &str, id: i64) -> Res<i64> {
         if let Some(sent) = db.query_row(sql, params![id, session], |r| r.get(0)).optional()? {
             return Ok(Some(sent));
         }
-        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, request, at, again)
-                   SELECT session, text, sender, key, computer, choice, told, thread, mark, led, back, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
+        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, login, request, at, again)
+                   SELECT session, text, sender, key, computer, iif(?3, NULL, choice), told, thread, mark, led, back, iif(?3, NULL, login), iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
-        let id = db.query_row(sql, params![id, session], |r| r.get(0)).optional()?;
+        let id = db.query_row(sql, params![id, session, there], |r| r.get(0)).optional()?;
         if let Some(id) = id {
             agents_first(db, session, id)?;
         }
@@ -112,6 +121,13 @@ pub fn finished_commands(store: &Store, homes: &Homes, session: &str) -> Res<Vec
         Agent::Codex => Ok(commands(homes, Agent::Codex, session)),
         _ => Ok(Vec::new()),
     }
+}
+
+/// For the account that the person just chose for the session, and for no other one.
+pub(super) fn enqueue_as(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
+    let id = enqueue_with(store, session, text, choice)?;
+    store.conn.execute("UPDATE follow_up SET login = 1 WHERE id = ?1", [id])?;
+    Ok(id)
 }
 
 /// Some that the agent knows are not in the list, because they change what it may do. `listed` can take ten seconds.

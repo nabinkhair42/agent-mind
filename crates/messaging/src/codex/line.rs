@@ -72,7 +72,7 @@ pub fn go_on(store: &Store, data: &Path, place: &Place, live: &LiveSession, foll
             let opened = Session::open(data, place, folder, Opens::Old(&live.session), followup.sender.as_deref());
             // Somebody opened it at this moment, so Codex sees to it that nobody else writes in it.
             if opened.is_err() && is_open(&place.home, &live.session) {
-                return elsewhere(place, live, text, choice);
+                return elsewhere(place, live, followup);
             }
             let session = opened?;
             line::keep(session.clone());

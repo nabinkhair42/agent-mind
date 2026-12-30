@@ -78,26 +78,33 @@ pub fn permit(store: &Store, data: &Path, session: &str, id: &str, answer: &agen
     }
 }
 
-static LISTED: Mutex<BTreeMap<PathBuf, Vec<Value>>> = Mutex::new(BTreeMap::new());
+/// By account. None is the usual one.
+static LISTED: Mutex<BTreeMap<Option<PathBuf>, Vec<Value>>> = Mutex::new(BTreeMap::new());
+
+/// The account in whose list the session was open last.
+pub(crate) fn listed_by(session: &str) -> Option<Option<PathBuf>> {
+    let open = |row: &Value| row["sessionId"] == session && row["pid"].is_u64();
+    held(&LISTED).iter().find(|(_, rows)| rows.iter().any(open)).map(|(own, _)| own.clone())
+}
 
 /// One that does not answer counts as it was, so it hides nothing of the others.
-fn remembered(own: &Path, rows: Res<Vec<Value>>) -> Vec<Value> {
+fn remembered(own: &Option<PathBuf>, rows: Res<Vec<Value>>) -> Res<Vec<Value>> {
     let mut listed = held(&LISTED);
     match rows {
         Ok(rows) => {
-            listed.insert(own.into(), rows.clone());
-            rows
+            listed.insert(own.clone(), rows.clone());
+            Ok(rows)
         }
-        Err(_) => listed.get(own).cloned().unwrap_or_default(),
+        Err(_) if own.is_some() => Ok(listed.get(own).cloned().unwrap_or_default()),
+        rows => rows,
     }
 }
 
 fn listed(data: &Path) -> Res<Vec<(Option<PathBuf>, Vec<Value>)>> {
-    let ask = |own: Option<PathBuf>| match (claude_rows(own.as_deref(), &[]), &own) {
+    let ask = |own: Option<PathBuf>| match claude_rows(own.as_deref(), &[]) {
         // It does not say what else is open, and never will.
-        (Err(Error::NoCommand(_) | Error::Blocked(_)), _) => Ok((own, Vec::new())),
-        (rows, Some(folder)) => Ok((own.clone(), remembered(folder, rows))),
-        (rows, None) => rows.map(|rows| (own, rows)),
+        Err(Error::NoCommand(_) | Error::Blocked(_)) => Ok((own, Vec::new())),
+        rows => remembered(&own, rows).map(|rows| (own, rows)),
     };
     std::thread::scope(|scope| {
         let asked: Vec<_> = owns(data, Agent::Claude).into_iter().map(|own| scope.spawn(|| ask(own))).collect();

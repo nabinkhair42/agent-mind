@@ -188,7 +188,7 @@ pub fn send(
     may_start: bool,
 ) -> Res<()> {
     if !has(&session.session) && is_open(&place.home, &session.session) {
-        return elsewhere(place, session, &followup.text, &followup.choice);
+        return elsewhere(place, session, followup);
     }
     if may_start { line::go_on(store, data, place, session, followup) } else { Err(REFUSED.into()) }
 }
@@ -213,12 +213,13 @@ pub fn go_on_with(homes: &Homes, session: &str, transcript: &str, account: Optio
 }
 
 /// The session gets the text only after Codex accepted the `choice`.
-fn elsewhere(place: &Place, session: &LiveSession, text: &str, choice: &Choice) -> Res<()> {
+fn elsewhere(place: &Place, session: &LiveSession, followup: &Claimed) -> Res<()> {
+    let (text, choice) = (&followup.text, &followup.choice);
     if text.is_empty() {
         return Err(Blocked::OpenElsewhere.into()); // It was only to be opened here.
     }
-    // That program has the login from before, and the person chose another one.
-    if place.moved() {
+    // That program has the login from before, and the person chose another one with this.
+    if place.moved() && followup.login {
         return Err(Blocked::OpenElsewhere.into());
     }
     let home = &place.home;
@@ -265,7 +266,7 @@ pub fn can_choose(place: &Place, session: &str) -> Res<()> {
         return Ok(());
     }
     if is_open(&place.home, session) {
-        return if place.moved() { Err(ELSEWHERE.into()) } else { server::has(&place.home, session) };
+        return server::has(&place.home, session);
     }
     if goes_on()? {
         Ok(())

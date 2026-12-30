@@ -129,6 +129,13 @@ impl App {
             if session.computer.is_none() {
                 session.moves &= self.agents.moves(session.agent);
                 session.coming = coming.get(&bare).map(come);
+                // The next message uses the login of the program that has it open.
+                if let (Some(agent), Some(_), Some(_)) = (session.agent, open, &session.account)
+                    && let Some(there) =
+                        messaging::accounts::login_there(&store, &self.folders.data, &bare).map_err(text)?
+                {
+                    session.account = held(&self.accounts).login(agent, there.as_deref());
+                }
                 if open.is_none() && asked == Asked::Yes {
                     session.removed = session.folder.as_deref().and_then(|folder| worktrees::left_of(&trees, folder));
                 }
