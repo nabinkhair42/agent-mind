@@ -71,8 +71,9 @@ app-server)
     printf '{"id":%s,"result":%s}\n' "$id" "$answer"
     case "$line" in *'"method":"turn/start"'*)
       item started reasoning '"summary":["**Counting apples**\n\nI look."]'
-      [ -z "$slowly" ] || write_down "$thread" "$text" slowly
       item completed reasoning '"summary":["**Counting apples**\n\nI look."]'
+      # The file has it only when it is whole.
+      [ -z "$slowly" ] || write_down "$thread" "$text" slowly
       item completed agentMessage '"text":"Three apples."'
       tell turn/completed '"turn":{"id":"turn-1","status":"completed"}'
       exit ;;
