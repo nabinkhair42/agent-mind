@@ -327,6 +327,9 @@ impl Shell {
     ) {
         let Some(to) = to else { return };
         let was = self.shared.kept().projects.get(&session.id).cloned().unwrap_or_else(|| session.project.clone());
+        if was == to {
+            return;
+        }
         self.shared.kept().move_to(&session, to);
         self.sort(true, window, cx);
         if !tell {
