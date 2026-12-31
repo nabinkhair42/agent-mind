@@ -3,7 +3,7 @@ use super::{Agents, LONG, LOOK, PAUSE, SELDOM, SOON, safely, wait};
 use crate::error::Res;
 use crate::graph::Agent;
 use crate::import::{self, Failed, RETRY};
-use agentmind::ingest::{Ingester, session_of};
+use agentmind::ingest::{Ingester, newest_first, session_of};
 use agentmind::opencode::{Database, Session};
 use agentmind::store::{Store, held};
 use agentmind::usage;
@@ -112,7 +112,11 @@ impl<'a> Reader<'a> {
         if held(&self.agents.reading).asked {
             self.begin_again(last)?;
         }
-        let all = self.folders.transcripts();
+        let mut all = self.folders.transcripts();
+        // Only while much is read: afterwards hardly one changes in a look, and the order does not matter.
+        if held(&self.agents.reading).before.is_some() || !self.agents.caught_up() {
+            newest_first(&mut all);
+        }
         let here = self.folders.found(&all);
         let found: Vec<Agent> = here.iter().map(|(agent, _)| *agent).collect();
         held(&self.agents.reading).here = here;

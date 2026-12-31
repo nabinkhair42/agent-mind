@@ -46,7 +46,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - **Suggested tasks are private to the device with the session.** The other devices ask it for them ([decision 0042](adr/0042-suggested-tasks.md)).
 - **Wishes are no part of the graph.** The connected devices send them to each other, apart from the changes for the team ([decision 0041](adr/0041-wishes-of-a-session.md)).
 - The state of a sub-agent is decided when someone looks. It is Finished only when its transcript says that it ended.
-- Reading is incremental, and leaves a half-written row for next time. Sub-agents come last.
+- Reading is incremental, and leaves a half-written row for next time. Sub-agents come last. While much is read, the newest files go first, and a sub-agent right after its session, so that a list by the newest grows at its end (`newest_first`).
 - **Nothing touches an agent without a yes:** the reader, `watch`, the limits and `agentmind scan` ask `import::allowed` first. A session that the person began or went on with here is read all the same.
 - **Nothing waits for git while a transcript is read**, because nobody else can write meanwhile. Git runs on a thread of its own, and the transcript is read again when it answered. A session waits 2 seconds for it, then stands under its folder's own project until git names the real one.
 - A session that was started here is read by its start, apart from the reader, which can be busy with an import.

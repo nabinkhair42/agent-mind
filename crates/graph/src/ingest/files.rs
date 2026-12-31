@@ -1,10 +1,13 @@
 use crate::{cline, cursor, grok, kiro, rollout};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use serde_json::Value;
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -110,6 +113,39 @@ pub fn transcripts(homes: &[(Agent, &Path)]) -> Vec<(Agent, PathBuf)> {
     }
     found.sort_by(|a, b| a.1.as_os_str().cmp(b.1.as_os_str()));
     found
+}
+
+/// The newest first, so that a list by the newest only grows at its end while they are read the first time (issue 97). A
+/// sub-agent comes after its session, which has to be read before it, and with it. Looks at the time of each file.
+pub fn newest_first(files: &mut [(Agent, PathBuf)]) {
+    let changed = |path: &Path| path.metadata().and_then(|meta| meta.modified()).ok();
+    // From the path alone. Codex and the first Grok say it only inside, and need no order.
+    let lead = |agent: Agent, path: &Path| match agent {
+        Agent::Claude => parent_session(path),
+        Agent::Cline => cline::parent(path),
+        Agent::Kiro => kiro::parent(path),
+        Agent::Cursor | Agent::Grok => cursor::parent(path),
+        _ => None,
+    };
+    let mut sessions: HashMap<String, SystemTime> = HashMap::new();
+    let found: Vec<_> = files.iter().map(|(agent, path)| (lead(*agent, path), changed(path))).collect();
+    for ((agent, path), (lead, at)) in files.iter().zip(&found) {
+        if let (None, Some(at)) = (lead, at) {
+            let newest = sessions.entry(session_id(*agent, &plain(path))).or_insert(*at);
+            *newest = (*newest).max(*at);
+        }
+    }
+    let mut keyed: Vec<_> = files
+        .iter()
+        .cloned()
+        .zip(found)
+        .map(|(file, (lead, at))| {
+            let at = lead.as_ref().and_then(|lead| sessions.get(lead)).copied().or(at);
+            ((Reverse(at), lead.is_some()), file)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.1.cmp(&b.1.1)));
+    files.iter_mut().zip(keyed).for_each(|(slot, (_, file))| *slot = file);
 }
 
 fn collect(dir: &Path, agent: Agent, depth: u8, out: &mut Vec<(Agent, PathBuf)>) {

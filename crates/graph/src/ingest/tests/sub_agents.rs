@@ -209,3 +209,25 @@ fn a_graph_from_before_subagents_reads_only_them_again() {
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_newest_are_read_first_and_a_sub_agent_after_its_session() {
+    let (dir, _store) = setup("newest");
+    let at =
+        |hours: u64| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000 + hours * 3600);
+    let file = |path: String, hours: u64| {
+        let path = dir.join(path);
+        write(&path, &[json!({"type": "user"})]);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at(hours)).unwrap();
+        path
+    };
+    let old = file(format!("projects/p/{A}.jsonl"), 1);
+    let helper = file(format!("projects/p/{A}/subagents/agent-1.jsonl"), 9);
+    let new = file("projects/q/0b5e3c6a-2f1d-4c8e-9a7b-1d2e3f4a5b6c.jsonl".into(), 5);
+    // Cline keeps a sub-agent beside its session, and its name can come first.
+    let lead = file("cline/s9/s9.messages.json".into(), 3);
+    let sub = file("cline/s9/s1.messages.json".into(), 8);
+    let mut found = transcripts(&[(Agent::Claude, &dir), (Agent::Cline, &dir.join("cline"))]);
+    newest_first(&mut found);
+    assert_eq!(found.into_iter().map(|(_, path)| path).collect::<Vec<_>>(), [new, lead, sub, old, helper]);
+}
