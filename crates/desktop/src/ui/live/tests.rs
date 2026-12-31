@@ -17,14 +17,14 @@ fn the_line_waits_for_the_message_and_its_time_stands_still() {
     let works = Live { doing: Some(Doing::Works), since: Some(now() - 100), waited: 40, ..Live::default() };
     let mut live = Following::fixed(works.clone());
     // The clock goes on meanwhile, for seconds on a busy computer.
-    assert!(matches!(live.seconds(), Some(60..90)) && live.second());
+    assert!(matches!(live.seconds(), Some(60..90)) && live.second(&[]));
     live.show(Picture::of(Live { doing: Some(Doing::Asks), ..works.clone() }));
-    assert!(live.seconds().is_none() && !live.second(), "the person's time does not count");
+    assert!(live.seconds().is_none() && !live.second(&[]), "the person's time does not count");
     live.show(Picture::of(works.clone()));
     assert!(!live.ended);
     live.show(Picture::of(Live { words: vec!["Done.".into()], ..Live::default() }));
     assert!(live.ended);
-    assert!(live.there(&["Done."]) && !live.second());
+    assert!(live.there(&["Done."]) && !live.second(&[]));
     live.arrived();
     assert!(!live.there(&["Done."]) && live.there(&[]));
     live.show(Picture::default());
@@ -37,6 +37,25 @@ fn the_line_waits_for_the_message_and_its_time_stands_still() {
     assert!(live.there(&[]));
     live.show(Picture::default());
     assert!(!live.there(&[]));
+}
+
+#[test]
+fn the_steps_of_a_turn_stay_until_the_record_has_them() {
+    let ran = Now { step: Step::new(Kind::Ran, "make 1"), runs: false };
+    let works = Live { doing: Some(Doing::Works), steps: vec![ran], words: vec!["I look.".into()], ..Live::default() };
+    let ended = |words: &str, ago: Duration| {
+        let mut live = Following::fixed(works.clone());
+        live.show(Picture::of(Live { words: vec![words.into()], ..Live::default() }));
+        live.over = live.over.map(|(_, at)| (Instant::now() - ago, at));
+        live
+    };
+    let mut live = ended("It works.", STAY);
+    assert!(!live.second(&["I look."]) && live.steps(&["I look."]).len() == 1, "it is written down late");
+    live.arrived();
+    assert!(live.steps(&["I look."]).is_empty());
+    let (mut never, mut there) = (ended("It works.", LATE), ended("It works.", STAY));
+    assert!(never.second(&["I look."]) && never.steps(&["I look."]).is_empty());
+    assert!(there.second(&["It works."]) && !there.there(&["It works."]), "nothing is awaited");
 }
 
 #[test]
@@ -81,7 +100,7 @@ fn a_reason_stands_where_the_steps_would() {
     // It worked when it was last heard of. Nothing moves, because nobody knows what it does now.
     let mut gone = Following::fixed(Live { note: note.clone(), ..Live::default() });
     assert!(gone.there(&[]) && gone.steps(&[]).is_empty() && gone.picture.line.as_deref() == Some(&note));
-    assert!(!gone.second());
+    assert!(!gone.second(&[]));
 }
 
 #[test]

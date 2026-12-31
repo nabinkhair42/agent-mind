@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const PACE: Duration = Duration::from_millis(100);
 /// How long the line stays after the turn, for the finished message to take its place.
 const STAY: Duration = Duration::from_secs(3);
+/// The same while the conversation lacks words or steps of that turn: Claude Code writes them down up to 8 seconds late.
+const LATE: Duration = Duration::from_secs(12);
 /// A message that came less than this before the end of the turn is the one the line would wait for.
 const JUST: Duration = Duration::from_secs(2);
 
@@ -226,8 +228,9 @@ impl Following {
         self.waits.clear();
     }
 
-    pub fn second(&mut self) -> bool {
-        if self.over.is_some_and(|(since, _)| since.elapsed() >= STAY) {
+    pub fn second(&mut self, said: &[&str]) -> bool {
+        let lacks = self.new_words(said).next().is_some() || !self.steps(said).is_empty();
+        if self.over.is_some_and(|(since, _)| since.elapsed() >= if lacks { LATE } else { STAY }) {
             self.settled();
             return true;
         }

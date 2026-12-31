@@ -463,7 +463,8 @@ impl Transcript {
     pub fn second(&mut self, cx: &mut Context<Self>) {
         // What came within a second of the last look.
         self.look_again(cx);
-        if self.live.as_mut().is_some_and(Following::second) {
+        let said = rows::said(&self.rows);
+        if self.live.as_mut().is_some_and(|live| live.second(&said)) {
             self.settle(cx);
             cx.notify();
         }
