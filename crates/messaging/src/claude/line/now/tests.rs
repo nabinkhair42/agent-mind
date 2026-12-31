@@ -200,7 +200,8 @@ fn the_list_has_the_skills_of_claude_code_and_not_what_only_its_terminal_shows()
     let mut now = Now::new("line-1".into(), false);
     now.begins(&json!({ "commands": commands }));
     assert_eq!(names(&now), ["ship", "compact"], "an older Claude Code keeps the six, and the person's own come first");
-    let init = json!({ "type": "system", "subtype": "init", "skills": ["dataviz", "doctor", "ship"], "terminal_slash_commands": ["doctor"] });
+    let (skills, terminal) = (["dataviz", "doctor", "ship"], ["doctor"]);
+    let init = json!({ "type": "system", "subtype": "init", "skills": skills, "terminal_slash_commands": terminal });
     now.hear(&init);
     assert!(now.relisted);
     assert_eq!(names(&now), ["ship", "compact", "dataviz"], "the six stay");

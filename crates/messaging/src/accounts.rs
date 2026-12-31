@@ -116,9 +116,9 @@ pub(crate) fn link(to: &Path, at: &Path) -> Res<()> {
     Ok(())
 }
 
-/// Folders of Claude Code in which the person keeps skills, commands, agents, output styles and rules for themselves. Each
-/// entry of the usual folder is linked into the folder of an added account, which would else lack them (issue 98). Claude
-/// Code fills `skills/synced` itself.
+/// Folders of Claude Code in which the person keeps skills, commands, agents, output styles and rules for
+/// themselves. Each entry of the usual folder is linked into the folder of an added account, which would else lack
+/// them (issue 98). Claude Code fills `skills/synced` itself.
 const SHARED: [&str; 5] = ["skills", "commands", "agents", "output-styles", "rules"];
 const INSTRUCTIONS: &str = "CLAUDE.md";
 

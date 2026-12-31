@@ -455,8 +455,10 @@ fn a_program_is_ready_before_enter(lab: &mut Lab) {
     assert!(!ready(&lab.store, &lab.homes, &id).unwrap());
     lab.write("rows", "[]");
     let id = lab.finished(&[]);
-    let paused = "INSERT INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)
-        ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = 'credit', until = excluded.until, go_on = NULL";
+    let paused = "INSERT INTO turn(session, paused, why, until)
+          VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)
+        ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = 'credit', until = excluded.until,
+          go_on = NULL";
     lab.store.conn.execute(paused, [&id]).unwrap();
     assert!(!ready(&lab.store, &lab.homes, &id).unwrap());
     let trusted = lab.read(".claude.json");
