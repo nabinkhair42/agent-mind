@@ -35,7 +35,7 @@ pub(super) struct Sent {
     after: Option<i64>,
     /// It stood in the conversation already, so it does not go back to the tray for a moment.
     near: bool,
-    /// The agent rested when it went out, so the next turn is about it.
+    /// The agent rested when it went out, so the next turn is about it, or it goes into the turn that runs.
     begins: bool,
     /// The record has it, as the message with this key. With how many reads of the queue had begun by then.
     pub(super) seen: Option<(u64, i64)>,
@@ -197,6 +197,7 @@ impl Drafts {
             choice,
             at,
             near: now,
+            begins: now,
             here: true,
             ..Sent::default()
         };

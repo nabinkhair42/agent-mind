@@ -545,6 +545,21 @@ fn a_message_to_a_free_agent_that_is_slow_stays_in_the_conversation() {
 }
 
 #[test]
+fn a_message_sent_now_stands_above_the_running_turn_from_enter_on() {
+    let mut drafts = Drafts::default();
+    drafts.leave("s", "now".into(), Vec::new(), true, Choice::default(), 100);
+    let above = |drafts: &mut Drafts, queue: &[Followup], now| {
+        let (session, known) = (session("s", 0, State::Working), drafts.known("s"));
+        let look = Look { session: &session, sent: &SENT, queue, known, asked: Some(&[]), today: "", now };
+        drafts.look(&look).1[0].is_of(Some(90))
+    };
+    assert!(above(&mut drafts, &[], 100), "the turn began before it");
+    drafts.queued("s", 7, "now");
+    let given = Followup { sending: true, given: Some(Given::Now), ..row(7, "now") };
+    assert!(above(&mut drafts, &[given], 101));
+}
+
+#[test]
 fn nothing_moves_until_the_session_of_another_agent_is_there() {
     let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let mut drafts = Drafts::default();
