@@ -464,7 +464,8 @@ fn a_session_that_was_started_here_comes_in_without_the_reader() {
     let project = folders.claude.join("projects/shop");
     std::fs::create_dir_all(&folders.data).unwrap();
     let store = Store::open(&folders.graph()).unwrap();
-    // No reader runs, as while it is busy with a long import.
+    // Claude Code is off for the import, and no reader runs, as while it is busy with a long import.
+    import::answer(&store.conn, &[Agent::Claude], &[]).unwrap();
     Agents::default().started(&folders, "new");
     sleep(Duration::from_millis(300)); // The agent writes its transcript a moment after it began.
     std::fs::create_dir_all(&project).unwrap();
