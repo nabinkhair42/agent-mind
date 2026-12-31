@@ -1,4 +1,4 @@
-use super::here::own;
+use super::here::{began, own};
 use super::*;
 use agentmind::team::Peer;
 use agentmind_messaging::Agent;
@@ -149,4 +149,19 @@ fn who_began_a_session_there_is_known_here_also_when_that_computer_is_offline() 
     assert_eq!(here("a").as_deref(), Some("session:@1/lead"), "on the same device");
     assert_eq!(here("b").as_deref(), Some("session:@2/lead"), "on a third one");
     assert_eq!([here("c"), here("d"), here("e")], [None, None, None], "this one, a wrong id, and an unknown session");
+}
+
+#[test]
+fn a_device_tells_who_began_its_own_sessions_and_nothing_of_the_others() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    messaging::starters(&store).unwrap();
+    store.admit("ben").unwrap();
+    let ben = store.theirs("ben", "lead").unwrap();
+    let rows = [("kid", "session:lead"), ("other", ben.as_str()), (&ben["session:".len()..], "session:lead")];
+    for (session, told) in rows {
+        let sql = "INSERT INTO follow_up(session, text, told, began, status) VALUES (?1, '', ?2, 1, 'sent')";
+        store.conn.execute(sql, [session, told]).unwrap();
+    }
+    let by = |on: Option<&str>| sync::Began { by: "lead".into(), on: on.map(String::from) };
+    assert_eq!(began(&store), [("kid".to_string(), by(None)), ("other".to_string(), by(Some("ben")))].into());
 }

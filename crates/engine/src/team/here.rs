@@ -75,7 +75,7 @@ const OFFER: Duration = Duration::from_secs(10 * 60);
 const MOST_TASKS: usize = 500;
 
 /// Only its own sessions, so that no device speaks for another one. A starter on a third device goes with the id of it.
-fn began(store: &Store) -> BTreeMap<String, sync::Began> {
+pub(super) fn began(store: &Store) -> BTreeMap<String, sync::Began> {
     let all = messaging::starters(store).unwrap_or_default().into_iter();
     let began = |(session, by): (String, String)| {
         let own = session.strip_prefix("session:").filter(|own| !own.starts_with('@'))?;

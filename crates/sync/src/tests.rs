@@ -118,6 +118,7 @@ impl Handler for App {
             stuck: [("Gone.".into(), vec!["old".into()])].into(),
             again: vec!["done".into()],
             worktrees: [("done".into(), Some("fix/cart".into()))].into(),
+            began: [("done".into(), Began { by: "lead".into(), on: Some("cy".into()) })].into(),
             starts: vec!["kiro".into()],
             shows: None,
             limits: vec![Limit { agent: "claude".into(), minutes: 300, used: 62., ..Limit::default() }],
