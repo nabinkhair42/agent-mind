@@ -3,7 +3,6 @@ use crate::app::{Choice, Followup, Mode};
 use crate::graph::{Agent, Session, State};
 use crate::pictures::cleaned;
 use crate::task::Picked;
-use crate::words;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -378,10 +377,11 @@ impl Drafts {
         // With another account Claude Code goes on in this same session, so nobody else does.
         let claude = Some(Agent::Claude);
         let same = |another: &Another| session.agent == claude && Some(another.agent) == claude;
-        let pending = |s: &Sent, taken: bool, says: Option<String>| Pending {
+        let pending = |s: &Sent, taken: bool| Pending {
             key: -s.nr,
             text: s.shown.clone(),
-            says: says.unwrap_or_else(|| if now - s.at >= PATIENCE { LONGER.into() } else { String::new() }),
+            // A step of the agent can take minutes. Only where its start hangs, that is trouble (issue 101).
+            says: if !taken && now - s.at >= PATIENCE { LONGER.into() } else { String::new() },
             taken,
             begins: s.begins,
             at: s.at,
@@ -389,8 +389,7 @@ impl Drafts {
             local: String::new(),
         };
         let others = |s: &Sent| s.start.as_ref().is_some_and(|(another, _)| !same(another));
-        let mut said: Vec<Pending> =
-            list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, !others(s), None)).collect();
+        let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, !others(s))).collect();
         let free = free(session);
         let mut waits = false;
         let mut tray = Vec::new();
@@ -413,8 +412,7 @@ impl Drafts {
             sent.begins |= sent.near && free;
             waits |= !taken;
             if sent.near {
-                let says = words::keeps(q, session, look.today).filter(|_| taken);
-                said.push(pending(sent, taken, says));
+                said.push(pending(sent, taken));
             } else {
                 tray.push(q.clone());
             }
@@ -428,7 +426,7 @@ impl Drafts {
                 // Whatever the present agent does, the other one begins at once.
                 Some(_) => {
                     waits = true;
-                    said.push(pending(sent, false, None));
+                    said.push(pending(sent, false));
                     continue;
                 }
                 None => {}
@@ -437,7 +435,7 @@ impl Drafts {
             sent.begins |= sent.near && free;
             waits = true;
             if sent.near {
-                said.push(pending(sent, false, None));
+                said.push(pending(sent, false));
             } else {
                 tray.push(on_tray(sent));
             }

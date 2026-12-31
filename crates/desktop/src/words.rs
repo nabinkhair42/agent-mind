@@ -9,7 +9,7 @@ mod usage;
 pub use events::{about_event, title_of};
 pub use queue::{
     AddOn, Notice, Step, about_blocked, at_work, before_next, blocked, brief, close_there, elsewhere, fixed,
-    goes_there, held, joins_now, keeps, lacks, may, mode_holds, model_holds, notice, plainly, refusal, sending, still,
+    goes_there, held, joins_now, lacks, may, mode_holds, model_holds, notice, plainly, refusal, sending, still,
     stop_there, trust_there, trusting, waits, wants,
 };
 pub use steps::{Many, bare, doing, looked, said, step};

@@ -44,7 +44,7 @@ What matters about the session in one place. The button with the sign of a list,
 - **Without a stream nothing pretends to be one.** When a teammate's computer cannot tell the steps, one sentence says why.
 - A command in the background of a resting session is a quiet line at the end.
 - A message is in one place at a time: on the tray while it waits behind a running turn, else at the end of the conversation. **From Enter on it stands there as it will once the agent's own record shows it:** in full colour, with its time and Copy, so nothing changes when the record comes. "Working" begins below it at once and counts from Enter.
-- **Its way is no news.** Words stand below it only for what keeps it, such as a device that is offline or a question of the agent, and after 30 seconds without anything "This takes longer than usual". A failed one goes to the tray with the reason, and its text is never lost.
+- **Its way is no news.** A message has two looks: on the tray, where it says what it waits for, and in the conversation, in full colour with its time and Copy and nothing else, also after "Send now" however long the present step takes (issue 101). Only where the start of the agent itself hangs, after 30 seconds "This takes longer than usual" stands below it. A failed one goes to the tray with the reason, and its text is never lost.
 
 ## Edit and branch
 

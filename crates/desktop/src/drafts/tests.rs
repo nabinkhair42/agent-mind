@@ -441,9 +441,11 @@ fn a_sent_message_says_nothing_of_its_way_and_only_why_it_waits() {
     let sending = Followup { sending: true, ..row(7, "go on") };
     assert_eq!(says(&mut drafts, State::Working, std::slice::from_ref(&sending), 1), [(String::new(), true)]);
     let now = Followup { given: Some(Given::Now), ..sending.clone() };
-    assert_eq!(says(&mut drafts, State::Working, &[now], 2), [("Claude reads it after this step".into(), true)]);
+    assert_eq!(says(&mut drafts, State::Working, std::slice::from_ref(&now), 2), [(String::new(), true)], "sent now");
     let late = says(&mut drafts, State::Working, &[sending], 30);
-    assert_eq!(late, [(LONGER.into(), true)], "nothing came for long");
+    assert_eq!(late, [(String::new(), true)], "the agent has it");
+    let step = says(&mut drafts, State::Working, &[now], 300);
+    assert_eq!(step, [(String::new(), true)], "however long the present step takes");
 }
 
 #[test]
