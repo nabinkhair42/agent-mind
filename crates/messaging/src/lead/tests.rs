@@ -131,7 +131,7 @@ fn a_control_room_gives_work_in_every_mode_until_the_person_takes_the_role_back(
     give("c", &mode("read-only")).unwrap();
     store.end_lead("a").unwrap();
     assert_eq!(claude_next(&store, "b", true).unwrap(), None);
-    assert_eq!(queued(&store, "b").unwrap().last().unwrap().status, format!("failed: {KEPT}"));
+    assert!(queued(&store, "b").unwrap().iter().all(|one| !one.text.contains("read-only")), "refused, and not shown");
     assert_eq!((codex_gets(&store), codex_gets(&store).unwrap().1), (None, None), "it goes as that of any agent");
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
@@ -151,7 +151,7 @@ fn a_control_room_without_checks_hears_answers_and_its_own_stop_holds_nothing_ba
         reply(store, &homes, Some("b"), &format!("tell:{number}"), "Pushed").unwrap();
         hears(store, "a")
     };
-    assert_eq!(answer(&store), None, "it reads that itself");
+    assert!(answer(&store).unwrap().contains("Pushed"), "it began the exchange");
     store.make_lead("a", true, false).unwrap();
     drop(store);
     // The role is there after the next start.

@@ -601,7 +601,9 @@ fn a_session_without_checks_refuses_and_a_closed_one_is_not_opened_by_a_notice()
     // Its person chose that after the words were written.
     free::note(&dir, "b", true).unwrap();
     assert_eq!(claude_next(&store, "b", true).unwrap(), None);
-    assert_eq!(queued(&store, "b").unwrap()[0].status, format!("failed: {KEPT}"));
+    assert!(queued(&store, "b").unwrap().is_empty(), "its person sees no row that failed");
+    let read = store.read("tell:1", None, "a", "agentmind").unwrap();
+    assert!(read.contains("state: Refused: "), "the other agent hears it: {read}");
 
     let number = tell(&store, &homes, Some("o"), "shop", "a", "two", true).unwrap().0;
     store.conn.execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [number]).unwrap();
@@ -611,6 +613,36 @@ fn a_session_without_checks_refuses_and_a_closed_one_is_not_opened_by_a_notice()
     assert_eq!(queued(&store, "o").unwrap().len(), 1, "it waits for the answer of the person");
     assert_eq!(deliver(&store, &homes, Agent::OpenCode).unwrap(), 0);
     assert_eq!(queued(&store, "o").unwrap()[0].status, "waiting", "the session was closed meanwhile");
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_session_without_checks_hears_all_of_what_it_began_and_takes_no_work() {
+    use crate::exchange::tests::hears;
+    let dir = std::env::temp_dir().join(format!("agentmind-began-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = sessions(&dir.join("graph.db"), &["a", "b", "c"]);
+    let homes = Homes { data: dir.clone(), ..Homes::default() };
+    free::note(&dir, "a", true).unwrap();
+    let (number, _) = tell(&store, &homes, Some("a"), "shop", "b", "Fix the test", true).unwrap();
+    let key = format!("tell:{number}");
+    crate::exchange::says(&store, "b", &key, crate::started::BEGUN).unwrap();
+    let said = hears(&store, "a").unwrap();
+    assert!(said.contains("Your person said yes.") && !said.contains("project  on"), "what AgentMind says: {said}");
+    let unknown = crate::exchange::writer(&store, None, "", "tell:9", false).unwrap().1;
+    assert!(unknown.starts_with("an agent session on "), "a session that is not read yet: {unknown}");
+    crate::exchange::reply(&store, &homes, Some("b"), &key, "Which test?").unwrap();
+    assert!(hears(&store, "a").unwrap().contains("Which test?"), "a question back");
+    store.conn.execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [number]).unwrap();
+    let open = [("session:a".to_string(), "Working".to_string()), ("session:b".into(), "Ready".into())].into();
+    store.note_states(&States { open, ..States::default() }).unwrap();
+    crate::tend(&store).unwrap();
+    assert!(hears(&store, "a").unwrap().contains(&format!("{key} (Work b, session:b) is over")), "the end");
+
+    let refused = tell(&store, &homes, Some("c"), "shop", "a", "New work", true).unwrap_err().to_string();
+    assert!(refused.starts_with(&format!("Refused: {KEPT}")), "{refused}");
+    assert!(queued(&store, "a").unwrap().iter().all(|one| !one.text.contains("New work")));
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

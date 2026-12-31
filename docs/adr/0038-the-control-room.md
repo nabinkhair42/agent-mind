@@ -16,7 +16,7 @@ The owner wants one session that leads the others: it gives them work in whateve
 
 The role is looked at on the device with the session that gets something, at the moment when it goes. So work that waits when the person takes the role back goes by the rules for every agent. A device hears of the roles on the person's other devices with the state of their sessions (`Live::leads`), and believes only a device that it calls "My device" ([decision 0017](0017-my-other-computer.md)). A session of a teammate is never led, and never leads.
 
-A control room that works without checks itself hears the answers in the exchanges that it began. Every other session without checks still reads them itself ([decision 0036](0036-two-sessions-talk.md)).
+Every session without checks hears the answers in the exchanges that it began ([decision 0050](0050-a-session-without-checks-hears-what-it-began.md)).
 
 ## Considered options
 

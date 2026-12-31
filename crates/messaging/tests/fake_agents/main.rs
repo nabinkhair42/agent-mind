@@ -604,10 +604,14 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
                 from_stranger(&store, moded, &sam, "from Sam")
             }
             assert_eq!(deliver(), 0, "{shows} {teller}");
-            let status = queued(&store, moded).unwrap().pop().unwrap().status;
+            // Work of an agent that it refused is not shown.
+            let last = queued(&store, moded).unwrap().pop().unwrap();
             assert!(
-                status == format!("failed: {KEPT}") || status.contains("Only the person at that computer"),
-                "{status}"
+                teller && !last.text.contains("from an agent")
+                    || last.status == format!("failed: {KEPT}")
+                    || last.status.contains("Only the person at that computer"),
+                "{}",
+                last.status
             );
         }
     }

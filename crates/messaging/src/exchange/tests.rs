@@ -173,19 +173,14 @@ fn an_answer_in_time_is_what_the_command_prints_and_nothing_else_comes() {
     assert_eq!((hears(&store, "a"), queued(&store, "a").unwrap().len()), (None, 0));
     assert_eq!(store.exchange("ask:1").unwrap().unwrap().said[1].words, "8080");
 
-    // A session without checks asks and answers, and hears nothing by itself.
+    // A session without checks and without the role asks, and hears the answer by itself (issue 94).
     free::note(&folder, "a", true).unwrap();
     let said = ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "And the host?", &NOW).unwrap();
-    assert!(said.contains("You work without checks") && said.contains("read ask:3"), "{said}");
+    assert!(said.contains("comes by itself as a message under ask:3"), "{said}");
     hears(&store, "b").unwrap();
     let sent = reply(&store, &homes, Some("b"), "ask:3", "Local").unwrap();
-    assert!(sent.contains("reads this when it looks"), "{sent}");
-    assert_eq!((hears(&store, "a"), queued(&store, "a").unwrap().len()), (None, 0));
-    assert!(store.read("ask:3", None, "a", "agentmind").unwrap().contains(">   Local"));
-    assert!(
-        its_own(&store, "ask:3", "session:b").unwrap().unwrap().contains("> Local"),
-        "a command that waits prints it"
-    );
+    assert!(sent.contains("It goes to that session"), "{sent}");
+    assert!(hears(&store, "a").unwrap().contains("Local"));
     reply(&store, &homes, Some("a"), "ask:3", "And the user?").unwrap();
     // Nobody else puts words into it.
     let (number, _) = tell(&store, &homes, Some("a"), "shop", "b", "Push it", true).unwrap();

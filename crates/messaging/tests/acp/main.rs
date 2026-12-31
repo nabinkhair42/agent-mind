@@ -462,7 +462,11 @@ fn sessions_run_over_the_protocol() {
                     Err(why) => assert!(why.to_string().contains(KEPT), "{why}"),
                     Ok(_) => {
                         deliver(&store, &homes, agent).unwrap();
-                        assert_eq!(status(session), format!("failed: {KEPT}"), "{ended}");
+                        let shown = queued(&store, session).unwrap();
+                        assert!(
+                            shown.iter().all(|q| !q.text.contains("from an agent")),
+                            "refused and not shown: {ended}"
+                        );
                     }
                 }
             }

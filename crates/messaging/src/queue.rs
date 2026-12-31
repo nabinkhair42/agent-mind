@@ -7,6 +7,7 @@ use super::{
     modes, opencode, tell, vscode,
 };
 use crate::exchange::{NUMBER, Told, arrives, runs_here};
+use crate::free::KEPT;
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
 use agentmind::store::{MOST_SAID, Store, take_wish};
@@ -485,7 +486,9 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT id, session, text, status, sender IS NOT NULL OR told IS NOT NULL, computer, at,
            iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now
-         FROM (SELECT * FROM follow_up WHERE status <> 'kept') {rest}"
+         FROM (SELECT * FROM follow_up WHERE status <> 'kept' AND NOT (told IS NOT NULL AND status LIKE 'failed%' AND instr(status, '{}') > 0)) {rest}",
+        // Work of another agent that a session without checks refused: that agent hears it, and the person has nothing to do.
+        KEPT.replace('\'', "''")
     ))?;
     let rows = stmt.query_map(params, |r| {
         let status: String = r.get(3)?;

@@ -28,11 +28,11 @@ const STOP: &str = "led_stop:";
 
 /// The role with which the session `by` leads the one with the agent's own id `to`, and whether its words go to that one
 /// also when it works without checks. `led`: the command that wrote them showed that it comes from the control room, see
-/// `runs`. A control room without checks hears the answers to what it began.
+/// `runs`. A session without checks hears all answers in the exchanges that it began, and what AgentMind says of them: it
+/// asked for them (ADR 0050). Only AgentMind writes a mark, and one of an answer only on a message to the one that began.
 pub(crate) fn role(store: &Store, by: &str, to: &str, mark: &str, led: bool) -> Res<(Option<Lead>, bool)> {
     let answers = mark.starts_with("answers ") || mark.starts_with("end of ");
-    let own = by.starts_with(TELL) || store.is_own(by)?;
-    let hears = answers && own && store.own_leads()?.iter().any(|lead| lead.session == to);
+    let hears = answers && (by.starts_with(TELL) || store.is_own(by)?);
     let lead = if led { store.lead_of(by, &format!("session:{to}"))? } else { None };
     Ok((lead.clone(), lead.is_some() || hears))
 }
@@ -149,11 +149,6 @@ fn may_archive(store: &Store, caller: &Caller, to: &str) -> Res<(String, String)
         may_lead(store, caller, &node)?;
     }
     Ok((me.into(), node))
-}
-
-/// Whether it is the control room of anything.
-pub(crate) fn leads_any(store: &Store, by: &str) -> Res<bool> {
-    Ok(store.own_leads()?.iter().any(|lead| by.strip_prefix("session:") == Some(&lead.session)))
 }
 
 #[cfg(test)]

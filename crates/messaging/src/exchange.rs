@@ -2,7 +2,7 @@
 //! message is a row of the queue, and goes into the turn that runs like all that an agent of the same person writes.
 
 use crate::free::{KEPT, is_free, known_free};
-use crate::lead::{HOW, leads_any, role};
+use crate::lead::{HOW, role};
 use crate::outgoing::insert_to;
 use crate::queue::insert;
 use crate::runs::{Caller, is_known, may_lead};
@@ -30,7 +30,8 @@ pub(crate) struct Told {
     pub by: String,
     pub thread: Option<String>,
     pub mark: Option<String>,
-    /// Its session works without checks and began the exchange itself: it gets no words, and reads them when it looks.
+    /// An answer from a device that is not connected any more, to a session that works without checks: it reads it when
+    /// it looks.
     pub kept: bool,
     /// By the control room of that session, with its role.
     pub led: bool,
@@ -64,9 +65,12 @@ impl Patience {
 pub(crate) fn writer(store: &Store, me: Option<&str>, folder: &str, mark: &str, led: bool) -> Res<(String, String)> {
     let known = me.map(|id| store.about(&format!("session:{id}"))).transpose()?.flatten();
     let (id, name) = match known.filter(|(id, ..)| !id.starts_with("session:@")) {
+        Some((id, title, project)) if project.is_empty() => (id.clone(), format!("{} ({id})", clip(&title, 80))),
         Some((id, title, project)) => {
             (id.clone(), format!("{} ({id}) in the project {}", clip(&title, 80), clip(&project, 60)))
         }
+        // AgentMind writes for a session that it just started, and the graph does not know yet.
+        None if folder.is_empty() => (String::new(), "an agent session".into()),
         None => (String::new(), format!("an agent session in {folder}")),
     };
     let role = if led { AS_LEAD } else { "" };
@@ -198,19 +202,18 @@ pub fn reply_with(store: &Store, homes: &Homes, caller: &Caller, id: &str, words
     let mark = Mark::write(way, &one.id, &NUMBER.to_string());
     let bare = to.session.trim_start_matches("session:");
     let node = format!("session:{me}");
-    let mut free = !takes(store, homes, &to.session)? && !role(store, &node, bare, &mark, false)?.1;
+    // An answer goes to the one that began the exchange, which hears it also without checks.
+    let free = !takes(store, homes, &to.session)? && !role(store, &node, bare, &mark, false)?.1;
     let leads = first && store.lead_of(&node, &to.session)?.is_some();
     if leads && free {
         may_lead(store, caller, &to.session)?;
-        free = false;
-    }
-    if free && first {
+    } else if free {
         return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
     }
     let led = leads && is_known(store, caller);
     let (by, name) = writer(store, Some(me), "", &mark, led)?;
     let text = compose("Follow-up", &name, words, &frame(way, Some(&one.id)))?;
-    let told = Told { by, thread: Some(key.clone()), mark: Some(mark), kept: free, led };
+    let told = Told { by, thread: Some(key.clone()), mark: Some(mark), kept: false, led };
     let number = save(store, &to.session, &text, &told, &Choice::default())?;
     if first && !one.question {
         // From now on the end of what follows is meant.
@@ -219,9 +222,7 @@ pub fn reply_with(store: &Store, homes: &Homes, caller: &Caller, id: &str, words
         store.conn.execute(sql, params![key, number])?;
     }
     let left = MOST_SAID - one.said.iter().filter(|said| !said.end).count() - 1;
-    let how = if free {
-        "That session works without checks and is no control room, so it gets no words of another agent. It reads this when it looks."
-    } else if !first && !store.takes_questions(&to.session)? {
+    let how = if !first && !store.takes_questions(&to.session)? {
         "That session is not open or cannot go on now, and gets this when it is and does. Go on with your work."
     } else {
         "It goes to that session at its next step, or first when that is free. Go on with your work, and do not wait."
@@ -321,14 +322,6 @@ pub fn ask_session(
     }
     let later = match waits(store, &key)? {
         Waits::Never => "It will not answer itself.".into(),
-        _ if known_free(store, me.unwrap_or_default())?
-            && !leads_any(store, &format!("session:{}", me.unwrap_or_default()))? =>
-        {
-            format!(
-                "You work without checks, so its own answer does not come by itself. Look for it later: `{} read {key}`.",
-                in_shell()
-            )
-        }
         _ => format!(
             "Its own answer comes by itself as a message under {key}, also in the middle of a turn. Go on with this meanwhile, and look then whether it changes anything."
         ),
