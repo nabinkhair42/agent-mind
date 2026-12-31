@@ -77,5 +77,5 @@ One small button with the same words wherever only the program that has the sess
 - "Start as a new task" on a wish opens it here with its words, and new words go into it. It leaves its list once the new session runs.
 - A quiet line says "2 sessions work in this project now", except for a new worktree. It forbids nothing.
 - With git, "This folder" is chosen at every start, and "New worktree" asks for the branch to begin at.
-- While the agent starts, nothing can be sent twice, and no words say that it starts. After 30 seconds the page says "This takes longer than usual" and is free again. When it fails, the text stays with the reason. Leaving the page keeps the text.
+- **While the agent starts, the page is already the conversation:** the message as on the page of a session, "Working" below it, and an empty box that takes nothing, each where the page of the new session will have it. Then that page opens, and nothing moves. No words say that it starts. After 30 seconds the page is New task again with the text and "This takes longer than usual", and when the start fails, with the reason. Leaving the page keeps the text.
 - Its right panel has what needs no session: uncommitted changes, files and a terminal. A shell goes on in the session when the task starts in the same folder.

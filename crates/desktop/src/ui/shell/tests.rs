@@ -1045,3 +1045,39 @@ fn programs_wait_for_the_question_unless_the_person_opens_new_task_or_no_agent_i
     cx.update(|_, cx| shell.update(cx, |shell, _| shell.import = Some(nobody)));
     assert!(!waits(&shell, cx), "no agent is here, so none comes and What is new does not wait for ever");
 }
+
+#[gpui_kit::test]
+fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &mut TestAppContext) {
+    let (shell, cx) = window("starts", 800., cx);
+    let (text, at) = ("Fix the cart", now());
+    let seen = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let said = window.find_all("said");
+            let said = said.iter().filter(|said| said.label().is_some_and(|label| label.starts_with("You, ")));
+            let said = said.map(|said| (said.label().unwrap().to_string(), said.bounds())).collect::<Vec<_>>();
+            let working = window.find_all("doing").iter().map(|line| line.bounds().top()).collect::<Vec<_>>();
+            (said, working, window.find_all("prompt").iter().map(|found| found.bounds()).collect::<Vec<_>>())
+        })
+    };
+    go(Go::NewTask, &shell, cx);
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, cx| shell.task.update(cx, |task, cx| task.starts_made_up(text, at, cx)))
+    });
+    cx.run_until_parked();
+    let starting = seen(cx);
+    assert!(starting.0.len() == 1 && starting.1.len() == 1 && starting.2.len() == 1, "{starting:?}");
+
+    let started = Arc::new(Session { state: State::Working, ..(*in_shop("session:e")).clone() });
+    shell.update(cx, |shell, _| shell.shared.drafts().began("session:e", text.into(), Vec::new(), at));
+    let overview = Overview { sessions: vec![started], today: "2026-01-31".into(), ..Overview::default() };
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.task.update(cx, |task, cx| task.finish(None, window, cx));
+            shell.show(Ok(overview), window, cx);
+        })
+    });
+    go(Go::Session("session:e".into()), &shell, cx);
+    assert_eq!(seen(cx), starting, "the message, Working and the box stand still");
+}

@@ -162,8 +162,6 @@ pub enum Way {
 pub struct Detail {
     /// In local time.
     pub today: String,
-    /// Of local time, in seconds east of UTC.
-    pub offset: i64,
     pub commits: Vec<Commit>,
     /// It has older ones than those.
     pub more_commits: bool,
@@ -463,7 +461,6 @@ impl App {
         let store = self.graph()?.store();
         Ok(Detail {
             today: graph::today(&store.conn).map_err(text)?,
-            offset: graph::offset(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
             more_commits: graph::more_commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,

@@ -14,7 +14,7 @@ use agentmind_engine::{Folders, attached};
 pub use before::before;
 use choices::{Chosen, ChosenMode};
 use sent::Sent;
-pub use sent::{Another, LONGER, Look, Next, PATIENCE, Pending};
+pub use sent::{Another, LONGER, Look, Next, PATIENCE, Pending, shown};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

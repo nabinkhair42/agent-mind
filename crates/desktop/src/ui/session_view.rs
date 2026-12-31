@@ -397,6 +397,10 @@ impl SessionView {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
+        // New task has no session, and shows only its message while it starts.
+        if self.task.is_some() {
+            return;
+        }
         let (asked, turn) = (self.transcript.read(cx).asked(), self.transcript.read(cx).turn());
         let transcript = self.transcript.read(cx);
         let (permission, answering, ended) = (transcript.permission(), transcript.answering(), transcript.ended());
@@ -505,9 +509,8 @@ impl SessionView {
                     let own = |left: &&Allowance| Some(left.agent) == agent && left.account == *account;
                     let left = detail.left.iter().find(own).cloned();
                     this.composer.update(cx, |c, _| (c.usage, c.left) = (detail.usage.clone(), left));
-                    this.composer.update(cx, |c, cx| {
-                        c.show_queue(detail.queue.clone(), known, (&detail.today, detail.offset), window, cx)
-                    });
+                    this.composer
+                        .update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
                     this.follow(cx);
                     this.rich.files.update(cx, |files, _| files.changed(&detail.files));
                     (this.detail, this.failed) = (Some(detail), None);
@@ -544,7 +547,18 @@ impl SessionView {
 
     fn conversation(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         if let Some(task) = &self.task {
-            return div().size_full().child(task.clone());
+            if task.read(cx).sent().is_none() {
+                return div().size_full().child(task.clone());
+            }
+            // Where the page of its session will have them, so that nothing moves when that opens.
+            let above = div().relative().flex_1().min_h_0().child(still(&self.transcript, window));
+            return v_flex()
+                .relative()
+                .size_full()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(above)
+                .child(self.composer.read(cx).stand_in(cx));
         }
         // Not over the prompt box, where the person writes.
         let card = (self.panel_seen(window) && self.panel_floats(window)).then(|| self.panel_card(cx));

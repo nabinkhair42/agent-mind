@@ -1,7 +1,7 @@
 use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
 use crate::ui::{now, parts};
 use agentmind_desktop::app::{App as Backend, RUNNING, Reply, Wish};
-use agentmind_desktop::drafts::{LONGER, whole};
+use agentmind_desktop::drafts::{LONGER, shown, whole};
 use agentmind_desktop::task::{self, ALONE};
 use agentmind_desktop::{wishes, words};
 use gpui_kit::*;
@@ -59,10 +59,11 @@ impl NewTask {
                 })
             }
         };
-        (self.stage, self.told) = (Stage::Starting, None);
+        let named = self.chooser.read(cx).named(cx);
+        let at = now();
+        (self.stage, self.told, self.sent) = (Stage::Starting, None, Some((shown(&text, &named), at)));
         cx.notify();
         let shared = self.shared.clone();
-        let named = self.chooser.read(cx).named(cx);
         let from = self.from.now.as_ref();
         let here = !self.chooser.read(cx).away() && from.is_none_or(|from| from.session.computer.is_none());
         let wish = self.wish.as_mut().map(|wished| {
@@ -109,7 +110,7 @@ impl NewTask {
             if runs {
                 let mut drafts = shared.drafts();
                 // Its page shows it from the first moment.
-                started.iter().for_each(|id| drafts.began(id, text.clone(), named.clone(), now()));
+                started.iter().for_each(|id| drafts.began(id, text.clone(), named.clone(), at));
             } else if !wished {
                 shared.drafts().write(DRAFT, text);
                 let _ = cx.update(|_, cx| shared.save_drafts(cx));
@@ -123,7 +124,7 @@ impl NewTask {
                     Ok(_) => this.stage = stage,
                     Err(e) if runs => this.finish(Some(Ok(e)), window, cx),
                     Err(e) => {
-                        (this.stage, this.told) = (stage, Some(Err(e)));
+                        (this.stage, this.told, this.sent) = (stage, Some(Err(e)), None);
                         this.from.ended(false);
                         // The text that did not go out stays as it is.
                         this.within = None;
@@ -146,6 +147,11 @@ impl NewTask {
         .detach();
     }
 
+    /// While it starts, the message and when it was sent, which the page shows as the conversation of the session.
+    pub fn sent(&self) -> Option<&(String, i64)> {
+        self.sent.as_ref()
+    }
+
     pub fn starts(&self) -> bool {
         self.stage != Stage::Writing
     }
@@ -160,7 +166,7 @@ impl NewTask {
 
     /// The task runs and no longer belongs to this page.
     pub fn finish(&mut self, told: Option<Reply<String>>, window: &mut Window, cx: &mut Context<Self>) {
-        (self.stage, self.told) = (Stage::Writing, told);
+        (self.stage, self.told, self.sent) = (Stage::Writing, told, None);
         self.from.ended(true);
         self.wish = None;
         self.fill(window, cx);

@@ -169,7 +169,7 @@ impl Drafts {
     ) -> &mut Sent {
         self.sent_again(key, &text);
         self.count += 1;
-        let shown = cleaned(&whole(&text, &named, |_| Err(String::new())).unwrap_or_else(|_| text.clone()));
+        let shown = shown(&text, &named);
         let sent = Sent {
             nr: self.count,
             plain: plain(&shown),
@@ -447,6 +447,11 @@ impl Drafts {
         self.settle_mode(session, failed, now);
         (tray, said)
     }
+}
+
+/// How a text stands in the conversation before its agent has it.
+pub fn shown(text: &str, named: &[Mentioned]) -> String {
+    cleaned(&whole(text, named, |_| Err(String::new())).unwrap_or_else(|_| text.to_string()))
 }
 
 fn on_tray(sent: &Sent) -> Followup {

@@ -160,6 +160,7 @@ impl Main {
             wishes: cx.new(|_| Default::default()),
             terminals: Rc::default(),
             runs: cx.new(|_| ui::runs::Runs::default()),
+            clock: Rc::default(),
             updates: updates.clone(),
         };
         if self.first {

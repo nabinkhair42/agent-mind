@@ -119,6 +119,7 @@ impl Seen {
                 wishes: cx.new(|_| Default::default()),
                 terminals: Rc::default(),
                 runs: cx.new(|_| Default::default()),
+                clock: Default::default(),
             }
         });
         let mut shell = None;

@@ -27,6 +27,8 @@ pub struct Overview {
     pub projects: Vec<String>,
     /// In local time.
     pub today: String,
+    /// Of local time, in seconds east of UTC.
+    pub offset: i64,
     /// What agents want and only a person can allow, here and on the other devices, the oldest first.
     pub approvals: Vec<Approval>,
     pub wishes: Wishes,
@@ -167,7 +169,7 @@ impl App {
         let mut sessions = graph.chats(&store.conn, sessions).map_err(text)?;
         show_waits(&mut sessions, store.waiting().map_err(text)?);
         let projects = graph::projects(&store.conn).map_err(text)?;
-        let today = graph::today(&store.conn).map_err(text)?;
+        let (today, offset) = (graph::today(&store.conn).map_err(text)?, graph::offset(&store.conn).map_err(text)?);
         let apart = apart(&computers, &removed, &near);
         let (apart, sessions): (Vec<_>, Vec<_>) =
             sessions.into_iter().map(Arc::new).partition(|s| from_computer(&s.id).is_some_and(|n| apart.contains(&n)));
@@ -182,7 +184,7 @@ impl App {
         marks.follow(&sessions);
         let numbers = computers.iter().map(|(n, (id, _))| (id.clone(), *n)).collect();
         let marks = marks.said(&numbers);
-        let overview = Overview { sessions, apart, projects, today, approvals, wishes: wishes(&store)?, marks };
+        let overview = Overview { sessions, apart, projects, today, offset, approvals, wishes: wishes(&store)?, marks };
         *held(&self.seen) = Some(overview.clone());
         Ok(overview)
     }

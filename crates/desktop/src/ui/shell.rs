@@ -434,6 +434,7 @@ impl Shell {
         // know the project.
         if let Ok(now) = &overview {
             self.shared.kept().known(&now.sessions, &now.projects);
+            *self.shared.clock.borrow_mut() = (now.today.clone(), now.offset);
         }
         let first = self.overview.is_none();
         self.overview = Some(overview);

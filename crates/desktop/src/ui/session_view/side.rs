@@ -8,7 +8,7 @@ use crate::ui::terminal::{Ended, Terminal};
 use crate::ui::transcript::{RunBlock, Transcript};
 use crate::ui::{buttons_at_right, still};
 use agentmind_desktop::app::{Detail, Link, shown_path};
-use agentmind_desktop::drafts::Mentioned;
+use agentmind_desktop::drafts::{Mentioned, Pending};
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Session, State};
 use agentmind_desktop::layout::Layout;
@@ -16,6 +16,7 @@ use agentmind_desktop::words;
 use gpui_kit::component::{ActiveTheme as _, IconName, TitleBar, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::time::Duration;
 
 /// How the panel stood beside a task: the tab in front if it was open, and whether the person worked `within` it.
 pub struct Stood {
@@ -392,6 +393,7 @@ impl SessionView {
     }
 
     pub(super) fn follow_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_sent(cx);
         let Some(now) = self.task.as_ref().and_then(|task| task.read(cx).becomes(cx)) else { return };
         let before = std::mem::replace(&mut self.session, now);
         let moved = (&before.folder, &before.computer) != (&self.session.folder, &self.session.computer);
@@ -412,6 +414,29 @@ impl SessionView {
             self.open_terminal(window, cx);
         }
         cx.notify();
+    }
+
+    /// While the task starts, its message stands where the page of its session will show it, and Working counts below.
+    fn show_sent(&mut self, cx: &mut Context<Self>) {
+        let sent = self.task.as_ref().and_then(|task| task.read(cx).sent().cloned());
+        let pending = sent.as_ref().map(|(text, at)| Pending {
+            key: -1,
+            text: text.clone(),
+            taken: true,
+            at: *at,
+            local: self.shared.local(*at),
+            ..Pending::default()
+        });
+        self.transcript.update(cx, |t, cx| t.before_start(pending, cx));
+        if sent.is_some() && self.clock.is_none() {
+            self.clock = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.clock = None;
+                    this.show_sent(cx);
+                });
+            }));
+        }
     }
 
     /// The task became this session. Its shells go on there, and the page of the next task begins without the panel.

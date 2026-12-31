@@ -184,9 +184,17 @@ pub struct Shared {
     /// closes.
     pub terminals: Rc<RefCell<HashMap<String, Entity<Terminals>>>>,
     pub runs: Entity<runs::Runs>,
+    /// The local day and how far its time is from UTC, in seconds. Empty until the list of sessions was read.
+    pub clock: Rc<RefCell<(String, i64)>>,
 }
 
 impl Shared {
+    /// `at` in local time as a message of the record has it: `2026-01-31 14:05`. Empty while that is not known.
+    pub fn local(&self, at: i64) -> String {
+        let (today, offset) = &*self.clock.borrow();
+        agentmind_desktop::words::local(at, *offset, today)
+    }
+
     pub fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -258,6 +266,7 @@ impl Shared {
             gone: Rc::default(),
             terminals: Rc::default(),
             runs: cx.new(|_| runs::Runs::default()),
+            clock: Rc::default(),
             wishes: cx.new(|_| Default::default()),
             updates: cx.new(|cx| updates::Updates::new(None, Rc::default(), None, cx)),
         }

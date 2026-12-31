@@ -74,6 +74,8 @@ pub struct NewTask {
     text: Entity<TextareaState>,
     chooser: Entity<Chooser>,
     stage: Stage,
+    /// While it starts: the message as the conversation shows it, and when it was sent.
+    sent: Option<(String, i64)>,
     /// How the last start ended, when that did not lead to its session: an error, or good to know.
     told: Option<Reply<String>>,
     narrow: bool,
@@ -172,11 +174,19 @@ impl NewTask {
             text,
             chooser,
             stage: Stage::Writing,
+            sent: None,
             told: None,
             narrow: false,
             ringed: false,
             _watch: watch,
         }
+    }
+
+    /// As after Enter, without an agent that starts.
+    #[cfg(test)]
+    pub fn starts_made_up(&mut self, text: &str, at: i64, cx: &mut Context<Self>) {
+        (self.stage, self.sent) = (Stage::Starting, Some((text.into(), at)));
+        cx.notify();
     }
 
     #[cfg(test)]

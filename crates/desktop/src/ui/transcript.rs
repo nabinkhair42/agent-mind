@@ -337,6 +337,16 @@ impl Transcript {
         cx.notify();
     }
 
+    /// The conversation of a session that is not there yet: only the message that begins it, or nothing.
+    pub fn before_start(&mut self, sent: Option<Pending>, cx: &mut Context<Self>) {
+        if self.scroller.read(cx).item_count() == 0 {
+            self.scroller.update(cx, |scroller, cx| scroller.reset(1, cx));
+        }
+        self.follow(sent.into_iter().collect(), (None, None), cx);
+        // The time below it counts.
+        cx.notify();
+    }
+
     pub fn show_end(&mut self, cx: &mut Context<Self>) {
         self.drawn.borrow_mut().jumped = None;
         self.latest(cx);

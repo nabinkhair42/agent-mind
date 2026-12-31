@@ -540,6 +540,8 @@ impl Render for Composer {
         let before = (open && !editing).then(|| (chooser::Before::In(id.clone()), id.clone()));
         let field = chooser::with_before(&self.chooser, before, field);
         let both = v_flex()
+            .id("prompt")
+            .test_support()
             .key_context("Prompt")
             .when(keeper::can(&now.session, Turn::Open).now.yes() && !editing, |d| {
                 d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_other(window, cx)))
@@ -549,19 +551,35 @@ impl Render for Composer {
             .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))
             .children(tray)
             .child(chooser::with_list(&self.chooser, field));
-        div()
+        placed(both)
             .when(editing, |d| {
                 d.key_context("Editing")
                     .on_action(cx.listener(|this, _: &StopEditing, window, cx| this.stop_editing(window, cx)))
             })
-            .flex_none()
-            .w_full()
-            .flex()
-            .justify_center()
-            .mt(-theme::OVERLAP)
-            .px(theme::BESIDE)
-            .pb(theme::APART)
-            .child(both)
             .into_any_element()
     }
+}
+
+impl Composer {
+    /// The box of a session that is not there yet, as it will stand there: empty, and it takes nothing.
+    pub fn stand_in(&self, cx: &App) -> AnyElement {
+        let stop = send_button("Stop the agent", false, cx).icon(Icon::empty().path("stop.svg"));
+        let below = h_flex().w_full().pt(theme::ROW_SIDE).min_h(theme::SEND + theme::ROW_SIDE).justify_end();
+        let text = div().w_full().opacity(0.).child(writing(&self.input, &self.chooser, false).readonly(true));
+        let field = chooser::boxed(&self.chooser, false, field(false, cx), cx).child(text).child(below.child(stop));
+        placed(v_flex().id("prompt").test_support().w_full().max_w(theme::MEASURE).child(field)).into_any_element()
+    }
+}
+
+/// Over the end of the conversation.
+fn placed(inner: impl IntoElement) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .flex()
+        .justify_center()
+        .mt(-theme::OVERLAP)
+        .px(theme::BESIDE)
+        .pb(theme::APART)
+        .child(inner)
 }
