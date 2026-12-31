@@ -72,7 +72,7 @@ Only our mark moves. A ring turns only in a button or a toast, for a wait of sec
 
 **Panel.** A grey tray around one raised surface, on the board and in Settings. The header on the tray says where, the surface says what, and the footer says what is next. Their corners share one center. Never put a tray in a tray.
 
-**Icons.** The mark of an agent is quiet grey and stands wherever an agent is named or chosen, with the name as tooltip. Not in the rows of the sidebar. The files are from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). A file there does not mean that AgentMind can read that agent.
+**Icons.** The mark of an agent is quiet grey and stands wherever an agent is named or chosen, with the name as tooltip. Not in the rows of the sidebar. The files are from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). The mark of VS Code, drawn the same way where VS Code is opened, is from [Devicon](https://github.com/devicons/devicon) (MIT). A file there does not mean that AgentMind can read that agent.
 
 **Fonts.** Geist, and Paper Mono for code. Numbers that change or line up have equal widths. On a Mac the app switches off font smoothing for itself, because it draws light text on dark about a tenth thicker.
 

@@ -12,7 +12,7 @@ cargo fetch --locked --quiet
 cargo about generate --locked --offline --workspace --fail -c packaging/about.toml -o "$page" packaging/about.hbs
 
 # cargo-about misses the licenses of things inside a crate, and those of our fonts and icons.
-ls crates/desktop/fonts/*-OFL.txt crates/desktop/icons/agents/LICENSE > "$list"
+ls crates/desktop/fonts/*-OFL.txt crates/desktop/icons/agents/LICENSE crates/desktop/icons/apps/LICENSE > "$list"
 for target in $(sed -n '/^targets/,/^]/s/^ *"\(.*\)",$/\1/p' packaging/about.toml); do
     cargo tree --locked --offline --workspace --target "$target" -e normal --prefix none -f '{p}'
 done | awk 'NF { sub(/^v/, "", $2); print $1 "-" $2 }' | sort -u | while read -r crate; do
@@ -34,6 +34,6 @@ done >> "$list"
     echo '</main></body></html>'
 } >> "$page"
 
-for needed in Geist Paper-Mono LobeHub Lucide FreeType; do
+for needed in Geist Paper-Mono LobeHub konpa Lucide FreeType; do
     grep -q "$needed" "$page" || { echo "licenses.sh: $needed is missing from $page" >&2; exit 1; }
 done

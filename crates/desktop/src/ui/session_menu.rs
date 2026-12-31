@@ -1,5 +1,5 @@
 use super::popup::{At, Item, Row, Take};
-use super::{Shared, folder};
+use super::{Shared, folder, icons};
 use agentmind_desktop::app::{Other, hide};
 use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::keeper::{self, Turn};
@@ -311,7 +311,7 @@ pub fn places(path: &Path) -> Vec<Row> {
     let files =
         Item::new(folder::FILES, IconName::FolderOpen, move |window, cx| folder::show(files.clone(), window, cx));
     let code = folder::has_code().then(|| {
-        Item::new("VS Code", IconName::Code, move |window, cx| folder::open_in_code(code.clone(), window, cx))
+        Item::new("VS Code", icons::vscode(), move |window, cx| folder::open_in_code(code.clone(), window, cx))
     });
     std::iter::once(files).chain(code).map(Row::Item).collect()
 }

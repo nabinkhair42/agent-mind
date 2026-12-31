@@ -10,6 +10,7 @@ use std::time::Duration;
 #[derive(rust_embed::RustEmbed)]
 #[folder = "$CARGO_MANIFEST_DIR/icons"]
 #[include = "agents/*.svg"]
+#[include = "apps/*.svg"]
 #[include = "agentmind.svg"]
 #[include = "stop.svg"]
 #[include = "works/*.svg"]
@@ -32,7 +33,6 @@ gpui_kit::assets::icon_assets!(
         CircleArrowDown,
         CircleDashed,
         CircleDot,
-        Code,
         Columns2,
         Cpu,
         ClipboardPaste,
@@ -174,6 +174,10 @@ pub fn agent(agent: Option<Agent>) -> Icon {
     }
 }
 
+pub fn vscode() -> Icon {
+    Icon::empty().path("apps/vscode.svg")
+}
+
 /// By the id of the mode. One that a person made has the sign of an agent.
 pub fn mode(id: Option<&str>) -> Icon {
     use assets::IconName::*;
@@ -265,5 +269,12 @@ mod tests {
         missing.sort();
         missing.dedup();
         assert!(missing.is_empty(), "add them to `More`: {missing:?}");
+    }
+
+    #[test]
+    fn every_mark_that_is_named_by_its_file_is_in_the_program() {
+        let named = include_str!("icons.rs").split(".path(\"").skip(1).filter_map(|after| after.split('"').next());
+        let missing: Vec<_> = named.filter(|file| Marks::get(file).is_none()).collect();
+        assert!(missing.is_empty(), "add them to `Marks`: {missing:?}");
     }
 }
