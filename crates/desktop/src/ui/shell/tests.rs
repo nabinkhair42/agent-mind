@@ -774,6 +774,27 @@ fn a_question_waits_for_its_action_and_says_why_it_failed(cx: &mut TestAppContex
     assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 1);
 }
 
+#[gpui_kit::test]
+fn the_keys_of_send_now_send_also_while_the_agent_rests(cx: &mut TestAppContext) {
+    let (shell, cx) = window("send-now", 800., cx);
+    let works = Arc::new(Session { joins: true, ..(*at("a", 1, State::Working)).clone() });
+    told(&[works, at("b", 1, State::Ready)], &shell, cx);
+    for id in ["session:a", "session:b"] {
+        for keys in ["secondary-enter", "ctrl-enter", "secondary-shift-enter"] {
+            if (id, keys) == ("session:b", "secondary-shift-enter") {
+                continue; // A new line, as Shift+Enter.
+            }
+            go(Go::Session(id.into()), &shell, cx);
+            let text =
+                |cx: &VisualTestContext| shell.read_with(cx, |shell, _| shell.shared.drafts().text(id).to_string());
+            cx.simulate_input("go on");
+            assert_eq!(text(cx), "go on");
+            press(keys, cx);
+            assert_eq!(text(cx), "", "{keys} in {id}");
+        }
+    }
+}
+
 /// Presses the keys that the lists show, from the box where the person writes. A new row is in here by itself.
 #[gpui_kit::test]
 fn every_row_of_the_shortcuts_does_what_it_says(cx: &mut TestAppContext) {

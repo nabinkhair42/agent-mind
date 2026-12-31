@@ -14,6 +14,8 @@ On the same day the owner decided the same for the device with the session: Ente
 
 What had led to the other default must not come back: a message that waits an hour for sub-agents, and nobody sees why. So the first row that waits says whose work it waits for, with the number of agents, and each row has "Send now" where the agent can take it, also on another device. The device with the session tells that its turn takes words (`joins`), and hears "Send now" as a question of its own (`Ask::Now`). An older AgentMind says neither, so there is no button for its sessions, and it still takes the words into its turn by itself. What a session writes with `agentmind tell` goes on as before.
 
+**The keys changed on 1 January 2027.** Cmd+Enter on a Mac and Ctrl+Enter elsewhere, in place of Cmd or Ctrl+Shift+Enter, which goes on working. The owner wanted the keys that people know from other agents. Where Enter queues, these are the most common ones: [Claude Code](https://code.claude.com/docs/en/interactive-mode), [Cursor](https://cursor.com/docs/agent/overview), [Grok Build](https://docs.x.ai/build/keyboard-shortcuts), [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/desktop/crates/opencode-ui/src/keymap/mod.rs) and [T3 Code](https://github.com/pingdotgg/t3code/blob/main/packages/shared/src/keybindings.ts) (read on that day). Codex differs: its extension has [Cmd or Ctrl+Shift+Enter](https://learn.chatgpt.com/docs/ide/settings/). On a Mac Ctrl+Enter works too, as in the terminal of Claude Code.
+
 ## Considered options
 
 - **Sending into the running turn by default**, as in the Codex terminal: rejected at first for the reasons above, and chosen from 28 to 31 December 2026.
