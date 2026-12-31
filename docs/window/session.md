@@ -54,7 +54,7 @@ What matters about the session in one place. The button with the sign of a list,
 
 ## Links, files and tables
 
-- Resting on a link for 0.4 seconds opens a card. A pull request or an issue on GitHub shows its title, author, size and state. **Any other link shows its whole true address**, because an agent chose the words of the link.
+- Resting on a link for 0.4 seconds opens a card. A pull request or an issue on GitHub shows its title, author, size and state. **Any other link shows its whole true address**, because an agent chose the words of the link. The pointer can go onto the card, which then stays, and a click on it goes where the link goes. Scrolling puts it away.
 - **Nothing looks like a link that does nothing.** A link to a session opens it, and resting on it shows its card. In an answer of Claude's app it has [an id of that app](../providers/claude-code.md#links-to-sessions). One to a session that is not known here, or to a part of another program such as its terminal, is plain text. Only footnotes of the same text stay.
 - A file in the text is a chip that opens the right panel at its line. One that can hold keys does not open, and the tab says why. Branches, commits and other code stay code.
 - Cells of a table wrap, so nothing of it is out of sight. Only one with more than four columns scrolls sideways inside itself when it has no room.

@@ -18,6 +18,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const REST: Duration = Duration::from_millis(400);
+/// For the way from the link onto its card.
+const LINGER: Duration = Duration::from_millis(300);
 const FRESH: Duration = Duration::from_secs(60);
 
 /// Whether a click may give it to the browser.
@@ -31,11 +33,38 @@ fn is_footnote(url: &str, body: &str) -> bool {
     body.contains("[^") && place.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '-'))
 }
 
-/// What a link leads to, for its card.
+/// What a link leads to. A click on it and one on its card do the same.
 #[derive(Clone)]
 enum Leads {
     Web(SharedString),
-    Session(Arc<Session>, Box<Shared>),
+    Session(Arc<Session>, Box<Shared>, WeakEntity<Transcript>),
+}
+
+impl Leads {
+    fn of(url: &SharedString, view: &Entity<Transcript>, cx: &App) -> Option<Self> {
+        if is_web(url) {
+            return Some(Self::Web(url.clone()));
+        }
+        let of = view.read(cx);
+        Some(Self::Session(of.linked(url)?, Box::new(of.shared()), view.downgrade()))
+    }
+
+    fn go(&self, cx: &mut App) {
+        match self {
+            Self::Web(url) => cx.open_url(url),
+            Self::Session(session, _, view) => {
+                let _ = view.update(cx, |_, cx| cx.emit(OpenSession { id: session.id.clone(), hit: None }));
+            }
+        }
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Web(url), Self::Web(other)) => url == other,
+            (Self::Session(session, ..), Self::Session(other, ..)) => session.id == other.id,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -68,11 +97,7 @@ impl Rich {
                 (goes || drawn.read(cx).linked(&link.url).is_some()).then(|| link.clone())
             })
             .on_link_hover(move |url, window, cx| {
-                let leads = url.and_then(|url| {
-                    let view = rested.read(cx);
-                    let session = || Some(Leads::Session(view.linked(url)?, Box::new(view.shared())));
-                    if is_web(url) { Some(Leads::Web(url.clone())) } else { session() }
-                });
+                let leads = url.and_then(|url| Leads::of(url, &rested, cx));
                 let pointer = window.mouse_position();
                 let place = leads.as_ref().and(state.as_ref()).and_then(|on| place(on.read(cx), &source, pointer));
                 let place = place.unwrap_or(Bounds::new(pointer, size(px(0.), theme::APART)));
@@ -83,10 +108,8 @@ impl Rich {
                 if event.is_right_click() {
                     return;
                 }
-                if is_web(url) {
-                    cx.open_url(url);
-                } else if let Some(session) = opened.read(cx).linked(url) {
-                    opened.update(cx, |_, cx| cx.emit(OpenSession { id: session.id.clone(), hit: None }));
+                if let Some(leads) = Leads::of(url, &opened, cx) {
+                    leads.go(cx);
                 }
             })
     }
@@ -117,6 +140,8 @@ struct Known {
 /// A view of its own, so that nothing else is drawn again with it.
 pub struct LinkCard {
     open: Option<(Leads, Bounds<Pixels>)>,
+    /// The pointer is on the card.
+    over: bool,
     resting: Task<()>,
     known: HashMap<Address, Known>,
     /// The pictures of the authors. None for one without.
@@ -131,6 +156,7 @@ impl Default for LinkCard {
     fn default() -> Self {
         Self {
             open: None,
+            over: false,
             resting: Task::ready(()),
             known: HashMap::new(),
             faces: HashMap::new(),
@@ -142,8 +168,18 @@ impl Default for LinkCard {
 
 impl LinkCard {
     fn rest(&mut self, on: Option<(Leads, Bounds<Pixels>)>, cx: &mut Context<Self>) {
+        let Some((leads, place)) = on else {
+            // The link says only at the next paint that the pointer left it. By then it can be on the card.
+            if !self.over {
+                self.linger(cx);
+            }
+            return;
+        };
+        if self.open.as_ref().is_some_and(|(open, at)| open.is(&leads) && *at == place) {
+            self.resting = Task::ready(());
+            return;
+        }
         self.put_away(cx);
-        let Some((leads, place)) = on else { return };
         self.resting = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST).await;
             let _ = this.update(cx, |this, cx| {
@@ -161,8 +197,23 @@ impl LinkCard {
         });
     }
 
+    fn linger(&mut self, cx: &mut Context<Self>) {
+        self.resting = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINGER).await;
+            let _ = this.update(cx, |this, cx| this.put_away(cx));
+        });
+    }
+
+    fn point(&mut self, over: bool, cx: &mut Context<Self>) {
+        if over {
+            (self.over, self.resting) = (true, Task::ready(()));
+        } else if std::mem::take(&mut self.over) {
+            self.linger(cx);
+        }
+    }
+
     pub fn put_away(&mut self, cx: &mut Context<Self>) {
-        self.resting = Task::ready(());
+        (self.over, self.resting) = (false, Task::ready(()));
         if self.open.take().is_some() {
             cx.notify();
         }
@@ -355,7 +406,7 @@ impl Render for LinkCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((leads, link)) = &self.open else { return div().absolute() };
         let card = match leads {
-            Leads::Session(session, shared) => preview::card(session, shared, window, cx),
+            Leads::Session(session, shared, _) => preview::card(session, shared, window, cx),
             Leads::Web(url) => {
                 let looked_up = Address::parse(url).and_then(|at| {
                     self.known.get(&at).filter(|known| known.asked || known.item.is_some()).map(|known| (at, known))
@@ -379,7 +430,22 @@ impl Render for LinkCard {
                     .child(content)
             }
         };
-        let card = card.id("link-card").role(Role::Tooltip).test_support();
+        let card = card
+            .id("link-card")
+            .role(Role::Link)
+            .cursor_pointer()
+            // The wheel still moves the text below, and then the card no longer stands at its link.
+            .block_mouse_except_scroll()
+            .on_scroll(cx.listener(|this, _, _, cx| this.put_away(cx)))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| this.point(*over, cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let open = this.open.clone();
+                this.put_away(cx);
+                if let Some((leads, _)) = open {
+                    leads.go(cx);
+                }
+            }))
+            .test_support();
         let fits = link.bottom() + theme::LINK_CARD + theme::APART * 3. < window.viewport_size().height;
         let (corner, y) = if fits {
             (Anchor::TopLeft, link.bottom() + theme::TIGHT)
@@ -438,7 +504,49 @@ mod tests {
         assert_eq!(pass(None, 900, cx), (false, 0), "the pointer has left");
         assert_eq!(pass(on("https://github.com@evil.example/acme/shop/pull/297"), 500, cx), (true, 0));
         assert_eq!(pass(on("https://github.com/acme/shop/pull/297/files"), 500, cx), (true, 0));
-        assert_eq!(pass(None, 0, cx), (false, 0));
+        assert_eq!(pass(None, 400, cx), (false, 0));
+    }
+
+    #[gpui_kit::test]
+    fn the_pointer_can_go_onto_a_card_and_click_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let icons = HashMap::from([("a.example".to_string(), None)]);
+        let (card, cx) = cx.add_window_view(|_, _| LinkCard { icons, ..LinkCard::default() });
+        let on = || {
+            Some((
+                Leads::Web("https://a.example/b".into()),
+                Bounds::new(point(px(40.), px(40.)), size(px(0.), px(20.))),
+            ))
+        };
+        let wait = |ms: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+            card.read_with(cx, |card, _| card.open.is_some())
+        };
+        let rest = |on: Option<_>, cx: &mut VisualTestContext| card.update(cx, |card, cx| card.rest(on, cx));
+        // The card begins below the link, at its left edge.
+        let (on_card, away) = (point(px(100.), px(80.)), point(px(5.), px(5.)));
+
+        rest(on(), cx);
+        assert!(wait(500, cx));
+        rest(None, cx);
+        assert!(wait(200, cx), "on the way to the card");
+        cx.simulate_mouse_move(on_card, None, Modifiers::default());
+        rest(None, cx);
+        assert!(wait(900, cx), "the pointer is on it, also when the link says so later");
+        cx.simulate_mouse_move(away, None, Modifiers::default());
+        assert!(wait(200, cx));
+        rest(on(), cx);
+        assert!(wait(900, cx), "back on the same link");
+        rest(None, cx);
+        assert!(!wait(400, cx), "the pointer is somewhere else");
+
+        rest(on(), cx);
+        assert!(wait(500, cx));
+        cx.simulate_mouse_move(on_card, None, Modifiers::default());
+        cx.simulate_click(on_card, Modifiers::default());
+        assert!(!wait(0, cx));
+        assert_eq!(cx.opened_url().as_deref(), Some("https://a.example/b"));
     }
 
     #[gpui_kit::test]

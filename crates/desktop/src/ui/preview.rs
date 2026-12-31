@@ -15,7 +15,7 @@ pub fn here(shared: &Shared) -> String {
     shared.name.borrow().clone().unwrap_or_else(|| app::THIS_COMPUTER.into())
 }
 
-/// It holds nothing to click, so the pointer goes through it.
+/// It holds nothing to click, so the pointer goes through it. At a link the whole card is one, see `links::LinkCard`.
 pub fn card(session: &Session, shared: &Shared, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     let quiet = theme.muted_foreground;
