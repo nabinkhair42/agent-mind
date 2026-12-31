@@ -30,6 +30,7 @@ mod opencode;
 mod outgoing;
 mod pipe;
 mod queue;
+mod ready;
 mod resets;
 mod runs;
 mod silent;
@@ -84,6 +85,7 @@ pub use queue::{
     run_wish, send_again, send_now, send_now_from, send_there, standstill, tend,
 };
 use queue::{check, check_session, offered, signed};
+pub use ready::ready;
 pub use resets::go_on_after_reset;
 pub use runs::{Caller, RUN, allow, fresh, tidy};
 pub use silent::{CONTINUE, Does, tell_silent};

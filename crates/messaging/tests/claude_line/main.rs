@@ -13,8 +13,9 @@ use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Caller, Command, Homes, LiveSession, SILENCE, What, any_claude_account, claude_next, coming, commands,
     continue_here, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, events, finished_commands,
-    go_on, let_go, listen, live_sessions, permit, queued, send_again, send_now, session_modes, set_any_claude_account,
-    start_from, start_in, start_typed, stay, stop, task_commands, tell, tell_with, tend, trust, turn_model, turn_to,
+    go_on, let_go, listen, live_sessions, permit, queued, ready, send_again, send_now, session_modes,
+    set_any_claude_account, start_from, start_in, start_typed, stay, stop, task_commands, tell, tell_with, tend, trust,
+    turn_model, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -194,6 +195,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_session_comes_here_once_the_other_program_lets_go(&mut lab);
     a_session_is_let_go(&mut lab);
     a_program_that_ended_meanwhile_is_started_again(&mut lab);
+    a_program_is_ready_before_enter(&mut lab);
     silence_is_an_error(&mut lab); // Last, because it changes how long that is.
 
     end_ours();
@@ -402,6 +404,75 @@ fn a_program_that_ended_meanwhile_is_started_again(lab: &mut Lab) {
     assert!(!lab.root.join("ends").exists(), "it ended in between");
     assert_eq!((lab.last(&id).as_str(), lab.starts()), ("sent", starts + 1), "a new program took it");
     assert_eq!(&lab.read("said")[said.len()..], "\"two\"\n", "once");
+}
+
+/// Issue 96, with a program that takes 4 seconds to start.
+fn a_program_is_ready_before_enter(lab: &mut Lab) {
+    let plan = Choice { mode: Some("plan".into()), ..Choice::default() };
+    lab.write("slow", "4000");
+    let id = lab.finished(&[]);
+    enqueue(&lab.store, &id, "one").unwrap();
+    let began = Instant::now();
+    assert_eq!(lab.deliver(), 1);
+    let without = began.elapsed();
+    lab.rests(&id);
+
+    let id = lab.finished(&[]);
+    let starts = lab.starts();
+    assert!(ready(&lab.store, &lab.homes, &id).unwrap());
+    assert!(!ready(&lab.store, &lab.homes, &id).unwrap(), "it runs");
+    let live = lab.live(&id).unwrap();
+    assert_eq!(live.busy, Some(false), "no turn began");
+    assert!(!lab.read("got").lines().last().unwrap().contains("\"user\""), "it got no words");
+    enqueue_with(&lab.store, &id, "two", &plan).unwrap();
+    let began = Instant::now();
+    assert_eq!(lab.deliver(), 1);
+    let with = began.elapsed();
+    lab.rests(&id);
+    assert_eq!(lab.starts(), starts + 1, "the same program took it");
+    assert!(lab.read("got").contains(r#""mode":"plan""#), "the mode at Enter counts");
+    eprintln!("From Enter to arrived: {without:?} with a start, {with:?} with a program that was ready");
+    assert!(without > Duration::from_secs(4) && with < Duration::from_secs(1));
+
+    // Enter while it starts: the message waits for that program.
+    lab.write("slow", "1500");
+    let id = lab.finished(&[]);
+    let starts = lab.starts();
+    let (homes, graph, other) = (lab.homes.clone(), lab.homes.data.join("graph.db"), id.clone());
+    let starting = std::thread::spawn(move || ready(&Store::open(&graph).unwrap(), &homes, &other).unwrap());
+    std::thread::sleep(Duration::from_millis(300));
+    lab.says(&id, "three");
+    assert_eq!((starting.join().unwrap(), lab.starts()), (true, starts + 1), "one program");
+    fs::remove_file(lab.root.join("slow")).unwrap();
+
+    // None for one that is open elsewhere, out of credit, in a folder that is not trusted, or of another account.
+    let id = lab.finished(&[]);
+    lab.write("rows", &json!([{ "sessionId": id, "pid": 1, "kind": "interactive", "status": "idle" }]).to_string());
+    assert!(!ready(&lab.store, &lab.homes, &id).unwrap());
+    lab.write("rows", "[]");
+    let id = lab.finished(&[]);
+    let paused = "INSERT INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'credit', unixepoch() + 3600)
+        ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = 'credit', until = excluded.until, go_on = NULL";
+    lab.store.conn.execute(paused, [&id]).unwrap();
+    assert!(!ready(&lab.store, &lab.homes, &id).unwrap());
+    let trusted = lab.read(".claude.json");
+    lab.write(".claude.json", "{}");
+    let id = lab.finished(&[]);
+    assert!(ready(&lab.store, &lab.homes, &id).is_err());
+    lab.write(".claude.json", &trusted);
+    let owner =
+        json!({ "type": "session-owner", "accountUuid": "made-up", "organizationUuid": "another", "via": "login" });
+    let id = lab.finished(&[owner]);
+    let starts = lab.starts();
+    assert!(ready(&lab.store, &lab.homes, &id).is_err());
+    assert!(lab.live(&id).is_none(), "nothing was asked");
+    assert_eq!(lab.starts(), starts);
+
+    // At most two wait. The oldest without words ends first.
+    let ids = [lab.finished(&[]), lab.finished(&[]), lab.finished(&[])];
+    ids.iter().for_each(|id| assert!(ready(&lab.store, &lab.homes, id).unwrap()));
+    lab.until(&ids[0], |live| live.is_none());
+    assert!(lab.live(&ids[1]).is_some() && lab.live(&ids[2]).is_some());
 }
 
 fn a_question_and_its_answer(lab: &mut Lab) {

@@ -199,19 +199,7 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
 
 /// The program of a session that nobody has open, without a word to its agent. An error says that it did not start.
 pub(crate) fn open(store: &Store, homes: &Homes, live: &LiveSession, job: Option<&serde_json::Value>) -> Res<()> {
-    let nothing = Claimed {
-        id: 0,
-        text: String::new(),
-        sender: None,
-        told: false,
-        by: String::new(),
-        lead: None,
-        pushed: false,
-        key: String::new(),
-        now: false,
-        choice: Choice::default(),
-        login: false,
-    };
+    let nothing = Claimed::nothing();
     match live.agent {
         Agent::Claude => claude::go_on(store, &homes.data, live, job, &nothing),
         _ => hand_over(store, homes, live, &nothing),
@@ -505,6 +493,23 @@ pub(super) struct Claimed {
 }
 
 impl Claimed {
+    /// No words, only the program of the session.
+    pub(super) fn nothing() -> Self {
+        Self {
+            id: 0,
+            text: String::new(),
+            sender: None,
+            told: false,
+            by: String::new(),
+            lead: None,
+            pushed: false,
+            key: String::new(),
+            now: false,
+            choice: Choice::default(),
+            login: false,
+        }
+    }
+
     pub(super) fn by_person(&self) -> bool {
         self.sender.is_none() && !self.told
     }

@@ -311,6 +311,10 @@ impl Session {
         held(&self.now).busy()
     }
 
+    pub fn unused(&self) -> bool {
+        held(&self.now).unused()
+    }
+
     pub fn notes(&self) -> Vec<Note> {
         std::mem::take(&mut held(&self.now).notes)
     }

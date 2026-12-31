@@ -119,6 +119,11 @@ impl Now {
         self.turn.is_some() || self.prompts.iter().any(|prompt| !prompt.begun)
     }
 
+    /// Nobody gave it words yet, and it began no turn by itself.
+    pub fn unused(&self) -> bool {
+        self.turns == 0 && self.prompts.is_empty()
+    }
+
     pub fn prompted(&mut self, id: &str, key: &str, words: &str) {
         self.prompts.push(Prompt { id: id.into(), key: key.into(), words: words.into(), begun: false });
     }

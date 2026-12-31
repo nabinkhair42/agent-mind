@@ -20,6 +20,7 @@ use crate::delivery::{Claimed, deliver_to, waiting, with_pictures};
 use crate::facts::{Fact, Heard, Source, account_fact, fact, own_fact};
 use crate::line::{Line as _, end, has, keep};
 use crate::queue::STARTS;
+use crate::ready::Starts;
 use crate::{
     Agent, AgentState, Blocked, CLAUDE_KEEPS, Command, Error, FollowUps, Homes, LiveSession, Res, Tell, caught_up,
     claim, cut_off, free, here, last_used, mod_is_new, next_mode, offered, plugin_alive, set_status, signal, source,
@@ -218,6 +219,8 @@ struct Quiet {
 pub fn deliver(store: &Store, homes: &Homes, graph: &mut Option<Store>) -> Res<usize> {
     let waiting = waiting(store)?;
     account::tidy(&waiting);
+    // A program that starts for the person's words takes them.
+    waiting.iter().for_each(|session| drop(Starts::after(session)));
     let ours = waiting.iter().filter_map(|session| line::ours(session));
     let mut live = Vec::new();
     for session in ours {
@@ -313,6 +316,7 @@ fn deliver_ours(
         crate::lead::may_choose(store, &live.session, followup)?;
         free::check(store, homes, Agent::Claude, &live.session, followup)?;
         let job = jobs.get(&live.session);
+        let _starts = Starts::after(&live.session);
         let done = free::around(&homes.data, &live.session, &followup.choice, || {
             go_on(store, &homes.data, live, job, followup)
         });
@@ -481,17 +485,23 @@ pub(crate) fn go_on(
     followup: &Claimed,
 ) -> Res<()> {
     let runs = line::ours(&live.session);
-    match go_on_by(store, data, live, job, followup, runs.clone()) {
+    match go_on_by(store, data, live, job, followup, runs.clone(), false) {
         // Its program ended after the look, as one that rests does, before anything went to it. A new one takes it, once.
         Err(e) if e.to_string() == line::ENDED && runs.is_some() => {
             if let Some(ended) = runs {
                 ended.close();
                 ended.settle(store)?;
             }
-            go_on_by(store, data, live, job, followup, None)
+            go_on_by(store, data, live, job, followup, None, false)
         }
         done => done,
     }
+}
+
+/// The program of a session that nobody has open, before the person's words: one that would ask them something, or
+/// begin without checks, starts only with the words.
+pub(crate) fn ready(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>) -> Res<()> {
+    go_on_by(store, data, live, job, &Claimed::nothing(), None, true)
 }
 
 /// `runs` is the program of AgentMind that it had.
@@ -502,6 +512,7 @@ fn go_on_by(
     job: Option<&Value>,
     followup: &Claimed,
     mut runs: Option<Arc<Session>>,
+    ready: bool,
 ) -> Res<()> {
     let Claimed { text, sender, choice, .. } = followup;
     let (id, sender, folder) = (live.session.as_str(), sender.as_deref(), Path::new(&live.cwd));
@@ -532,6 +543,9 @@ fn go_on_by(
     let agreed = chosen || account::agreed(data, id, signed.as_deref());
     let other = own != home || account::differs(&transcript, signed.as_deref());
     if other && !agreed {
+        if ready {
+            return Err(Error::OtherAccount);
+        }
         account::ask(data, id, &live.cwd, signed)?;
         return Err(Error::OtherAccount);
     }
@@ -541,6 +555,9 @@ fn go_on_by(
     let reader = sender.or((text.starts_with(NOT_TYPED) && !followup.pushed).then_some(""));
     let present = if reader.is_none() { goes_on_in(data, id, &transcript, &modes) } else { mode(&modes, false) };
     let freed = present == BYPASS;
+    if freed && ready {
+        return Err("Without checks it starts only with the words.".into());
+    }
     if freed && choice.mode.is_none() {
         // From now on nobody else gets a word in.
         free::note(data, id, true)?;
@@ -592,6 +609,7 @@ fn go_on_by(
             // Claude Code has the last word: not every session names its account.
             let session = match open(rights.clone()) {
                 Err(Error::OtherAccount) if agreed && !other => open(Rights { switched: true, ..rights }),
+                Err(Error::OtherAccount) if ready => Err(Error::OtherAccount),
                 Err(Error::OtherAccount) => {
                     account::ask(data, id, &live.cwd, signed)?;
                     Err(Error::OtherAccount)

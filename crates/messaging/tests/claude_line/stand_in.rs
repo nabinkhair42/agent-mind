@@ -43,6 +43,9 @@ pub fn claude(args: &[String]) {
     let ours = env::var("AGENTMIND_LINE").is_ok();
     fs::write(root.join("started"), json!({ "in": folder, "args": args, "ours": ours }).to_string()).unwrap();
     note(root.join("starts"), &json!(session));
+    if let Ok(ms) = fs::read_to_string(root.join("slow")) {
+        std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap()));
+    }
     let quit = root.join(format!("quit-{session}"));
     std::thread::spawn(move || {
         loop {
