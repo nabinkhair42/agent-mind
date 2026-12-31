@@ -17,7 +17,7 @@ What Antigravity does that our code cannot tell you. AgentMind runs `agy acp` ov
 ## Sessions
 
 - Only those of `agy` go on, not those of the App or the editor. **A message to one that is open would be lost without a word**, so AgentMind asks `agy conversations list`, and sends nothing without an answer.
-- "Send now" is a second prompt.
+- "Send now" is a second prompt. A stop answers it with `cancelled` and writes nothing down, so nobody can tell whether it was read. It waits for the person again, as with Codex, rather than stand still until it is given up on.
 - A command in the background is a tool call that has no end when the turn ends. What it printed is known when it is over. None ends alone, and a stop ends all of them.
 - `session/fork` makes a copy of a whole session ([documentation](https://antigravity.google/docs/cli/acp)), never cut at a message.
 - `agentapi send-message` joins a running turn of an open session, by one user's report. Not built.

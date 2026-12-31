@@ -39,7 +39,7 @@ Two topics have pages of their own: [tokens](tokens.md), and [sessions that ask 
 | Codex elsewhere | its lock file and the transcript | no, whole messages |
 | OpenCode, Copilot in VS Code | their server | yes |
 | Cline | the file beside the transcript | no, whole steps |
-| The others in a window of their own | nothing. They show as Finished, and their page goes by the transcript | no |
+| The others in a window of their own | nothing. They show as Finished until a page reads their transcript | no |
 
 - **An agent that does not answer is unknown, not finished.** That holds after two questions without an answer or 60 seconds, and also before the first answer. A program that has quit refuses the connection, and that is an answer.
 - OpenCode and VS Code never close a session. One counts as open for a day after it last changed. That is our own rule, and only for what is shown.
@@ -47,6 +47,7 @@ Two topics have pages of their own: [tokens](tokens.md), and [sessions that ask 
 - **A secret can be cut in two by any piece of a stream.** So each text is cleaned as a whole each time, and its unfinished end is held back.
 - A call begins without its input. Until that is there, a step has a kind and no text.
 - When the transcript is more than five seconds ahead of a stream, the page shows the transcript.
+- **While a page is open, its reading of the transcript says it for everybody.** Only a page reads a transcript as it grows, so what `keeper::works` found there is also the state in the list, on the board, for Stop and for Enter, and the page can no longer say "Working" while they say the agent rests. A reading older than ten seconds, and a page that was closed, say nothing.
 
 ### How soon
 

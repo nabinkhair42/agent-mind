@@ -30,6 +30,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - The conversation, with its steps, thoughts, commits, files, tables, links, and pictures from people and tools.
 - [The session panel](window/session.md#session-panel): agent, account, device, folder, branch, usage, changes and what runs in the background, as a column that stands there by itself where there is room, or as a card. *Tried only in tests, and not looked at by a person.*
 - The turn as it happens, piece by piece where the agent has a stream, also for a teammate's session. *Not tried between two real computers.*
+- What the page says the session does is what the sidebar, the board, Stop and Enter say: while a page is open, its reading of the transcript counts for all of them.
 - Steps that open to the command and what came back. They are read at that moment and never stored.
 - The agent's list of things to do.
 - Sub-agents with their task, state, conversation and files, for all but Antigravity.
@@ -50,7 +51,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Send a follow-up to an open or a finished session, here and on another computer. It waits until the session is free, keeps its order and is sent at most once. It can be changed, moved and removed until it goes, and shows its pictures. *Pictures in the queue were not looked at in a real window.*
 - A message to a free session stands in the conversation from Enter on as it will once the record has it, with "Working" below it. In the conversation no words stand below it, also after "Send now"; what waits says why on the tray. Only a start of the agent that hangs says after 30 seconds that it takes longer than usual. New task does the same: it shows its message and an empty box where the page of the new session will have them, until that opens. *Tried in a real window with made-up agents only.*
 - A finished Claude Code session starts its program when the person begins to write, so a message arrives without waiting for the start. *Tried in a real window with a made-up agent only.*
-- It counts as sent only when the agent's own record shows it. One that fails keeps its reason and goes again only when the person asks.
+- It counts as sent only when the agent's own record shows it. One that fails keeps its reason and goes again only when the person asks. One that was given up on and arrives after all counts as sent, and lets those behind it go on.
 - While the agent works, Enter puts a message into the queue, and [Send now](adr/0007-send-now.md) sends it into the running turn, also for a session on another device. General can turn that around.
 - [Stop](adr/0014-stop-one-turn.md) one turn.
 - [Allow or deny](adr/0019-answer-a-question.md), [answer questions, approve plans, and allow for the session](adr/0026-more-answers.md).
