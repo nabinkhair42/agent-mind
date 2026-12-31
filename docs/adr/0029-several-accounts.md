@@ -30,7 +30,7 @@ Changed on 30 December 2026: an account has the name and the address of its logi
 
 ## Consequences
 
-- A new account starts with its own settings, plugins and MCP servers. The person's own skills, commands, agents, output styles, rules and `CLAUDE.md` of Claude Code come along by links ([decision 0050](0050-the-persons-own-under-every-account.md)). When the usual account has AgentMind's add-on, the new one gets it too.
+- A new account starts with its own settings, plugins and MCP servers. The person's own skills, commands, agents, output styles, rules and `CLAUDE.md` of Claude Code come along by links ([decision 0051](0051-the-persons-own-under-every-account.md)). When the usual account has AgentMind's add-on, the new one gets it too.
 - Claude Code does not mark the rows that it copies. AgentMind notes when a copy began (`account-copies/`), and leaves out what is older.
 - On Windows and Linux the provider can write a login file below AgentMind's data folder. [Codex can also use the operating system's credential store](https://learn.chatgpt.com/docs/auth).
 - A person can sign in anew in the same folder, so an account is "this folder" and not proof of who paid.
