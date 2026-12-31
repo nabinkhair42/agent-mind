@@ -45,9 +45,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-pub use trust::note_made;
 pub(crate) use trust::person;
 use trust::trusted;
+pub use trust::{note_made, trust};
 
 /// Before Claude Code is asked again.
 const REST: Duration = Duration::from_secs(15);

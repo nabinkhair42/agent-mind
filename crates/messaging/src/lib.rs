@@ -58,8 +58,8 @@ pub use behind::{behind, end_behind};
 pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
 #[doc(hidden)]
 pub use claude::account::{any as any_claude_account, set_any as set_any_claude_account};
-pub use claude::note_made;
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};
+pub use claude::{note_made, trust};
 pub use codex::share_locks as share_codex_locks;
 pub use cut::{edit, fork_at};
 pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, last_used, renew_mods, signs, tasks_ended};

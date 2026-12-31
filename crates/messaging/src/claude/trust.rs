@@ -18,14 +18,15 @@ fn config() -> Option<PathBuf> {
 /// trusts a folder and not an account, so what they said in the usual one counts for those that they added too.
 pub fn trusted(data: &Path, own: Own, folder: &Path) -> Res<()> {
     let in_claude = |own: Own| trusts(&known(own), folder);
-    if own.is_some() && in_claude(own) || in_claude(None) || trusts(&made(data), folder) {
+    if own.is_some() && in_claude(own) || in_claude(None) || ours(data, folder, home().as_deref()) {
         Ok(())
     } else {
         Err(Blocked::FolderNotTrusted.into())
     }
 }
 
-/// The folders that AgentMind made for tasks without a project, one in a line.
+/// The folders that AgentMind made for tasks without a project, and those that the person trusted in the window, one in
+/// a line.
 fn list(data: &Path) -> PathBuf {
     data.join("own-folders")
 }
@@ -33,15 +34,46 @@ fn list(data: &Path) -> PathBuf {
 /// Only for one that AgentMind has just made: it was empty, so nothing in it could start by itself, and Claude Code
 /// need not be asked. Nothing is written to its settings.
 pub fn note_made(data: &Path, folder: &Path) -> Res<()> {
-    let line = format!("{}\n", folder.canonicalize()?.display());
+    let folder = folder.canonicalize()?.to_string_lossy().into_owned();
+    // A name with a line break would trust a second folder that nobody saw.
+    if folder.contains(['\n', '\r']) {
+        return Err(Blocked::FolderNotTrusted.into());
+    }
     let mut list = std::fs::OpenOptions::new().create(true).append(true).open(list(data))?;
-    Ok(list.write_all(line.as_bytes())?)
+    Ok(list.write_all(format!("{folder}\n").as_bytes())?)
 }
 
-fn made(data: &Path) -> Value {
-    let list = std::fs::read_to_string(list(data)).unwrap_or_default();
-    let yes = |folder: &str| (folder.to_string(), json!({ "hasTrustDialogAccepted": true }));
-    json!({ "projects": list.lines().map(yes).collect::<Map<_, _>>() })
+/// Only for the click of the person in the window, after they saw the folder: no agent, command or other device may
+/// call it. It counts as much as a yes in Claude Code, and nothing is written to Claude Code's files.
+pub fn trust(data: &Path, folder: &Path) -> Res<()> {
+    trust_below(data, folder, home().as_deref())
+}
+
+/// Claude Code never notes a yes for the home folder, so one there counts for that folder alone, and so does one for a
+/// folder whose repository is the home folder.
+fn trust_below(data: &Path, folder: &Path, home: Option<&Path>) -> Res<()> {
+    let folder = real(folder);
+    match wanted(&folder).swap_remove(0) {
+        root if Some(root.as_path()) == home => note_made(data, &folder),
+        root => note_made(data, &root),
+    }
+}
+
+/// A yes for the home folder only for itself. `home` is real.
+fn ours(data: &Path, folder: &Path, home: Option<&Path>) -> bool {
+    let text = std::fs::read_to_string(list(data)).unwrap_or_default();
+    let list: Vec<&Path> = text.lines().map(Path::new).collect();
+    let yes = |folder: &&Path| (folder.to_string_lossy().into(), json!({ "hasTrustDialogAccepted": true }));
+    let below: Map<_, _> = list.iter().filter(|folder| Some(**folder) != home).map(yes).collect();
+    list.contains(&real(folder).as_path()) || trusts(&json!({ "projects": below }), folder)
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| real(&home))
+}
+
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or(path.into())
 }
 
 fn known(own: Own) -> Value {
@@ -62,14 +94,17 @@ pub fn person(own: Own, email: &str) -> String {
 }
 
 /// A repository counts as a whole, and a worktree by its main checkout. Any other folder also counts with one above it.
-fn trusts(known: &Value, folder: &Path) -> bool {
-    let real = |path: &Path| path.canonicalize().unwrap_or(path.into());
-    let folder = real(folder);
+/// The first is the folder that a yes is for. `folder` is real.
+fn wanted(folder: &Path) -> Vec<PathBuf> {
     let root = folder.ancestors().find(|above| above.join(".git").exists());
-    let wanted = match worktree::of(&folder).and_then(|tree| tree.main) {
+    match worktree::of(folder).and_then(|tree| tree.main) {
         Some(main) => vec![real(&main)],
         None => root.map_or_else(|| folder.ancestors().map(PathBuf::from).collect(), |root| vec![root.into()]),
-    };
+    }
+}
+
+fn trusts(known: &Value, folder: &Path) -> bool {
+    let wanted = wanted(&real(folder));
     known["projects"]
         .as_object()
         .into_iter()
@@ -99,8 +134,40 @@ mod tests {
         assert!(!trusts("plain", "plain/other"), "another repository inside is asked for on its own");
         assert!(!super::trusts(&Value::Null, &dir));
         note_made(&dir, &dir.join("plain")).unwrap();
-        let ours = |folder: &str| super::trusts(&made(&dir), &dir.join(folder));
+        let ours = |folder: &str| super::ours(&dir, &dir.join(folder), None);
         assert!(ours("plain") && ours("plain/deep") && !ours("plain/other") && !ours("shop"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_yes_in_the_window_counts_as_one_in_claude_code_and_for_the_home_folder_alone() {
+        let dir = std::env::temp_dir().join(format!("agentmind-yes-{}", std::process::id()));
+        for folder in
+            ["data", "plain/deep", "shop/.git/worktrees/one", "shop/src", "tree", "home/deep", "dots/.git", "dots/a"]
+        {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let dir = dir.canonicalize().unwrap();
+        std::fs::write(dir.join("tree/.git"), format!("gitdir: {}", dir.join("shop/.git/worktrees/one").display()))
+            .unwrap();
+        let data = dir.join("data");
+        let yes = |folder: &str, home: &str| trust_below(&data, &dir.join(folder), Some(&dir.join(home))).unwrap();
+        let ours = |folder: &str, home: &str| super::ours(&data, &dir.join(folder), Some(&dir.join(home)));
+        yes("plain", "home");
+        assert!(ours("plain", "home") && ours("plain/deep", "home") && !ours("shop", "home"));
+        yes("tree", "home");
+        assert!(ours("shop", "home") && ours("shop/src", "home"), "a worktree is trusted by its main checkout");
+        yes("home", "home");
+        assert!(ours("home", "home") && !ours("home/deep", "home"), "Claude Code never notes a yes for it");
+        yes("dots/a", "dots");
+        assert!(ours("dots/a", "dots") && !ours("dots", "dots"), "the home folder as a repository is not trusted");
+        // Windows allows no line break in a name.
+        if cfg!(unix) {
+            let broken = dir.join("one\nhome");
+            std::fs::create_dir_all(&broken).unwrap();
+            assert!(trust(&data, &broken).is_err());
+            assert!(!std::fs::read_to_string(list(&data)).unwrap().contains("one"));
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

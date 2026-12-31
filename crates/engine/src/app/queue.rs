@@ -82,6 +82,12 @@ impl App {
         Ok(())
     }
 
+    /// Only for the click of the person in this window, after they saw `folder`. No agent, command or other device may
+    /// call it, because Claude Code then starts the hooks and servers of that project without asking.
+    pub fn trust_folder(&self, folder: &Path) -> Reply<()> {
+        messaging::trust(&self.folders.data, folder).map_err(text)
+    }
+
     /// Where the session is open, whichever login and mode it has there.
     pub fn send_there(&self, session: &str, id: i64) -> Reply<()> {
         messaging::send_there(&self.graph()?.store(), bare(session), id).map_err(text)?;

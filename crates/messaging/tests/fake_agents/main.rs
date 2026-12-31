@@ -235,7 +235,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         format!("{from}|{to}").replace(&id, "new")
     };
     let begin = |choice: &Choice| begun(start(&store, &homes, Agent::Claude, cwd, text, choice).unwrap());
-    assert!(error(Agent::Claude, cwd).contains("does not trust the folder"));
+    assert!(error(Agent::Claude, cwd).contains("does not trust this folder"));
     fs::write(
         root.join(".claude.json"),
         json!({ "projects": { cwd: { "hasTrustDialogAccepted": true } } }).to_string(),

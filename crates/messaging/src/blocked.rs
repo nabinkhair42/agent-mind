@@ -71,7 +71,7 @@ impl std::fmt::Display for Blocked {
             Self::TranscriptGone => "Claude Code no longer has this session, so nothing can go on from it.",
             Self::UpdateCodex => "Update Codex to continue finished sessions here.",
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
-            Self::FolderNotTrusted => "Claude Code does not trust the folder of this session yet. Run claude there once and say yes, then send this again.",
+            Self::FolderNotTrusted => "Claude Code does not trust this folder yet, so it would run the hooks and servers of the project without asking.",
             Self::OpenElsewhere => "This session is open somewhere else, so your message was not added to it. Write there, or close it and send this again.",
             Self::BackgroundOff => "Claude Code's list of sessions is switched off, so AgentMind cannot see whether this one is open. Go on with it in Claude Code.",
             Self::OtherThoughts => "This account cannot read what the model thought under the one from before. Nothing is lost: switch back, or start a new session with a quote of this one.",

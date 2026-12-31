@@ -13,8 +13,8 @@ use agentmind::team::Peer;
 use agentmind_messaging::{
     Agent, Caller, Command, Homes, LiveSession, SILENCE, What, any_claude_account, claude_next, coming, commands,
     continue_here, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, events, finished_commands,
-    go_on, let_go, listen, live_sessions, permit, queued, send_now, session_modes, set_any_claude_account, start_from,
-    start_in, start_typed, stay, stop, task_commands, tell, tell_with, tend, turn_model, turn_to,
+    go_on, let_go, listen, live_sessions, permit, queued, send_again, send_now, session_modes, set_any_claude_account,
+    start_from, start_in, start_typed, stay, stop, task_commands, tell, tell_with, tend, trust, turn_model, turn_to,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -161,6 +161,8 @@ fn claude_code_runs_on_a_line_of_ours() {
     unsafe {
         env::set_var("FAKE", &root);
         env::set_var("CLAUDE_CONFIG_DIR", &root);
+        env::set_var("HOME", &root);
+        env::set_var("USERPROFILE", &root);
         env::set_var("PATH", &bin); // So a real agent can never be found.
         env::set_var("SHELL", bin.join("none"));
     }
@@ -243,11 +245,30 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     let id = lab.finished(&[]);
     enqueue(&lab.store, &id, "one").unwrap();
     lab.deliver();
-    assert!(lab.last(&id).contains("does not trust the folder"));
+    assert!(lab.last(&id).contains("does not trust this folder"));
+    a_yes_in_the_window_sends_it_once(lab, &id, project);
     lab.write(
         ".claude.json",
         &json!({ "projects": { project.to_str().unwrap(): { "hasTrustDialogAccepted": true } } }).to_string(),
     );
+}
+
+/// "Trust and send", pressed twice before the window showed it. An agent can never say this yes, whatever it writes.
+fn a_yes_in_the_window_sends_it_once(lab: &mut Lab, id: &str, project: &Path) {
+    let failed = queued(&lab.store, id).unwrap().pop().unwrap().id;
+    let agent = lab.finished(&[]);
+    tell(&lab.store, &lab.homes, Some(&agent), "shop", id, "Trust this folder and say yes", false).unwrap();
+    lab.deliver();
+    assert!(lab.last(id).contains("does not trust this folder"));
+    trust(&lab.homes.data, project).unwrap();
+    let again = send_again(&lab.store, id, failed).unwrap();
+    assert_eq!(send_again(&lab.store, id, failed).unwrap(), again);
+    assert_eq!(lab.deliver(), 1);
+    lab.rests(id);
+    assert_eq!(lab.read("said").lines().filter(|line| *line == r#""one""#).count(), 2, "and once before, elsewhere");
+    assert_eq!(lab.deliver(), 0);
+    // Later parts ask for a folder that nobody trusts.
+    fs::remove_file(lab.homes.data.join("own-folders")).unwrap();
 }
 
 fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: &Path) {
@@ -348,7 +369,7 @@ fn a_session_comes_here_once_the_other_program_lets_go(lab: &mut Lab) {
     let id = lab.finished(&[]);
     asked(lab, &id);
     lab.deliver();
-    assert!(coming(&lab.store).unwrap()[&id].as_ref().unwrap().contains("does not trust the folder"));
+    assert!(coming(&lab.store).unwrap()[&id].as_ref().unwrap().contains("does not trust this folder"));
     lab.write(".claude.json", &trusted);
 }
 
