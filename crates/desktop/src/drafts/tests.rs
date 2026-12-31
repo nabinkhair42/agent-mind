@@ -531,7 +531,7 @@ fn another_account_begins_with_what_is_chosen_and_the_same_session_can_go_on() {
     drafts.choose(&session("s", 0, State::Ready), opus.clone());
     drafts.choose_mode("s", mode("bypassPermissions"), None);
     let work = |drafts: &Drafts| drafts.as_account("s", Agent::Claude, Some("claude-2".into()));
-    assert_eq!((work(&drafts).picked, work(&drafts).mode), (opus, None), "that needs a new yes");
+    assert_eq!((work(&drafts).picked, work(&drafts).mode), (opus, Some(mode("bypassPermissions"))), "the mode stays");
     drafts.choose_mode("s", mode("plan"), None);
     let another = work(&drafts);
     assert_eq!(another.choice().mode.as_deref(), Some("plan"));

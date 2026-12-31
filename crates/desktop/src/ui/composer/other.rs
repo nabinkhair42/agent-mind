@@ -7,7 +7,7 @@ use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
-    Choice, HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
+    HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide, mode_for, unchecked,
 };
 use agentmind_desktop::drafts::{Another, LONGER, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session};
@@ -82,11 +82,14 @@ impl Composer {
         self.others.iter().find(of).map(|(.., models)| models)
     }
 
-    /// Without a choice for another account, what the session has. Not without checks, which nobody chose for that one.
+    /// What the box shows and what goes out: the one chosen for `other`, else the one chosen for the next text here,
+    /// else what the session has, as it is called there. Also without checks: the person said yes to it for this work.
     pub(super) fn mode_of(&self, other: &Another) -> Option<Mode> {
-        let own =
-            || self.modes.as_ref().filter(|_| self.is_own(other))?.now.clone().filter(|mode| !mode.is_unchecked());
-        other.mode.clone().or_else(own)
+        other.mode.clone().or_else(|| {
+            let (session, modes) = (self.session.as_ref()?, self.modes.as_ref());
+            let waits = self.shared.drafts().mode(&session.id);
+            mode_for(session.agent, waits.or_else(|| modes?.now.clone()).as_ref(), other.agent)
+        })
     }
 
     /// Asks for the models of the one that is chosen. Each of them starts a program, so not of all.
@@ -156,6 +159,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.session.clone() else { return };
+        let another = Another { mode: self.mode_of(&another), ..another };
         let name = self.name_of(&another);
         let going = go_on(&self.shared, session, another, (text, named), cx.weak_entity(), window, cx);
         self.fill(window, cx);
@@ -203,14 +207,17 @@ pub fn go_on(
                 if own && backend.moving(&old, *agent, account)?.0 {
                     return backend.go_on_as(&old, account, &name, &text, &choice);
                 }
+                // A new session would begin with the usual mode of that account or agent. Where no page chose it.
+                let has = backend.session_modes(&old).ok().and_then(|modes| modes.now);
+                let mode =
+                    choice.mode.clone().or_else(|| mode_for(session.agent, has.as_ref(), *agent).map(|mode| mode.id));
                 if own {
-                    // It is a new session, which would begin with the usual model and mode of that account.
+                    // It is a new session, which would begin with the usual model of that account.
                     let models = backend.next_models(&old, *agent, account)?;
                     let picked = task::as_before(&session, another.picked.clone(), models)?;
-                    let mode = backend.session_modes(&old).ok().and_then(|modes| modes.now);
-                    let mode = mode.filter(|mode| !mode.is_unchecked()).map(|mode| mode.id);
-                    choice = Choice { mode: choice.mode.or(mode), ..picked.choice() };
+                    choice = picked.choice();
                 }
+                choice.mode = mode;
                 let (task, here) = (task::go_on_with(&name, &text), session.computer.is_none());
                 named.retain(|known| known.id != old);
                 // First, because the chat is known by the first session that a message names.
@@ -368,6 +375,10 @@ pub(super) fn modes(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let (Some(id), Some(other)) = (composer.id(), composer.other()) else { return Vec::new() };
     let modes = composer.shared.backend.next_modes(&id, other.agent);
     let now = composer.mode_of(&other).map(|mode| mode.id);
+    let had = composer.modes.as_ref().and_then(|modes| modes.now.as_ref()).is_some_and(Mode::is_unchecked);
+    let lost = had && other.mode.is_none() && !now.as_deref().is_some_and(unchecked);
+    let note =
+        if lost { format!("{} has no mode without checks", words::speaker(Some(other.agent))) } else { String::new() };
     // Another account begins as the session is.
     let free = (!composer.is_own(&other)).then(|| format!("{} decides", words::speaker(Some(other.agent))));
     let risk = words::without_checks(Some(other.agent), from_computer(&id).is_none());
@@ -376,5 +387,5 @@ pub(super) fn modes(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         let other = Another { mode, ..other.clone() };
         this.update(cx, |this, cx| this.take_other(Some(other), cx))
     };
-    model_menu::modes(&modes, now.as_deref(), free, &risk, "", Rc::new(pick))
+    model_menu::modes(&modes, now.as_deref(), free, &risk, &note, Rc::new(pick))
 }

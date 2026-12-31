@@ -235,10 +235,9 @@ impl Drafts {
         }
     }
 
-    /// Another account of the agent of this session, with what is chosen for the next text. Doing without checks needs a new
-    /// yes there.
+    /// Another account of the agent of this session, with what is chosen for the next text, also without checks.
     pub fn as_account(&self, key: &str, agent: Agent, account: Option<String>) -> Another {
-        let mode = self.mode(key).filter(|mode| !mode.is_unchecked());
+        let mode = self.mode(key);
         Another { agent, picked: self.chosen(key).unwrap_or_default(), account, mode }
     }
 

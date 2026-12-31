@@ -56,6 +56,12 @@ use agentmind::background::Tasks;
 pub use agentmind::mcp::QUOTES;
 pub use agentmind::models::{Choice, Model, Pick, is_surely, is_used, same};
 pub use agentmind::modes::{Mode, Modes, unchecked};
+
+/// The mode that goes along when a session goes on with `to`: what it has, as it is called there (issue 100). None
+/// where nobody knows, and then the agent decides.
+pub fn mode_for(from: Option<Agent>, has: Option<&Mode>, to: Agent) -> Option<Mode> {
+    agentmind::modes::like(from?, &has?.id, to)
+}
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::{clean as hide, outside};
 pub use agentmind::steps::Output;
