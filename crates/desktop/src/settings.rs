@@ -109,22 +109,24 @@ pub fn import_from(on: &[Agent]) -> Option<String> {
 }
 
 /// The question before Remove in Settings > Import (issue 91): its title, its line and its button. `team` when other
-/// devices are connected.
-pub fn removing(agent: Agent, removal: Removal, team: bool) -> (String, String, String) {
+/// devices are connected. When nothing can go, why.
+pub fn removing(agent: Agent, removal: Removal, team: bool) -> Result<(String, String, String), String> {
     let name = words::agent(Some(agent)).unwrap_or_default();
-    let from = if team { ", here and on all connected devices" } else { " on this device" };
     let stay = |n: usize, what: &str| match n {
         0 => String::new(),
         1 => format!(" 1 that {what} stays."),
         n => format!(" {n} that {what} stay."),
     };
+    let stay = stay(removal.begun, "you began in AgentMind") + &stay(removal.works, "works now");
+    if removal.goes == 0 {
+        return Err(format!("Nothing of {name} can go now.{stay}"));
+    }
+    let from = if team { ", here and on all connected devices" } else { " on this device" };
     let about = format!(
-        "They go from AgentMind{from}. {name} keeps its own files, and you can import them again by switching it on.{}{}",
-        stay(removal.begun, "you began in AgentMind"),
-        stay(removal.works, "works now"),
+        "They go from AgentMind{from}. {name} keeps its own files, and you can import them again by switching it on.{stay}"
     );
     let title = format!("Remove the sessions of {name} from AgentMind?");
-    (title, about, format!("Remove {}", count(removal.goes, "session")))
+    Ok((title, about, format!("Remove {}", count(removal.goes, "session"))))
 }
 
 /// How many files, then a line for each of the first folders and one for the rest.

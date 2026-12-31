@@ -204,7 +204,7 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
         [None, Some("Import from Claude Code".into()), Some("Import from 2 agents".into())]
     );
 
-    let (title, about, verb) = removing(Agent::Claude, Removal { goes: 87, begun: 0, works: 0 }, true);
+    let (title, about, verb) = removing(Agent::Claude, Removal { goes: 87, begun: 0, works: 0 }, true).unwrap();
     assert_eq!(
         (title.as_str(), about.as_str(), verb.as_str()),
         (
@@ -213,10 +213,15 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
             "Remove 87 sessions"
         )
     );
-    let (_, about, verb) = removing(Agent::Claude, Removal { goes: 1, begun: 2, works: 1 }, false);
+    let (_, about, verb) = removing(Agent::Claude, Removal { goes: 1, begun: 2, works: 1 }, false).unwrap();
     assert!(about.starts_with("They go from AgentMind on this device."), "{about}");
     assert!(about.ends_with(" 2 that you began in AgentMind stay. 1 that works now stays."), "{about}");
     assert_eq!(verb, "Remove 1 session");
+    assert_eq!(
+        removing(Agent::Claude, Removal { goes: 0, begun: 2, works: 1 }, true),
+        Err("Nothing of Claude Code can go now. 2 that you began in AgentMind stay. 1 that works now stays.".into()),
+        "no button that removes nothing"
+    );
 
     let folder = |n: usize| Unread { folder: format!("~/made-up/{n}"), why: "It is damaged.", files: n };
     assert_eq!(unread(&[]), None);

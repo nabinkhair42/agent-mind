@@ -127,7 +127,12 @@ impl Imports {
                         return Toast::new("remove", Tone::Bad, "That did not work").about(why).show(window, cx);
                     }
                 };
-                let (title, about, verb) = removing(agent, removal, team);
+                let (title, about, verb) = match removing(agent, removal, team) {
+                    Ok(question) => question,
+                    Err(why) => {
+                        return Toast::new("remove", Tone::Calm, "Nothing to remove").about(why).show(window, cx);
+                    }
+                };
                 parts::asking_to_lose(title, about, verb).open(window, cx, move |_, cx| {
                     let (backend, this) = (backend.clone(), this.clone());
                     let removing = cx.background_spawn(async move { backend.remove_imported(agent) });
