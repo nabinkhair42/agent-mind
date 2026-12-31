@@ -8,7 +8,7 @@
 - **What the agent did between two messages is one quiet line**, closed at first: "Worked for 4 min · 3 files · 1 commit". It opens to thoughts, steps, files and commits in their order. Files read and searches in a row are one step. A person's message never folds into it.
 - A failed step says "Failed" in red, with its last lines.
 - **Run** stands at a block of shell code. It runs the block in the terminal of the session, and the result goes to the agent as a follow-up of the person. "Send output" does that by hand ([decision 0023](../adr/0023-terminal.md#run-and-what-the-agent-hears-of-it)).
-- A step opens to the whole command and what came back, the last 200 lines at most. A changed file opens the right panel instead. **What was in a file that the agent read never opens**, unless it was a picture.
+- A step opens to the whole command and what came back, the last 200 lines at most. In the turn that runs, one that the agent has not written down yet says so, and its text comes in its place without a click, looked for at most once a second. A changed file opens the right panel instead. **What was in a file that the agent read never opens**, unless it was a picture.
 - No step shows the raw name of a tool that we know. Tools of other programs keep their name.
 - What an agent does with other sessions reads as that: "Asked **Fix the cart**", "Gave work to", "Answered", "Looked at", "Looked for". A small sign with two arrows opens the exchange in the tab Talks. The name is a link when only one session has it. An id is never shown.
 - **A message from another agent session is no bubble**, because no person wrote it: one quiet line, "Message from **Fix the cart**: …", which opens.

@@ -19,6 +19,7 @@ The recordings of the real program are in `crates/messaging/tests/real/claude-2.
 `~/.claude/projects/<project>/<id>.jsonl`. `CLAUDE_CONFIG_DIR` moves `~/.claude`. Sub-agents are in deeper folders below that of the session.
 
 - Claude Code writes the rows of one answer together, when the answer is done. So without the add-on a long thought shows nothing until it is over.
+- **It runs the tools of an answer while that still streams**, so a step is over seconds before its `tool_use` is in the transcript: 6 to 8 s in a session of 31 December 2026, behind later `call-started` rows. A step opened in that time says that the agent has not written it down yet, and its text comes when the next news of the session comes.
 - Not every `user` row was typed: summaries, interruptions and tool output use the same type.
 - **Claude's app also writes prompts by itself**, such as `<side-sessions-event>` when other sessions ended. Its row has `hostSaysNotTyped` or `turnOrigin: "host_synthetic"`, but a `promptSource` like that of a person (seen on 29 December 2026). The reader leaves it out. No line stands in its place, because the form of its text is not known.
 - The text of a thought is empty unless the person switched on `showThinkingSummaries`.

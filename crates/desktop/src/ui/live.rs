@@ -1,7 +1,7 @@
 //! The page of a session and that of a sub-agent have the same.
 
 use super::transcript::todos;
-use super::transcript::{self, Done, NOW, Row, Shown, Transcript, What};
+use super::transcript::{self, Done, NOT_BACK_YET, NOT_YET, NOW, Row, Shown, Transcript, What};
 use super::{Shared, icons, now, parts, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
@@ -18,6 +18,9 @@ const PACE: Duration = Duration::from_millis(100);
 const STAY: Duration = Duration::from_secs(3);
 /// A message that came less than this before the end of the turn is the one the line would wait for.
 const JUST: Duration = Duration::from_secs(2);
+
+/// A transcript can have many MB, so an open step that is not written down yet is looked for no more often.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// The steps before these last ones are in a row that opens.
 const MOST: usize = 8;
@@ -102,6 +105,11 @@ pub struct Following {
     folded: bool,
     open: HashSet<usize>,
     printed: HashMap<usize, Vec<Row>>,
+    /// Open steps that the agent has not written down yet.
+    waits: HashSet<usize>,
+    /// Something came since the last look for them.
+    news: bool,
+    looked: Option<Instant>,
     _tasks: [Task<()>; 2],
 }
 
@@ -144,6 +152,9 @@ impl Following {
             folded: false,
             open: HashSet::new(),
             printed: HashMap::new(),
+            waits: HashSet::new(),
+            news: false,
+            looked: None,
             _tasks: tasks,
         }
     }
@@ -156,6 +167,7 @@ impl Following {
     }
 
     pub fn show(&mut self, mut new: Picture) {
+        self.news = true;
         let was = std::mem::take(&mut self.picture);
         self.ended = new.line.is_none() && (self.ended || was.line.is_some());
         let mut old: Vec<_> = was.words.iter().zip(std::mem::take(&mut self.keys)).collect();
@@ -211,6 +223,7 @@ impl Following {
     fn close(&mut self) {
         self.open.clear();
         self.printed.clear();
+        self.waits.clear();
     }
 
     pub fn second(&mut self) -> bool {
@@ -301,10 +314,15 @@ impl Following {
     /// For a step whose result must be read now, gives its id and how far in it stands.
     pub fn unfold_step(&mut self, n: usize) -> Option<(String, usize)> {
         self.printed.remove(&n);
+        self.waits.remove(&n);
         if self.open.remove(&n) {
             return None;
         }
         self.open.insert(n);
+        self.step_of(n)
+    }
+
+    fn step_of(&self, n: usize) -> Option<(String, usize)> {
         fn find(rows: &[Row], n: usize) -> Option<&Done> {
             rows.iter()
                 .filter_map(|row| row.done.as_ref())
@@ -317,9 +335,29 @@ impl Following {
     }
 
     pub fn printed(&mut self, n: usize, rows: Vec<Row>) {
-        if self.open.contains(&n) {
-            self.printed.insert(n, rows);
+        if !self.open.contains(&n) {
+            return;
         }
+        let waits = |row: &Row| match row.done.as_ref().map(|done| &done.what) {
+            Some(What::Note(note)) => note == NOT_YET,
+            Some(What::Printed { quiet, .. }) => quiet == NOT_BACK_YET,
+            _ => false,
+        };
+        if rows.iter().any(waits) {
+            self.waits.insert(n);
+        } else {
+            self.waits.remove(&n);
+        }
+        self.printed.insert(n, rows);
+    }
+
+    /// The open steps to look for again, each with its id and how far in it stands, once something new came.
+    pub fn again(&mut self) -> Vec<(usize, String, usize)> {
+        if self.waits.is_empty() || !self.news || self.looked.is_some_and(|at| at.elapsed() < AGAIN) {
+            return Vec::new();
+        }
+        (self.news, self.looked) = (false, Some(Instant::now()));
+        self.waits.iter().filter_map(|n| self.step_of(*n).map(|(step, depth)| (*n, step, depth))).collect()
     }
 }
 

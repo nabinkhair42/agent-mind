@@ -24,6 +24,13 @@ impl Transcript {
         }
     }
 
+    /// For the open steps of the turn that runs that were not written down yet.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        for (n, step, depth) in self.live.as_mut().map(Following::again).unwrap_or_default() {
+            self.look_up(NOW, n, printed(NOW, n, depth, step), cx);
+        }
+    }
+
     pub(super) fn unfold(&mut self, key: i64, n: usize, cx: &mut Context<Self>) {
         if key == NOW {
             if let Some((step, depth)) = self.live.as_mut().and_then(|live| live.unfold_step(n)) {

@@ -13,7 +13,7 @@ use actions::Editing;
 use drawn::{message, shape, tail};
 pub use prose::prose;
 use read::{READ_AT, Ready};
-pub use rows::{Done, Row, Shown, What, row, steps};
+pub use rows::{Done, NOT_BACK_YET, NOT_YET, Row, Shown, What, row, steps};
 use rows::{goes_on, shown};
 pub use suggested::facts;
 
@@ -455,11 +455,14 @@ impl Transcript {
 
     pub fn live(&mut self, picture: Picture, cx: &mut Context<Self>) {
         self.live.iter_mut().for_each(|live| live.show(picture.clone()));
+        self.look_again(cx);
         self.settle(cx);
         cx.notify();
     }
 
     pub fn second(&mut self, cx: &mut Context<Self>) {
+        // What came within a second of the last look.
+        self.look_again(cx);
         if self.live.as_mut().is_some_and(Following::second) {
             self.settle(cx);
             cx.notify();

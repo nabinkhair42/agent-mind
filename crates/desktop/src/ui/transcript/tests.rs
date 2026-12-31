@@ -1,4 +1,4 @@
-use super::rows::{Rows, came_back, copied, opened, renewed, rows, under};
+use super::rows::{Rows, came_back, copied, opened, read_back, renewed, rows, under};
 use super::*;
 use crate::ui::files::ShowChanged;
 use agentmind_desktop::app::{Output, Steps};
@@ -885,4 +885,28 @@ fn a_sent_message_looks_from_enter_on_as_it_does_once_the_record_has_it(cx: &mut
     let (record, copies_then, _) = seen(cx);
     assert!(view.read_with(cx, |view, _| view.lives));
     assert_eq!((record, copies_then), (enter, copies), "the same place, height, time and Copy");
+}
+
+#[test]
+fn an_open_step_of_the_running_turn_shows_its_text_once_the_agent_wrote_it_down() {
+    let list = [Now { step: Step { id: "a".into(), ..Step::new(Kind::Ran, "make") }, runs: false }];
+    let live = || Live { doing: Some(Doing::Works), steps: list.to_vec(), ..Live::default() };
+    let mut following = Following::fixed(live());
+    assert_eq!(following.unfold_step(2), Some(("a".into(), 1)));
+    let at = |what| vec![row(NOW, 3, 2, what, Vec::new())];
+    following.printed(2, at(read_back(NOW, Ok(None), Default::default())));
+    assert_eq!(read(&following.steps(&[]))[1], format!("    {NOT_YET}"));
+    assert!(matches!(read_back(1, Ok(None), Default::default()), What::Note(gone) if gone.contains("is gone")));
+    let unsaid = Output { asked: "make".into(), ..Output::default() };
+    let unsaid = read_back(NOW, Ok(Some(unsaid)), Default::default());
+    assert!(matches!(unsaid, What::Printed { quiet, .. } if quiet == NOT_BACK_YET));
+
+    assert_eq!(following.again(), [(2, "a".to_string(), 1)], "it was shown, and nobody looked since");
+    following.show(Picture::of(live()));
+    assert_eq!(following.again(), [], "not more than once a second");
+    let output = Output { asked: "make".into(), text: Some("ok".into()), ..Output::default() };
+    following.printed(2, at(read_back(NOW, Ok(Some(output)), Default::default())));
+    assert_eq!(read(&following.steps(&[]))[1], "    make |  | ok", "without a click");
+    following.show(Picture::of(live()));
+    assert!(following.again().is_empty(), "found");
 }

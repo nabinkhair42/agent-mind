@@ -1,5 +1,5 @@
-use super::Transcript;
 use super::drawn::message;
+use super::{NOW, Transcript};
 use crate::theme;
 use crate::ui::files::Whose;
 use crate::ui::live::Following;
@@ -310,9 +310,29 @@ pub(super) fn printed(
 ) -> impl FnOnce(&Backend, &str) -> Vec<Row> + Send + 'static {
     move |backend, owner| {
         let read = backend.output(owner, &step);
-        vec![row(key, n + 1, depth + 1, came_back(read, (owner.into(), step)), Vec::new())]
+        vec![row(key, n + 1, depth + 1, read_back(key, read, (owner.into(), step)), Vec::new())]
     }
 }
+
+pub(super) fn read_back(key: i64, read: Result<Option<Output>, String>, step: (String, String)) -> What {
+    // Claude Code writes the rows of an answer of the model down only when the whole answer is over, seconds after
+    // its tools ran. So in the turn that runs, a step that is not found yet is no transcript that is gone.
+    let mut what = match read {
+        Ok(None) if key == NOW => What::Note(NOT_YET.into()),
+        read => came_back(read, step),
+    };
+    if let What::Printed { quiet, .. } = &mut what
+        && key == NOW
+        && quiet == NOT_SAID
+    {
+        *quiet = NOT_BACK_YET.into();
+    }
+    what
+}
+
+pub const NOT_YET: &str = "The agent has not written it down yet.";
+pub const NOT_BACK_YET: &str = "The agent has not written down yet what came back.";
+const NOT_SAID: &str = "The agent's transcript does not say what came back.";
 
 /// `step` is the session or sub-agent, and the id of the step.
 pub(super) fn came_back(read: Result<Option<Output>, String>, step: (String, String)) -> What {
@@ -327,7 +347,7 @@ pub(super) fn came_back(read: Result<Option<Output>, String>, step: (String, Str
     };
     let talk = talk(Kind::Ran, &output.asked);
     let quiet = match &output.text {
-        None => "The agent's transcript does not say what came back.".into(),
+        None => NOT_SAID.into(),
         Some(text) if text.is_empty() && matches!(&talk, Some(talk) if matches!(talk.verb, Verb::Tell | Verb::Say)) => {
             String::new()
         }
