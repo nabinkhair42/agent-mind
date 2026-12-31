@@ -1,6 +1,6 @@
 # How AgentMind is built
 
-AgentMind runs entirely on each person's computer. It reads the files that agents already write, keeps a graph in SQLite, and shows it in a native window. This page has what holds between the parts. The first line of every source file says what that file holds.
+AgentMind runs entirely on each person's computer. It reads the files that agents already write, of the agents that the person said yes to ([decision 0049](adr/0049-ask-before-the-import.md)), keeps a graph in SQLite, and shows it in a native window. This page has what holds between the parts. The first line of every source file says what that file holds.
 
 ```mermaid
 flowchart LR
@@ -47,6 +47,7 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - **Wishes are no part of the graph.** The connected devices send them to each other, apart from the changes for the team ([decision 0041](adr/0041-wishes-of-a-session.md)).
 - The state of a sub-agent is decided when someone looks. It is Finished only when its transcript says that it ended.
 - Reading is incremental, and leaves a half-written row for next time. Sub-agents come last.
+- **Nothing touches an agent without a yes:** the reader, `watch`, the limits and `agentmind scan` ask `import::allowed` first. A session that the person began or went on with here is read all the same.
 - Change nodes with plain INSERT, UPDATE and DELETE, because triggers keep the search in step.
 - When more than 5,000 messages match a search, the newest 5,000 count instead of the best.
 - A message and its `said_in` edge carry the same time. The board relies on it.

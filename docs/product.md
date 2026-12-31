@@ -13,7 +13,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 ### Board and sidebar
 
 - One card for each session, in the columns Needs you, Working, Ready and Finished (the last 7 days).
-- The board is there with the first picture of the window. The first start says how far the reading of old sessions is.
+- The board is there with the first picture of the window. The first start asks which agents may be read, and then says how far the reading of old sessions is.
 - A sidebar on every page, with projects, pins, an archive, unread marks and a card on rest. Sessions that another one began stand below it and can be folded, also those that Claude's app or Codex began by itself. A session can have a name of its own, and can be moved to another project. [Name, moved project and archive](adr/0046-what-belongs-to-a-session.md) are the same on every connected device, and pins, unread and folding are of this computer. *The sharing was tried with made-up devices only.*
 - A tab for each open session. [After Quit, an update or a crash](window/sidebar.md#tabs) AgentMind opens where the person left it, with the same tabs. *Tried only in tests.*
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
@@ -82,7 +82,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 ### Knowledge graph
 
-- Reads the sessions of Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline, and picks up only what is new.
+- Reads the sessions of Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline, and picks up only what is new, of the agents that the person said yes to in the question at the first start or in Settings, Import ([decision 0049](adr/0049-ask-before-the-import.md)). A session begun or continued in AgentMind is always read.
 - Stores messages, commits, edited files and projects. A secret filter cleans everything before that, and cleans an older graph again when it improves.
 - Answers agents through MCP.
 - Goes on without a window, and as `agentmind run` without a screen. *Not tried on a real Windows computer.*
