@@ -169,14 +169,11 @@ impl Now {
         self.pid = said["pid"].as_u64();
     }
 
-    /// Those that give the agent something to do: the person's own, and of Claude Code's own the skills. Never those
+    /// Those that give the agent something to do: the person's own, and of Claude Code's own the skills and `BUILT_IN`. Never those
     /// that only its terminal can show, or one whose name begins with `_`.
     fn offered(&self, one: &Value) -> bool {
         let Some(name) = one["name"].as_str() else { return false };
-        let own = match &self.skills {
-            Some(skills) => skills.iter().any(|skill| skill == name),
-            None => BUILT_IN.contains(&name),
-        };
+        let own = BUILT_IN.contains(&name) || self.skills.iter().flatten().any(|skill| skill == name);
         !name.starts_with('_') && !self.terminal.iter().any(|only| only == name) && (one["builtin"] != true || own)
     }
 

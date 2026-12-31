@@ -203,8 +203,8 @@ fn the_list_has_the_skills_of_claude_code_and_not_what_only_its_terminal_shows()
     let init = json!({ "type": "system", "subtype": "init", "skills": ["dataviz", "doctor", "ship"], "terminal_slash_commands": ["doctor"] });
     now.hear(&init);
     assert!(now.relisted);
-    assert_eq!(names(&now), ["ship", "dataviz"]);
+    assert_eq!(names(&now), ["ship", "compact", "dataviz"], "the six stay");
     let listed = now.listed();
     let shown: Vec<_> = listed.as_array().unwrap().iter().filter(|one| one["builtin"] == false).collect();
-    assert_eq!(shown.len(), 2, "the file for later lists has the same: {listed}");
+    assert_eq!(shown.len(), 3, "the file for later lists has the same: {listed}");
 }
