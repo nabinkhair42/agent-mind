@@ -304,4 +304,6 @@ impl Drafts {
 }
 
 #[cfg(test)]
+mod orders;
+#[cfg(test)]
 mod tests;

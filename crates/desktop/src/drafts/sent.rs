@@ -15,7 +15,7 @@ pub const PATIENCE: i64 = 30;
 
 pub const LONGER: &str = "This takes longer than usual";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub(super) struct Sent {
     nr: i64,
     /// None until it is in the queue.
@@ -66,7 +66,7 @@ impl Another {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) enum Start {
     Asked,
     /// The agent has the text, so it must not go out again.
