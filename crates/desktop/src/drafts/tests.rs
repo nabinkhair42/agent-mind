@@ -575,6 +575,19 @@ fn nobody_else_goes_on_when_only_the_account_changes() {
 }
 
 #[test]
+fn a_message_that_names_a_session_stands_once_from_the_first_frame() {
+    let named = vec![Mentioned { name: "@Fix".into(), id: "session:x".into(), about: None }];
+    let whole = format!("As in @Fix\n\n@Fix\n{QUOTED} More:\n> session: session:x\n> title: a\n\nb");
+    for (queue, said) in [(vec![row(7, &whole)], vec![]), (vec![], vec![(4, whole.as_str())])] {
+        let mut drafts = Drafts::default();
+        drafts.leave("s", "As in @Fix".into(), named.clone(), false, Choice::default(), 0);
+        at(&mut drafts, State::Ready, &[], &[], 0);
+        let (tray, pending) = at(&mut drafts, State::Ready, &queue, &said, 1);
+        assert_eq!(tray.len() + pending.len() + said.len(), 1, "{tray:?} {pending:?}");
+    }
+}
+
+#[test]
 fn nothing_moves_until_the_session_of_another_agent_is_there() {
     let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let mut drafts = Drafts::default();

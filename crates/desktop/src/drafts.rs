@@ -66,11 +66,11 @@ fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
     texts.into_iter().filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// To find a message again in the agent's own record: without a teammate's name above it, and without its line breaks.
-/// The record can cut a long one.
+/// To find a message again in the queue and in the agent's own record: without a teammate's name above it, without what the
+/// sessions in it are, which only the engine knows, and without its line breaks. The record can cut a long one.
 pub fn plain(text: &str) -> Arc<str> {
     let words = sent_by("Follow-up", text).map_or(text, |(_, words)| words);
-    hide(split(&noted(words)).1)
+    hide(split(&noted(mention::sentence(words))).1)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
