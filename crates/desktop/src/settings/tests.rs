@@ -193,8 +193,16 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
     );
     assert_eq!(super::look(&at(false, None, Some(18)), false), None, "an older answer is no news");
 
-    let agent = |sessions, at| imported(&Imported { agent: Agent::Codex, sessions, at }, 7300);
+    let agent = |sessions, at| imported(&Imported { agent: Agent::Codex, sessions, at, on: None, found: None }, 7300);
     assert_eq!([agent(1, None), agent(1204, Some(100))], ["1 session", "1,204 sessions · Imported 2 h ago"]);
+
+    // Before the import: what would be read, and the button that says from which agents.
+    let here = |sessions| found(&Found { sessions, folder: "~/.made-up".into() });
+    assert_eq!([here(Some(87)), here(None)], ["87 sessions · ~/.made-up", "~/.made-up"]);
+    assert_eq!(
+        [&[][..], &[Agent::Claude], &[Agent::Claude, Agent::Codex]].map(import_from),
+        [None, Some("Import from Claude Code".into()), Some("Import from 2 agents".into())]
+    );
 
     let folder = |n: usize| Unread { folder: format!("~/made-up/{n}"), why: "It is damaged.", files: n };
     assert_eq!(unread(&[]), None);

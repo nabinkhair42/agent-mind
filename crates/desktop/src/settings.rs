@@ -3,7 +3,7 @@ use crate::app::{
     WHOLE, Why, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
-use crate::import::{Import, Imported, Unread};
+use crate::import::{Found, Import, Imported, Unread};
 use crate::words::{self, AddOn, ago, count};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -92,6 +92,20 @@ pub fn look(import: &Import, seen: bool) -> Option<String> {
 pub fn imported(agent: &Imported, now: i64) -> String {
     let sessions = count(agent.sessions, "session");
     agent.at.map(|at| format!("{sessions} · {}", since("Imported", at, now))).unwrap_or(sessions)
+}
+
+/// What would be read of an agent: "87 sessions · ~/.claude", or only the folder where the names do not say it.
+pub fn found(found: &Found) -> String {
+    found.sessions.map_or(found.folder.clone(), |sessions| format!("{} · {}", count(sessions, "session"), found.folder))
+}
+
+/// The button of the question at the first start: "Import from 2 agents", or with the name of the one. None when all are off.
+pub fn import_from(on: &[Agent]) -> Option<String> {
+    match on {
+        [] => None,
+        [one] => Some(format!("Import from {}", words::agent(Some(*one)).unwrap_or_default())),
+        all => Some(format!("Import from {}", count(all.len(), "agent"))),
+    }
 }
 
 /// How many files, then a line for each of the first folders and one for the rest.

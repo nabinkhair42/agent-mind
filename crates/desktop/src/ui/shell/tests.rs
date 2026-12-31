@@ -974,3 +974,33 @@ fn the_board_takes_the_place_of_tabs_that_are_all_gone(cx: &mut TestAppContext) 
     let (shell, cx) = window_left("left-board", 800., (left, Layout::default()), cx);
     assert!(on_screen(&shell, cx).is_none() && shell.read_with(cx, |shell, _| shell.tabs.is_empty()));
 }
+
+#[gpui_kit::test]
+fn the_import_is_asked_once_only_for_the_agents_found_and_escape_is_not_now(cx: &mut TestAppContext) {
+    use agentmind_desktop::import::{Ask, Found, Import, Imported};
+    let (shell, cx) = window("import", 800., cx);
+    let agent = |agent, found| Imported { agent, sessions: 0, at: None, on: None, found };
+    let here = Some(Found { sessions: Some(2), folder: "~/.made-up".into() });
+    let import = Import {
+        ask: Some(Ask::First),
+        agents: vec![agent(Agent::Claude, here), agent(Agent::Codex, None)],
+        ..Import::default()
+    };
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.import = Some(import.clone());
+                shell.ask_import(window, cx)
+            })
+        });
+        wait(cx);
+    };
+    ask(cx);
+    assert!(asked(cx));
+    assert_eq!(label("yes", cx).as_deref(), Some("Import from Claude Code"), "Codex is not here");
+    press("escape", cx);
+    wait(cx);
+    assert!(!asked(cx), "Escape is Not now");
+    ask(cx);
+    assert!(!asked(cx), "once");
+}

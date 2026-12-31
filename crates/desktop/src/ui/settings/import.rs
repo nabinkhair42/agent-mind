@@ -3,9 +3,12 @@ use super::agents::named;
 use super::{Note, Page, card, heading, line, say, still_loading};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
-use agentmind_desktop::import::Import;
-use agentmind_desktop::settings::{folder_size, imported, look, room, unread};
+use agentmind_desktop::graph::Agent;
+use agentmind_desktop::import::{Ask, Import};
+use agentmind_desktop::settings::{folder_size, found, imported, look, room, unread};
+use agentmind_desktop::words;
 use agentmind_engine::Folders;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -80,6 +83,28 @@ impl Imports {
         cx.notify();
     }
 
+    /// On reads it at once, as Import again does. Off keeps what was imported, so nothing asks first.
+    fn switch(&mut self, agent: Agent, on: bool, cx: &mut Context<Self>) {
+        if let Some(Ok(import)) = &mut self.import {
+            import.agents.iter_mut().filter(|one| one.agent == agent).for_each(|one| one.on = Some(on));
+        }
+        let backend = self.shared.backend.clone();
+        self._importing = cx.spawn(async move |this, cx| {
+            let set = backend.clone();
+            if let Err(why) = cx.background_spawn(async move { set.import_agent(agent, on) }).await {
+                let _ = this.update(cx, |this, _| this.import = Some(Err(why)));
+            }
+            let Ok(follow) = this.update(cx, |this, cx| {
+                this.seen |= on;
+                Self::follow(backend, false, cx)
+            }) else {
+                return;
+            };
+            follow.await;
+        });
+        cx.notify();
+    }
+
     fn imports(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let import = match &self.import {
             Some(Ok(import)) => import,
@@ -112,12 +137,24 @@ impl Imports {
         let state = h_flex().flex_none().gap(theme::NEAR).child(state).child(again).into_any_element();
 
         let quiet = cx.theme().muted_foreground;
-        let (here, others): (Vec<_>, Vec<_>) = import.agents.iter().partition(|agent| agent.sessions > 0);
+        let (here, others): (Vec<_>, Vec<_>) =
+            import.agents.iter().partition(|agent| agent.sessions > 0 || agent.found.is_some());
         let mut rows: Vec<AnyElement> = Vec::new();
         for agent in here {
-            let about =
-                div().flex_none().text_color(quiet).font_features(theme::numbers()).child(imported(agent, now()));
+            // Until the answer to the question after an update, everything is read as before.
+            let on = agent.on.unwrap_or(import.ask == Some(Ask::Keep));
+            let about = match (&agent.found, agent.sessions) {
+                (Some(here), 0) => found(here),
+                _ if on => imported(agent, now()),
+                _ => format!("{} · Off, nothing new is read", imported(agent, now())),
+            };
+            let about = div().flex_none().text_color(quiet).font_features(theme::numbers()).child(about);
             let name = named(agent.agent, cx).flex_1().min_w(theme::SETTING);
+            let which = agent.agent;
+            let switch = Switch::new(SharedString::from(format!("import-{}", which.name())))
+                .accessibility_label(words::agent(Some(which)).unwrap_or_default())
+                .checked(on)
+                .on_click(cx.listener(move |this, on: &bool, _, cx| this.switch(which, *on, cx)));
             rows.push(
                 h_flex()
                     .flex_wrap()
@@ -127,6 +164,7 @@ impl Imports {
                     .gap_y(theme::TIGHT)
                     .child(name)
                     .child(about)
+                    .child(switch)
                     .into_any_element(),
             );
         }

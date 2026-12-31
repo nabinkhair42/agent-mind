@@ -125,6 +125,8 @@ impl Content {
 type Act = Rc<dyn Fn(&mut Window, &mut App) -> Task<Done>>;
 type Body = Box<dyn Fn(&App) -> AnyElement>;
 type Refused = Box<dyn Fn(&mut Window, &mut App)>;
+/// The words of the button, and whether it can be pressed.
+type Verb = Box<dyn Fn(&App) -> (SharedString, bool)>;
 
 /// Before something happens. Only its first button and Escape close it, and neither while the action runs.
 pub struct Question {
@@ -138,6 +140,8 @@ pub struct Question {
     by_itself: bool,
     /// Enter in its field is a yes.
     written: bool,
+    /// Instead of `verb`, for a button that says what the choices in the body make of it.
+    verb_by: Option<Verb>,
 }
 
 #[derive(Default)]
@@ -162,6 +166,7 @@ pub fn asking(
         refused: None,
         by_itself: false,
         written: false,
+        verb_by: None,
     }
 }
 
@@ -208,6 +213,11 @@ impl Question {
         Self { no: no.into(), refused: Some(Box::new(refused)), ..self }
     }
 
+    /// The words of the button and whether it can be pressed, from what was chosen in the body.
+    pub fn verb_by(self, verb: impl Fn(&App) -> (SharedString, bool) + 'static) -> Self {
+        Self { verb_by: Some(Box::new(verb)), ..self }
+    }
+
     /// The keys that the person presses at this moment are meant for something else.
     pub fn by_itself(self) -> Self {
         Self { by_itself: true, ..self }
@@ -250,10 +260,11 @@ impl Question {
             refused(window, cx);
             window.close_dialog(cx);
         });
-        let yes = if self.loses { danger("yes", self.verb.clone(), cx) } else { main("yes", self.verb.clone()) };
+        let (verb, can) = self.verb_by.as_ref().map_or((self.verb.clone(), true), |verb| verb(cx));
+        let yes = if self.loses { danger("yes", verb, cx) } else { main("yes", verb) };
         let yes = yes.on_click(move |_, window, cx| run(&pressed.0, &pressed.1, window, cx));
         // The ring stands over the words, so the button keeps its width.
-        let yes = yes.disabled(runs).when(runs, |yes| yes.text_color(transparent_black()));
+        let yes = yes.disabled(runs || !can).when(runs, |yes| yes.text_color(transparent_black()));
         let ring = runs.then(|| {
             let ring = spinner(theme::SMALL_ICON, cx.theme().muted_foreground);
             div().absolute().inset_0().flex().items_center().justify_center().child(ring)

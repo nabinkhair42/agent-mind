@@ -1,6 +1,7 @@
 mod approvals;
 mod asked;
 mod drawn;
+mod import;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -32,7 +33,7 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 pub use window_buttons::{WINDOW_BUTTON, window_button, window_buttons};
 
 /// "2 min" on a card must not stay "2 min".
@@ -45,6 +46,8 @@ const SEARCHES: &str = "Search sessions, messages, commits and files…";
 
 /// How often new sessions appear while the first reading runs.
 const FILLS: Duration = Duration::from_secs(1);
+/// Between two looks at what was imported, after the first.
+const IMPORT: Duration = Duration::from_secs(10);
 
 /// After this time a dialog that has closed has given the keyboard back.
 const GIVES_BACK: Duration = Duration::from_millis(300);
@@ -58,6 +61,10 @@ pub struct Shell {
     overview: Option<Result<Overview, String>>,
     /// How far the first reading of this computer is, until it is done.
     import: Option<Import>,
+    /// The question about the import came in this run.
+    import_asked: bool,
+    /// The agents that were new on this device in this run.
+    told_new: Vec<agentmind_desktop::graph::Agent>,
     /// Why the last reading failed, while the one before it stays on screen.
     stale: Option<String>,
     /// Every session, by the name that the person gave it.
@@ -168,6 +175,8 @@ impl Shell {
             shared,
             overview: None,
             import: None,
+            import_asked: false,
+            told_new: Vec::new(),
             sessions: Vec::new(),
             listed: Vec::new(),
             stale: None,
@@ -209,22 +218,30 @@ impl Shell {
 
     fn read_on(changes: async_channel::Receiver<()>, window: &Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
-            let mut first = true;
+            let (mut first, mut looked) = (true, None);
             loop {
                 let known = this.read_with(cx, |this, _| (this.shared.backend.clone(), this.overview.is_some()));
                 let Ok((backend, known)) = known else { return };
                 // Asked before the sessions, which would else miss what was read between the two.
+                // After the first look only now and then, because it counts the sessions of each agent.
+                let again = looked.is_none_or(|at: Instant| at.elapsed() > IMPORT);
                 let read = cx.background_spawn(async move {
-                    let import = first.then(|| backend.import().ok()).flatten().filter(|import| import.reading);
+                    let import = (first || again).then(|| backend.import().ok()).flatten();
                     (import, if known { backend.overview() } else { backend.first() })
                 });
                 let (import, overview) = read.await;
-                first = import.is_some();
+                if import.is_some() {
+                    looked = Some(Instant::now());
+                }
+                first &= import.as_ref().is_some_and(|import| import.reading);
                 let shown = this.update_in(cx, |this, window, cx| {
-                    this.import = import;
+                    if import.is_some() {
+                        this.import = import;
+                    }
                     this.show(overview, window, cx);
                     // Not in `show`, which also runs before the window can have a dialog.
                     this.ask_approvals(window, cx);
+                    this.ask_import(window, cx);
                     this.show_news(window, cx);
                 });
                 if shown.is_err() {

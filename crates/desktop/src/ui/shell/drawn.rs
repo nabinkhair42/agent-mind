@@ -11,6 +11,7 @@ use crate::ui::{
     ToggleTerminal, WidenPanel, folded, header, in_bar, still, toggle_at,
 };
 use agentmind_desktop::board::Column;
+use agentmind_desktop::import::Ask;
 use agentmind_desktop::settings::look;
 use agentmind_desktop::words;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -87,7 +88,14 @@ impl Shell {
                 .content(EmptyContent::new().child(self.try_again("retry", cx)))
                 .into_any_element(),
             Some(Ok(overview)) if overview.sessions.is_empty() => match &self.import {
-                Some(import) => {
+                // Nothing is read before the answer (issue 90).
+                Some(import)
+                    if import.ask == Some(Ask::First) && import.agents.iter().any(|agent| agent.found.is_some()) =>
+                {
+                    message("Nothing imported yet", "AgentMind reads your sessions once you choose the agents.".into())
+                        .into_any_element()
+                }
+                Some(import) if import.reading => {
                     let far = import
                         .progress
                         .filter(|(_, all)| *all > 0)
@@ -100,7 +108,7 @@ impl Shell {
                         .child(message("Reading your sessions", far))
                         .into_any_element()
                 }
-                None => {
+                _ => {
                     let start = parts::main("first-task", "New task")
                         .on_click(cx.listener(|this, _, window, cx| this.go(Go::NewTask, window, cx)));
                     message("No sessions yet", "Start an agent in a project.".into())
