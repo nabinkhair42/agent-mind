@@ -83,7 +83,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 ### Knowledge graph
 
-- Reads the sessions of Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline, and picks up only what is new, of the agents that the person said yes to in the question at the first start or in Settings, Import ([decision 0049](adr/0049-ask-before-the-import.md)). A session begun or continued in AgentMind is always read.
+- Reads the sessions of Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline, and picks up only what is new, of the agents that the person said yes to in the question at the first start or in Settings, Import ([decision 0049](adr/0049-ask-before-the-import.md)). A session begun or continued in AgentMind is always read. Remove in Settings, Import takes what was imported of one agent out again, here and on connected devices, until it is switched on. *Tried with made-up transcripts and two made-up devices.*
 - A git that does not answer holds up only the sessions of its project, and a session that was started here comes in at once, under its folder until git names its project. *Tried with a stand-in for git, not with a real git that hangs.*
 - Stores messages, commits, edited files and projects. A secret filter cleans everything before that, and cleans an older graph again when it improves.
 - Answers agents through MCP.

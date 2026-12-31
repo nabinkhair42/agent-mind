@@ -2,7 +2,7 @@
 
 [The rules](../design.md) hold here too. Eight pages in three groups: General, Keyboard shortcuts and Usage; Devices and Providers; Import, Archived sessions and Diagnostics. The sidebar changes to their list, and Escape goes back.
 
-A page is one calm column of panels. A row says what it is, its state, and has one control. A line below the name stands only where a person would do something wrong without it, such as what costs credit. **Nothing in Settings deletes data. Show only what AgentMind really knows, and no page for something that does not work yet.**
+A page is one calm column of panels. A row says what it is, its state, and has one control. A line below the name stands only where a person would do something wrong without it, such as what costs credit. **Nothing in Settings deletes data, except Remove under Import, which asks first. Show only what AgentMind really knows, and no page for something that does not work yet.**
 
 **A line of text stands only where a person would do something wrong without it**: something is sent, costs credit, gives somebody access or cannot be taken back. It stands where that happens, mostly in the question that asks. What works says nothing, and a fault says what is wrong and what to do. What is needed seldom is behind "..." or in a tooltip.
 
@@ -42,13 +42,14 @@ The most important page: people connect, name and remove their computers here.
 - **General:** looks, accent, notifications, updates, whether the agent hears what Run printed, what Enter does while the agent works, what goes on by itself, and how many sessions that one session started may work at once: 4 at first, up to 12. The number is kept in the graph too, because `agentmind start` reads it without a window. The row AgentMind says the state of the updates, and its buttons open [the window for updates](#the-window-for-updates).
 - **Keyboard shortcuts:** a click on the keys records new ones, and Backspace leaves none. Keys that another feature has, that a text box needs or that belong to the system are refused.
 - **Import:** what came from each agent, which files could not be read and why, and where the data is. Each agent has a switch: on reads it at once, as "Import again" does; off reads nothing new of it, keeps what was imported, and the row says so. It asks nothing, because nothing is lost ([decision 0049](../adr/0049-ask-before-the-import.md)).
+  - **A quiet red Remove** stands in the row of each agent that has imported sessions, also with its switch on. It asks "Remove the sessions of Claude Code from AgentMind?", says that they go here and from connected devices, that the agent keeps its files and that switching it on imports them again, and counts what stays because it was begun in AgentMind or works now. The button: "Remove 87 sessions". It switches the agent off and takes what Delete takes, but the reader may bring them back once it is on. The dialog waits with the ring in its button.
 - **Archived sessions:** the latest first, with Unarchive.
 - **Diagnostics:** what AgentMind did for each session, the problems first. It holds no words of a conversation, a command or a file. "Copy report" leaves out titles, folders and names.
 
 ## The question before the import
 
 - **Before anything is read,** one question over the board: "Import your sessions?", one line on what happens, and a row for each agent that is found here, with its mark, its name, quietly how many sessions from which folder, and a switch, all on. The button says what it does, "Import from 2 agents", and is dimmed with all off. "Not now" and Escape read none. Until the answer the board says "Nothing imported yet".
-- **Who had a graph before** gets it once as "Keep importing your sessions?" with "Keep". Until then everything is read as before, and Escape answers nothing.
+- **Who had a graph before** gets it once as "Keep importing your sessions?" with "Keep", and a quiet line that what was imported can be taken out under Settings > Import. Until then everything is read as before, and Escape answers nothing.
 - Until the first answer the window starts no program of an agent, neither to look for it nor for its models, unless the person opens New task. "What is new" waits for the question and comes right after it, never over a waiting question of an agent.
 - An agent that appears later is off, with a toast once: "Cursor is new on this computer", and "Import".
 

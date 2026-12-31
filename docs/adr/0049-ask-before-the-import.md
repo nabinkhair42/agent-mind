@@ -4,7 +4,8 @@ AgentMind read the transcripts of every agent at its first start without a quest
 
 - **One question, with a switch for each agent that is found here.** Found is known from the names of the files, without opening one. "Not now" and Escape read none. Before the answer nothing touches an agent: no transcript is read, `watch` asks it nothing, none of its programs starts, and its limits are not asked for.
 - **Who had a graph before is asked once too,** with "Keep". Until that answer everything goes on as before, so that nothing that runs breaks, and Escape answers nothing.
-- **Off keeps what was imported,** and only nothing new is read. So a switch asks nothing first. Taking out what was imported is issue 91.
+- **Off keeps what was imported,** and only nothing new is read. So a switch asks nothing first.
+- **Remove takes out what was imported of one agent** (issue 91): it switches the agent off and takes what Delete takes ([decision 0021](0021-delete-a-session.md)), except the sessions begun here and those that work. The graph notes each id as `taken out:` with its agent, not as deleted, so that a reader in the middle of a look leaves it out, and switching the agent on forgets the note and reads them again. What the person deleted one by one stays deleted.
 - **An agent that appears after the answer is off** until the person says yes, with a toast once.
 - **A session that the person began or went on with in AgentMind is always read,** also of an agent that is off. It is one that has a follow-up here, or whose start the activity log has.
 - **The choice is in the graph** (`meta`: `import`, and `import:<agent>`), so the engine without a window and `agentmind scan` keep to it. It counts for this device. What another device shares is that device's choice.

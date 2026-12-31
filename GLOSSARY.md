@@ -304,7 +304,7 @@ To break the connection to a computer of the team, on this computer, until a per
 _Avoid_: Block, pause, sign out
 
 **Remove**:
-To take a computer out of the whole team for good. It comes back only as a new computer.
+To take a computer out of the whole team for good. It comes back only as a new computer. In Settings > Import: to take the sessions of one agent out of AgentMind, here and for the team, until that agent is switched on again.
 _Avoid_: Delete, disconnect, forget
 
 **Look for devices**:
