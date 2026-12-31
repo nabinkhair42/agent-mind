@@ -5,6 +5,7 @@ use super::{ENDS, ShowBackground, Tail, Transcript, actions};
 use crate::theme;
 use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret, talks};
+use agentmind_desktop::drafts::{LONGER, Pending};
 use agentmind_desktop::talk;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tooltip::Tooltip;
@@ -88,7 +89,9 @@ pub(super) fn tail(
     let line = |words: String, right: bool| {
         let line = div()
             .id("said-now")
+            .test_support()
             .role(Role::Status)
+            .aria_label(words.clone())
             .max_w(theme::MEASURE)
             .w_full()
             .truncate()
@@ -101,17 +104,20 @@ pub(super) fn tail(
     let now = this.live.as_ref().filter(|_| this.lives);
     let (count, lives) = (tail.sent.len(), now.is_some());
     let before = if lives { this.taken() } else { count };
+    // From Enter on the turn is seen to begin, unless something keeps the message.
+    let free = |p: &Pending| p.says.is_empty() || p.says == LONGER;
+    let begun = this.pending.iter().map(|p| p.at).min().filter(|_| !lives && this.pending.iter().all(free));
+    let starts = begun.map(|at| crate::ui::live::sent(crate::ui::now() - at, cx));
+    // The line of the turn stands below them.
+    let follows = lives || starts.is_some();
     let sent = |(ix, (rows, says)): (usize, &(Vec<Row>, String))| {
         let next = tail.sent.get(ix + 1).map(|(_, next)| next);
         // One line is enough for those that wait for the same.
         let says = says.clone();
         let own = (ix + 1 < count && !says.is_empty() && next != Some(&says) && !(lives && ix < before))
             .then(|| line(says, true));
-        let space = if ix + 1 < count || lives && ix < before { theme::AFTER_YOU } else { px(0.) };
-        let texts = rows.iter().enumerate().map(|(ix, row)| {
-            let text = message(rows, ix, (names.0, None), view, window, cx);
-            div().w_full().when(row.you, |d| d.opacity(0.65)).child(text)
-        });
+        let space = if ix + 1 < count || follows && ix < before { theme::AFTER_YOU } else { px(0.) };
+        let texts = (0..rows.len()).map(|ix| message(rows, ix, (names.0, None), view, window, cx));
         // What is in them has the same ids in each, and in the live words beside them.
         v_flex().id(("sent", rows[0].key as u64)).w_full().pb(space).children(texts).children(own)
     };
@@ -121,7 +127,7 @@ pub(super) fn tail(
         let next = tail.sent.first().is_some_and(|(rows, _)| rows[0].you);
         (between(row.you, next) - if row.you { px(0.) } else { theme::COPY }).max(px(0.))
     });
-    let working = tail.working.clone().filter(|_| now.is_none_or(|now| now.picture.line.is_none()));
+    let working = tail.working.clone().filter(|_| starts.is_none() && now.is_none_or(|now| now.picture.line.is_none()));
     let now = now.map(|now| live(rows, now, names, view, window, cx));
     let gap = now.as_ref().filter(|_| !waiting.is_empty()).map_or(px(0.), |(_, space)| theme::BEFORE_YOU - *space);
     let says =
@@ -152,7 +158,7 @@ pub(super) fn tail(
         .w_full()
         .pt(above)
         .children(first)
-        .children(now.map(|(now, _)| now))
+        .children(now.map(|(now, _)| now).or(starts.map(IntoElement::into_any_element)))
         .child(v_flex().w_full().pt(gap).children(waiting))
         .child(below)
         .into_any_element()

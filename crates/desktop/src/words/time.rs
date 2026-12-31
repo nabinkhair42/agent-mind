@@ -100,6 +100,13 @@ fn date(day: &str) -> Option<String> {
     }
 }
 
+/// `at`, in seconds since 1970, as `2026-01-31 14:05`. It was a moment ago, so it is on the day `today`. `offset` is in
+/// seconds east of UTC. Empty while the day is not known.
+pub fn local(at: i64, offset: i64, today: &str) -> String {
+    let minutes = (at + offset).rem_euclid(86_400) / 60;
+    if today.is_empty() { String::new() } else { format!("{today} {:02}:{:02}", minutes / 60, minutes % 60) }
+}
+
 /// `2026-01-31 14:05` as `14:05` today and `31 Jan, 14:05` on other days.
 pub fn clock(at: &str, today: &str) -> String {
     match at.split_once(' ') {

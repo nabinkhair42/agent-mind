@@ -71,6 +71,8 @@ pub struct Composer {
     pub inside: Option<Entity<InContext>>,
     pub left: Option<Allowance>,
     today: String,
+    /// Of local time, in seconds east of UTC.
+    offset: i64,
     unfolded: Vec<i64>,
     scroll: ScrollHandle,
     /// By the id of the follow-up.
@@ -170,6 +172,7 @@ impl Composer {
             inside: None,
             left: None,
             today: String::new(),
+            offset: 0,
             unfolded: Vec::new(),
             scroll: ScrollHandle::new(),
             rows: HashMap::new(),
@@ -335,7 +338,7 @@ impl Composer {
             let Ok(detail) = cx.background_spawn(async move { backend.detail(&asked) }).await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.id().as_ref() == Some(&id) {
-                    this.show_queue(detail.queue, known, &detail.today, window, cx);
+                    this.show_queue(detail.queue, known, (&detail.today, detail.offset), window, cx);
                     cx.emit(Did::Read);
                 }
             });
@@ -347,13 +350,13 @@ impl Composer {
         &mut self,
         queue: Vec<Followup>,
         known: i64,
-        today: &str,
+        (today, offset): (&str, i64),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.all = queue;
         self.known = known;
-        self.today = today.into();
+        (self.today, self.offset) = (today.into(), offset);
         let late = self.id().is_some_and(|id| self.shared.drafts().overtaken(&id, &self.all));
         if late {
             self.hold(cx);
@@ -373,7 +376,8 @@ impl Composer {
         }
         let look =
             Look { session: &session, queue: &self.all, known: self.known, asked, today: &self.today, now: now() };
-        let (tray, pending) = self.shared.drafts().look(&look);
+        let (tray, mut pending) = self.shared.drafts().look(&look);
+        pending.iter_mut().for_each(|p| p.local = words::local(p.at, self.offset, &self.today));
         self.shared.share_picks();
         if tray != self.queue {
             // A new one is seen at once. Otherwise the first stays in view, because it goes out next.

@@ -276,26 +276,16 @@ impl Following {
         let (line, seconds) = (self.picture.line.clone()?, self.seconds());
         let calm = self.picture.calm || self.picture.step && listed;
         let shown = if calm { self.picture.word.clone() } else { line.clone() };
-        let time = seconds.map(|seconds| {
-            div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000))))
-        });
         let opens = listed || self.folded && !self.picture.rows.is_empty();
         let chevron = opens.then(|| parts::chevron(!self.folded));
-        let mark = div().flex_none().pr(theme::TIGHT).child(if self.over.is_none() && !self.picture.still {
-            icons::works(theme::SMALL_ICON, cx.theme().link).into_any_element()
-        } else {
-            icons::agentmind().with_size(theme::SMALL_ICON).text_color(cx.theme().muted_foreground).into_any_element()
-        });
-        let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
-        let words = words.child(mark).child(secret::line("doing", &shown, cx)).children(time).children(chevron);
+        let words = doing(&shown, seconds, self.over.is_none() && !self.picture.still, cx).children(chevron);
         let row = div().w_full().flex().pb(if listed { theme::TIGHT } else { theme::CLOSE });
-        // Screen readers get what it does, without the time, which would be read again each second.
         Some(if opens {
             let view = view.clone();
             let button = parts::line_button("doing").accessibility_label(line).aria_expanded(!self.folded);
             row.child(button.child(words).on_click(move |_, _, cx| view.update(cx, |this, cx| this.fold_live(cx))))
         } else {
-            row.child(div().id("doing").role(Role::Status).aria_label(line).min_w_0().child(words.h_6()))
+            row.child(still(&line, words))
         })
     }
 
@@ -353,3 +343,33 @@ fn has(body: &str, words: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// Our mark, what the agent does, and for how long.
+fn doing(shown: &str, seconds: Option<i64>, moves: bool, cx: &App) -> Div {
+    let time = seconds.map(|seconds| {
+        div().flex_none().font_features(theme::numbers()).child(format!("· {}", words::took(Some(seconds * 1000))))
+    });
+    let mark = div().flex_none().pr(theme::TIGHT).child(if moves {
+        icons::works(theme::SMALL_ICON, cx.theme().link).into_any_element()
+    } else {
+        icons::agentmind().with_size(theme::SMALL_ICON).text_color(cx.theme().muted_foreground).into_any_element()
+    });
+    let words = h_flex().min_w_0().gap(theme::TIGHT).text_size(theme::BODY).text_color(cx.theme().muted_foreground);
+    words.child(mark).child(secret::line("doing", shown, cx)).children(time)
+}
+
+/// Screen readers get what it does, without the time, which would be read again each second.
+fn still(line: &str, words: Div) -> impl IntoElement {
+    div().id("doing").test_support().role(Role::Status).aria_label(line.to_string()).min_w_0().child(words.h_6())
+}
+
+/// The line of a turn from the moment that the person sent its message, `seconds` ago, until the agent's own record
+/// begins it. It looks as that one, so nothing moves when it comes.
+pub fn sent(seconds: i64, cx: &App) -> Div {
+    let line = div()
+        .w_full()
+        .flex()
+        .pb(theme::CLOSE)
+        .child(still("Working", doing("Working", Some(seconds).filter(|s| *s > 0), true, cx)));
+    div().w_full().flex().justify_center().child(line.max_w(theme::MEASURE))
+}

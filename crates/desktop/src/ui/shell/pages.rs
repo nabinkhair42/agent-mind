@@ -238,8 +238,6 @@ impl Shell {
     fn watch(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.writing && self.settings.is_none() {
             Toast::close(&TASK.into(), window, cx);
-        } else if self.task.read(cx).starts() {
-            self.tell(Tone::Busy, "Starting the task", "", ("Show", Go::Task), window, cx);
         }
         let seen = !self.writing && self.settings.is_none();
         self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, window, cx)));

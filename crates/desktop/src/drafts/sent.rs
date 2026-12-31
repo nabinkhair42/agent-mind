@@ -11,8 +11,10 @@ use std::sync::Arc;
 const SOON: i64 = 10;
 
 /// In seconds, how long the first words of a session that started are waited for, on New task too. Another computer
-/// sends them a little later.
+/// sends them a little later. Until then a message says nothing about its way.
 pub const PATIENCE: i64 = 30;
+
+pub const LONGER: &str = "This takes longer than usual";
 
 #[derive(Clone, Default)]
 pub(super) struct Sent {
@@ -106,23 +108,27 @@ pub struct Look<'a> {
     pub now: i64,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Pending {
     /// Below zero, so that it is no message of the record.
     pub key: i64,
     pub text: String,
-    /// Empty when the agent has it.
+    /// Empty while nothing keeps it.
     pub says: String,
+    /// The agent has it.
+    pub taken: bool,
     pub begins: bool,
     pub at: i64,
     /// The agent that goes on with the conversation from this message on.
     pub goes_on: Option<Agent>,
+    /// `2026-01-31 14:05` in local time, as the record has it. Empty while that is not known.
+    pub local: String,
 }
 
 impl Pending {
     /// `since` is when the turn began. The agent often starts on a message before it says that it has it.
     pub fn is_of(&self, since: Option<i64>) -> bool {
-        self.says.is_empty() || self.begins || since.is_some_and(|since| since >= self.at)
+        self.taken || self.begins || since.is_some_and(|since| since >= self.at)
     }
 }
 
@@ -369,31 +375,22 @@ impl Drafts {
         // The record of a new session can take longer.
         list.retain(|s| s.gone.is_none_or(|at| !s.seen && (now - at < SOON || s.start.is_some())));
 
-        let sending = format!("Sending to {}", words::speaker(session.agent));
         // With another account Claude Code goes on in this same session, so nobody else does.
         let claude = Some(Agent::Claude);
         let same = |another: &Another| session.agent == claude && Some(another.agent) == claude;
-        let pending = |s: &Sent, says: String| Pending {
+        let pending = |s: &Sent, taken: bool, says: Option<String>| Pending {
             key: -s.nr,
             text: s.shown.clone(),
-            says,
+            says: says.unwrap_or_else(|| if now - s.at >= PATIENCE { LONGER.into() } else { String::new() }),
+            taken,
             begins: s.begins,
             at: s.at,
             goes_on: s.start.as_ref().filter(|(another, _)| !same(another)).map(|(another, _)| another.agent),
+            local: String::new(),
         };
-        let starting =
-            |another: &Another| format!("Starting {}", words::agent(Some(another.agent)).unwrap_or_default());
-        // Until its session says something, nothing else would show that it works.
-        let says = |s: &Sent| match &s.start {
-            Some((another, _)) if same(another) => String::new(),
-            Some((another, Start::Runs)) if now - s.at >= PATIENCE => {
-                let agent = words::agent(Some(another.agent)).unwrap_or_default();
-                format!("{agent} started, and its session has said nothing yet")
-            }
-            Some((another, _)) => starting(another),
-            None => String::new(),
-        };
-        let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, says(s))).collect();
+        let others = |s: &Sent| s.start.as_ref().is_some_and(|(another, _)| !same(another));
+        let mut said: Vec<Pending> =
+            list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, !others(s), None)).collect();
         let free = free(session);
         let mut waits = false;
         let mut tray = Vec::new();
@@ -416,7 +413,8 @@ impl Drafts {
             sent.begins |= sent.near && free;
             waits |= !taken;
             if sent.near {
-                said.push(pending(sent, if taken { words::waits(q, session, look.today) } else { sending.clone() }));
+                let says = words::keeps(q, session, look.today).filter(|_| taken);
+                said.push(pending(sent, taken, says));
             } else {
                 tray.push(q.clone());
             }
@@ -428,9 +426,9 @@ impl Drafts {
                     continue;
                 }
                 // Whatever the present agent does, the other one begins at once.
-                Some((another, _)) => {
+                Some(_) => {
                     waits = true;
-                    said.push(pending(sent, starting(another)));
+                    said.push(pending(sent, false, None));
                     continue;
                 }
                 None => {}
@@ -439,7 +437,7 @@ impl Drafts {
             sent.begins |= sent.near && free;
             waits = true;
             if sent.near {
-                said.push(pending(sent, sending.clone()));
+                said.push(pending(sent, false, None));
             } else {
                 tray.push(on_tray(sent));
             }

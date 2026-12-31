@@ -1,8 +1,8 @@
 use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
 use crate::ui::{now, parts};
-use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply, Wish};
-use agentmind_desktop::drafts::whole;
-use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
+use agentmind_desktop::app::{App as Backend, RUNNING, Reply, Wish};
+use agentmind_desktop::drafts::{LONGER, whole};
+use agentmind_desktop::task::{self, ALONE};
 use agentmind_desktop::{wishes, words};
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -39,13 +39,10 @@ impl NewTask {
             return cx.notify();
         }
         type Begin = Box<dyn FnOnce(&Backend, &str) -> Reply<String> + Send>;
-        let (project, begin): (String, Begin) = match &self.from.now {
-            Some(task::Source { session, at }) => {
+        let begin: Begin = match &self.from.now {
+            Some(task::Source { at, session }) => {
                 let (id, at) = (session.id.clone(), at.clone());
-                (
-                    session.own_project().into(),
-                    Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task)),
-                )
+                Box::new(move |backend, task| backend.fork(agent, &id, at.as_deref(), task))
             }
             None => {
                 let (Some(computer), Some(folder)) = (self.at(cx), self.folder(cx)) else { return };
@@ -53,16 +50,13 @@ impl NewTask {
                 let folder = folder.clone();
                 let (choice, account) = (self.agent.read(cx).choice(), self.agent.read(cx).account());
                 let start = self.starts_at(cx).cloned();
-                (
-                    folder.project,
-                    Box::new(move |backend, task| match start {
-                        Some(start) => {
-                            backend.start_in_worktree(agent, account.as_deref(), &folder.path, &start, task, &choice)
-                        }
-                        None if folder.path == ALONE => backend.start_alone(agent, account.as_deref(), task, &choice),
-                        None => backend.start_task(&computer, agent, account.as_deref(), &folder.path, task, &choice),
-                    }),
-                )
+                Box::new(move |backend, task| match start {
+                    Some(start) => {
+                        backend.start_in_worktree(agent, account.as_deref(), &folder.path, &start, task, &choice)
+                    }
+                    None if folder.path == ALONE => backend.start_alone(agent, account.as_deref(), task, &choice),
+                    None => backend.start_task(&computer, agent, account.as_deref(), &folder.path, task, &choice),
+                })
             }
         };
         (self.stage, self.told) = (Stage::Starting, None);
@@ -143,13 +137,7 @@ impl NewTask {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.session() == Some(&id) {
-                    let name = words::agent(Some(agent)).unwrap_or_default();
-                    let place = match words::project(&project) {
-                        _ if project == NO_PROJECT => String::new(),
-                        project => format!(" in {project}"),
-                    };
-                    let told =
-                        format!("{name} started{place}. The session comes to the board as soon as it says something.");
+                    let told = format!("{LONGER}. The session comes to the board as soon as it says something.");
                     this.finish(Some(Ok(told)), window, cx);
                     cx.emit(Ended);
                 }
@@ -183,22 +171,10 @@ impl NewTask {
     }
 
     pub(super) fn known(&self, cx: &App) -> Option<String> {
-        let agent = words::agent(self.with(cx)).unwrap_or_default();
-        let next = self.next().unwrap_or_default();
         match &self.stage {
             Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
-            Stage::Starting => {
-                let there = match &self.from.now {
-                    Some(from) => from.session.computer.clone(),
-                    None => self.at(cx).filter(|c| c.id != HERE).map(|c| c.name.clone()),
-                };
-                let there = there.map(|name| format!(" on {name}")).unwrap_or_default();
-                Some(format!("Starting {agent}{there}. This can take half a minute.{next}"))
-            }
-            Stage::Started(_) => Some(format!(
-                "{agent} started. Its session {}.{next}",
-                if next.is_empty() { "opens in a moment" } else { "comes to the board" }
-            )),
+            // Its way is no news. What comes after it is.
+            Stage::Starting | Stage::Started(_) => self.next().map(|next| next.trim_start().into()),
         }
     }
 }

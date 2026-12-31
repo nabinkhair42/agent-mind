@@ -9,7 +9,7 @@ use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
     Choice, HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
 };
-use agentmind_desktop::drafts::{Another, Mentioned, whole};
+use agentmind_desktop::drafts::{Another, LONGER, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::mention;
 use agentmind_desktop::task::{self, Picked, works_with};
@@ -185,7 +185,6 @@ pub fn go_on(
     let (shared, key) = (shared.clone(), session.id.clone());
     let sent = shared.drafts().leave_to(&key, another.clone(), text.clone(), named.clone(), now());
     shared.save_drafts(cx);
-    let agent = words::agent(Some(another.agent)).unwrap_or_default();
     // This one can have been continued before.
     let of_chat = |session: &&Arc<Session>| session.is(&key);
     let before: Vec<_> = shared.sessions.borrow().iter().filter(of_chat).map(|s| s.id.clone()).collect();
@@ -244,10 +243,7 @@ pub fn go_on(
                 let mut drafts = shared.drafts();
                 drafts.move_to(&key, new);
                 if late {
-                    drafts.trouble(
-                        &key,
-                        format!("{agent} started. Its session comes here as soon as it says something."),
-                    );
+                    drafts.trouble(&key, format!("{LONGER}. Its session comes here as soon as it says something."));
                 }
                 Ok(())
             }

@@ -135,6 +135,10 @@ pub fn today(conn: &Connection) -> Result<String> {
     conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
 }
 
+pub fn offset(conn: &Connection) -> Result<i64> {
+    conn.query_row("SELECT unixepoch('now', 'localtime') - unixepoch('now')", [], |r| r.get(0))
+}
+
 pub fn before(conn: &Connection, session: &str) -> Result<Option<String>> {
     Ok(store::before(conn, session)?.map(|(id, _)| id))
 }

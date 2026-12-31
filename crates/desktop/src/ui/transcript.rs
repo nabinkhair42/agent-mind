@@ -25,11 +25,11 @@ use super::session_menu::Asked;
 use super::talks::{ShowTalk, Talks};
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
-use agentmind_desktop::drafts::Pending;
+use agentmind_desktop::drafts::{Pending, plain};
 use agentmind_desktop::graph::{Blocked, Permission, Place, Session, State};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::{noted, split};
-use agentmind_desktop::words;
+use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -288,7 +288,7 @@ impl Transcript {
     /// How many of the messages on their way stand above what the agent does now, because that is about them.
     fn taken(&self) -> usize {
         let turn = self.live.as_ref().and_then(Following::turn);
-        let of = |sent: &&Pending| turn.map_or(sent.says.is_empty(), |since| sent.is_of(since));
+        let of = |sent: &&Pending| turn.map_or(sent.taken, |since| sent.is_of(since));
         self.pending.iter().take_while(of).count()
     }
 
@@ -310,12 +310,17 @@ impl Transcript {
                     .files
                     .update(cx, |files, cx| files.prepare_pending(p.key, p.text.clone(), &self.shared.backend, cx));
             }
+            // As the record will have it, so that nothing changes when it comes.
             let message = Row {
                 key: p.key,
                 you: true,
-                time: "Now".into(),
+                time: p.local.split_once(' ').map_or("", |(_, time)| time).into(),
+                moment: words::moment(&p.local).into(),
                 body: shown(words, &skills),
                 pictures,
+                copy: Some(mention::sentence(words).to_string().into())
+                    .filter(|words: &SharedString| !words.is_empty()),
+                plain: Some(plain(words)),
                 ..Row::default()
             };
             p.goes_on

@@ -652,3 +652,13 @@ fn a_deletion_names_the_device_of_the_session() {
     assert!(all.starts_with("Every session listed under acme/shop, also those on Ben's PC. They go"), "{all}");
     assert!(all.ends_with(" 1 stays, because it works."), "{all}");
 }
+
+#[test]
+fn a_message_sent_now_has_the_local_time_that_its_record_will_have() {
+    // 2026-01-31 14:05:59 UTC.
+    let at = 1_769_868_359;
+    assert_eq!(local(at, 0, "2026-01-31"), "2026-01-31 14:05");
+    assert_eq!(local(at, -5 * 3600, "2026-01-31"), "2026-01-31 09:05");
+    assert_eq!(local(at, 10 * 3600 + 1800, "2026-02-01"), "2026-02-01 00:35");
+    assert_eq!(local(at, 0, ""), "", "unknown before the day is read");
+}

@@ -409,7 +409,7 @@ impl SessionView {
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
         let working = self.shared.busy.borrow().line(&self.session, now());
         // The agent has it, so its record shows it soon.
-        let taken = pending.iter().any(|p| p.says.is_empty() || p.goes_on.is_some());
+        let taken = pending.iter().any(|p| p.taken || p.goes_on.is_some());
         let lively = !pending.is_empty() || working.is_some();
         let behind = words::meanwhile(&self.session);
         // Without a tab for it, it is a line and no button.
@@ -505,8 +505,9 @@ impl SessionView {
                     let own = |left: &&Allowance| Some(left.agent) == agent && left.account == *account;
                     let left = detail.left.iter().find(own).cloned();
                     this.composer.update(cx, |c, _| (c.usage, c.left) = (detail.usage.clone(), left));
-                    this.composer
-                        .update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
+                    this.composer.update(cx, |c, cx| {
+                        c.show_queue(detail.queue.clone(), known, (&detail.today, detail.offset), window, cx)
+                    });
                     this.follow(cx);
                     this.rich.files.update(cx, |files, _| files.changed(&detail.files));
                     (this.detail, this.failed) = (Some(detail), None);

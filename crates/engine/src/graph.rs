@@ -13,7 +13,8 @@ pub use agentmind::worktree::Worktree;
 pub use agentmind_messaging::Agent;
 pub(crate) use messages::PAGE;
 pub use messages::{
-    Ended, Message, Own, Page, Place, Question, Thought, before, is_ours, messages, node_id, owner, questions, today,
+    Ended, Message, Own, Page, Place, Question, Thought, before, is_ours, messages, node_id, offset, owner, questions,
+    today,
 };
 pub(crate) use messages::{chain, own, with_pictures};
 use rusqlite::{ErrorCode, InterruptHandle, Result};

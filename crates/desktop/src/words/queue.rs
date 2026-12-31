@@ -440,12 +440,22 @@ pub fn trust_there(why: &str, device: &str, then: &str) -> Option<String> {
     })
 }
 
+/// Why a message that stands in the conversation has no answer yet. None while nothing keeps it, because then its way
+/// is no news.
+pub fn keeps(followup: &Followup, session: &Session, today: &str) -> Option<String> {
+    let online = session.state != State::Elsewhere;
+    match (followup.given, &followup.to) {
+        (Some(Given::NotStarted), _) | (None, None) => None,
+        (None, Some((_, Way::Here | Way::Leaving))) if online => None,
+        _ => Some(waits(followup, session, today)),
+    }
+}
+
 pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
     let (who, online) = (who(session), session.state != State::Elsewhere);
     let says = match (followup.given, &followup.to) {
         (Some(Given::NotStarted), _) => format!("{who} has it and has not started yet"),
         (Some(Given::Now), _) => format!("{who} reads it after this step"),
-        (None, None) if followup.sending => format!("Sending to {who}"),
         (None, None) => holds(session),
         (None, Some((name, Way::There))) if online && session.foreign && session.state == State::Working => {
             format!("{}. {name} has an older AgentMind, so it cannot go in earlier", holds(session))

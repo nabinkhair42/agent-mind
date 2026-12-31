@@ -428,6 +428,25 @@ fn the_agent_reads_below_the_sentence_what_a_session_is() {
 }
 
 #[test]
+fn a_sent_message_says_nothing_of_its_way_and_only_why_it_waits() {
+    let mut drafts = Drafts::default();
+    drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
+    let says = |drafts: &mut Drafts, state, queue: &[Followup], now| {
+        let session = Session { agent: Some(Agent::Claude), ..session("s", 0, state) };
+        let look = Look { session: &session, queue, known: drafts.newest("s"), asked: Some(&[]), today: "", now };
+        drafts.look(&look).1.into_iter().map(|p| (p.says, p.taken)).collect::<Vec<_>>()
+    };
+    assert_eq!(says(&mut drafts, State::Ready, &[], 0), [(String::new(), false)], "from Enter on");
+    drafts.queued("s", 7, "go on");
+    let sending = Followup { sending: true, ..row(7, "go on") };
+    assert_eq!(says(&mut drafts, State::Working, std::slice::from_ref(&sending), 1), [(String::new(), true)]);
+    let now = Followup { given: Some(Given::Now), ..sending.clone() };
+    assert_eq!(says(&mut drafts, State::Working, &[now], 2), [("Claude reads it after this step".into(), true)]);
+    let late = says(&mut drafts, State::Working, &[sending], 30);
+    assert_eq!(late, [(LONGER.into(), true)], "nothing came for long");
+}
+
+#[test]
 fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_until_its_record_shows_it() {
     let another = || Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let says = |drafts: &mut Drafts, id: &str, state, said: &[(i64, &str)], now| {
@@ -446,8 +465,9 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     assert!(drafts.bring("s") && drafts.next("s").is_none(), "what follows is not for the old agent");
     let begins = |says: &str| vec![("go on".to_string(), says.to_string(), Some(Agent::Grok))];
     for state in [State::Ready, State::Working] {
-        let there = (vec![row("and test it", "")], begins("Starting Grok Build"));
-        assert_eq!(says(&mut drafts, "s", state, &old, 30), there, "however long it takes");
+        let there = |says| (vec![row("and test it", "")], begins(says));
+        assert_eq!(says(&mut drafts, "s", state, &old, 29), there(""), "its way is no news");
+        assert_eq!(says(&mut drafts, "s", state, &old, 30), there(LONGER), "however long it takes");
     }
     assert_eq!(drafts.kept().text("s"), "go on\n\nand test it", "a restart loses nothing");
     let mut failed = drafts.clone();
@@ -459,9 +479,8 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     assert_eq!((drafts.next("new").unwrap().text.as_str(), drafts.text("new")), ("and test it", "a draft"));
     drafts.queued("new", 7, "and test it");
     drafts.forget("new", 7);
-    assert_eq!(says(&mut drafts, "new", State::Working, &old, 29), (vec![], begins("Starting Grok Build")));
-    let told = begins("Grok Build started, and its session has said nothing yet");
-    assert_eq!(says(&mut drafts, "new", State::Working, &old, 90), (vec![], told), "it ends, and the text stays");
+    assert_eq!(says(&mut drafts, "new", State::Working, &old, 29), (vec![], begins("")));
+    assert_eq!(says(&mut drafts, "new", State::Working, &old, 90), (vec![], begins(LONGER)), "the text stays");
     let new = [old[0], (9, "Continue the work of @x go on")];
     assert_eq!(says(&mut drafts, "new", State::Working, &new, 91), (vec![], vec![]), "never twice");
 
@@ -524,7 +543,7 @@ fn another_account_begins_with_what_is_chosen_and_the_same_session_can_go_on() {
         let said = drafts.look(&look).1;
         (said[0].text.clone(), said[0].says.clone(), said[0].goes_on)
     };
-    assert_eq!(says(&mut drafts), ("go on".into(), "Starting Claude Code".into(), None), "nobody else goes on");
+    assert_eq!(says(&mut drafts), ("go on".into(), String::new(), None), "nobody else goes on");
     drafts.runs("s", id);
     drafts.move_to("s", "s");
     assert_eq!(says(&mut drafts), ("go on".into(), String::new(), None));

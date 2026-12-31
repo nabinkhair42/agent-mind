@@ -474,9 +474,10 @@ fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx
         key,
         text: "And the coupon?".into(),
         says: says.into(),
-        begins: false,
+        taken: says.is_empty(),
         at: 60,
-        goes_on: None,
+        local: "2026-01-31 14:05".into(),
+        ..Pending::default()
     };
     view.update(cx, |view, cx| {
         view.follow(vec![sent(-1, ""), sent(-2, "Sending")], (Some("Working · 2 s".into()), None), cx)
@@ -487,7 +488,7 @@ fn what_the_agent_does_stands_between_the_messages_it_has_and_those_that_wait(cx
             window
                 .find_all("said")
                 .iter()
-                .filter(|said| said.label().is_some_and(|label| label == "You, Now"))
+                .filter(|said| said.label().is_some_and(|label| label == "You, 14:05"))
                 .map(|said| said.bounds().top())
                 .collect::<Vec<_>>()
         })
@@ -830,4 +831,58 @@ fn a_link_leads_only_to_a_session_that_the_record_names_and_that_is_here(cx: &mu
             assert_eq!(view.linked(url).is_some_and(|session| session.id == "session:b"), is, "{url}");
         }
     });
+}
+
+#[gpui_kit::test]
+fn a_sent_message_looks_from_enter_on_as_it_does_once_the_record_has_it(cx: &mut TestAppContext) {
+    use agentmind_desktop::drafts::LONGER;
+    use gpui_kit::test::TestQueryExt as _;
+    let (view, cx) = window("sent", Live::default(), cx);
+    let text = "And the coupon?";
+    let sent = |says: &str| Pending {
+        key: -1,
+        text: text.into(),
+        says: says.into(),
+        at: crate::ui::now(),
+        local: "2026-01-31 14:05".into(),
+        ..Pending::default()
+    };
+    let seen = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let last =
+                window.find_all("said").into_iter().filter(|said| said.label().is_some_and(|l| l == "You, 14:05"));
+            let bounds = last.map(|said| said.bounds()).max_by(|a, b| a.top().partial_cmp(&b.top()).unwrap()).unwrap();
+            let lines = [window.find_all("doing"), window.find_all("said-now")].concat();
+            let lines: Vec<String> = lines.iter().filter_map(|line| Some(line.label()?.to_string())).collect();
+            (bounds, window.find_all_by_label("Copy the message").len(), lines)
+        })
+    };
+    view.update(cx, |view, cx| {
+        // A page read from a message begins with it.
+        let rows = page(vec![message(9, "user", "Message 9 about the cart."), message(10, "agent", "Done.")]);
+        view.add(Place::From(9), Rows { rows, ..Rows::default() }, cx);
+        view.follow(vec![sent("")], (None, None), cx);
+    });
+    cx.run_until_parked();
+    let (enter, copies, lines) = seen(cx);
+    assert!(lines.contains(&"Working".to_string()), "the turn begins at once: {lines:?}");
+
+    view.update(cx, |view, cx| view.follow(vec![sent(LONGER)], (None, None), cx));
+    cx.run_until_parked();
+    let (late, _, lines) = seen(cx);
+    assert_eq!(late, enter, "the quiet line has its place already");
+    assert!(lines.contains(&"Working".to_string()) && lines.contains(&LONGER.to_string()), "{lines:?}");
+
+    view.update(cx, |view, cx| {
+        let rows = page(vec![message(10, "agent", "Done."), message(11, "user", text)]);
+        view.add(Place::From(10), Rows { rows, ..Rows::default() }, cx);
+        view.live = Some(Following::fixed(Live { doing: Some(Doing::Works), ..Live::default() }));
+        view.settle(cx);
+        view.follow(Vec::new(), (None, None), cx);
+    });
+    cx.run_until_parked();
+    let (record, copies_then, _) = seen(cx);
+    assert!(view.read_with(cx, |view, _| view.lives));
+    assert_eq!((record, copies_then), (enter, copies), "the same place, height, time and Copy");
 }
