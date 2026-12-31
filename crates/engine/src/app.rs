@@ -174,6 +174,8 @@ pub struct Detail {
     /// Paths relative to the session's folder.
     pub files: Vec<String>,
     pub queue: Vec<Followup>,
+    /// Those that left the queue because their agent has them. One that is in neither was removed.
+    pub sent: Vec<i64>,
     /// None when its agent writes down no tokens, or not yet.
     pub usage: Option<Usage>,
     /// Of the device with the session.
@@ -471,12 +473,14 @@ impl App {
     pub fn detail(&self, session: &str) -> Reply<Detail> {
         let computer = self.elsewhere(session)?.map(|(computer, _)| computer);
         let store = self.graph()?.store();
+        let (queue, sent) = self.agents.queue_and_sent(&store, session).map_err(text)?;
         Ok(Detail {
             today: graph::today(&store.conn).map_err(text)?,
             commits: graph::commits(&store.conn, session).map_err(text)?,
             more_commits: graph::more_commits(&store.conn, session).map_err(text)?,
             files: graph::files(&store.conn, session).map_err(text)?,
-            queue: self.agents.queue(&store, session).map_err(text)?,
+            queue,
+            sent,
             usage: usage::of(&store.conn, session).map_err(text)?,
             left: self.subscriptions_on(&store.conn, computer.as_deref())?,
             computer,

@@ -499,7 +499,7 @@ impl SessionView {
 
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (backend, id) = (self.shared.backend.clone(), self.session.id.clone());
-        let known = self.shared.drafts().newest(&id);
+        let known = self.shared.drafts().known(&id);
         self.detail_task = cx.spawn_in(window, async move |this, cx| {
             let detail = cx.background_spawn(async move { backend.detail(&id) }).await;
             let _ = this.update_in(cx, |this, window, cx| match detail {
@@ -509,8 +509,8 @@ impl SessionView {
                     let own = |left: &&Allowance| Some(left.agent) == agent && left.account == *account;
                     let left = detail.left.iter().find(own).cloned();
                     this.composer.update(cx, |c, _| (c.usage, c.left) = (detail.usage.clone(), left));
-                    this.composer
-                        .update(cx, |c, cx| c.show_queue(detail.queue.clone(), known, &detail.today, window, cx));
+                    let queue = (detail.queue.clone(), detail.sent.clone());
+                    this.composer.update(cx, |c, cx| c.show_queue(queue, known, &detail.today, window, cx));
                     this.follow(cx);
                     this.rich.files.update(cx, |files, _| files.changed(&detail.files));
                     (this.detail, this.failed) = (Some(detail), None);

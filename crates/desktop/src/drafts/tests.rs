@@ -45,6 +45,9 @@ fn the_draft_of_a_wish_keeps_its_pictures_from_being_cleaned_up() {
     let _ = std::fs::remove_dir_all(data);
 }
 
+/// The numbers that these tests use. One that is not in the queue was sent.
+const SENT: [i64; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
 fn row(id: i64, text: &str) -> Followup {
     Followup { id, text: text.into(), editable: true, at: Some(0), ..Followup::default() }
 }
@@ -61,8 +64,9 @@ fn at(
     now: i64,
 ) -> (Vec<String>, Vec<String>) {
     let (session, asked) = (session("s", 0, state), asked(said));
+    let known = drafts.known("s");
     let (tray, pending) =
-        drafts.look(&Look { session: &session, queue, known: drafts.newest("s"), asked: Some(&asked), today: "", now });
+        drafts.look(&Look { session: &session, sent: &SENT, queue, known, asked: Some(&asked), today: "", now });
     (tray.into_iter().map(|f| f.text).collect(), pending.into_iter().map(|p| p.text).collect())
 }
 
@@ -87,14 +91,8 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
         ..session("s", 0, state)
     };
     let look = |drafts: &mut Drafts, session: &Session, queue: &[Followup], now| {
-        drafts.look(&Look {
-            session,
-            queue,
-            known: drafts.newest("s"),
-            asked: Some(&asked(&[(4, "go on")])),
-            today: "",
-            now,
-        });
+        let known = drafts.known("s");
+        drafts.look(&Look { session, sent: &SENT, queue, known, asked: Some(&asked(&[(4, "go on")])), today: "", now });
         drafts.chosen("s").map(|picked| picked.model.unwrap().id)
     };
     let old = with("old", State::Ready);
@@ -131,7 +129,7 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
     look(&mut drafts, &old, &[row(7, "next")], 300);
     assert_eq!(look(&mut drafts, &old, &[], 301).as_deref(), Some("new"), "the record has no answer yet");
     let mut answered = drafts.clone();
-    assert_eq!(look(&mut answered, &with("new", State::Working), &[], 312), None);
+    assert_eq!(look(&mut answered, &with("new", State::Working), &[], 422), None);
     assert_eq!(look(&mut drafts, &old, &[], 500), None, "its agent did not say which it was");
 
     // An older one that failed does not keep the choice.
@@ -141,7 +139,7 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
     drafts.queued("s", 9, "next");
     look(&mut drafts, &old, &[older.clone(), row(9, "next")], 1);
     look(&mut drafts, &old, std::slice::from_ref(&older), 300);
-    look(&mut drafts, &with("new", State::Working), &[older], 312);
+    look(&mut drafts, &with("new", State::Working), &[older], 422);
     assert_eq!(drafts.chosen("s"), None);
 
     drafts.choose(&old, picked("new"));
@@ -165,7 +163,8 @@ fn the_same_model_of_another_provider_is_a_choice() {
         |id: &str| Session { model: Some("GLM 6".into()), model_id: Some(id.into()), ..session("s", 0, State::Ready) };
     let look = |drafts: &mut Drafts, queue: &[Followup], now| {
         let session = with("near/glm-6");
-        drafts.look(&Look { session: &session, queue, known: drafts.newest("s"), asked: None, today: "", now });
+        let known = drafts.known("s");
+        drafts.look(&Look { session: &session, sent: &SENT, queue, known, asked: None, today: "", now });
         drafts.chosen("s")
     };
     let mut drafts = Drafts::default();
@@ -210,10 +209,12 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
         ..Modes::default()
     };
     let look = |drafts: &mut Drafts, queue: &[Followup], now| {
+        let known = drafts.known("s");
         drafts.look(&Look {
             session: &free,
+            sent: &SENT,
             queue,
-            known: drafts.newest("s"),
+            known,
             asked: Some(&asked(&[(4, "go on")])),
             today: "",
             now,
@@ -324,13 +325,15 @@ fn a_message_to_a_free_session_stands_in_the_conversation_until_the_record_has_i
     assert_eq!(at(&mut drafts, State::Working, std::slice::from_ref(&given), &old, 60), texts(&[], &["go on"]));
     let new = [&old[..], &[(9, "go on")]].concat();
     assert_eq!(at(&mut drafts, State::Working, &[given], &new, 61), texts(&[], &[]), "never twice");
-    assert_eq!((at(&mut drafts, State::Working, &[], &new, 62), drafts.newest("s")), (texts(&[], &[]), 0));
+    assert_eq!((at(&mut drafts, State::Working, &[], &new, 62), drafts.known("s").newest), (texts(&[], &[]), 0));
     drafts.began("new", "go on".into(), Vec::new(), 63);
     let unread = |drafts: &mut Drafts, now| {
         let session = session("new", 0, State::Working);
-        drafts.look(&Look { session: &session, queue: &[], known: 0, asked: None, today: "", now }).1.len()
+        let known = drafts.known("new");
+        drafts.look(&Look { session: &session, sent: &SENT, queue: &[], known, asked: None, today: "", now }).1.len()
     };
-    assert_eq!([unread(&mut drafts, 64), unread(&mut drafts, 80)], [1, 0]);
+    // Its record can take long, and no words come that never would.
+    assert_eq!([64, 100, 190].map(|now| unread(&mut drafts, now)), [1, 1, 0]);
     // A second one with the same words is not the first one.
     drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 63);
     assert_eq!(ready(&mut drafts, &[], &new, 63), texts(&[], &["go on"]));
@@ -355,18 +358,45 @@ fn it_waits_on_the_tray_while_the_agent_is_busy_or_nobody_takes_it() {
     // It left the queue, and the record does not show it yet.
     assert_eq!(at(&mut drafts, State::Working, &[row(2, "two")], &[], 31), texts(&["two"], &["one"]));
     assert_eq!(
-        at(&mut drafts, State::Working, &[row(2, "two")], &[(4, "/one")], 32),
+        at(&mut drafts, State::Working, &[row(2, "two")], &[(4, "/one")], 42),
         texts(&["two"], &[]),
-        "also with other words"
+        "also with other words, after a while"
     );
     drafts.forget("s", 2);
     assert_eq!(
-        at(&mut drafts, State::Working, &[], &[(4, "/one")], 33),
+        at(&mut drafts, State::Working, &[], &[(4, "/one")], 43),
         texts(&[], &[]),
         "a removed one did not go out"
     );
     let failed = Followup { failed: Some("no".into()), ..row(3, "three") };
-    assert_eq!(at(&mut drafts, State::Ready, &[failed], &[], 34), texts(&["three"], &[]));
+    assert_eq!(at(&mut drafts, State::Ready, &[failed], &[], 44), texts(&["three"], &[]));
+}
+
+#[test]
+fn the_same_words_of_somebody_else_do_not_hide_what_still_waits() {
+    let mut drafts = Drafts::default();
+    drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
+    drafts.queued("s", 7, "go on");
+    let waits = [row(7, "go on")];
+    let (before, after) = ([(4, "hello")], [(4, "hello"), (5, "go on")]);
+    assert_eq!(at(&mut drafts, State::Working, &waits, &before, 0), texts(&["go on"], &[]));
+    at(&mut drafts, State::Working, &waits, &after, 1);
+    assert_eq!(at(&mut drafts, State::Working, &waits, &after, 2), texts(&["go on"], &[]), "the queue was read again");
+    let sending = [Followup { sending: true, given: Some(Given::NotStarted), ..row(7, "go on") }];
+    assert_eq!(at(&mut drafts, State::Working, &sending, &after, 3), texts(&[], &["go on"]));
+    let own = [&after[..], &[(6, "go on")]].concat();
+    assert_eq!(at(&mut drafts, State::Working, &sending, &own, 4), texts(&[], &[]));
+}
+
+#[test]
+fn a_slow_start_does_not_lose_the_first_message() {
+    let mut drafts = Drafts::default();
+    // Enter was at 0, and the agent took 14 seconds to start.
+    drafts.began("s", "go on".into(), Vec::new(), 0);
+    assert_eq!(at(&mut drafts, State::Working, &[], &[], 14), texts(&[], &["go on"]));
+    let mut changed = drafts.clone();
+    assert_eq!(at(&mut drafts, State::Working, &[], &[(1, "go on")], 15), texts(&[], &[]));
+    assert_eq!(at(&mut changed, State::Working, &[], &[(1, "$go on")], 15), texts(&[], &[]), "also with other words");
 }
 
 #[test]
@@ -433,7 +463,8 @@ fn a_sent_message_says_nothing_of_its_way_and_only_why_it_waits() {
     drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
     let says = |drafts: &mut Drafts, state, queue: &[Followup], now| {
         let session = Session { agent: Some(Agent::Claude), ..session("s", 0, state) };
-        let look = Look { session: &session, queue, known: drafts.newest("s"), asked: Some(&[]), today: "", now };
+        let look =
+            Look { session: &session, sent: &SENT, queue, known: drafts.known("s"), asked: Some(&[]), today: "", now };
         drafts.look(&look).1.into_iter().map(|p| (p.says, p.taken)).collect::<Vec<_>>()
     };
     assert_eq!(says(&mut drafts, State::Ready, &[], 0), [(String::new(), false)], "from Enter on");
@@ -453,8 +484,8 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     let another = || Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let says = |drafts: &mut Drafts, id: &str, state, said: &[(i64, &str)], now| {
         let (session, asked) = (session(id, 0, state), asked(said));
-        let known = drafts.newest(id);
-        let look = Look { session: &session, queue: &[], known, asked: Some(&asked), today: "", now };
+        let known = drafts.known(id);
+        let look = Look { session: &session, sent: &SENT, queue: &[], known, asked: Some(&asked), today: "", now };
         let (tray, pending) = drafts.look(&look);
         let tray: Vec<_> = tray.into_iter().map(|f| (f.text, f.failed.unwrap_or_default())).collect();
         (tray, pending.into_iter().map(|p| (p.text, p.says, p.goes_on)).collect::<Vec<_>>())
@@ -540,8 +571,15 @@ fn another_account_begins_with_what_is_chosen_and_the_same_session_can_go_on() {
     drafts.leave("s", "and test it".into(), Vec::new(), false, Choice::default(), 1);
     let says = |drafts: &mut Drafts| {
         let session = Session { agent: Some(Agent::Claude), ..session("s", 0, State::Ready) };
-        let look =
-            Look { session: &session, queue: &[], known: drafts.newest("s"), asked: Some(&[]), today: "", now: 1 };
+        let look = Look {
+            session: &session,
+            sent: &SENT,
+            queue: &[],
+            known: drafts.known("s"),
+            asked: Some(&[]),
+            today: "",
+            now: 1,
+        };
         let said = drafts.look(&look).1;
         (said[0].text.clone(), said[0].says.clone(), said[0].goes_on)
     };
@@ -565,7 +603,15 @@ fn under_another_account_the_text_stands_once_also_when_its_row_and_record_come_
     let says = |drafts: &mut Drafts, queue: &[Followup], said: &[(i64, &str)], now| {
         let session = Session { agent: Some(Agent::Claude), ..session("s", 0, State::Working) };
         let asked = asked(said);
-        let look = Look { session: &session, queue, known: drafts.newest("s"), asked: Some(&asked), today: "", now };
+        let look = Look {
+            session: &session,
+            sent: &SENT,
+            queue,
+            known: drafts.known("s"),
+            asked: Some(&asked),
+            today: "",
+            now,
+        };
         let (tray, said) = drafts.look(&look);
         (tray.len(), said.into_iter().map(|p| p.key).collect::<Vec<_>>())
     };

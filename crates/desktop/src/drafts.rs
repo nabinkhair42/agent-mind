@@ -14,7 +14,7 @@ use agentmind_engine::{Folders, attached};
 pub use before::before;
 use choices::{Chosen, ChosenMode};
 use sent::Sent;
-pub use sent::{Another, LONGER, Look, Next, PATIENCE, Pending, shown};
+pub use sent::{Another, Known, LONGER, Look, Next, PATIENCE, Pending, shown};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -26,7 +26,7 @@ const FILE: &str = "drafts.json";
 pub const WISH: &str = " wish";
 /// The same for a question on the side, which is only here when what was added to it came late.
 pub const ASIDE: &str = " aside";
-/// In seconds. So long the session's record may say nothing about another model with which a message left.
+/// In seconds. So long the session's record may say nothing about a message that left, or about another model with it.
 const SHOWS: i64 = 120;
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -143,6 +143,9 @@ pub struct Drafts {
     about: BTreeMap<String, String>,
     #[serde(skip)]
     count: i64,
+    /// How many reads of a queue began, see `Known`.
+    #[serde(skip)]
+    reads: u64,
 }
 
 impl Drafts {

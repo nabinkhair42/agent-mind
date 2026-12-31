@@ -373,7 +373,14 @@ impl Agents {
 
     /// Also those that failed and were not sent again since.
     pub fn queue(&self, store: &Store, session: &str) -> Res<Vec<Followup>> {
-        Ok(shown(messaging::queued(store, bare(session))?, &store.computers()?))
+        Ok(self.queue_and_sent(store, session)?.0)
+    }
+
+    /// From one read, so that no row can be missing in both while it goes from one to the other.
+    pub fn queue_and_sent(&self, store: &Store, session: &str) -> Res<(Vec<Followup>, Vec<i64>)> {
+        let all = messaging::queued(store, bare(session))?;
+        let sent = all.iter().filter(|q| q.status == "sent").map(|q| q.id).collect();
+        Ok((shown(all, &store.computers()?), sent))
     }
 
     pub fn queues(&self, store: &Store) -> Res<HashMap<String, Vec<Followup>>> {

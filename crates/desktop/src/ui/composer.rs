@@ -27,7 +27,7 @@ use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
-use agentmind_desktop::drafts::{Look, Mentioned, Pending};
+use agentmind_desktop::drafts::{Known, Look, Mentioned, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::settings::change_add_on;
@@ -63,7 +63,8 @@ pub struct Composer {
     session: Option<Arc<Session>>,
     /// All that wait or failed, as they were last read, and what `Drafts::newest` said before.
     all: Vec<Followup>,
-    known: i64,
+    sent: Vec<i64>,
+    known: Known,
     queue: Vec<Followup>,
     small: Entity<Small>,
     pub usage: Option<Usage>,
@@ -176,7 +177,8 @@ impl Composer {
             shared,
             session: None,
             all: Vec::new(),
-            known: 0,
+            sent: Vec::new(),
+            known: Known::default(),
             queue: Vec::new(),
             small,
             usage: None,
@@ -340,8 +342,8 @@ impl Composer {
     /// A follow-up can be taken and sent without any other trace in the session, and then its row must not stay.
     pub fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
-        let known = self.shared.drafts().newest(&id);
-        if self.all.is_empty() && known == 0 {
+        let known = self.shared.drafts().known(&id);
+        if self.all.is_empty() && known.newest == 0 {
             return;
         }
         let (backend, asked) = (self.shared.backend.clone(), id.clone());
@@ -349,24 +351,24 @@ impl Composer {
             let Ok(detail) = cx.background_spawn(async move { backend.detail(&asked) }).await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.id().as_ref() == Some(&id) {
-                    this.show_queue(detail.queue, known, &detail.today, window, cx);
+                    this.show_queue((detail.queue, detail.sent), known, &detail.today, window, cx);
                     cx.emit(Did::Read);
                 }
             });
         });
     }
 
-    /// `known` is what `Drafts::newest` said before the queue was read.
+    /// `known` is what `Drafts::known` said before the queue was read.
     pub fn show_queue(
         &mut self,
-        queue: Vec<Followup>,
-        known: i64,
+        (queue, sent): (Vec<Followup>, Vec<i64>),
+        known: Known,
         today: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.all = queue;
-        self.known = known;
+        (self.sent, self.known) = (sent, known);
         self.today = today.into();
         let late = self.id().is_some_and(|id| self.shared.drafts().overtaken(&id, &self.all));
         if late {
@@ -385,8 +387,15 @@ impl Composer {
             self.ask_modes(cx);
             cx.notify();
         }
-        let look =
-            Look { session: &session, queue: &self.all, known: self.known, asked, today: &self.today, now: now() };
+        let look = Look {
+            session: &session,
+            queue: &self.all,
+            sent: &self.sent,
+            known: self.known,
+            asked,
+            today: &self.today,
+            now: now(),
+        };
         let (tray, mut pending) = self.shared.drafts().look(&look);
         pending.iter_mut().for_each(|p| p.local = self.shared.local(p.at));
         self.shared.share_picks();

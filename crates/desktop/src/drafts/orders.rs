@@ -26,6 +26,8 @@ enum Step {
     Remove(usize),
     ReadQueue,
     ReadRecord,
+    /// Somebody else says something else in this session, and that is written down.
+    Other,
     /// More seconds than `SOON`.
     Pass,
 }
@@ -54,19 +56,27 @@ struct World {
     all: Vec<Message>,
     drafts: Drafts,
     queue: Vec<Followup>,
-    known: i64,
-    record: Vec<(i64, Arc<str>)>,
+    sent: Vec<i64>,
+    known: Known,
+    /// None while the end of the conversation is not loaded.
+    record: Option<Vec<(i64, Arc<str>)>>,
+    /// One message only, and nobody else says anything: the page is not loaded at Enter, which takes a moment.
+    short: bool,
+    /// Before which message somebody else said something in between.
+    other: Option<usize>,
     now: i64,
 }
 
 impl World {
     fn steps(&self) -> Vec<Step> {
         let mut steps = vec![Step::ReadQueue, Step::ReadRecord];
-        if self.all.len() < 2 {
+        if self.all.len() < if self.short { 1 } else { 2 } {
             steps.push(Step::Enter);
         }
-        if self.now == 0 {
+        // With both, the words of somebody else are taken for ours, which the agent can have changed.
+        if self.now == 0 && self.other.is_none() {
             steps.push(Step::Pass);
+            steps.extend((!self.short).then_some(Step::Other));
         }
         for (ix, one) in self.all.iter().enumerate() {
             // `bring` takes one after the other, and so does the agent.
@@ -106,9 +116,10 @@ impl World {
             Step::Write(ix) => self.all[ix].written = true,
             Step::Remove(ix) => self.all[ix].row = Row::Removed,
             Step::ReadQueue => {
-                self.known = self.drafts.newest("s");
+                self.known = self.drafts.known("s");
+                self.sent = (0..self.all.len()).filter(|ix| self.all[*ix].row == Row::Sent).map(id).collect();
                 let rows = self.all.iter_mut().enumerate().filter_map(|(ix, one)| {
-                    one.heard = one.row == Row::Removed;
+                    one.heard |= one.row == Row::Removed && one.number;
                     let row = Followup { id: id(ix), text: WORDS.into(), at: Some(0), ..Followup::default() };
                     match one.row {
                         Row::Waits => Some(row),
@@ -119,11 +130,15 @@ impl World {
                 self.queue = rows.collect();
             }
             Step::ReadRecord => {
-                let written = self.all.iter().enumerate().filter(|(_, one)| one.written);
-                self.record = std::iter::once((3, plain("hello")))
-                    .chain(written.map(|(ix, _)| (ix as i64 + 20, plain(WORDS))))
-                    .collect();
+                let mut record = vec![(3, plain("hello"))];
+                let written = self.all.iter().filter(|one| one.written).count();
+                record.extend((0..written).map(|ix| (ix as i64 * 2 + 20, plain(WORDS))));
+                if let Some(at) = self.other {
+                    record.insert(at + 1, (at as i64 * 2 + 19, plain("and this")));
+                }
+                self.record = Some(record);
             }
+            Step::Other => self.other = Some(self.all.iter().filter(|one| one.written).count()),
             Step::Pass => self.now += 11,
         }
     }
@@ -134,28 +149,43 @@ impl World {
         let look = Look {
             session: &session,
             queue: &self.queue,
+            sent: &self.sent,
             known: self.known,
-            asked: Some(&self.record),
+            asked: self.record.as_deref(),
             today: "",
             now: self.now,
         };
         let (tray, said) = self.drafts.look(&look);
-        let written = self.record.iter().filter(|(_, words)| **words == *WORDS).count();
+        let Some(record) = &self.record else { return (0, 0) };
+        let written = record.iter().filter(|(_, words)| **words == *WORDS).count();
         (tray.len() + said.len() + written, self.all.iter().filter(|one| !one.heard).count())
     }
 
+    /// The same worlds have the same one. Of a read of the queue only counts which matches it came after.
     fn key(&self) -> String {
-        format!("{:?} {:?} {} {:?} {} {:?}", self.all, self.queue, self.known, self.record, self.now, self.drafts.sent)
+        let mut sent = self.drafts.sent.clone();
+        let matched = sent.values_mut().flatten().filter_map(|one| one.seen.as_mut());
+        matched.for_each(|(nr, _)| *nr = u64::from(self.known.nr > *nr));
+        let known = self.known.newest;
+        format!(
+            "{:?} {:?} {known} {:?} {:?} {:?} {sent:?}",
+            self.all,
+            self.queue,
+            self.sent,
+            self.record,
+            (self.now, self.other)
+        )
     }
 }
 
 /// Breadth first, so the first order that is found is one of the shortest.
 #[test]
-#[ignore = "it fails until the next change of `look`"]
 fn a_message_stands_once_in_every_order_of_what_the_window_hears() {
-    for state in [State::Ready, State::Working] {
-        let mut start = World::default();
-        start.go(Step::ReadRecord);
+    for (state, loaded) in [(State::Ready, true), (State::Working, true), (State::Ready, false)] {
+        let mut start = World { short: !loaded, ..World::default() };
+        if loaded {
+            start.go(Step::ReadRecord);
+        }
         let mut seen = HashSet::from([start.key()]);
         let mut open = vec![(start, Vec::new())];
         let (mut wrong, mut orders) = (Vec::new(), 0);
@@ -166,10 +196,10 @@ fn a_message_stands_once_in_every_order_of_what_the_window_hears() {
                     let (mut world, mut way): (World, Vec<Step>) = (world.clone(), way.clone());
                     world.go(step);
                     way.push(step);
-                    let (is, should) = world.look(state);
+                    let found = world.look(state);
                     orders += 1;
-                    if is != should {
-                        wrong.push((is, should, way));
+                    if found.0 != found.1 {
+                        wrong.push((found, way));
                     } else if seen.insert(world.key()) {
                         next.push((world, way));
                     }
@@ -177,10 +207,11 @@ fn a_message_stands_once_in_every_order_of_what_the_window_hears() {
             }
             open = next;
         }
-        eprintln!("{state:?}: {} worlds, {orders} steps, {} wrong", seen.len(), wrong.len());
-        for (is, should, way) in wrong.iter().take(12) {
-            eprintln!("  {is} instead of {should}: {way:?}");
-        }
-        assert!(wrong.is_empty());
+        assert!(
+            wrong.is_empty(),
+            "{state:?} {loaded}, {} of {orders}: {:#?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
     }
 }
