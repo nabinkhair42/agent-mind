@@ -120,14 +120,15 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 - The mode without checks stands last, in red, and asks first. How each agent takes it is on its page.
 - A mode that asks nothing is never offered as an ordinary one, such as Autopilot in Copilot's terminal and Autonomous in Kiro. A session that comes back in one is set to the mode that asks.
 - A session can offer fewer modes than its provider. The menu then says why, and offers [Continue here](#a-session-that-is-open-elsewhere).
+- **After a switch of account or provider the mode stays** (issue 100): first one chosen for the next text, else what the session has. Another provider gets its mode of the same kind: without checks, only reads, edits without asking, Auto, or asks first. Where it has none, the one that asks, and one that only reads gets one that only reads. Never one with more rights. Cursor and OpenCode have no mode without checks, and the menu says so. Read only is the one of Codex that asks before each change. Codex and Kiro have no counterpart for some modes, so there and back can end in a stricter one.
 - A mode that the person chooses counts at once in a Claude Code session that AgentMind runs, and in one over the protocol where the mode has checks. Else it comes with the next message.
 
 ## Another agent, or another account
 
 | Choice | What happens on Send | What gets lost |
 |---|---|---|
-| Another agent in the prompt box | A new session in the same folder, once the old agent is done, with the chosen account, model and mode. Both are [one chat](adr/0020-one-chat.md) | It gets a filtered quote of at most 22,000 bytes, with older messages shortened. What waits in the queue stays with the old session |
-| Another account of Claude Code, Codex, Copilot in a terminal or Grok Build | [The same session goes on](adr/0040-the-same-session-for-every-provider.md): the same id, transcript, queue, model, effort and mode | A mode without checks. In another organization the server can refuse the conversation |
+| Another agent in the prompt box | A new session in the same folder, once the old agent is done, with the chosen account and model, and the mode that means the same there. Both are [one chat](adr/0020-one-chat.md) | It gets a filtered quote of at most 22,000 bytes, with older messages shortened. What waits in the queue stays with the old session |
+| Another account of Claude Code, Codex, Copilot in a terminal or Grok Build | [The same session goes on](adr/0040-the-same-session-for-every-provider.md): the same id, transcript, queue, model, effort and mode, also without checks | In another organization the server can refuse the conversation |
 | Another account for a Copilot session of VS Code | A new task with a quote, in the terminal program | As with another agent |
 
 - Choosing sends nothing and uses no credit. Only "Continue with" on a session out of credit sends "Continue", after a question.

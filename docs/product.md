@@ -59,7 +59,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Trust a folder for Claude Code from the window, where a follow-up or a task fails without its yes. Only the person's click says it, on the device of the folder. *Not tried with a real Claude Code.*
 - After a stop, an error or used-up credit the queue waits. With a switch in General, sessions go on by themselves when credit is back. *Not tried with a real limit.*
 - A session whose agent took a message and gave no answer for five minutes says so.
-- Choose the model, the effort and the [mode](agents.md#modes), and see the choice on all of the person's devices.
+- Choose the model, the effort and the [mode](agents.md#modes), and see the choice on all of the person's devices. The mode stays when the account or the provider changes, also without checks. *Tried with stand-ins and in tests only.*
 - [Bring back with Up what the person wrote before](window/prompt-box.md#earlier-messages), with its files, sessions and pictures. *Not tried between two real devices.*
 - Send `/commands` and skills, name files with `@` and sessions with `#`, and send pictures and files.
 - Start a task on this or another computer: in a project, in any folder, [without a project](adr/0032-tasks-without-a-project.md), or in [a new worktree](adr/0008-worktrees.md). Bring the work of a worktree back, remove it, restore it.
