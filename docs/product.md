@@ -48,6 +48,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 ### Follow-ups and tasks
 
 - Send a follow-up to an open or a finished session, here and on another computer. It waits until the session is free, keeps its order and is sent at most once. It can be changed, moved and removed until it goes, and shows its pictures. *Pictures in the queue were not looked at in a real window.*
+- A message to a free session stands in the conversation from Enter on as it will once the record has it, with "Working" below it. Words say only what keeps it, or after 30 seconds that it takes longer than usual. A new task still waits on its page until its session is known. *Tried only in tests, not in a real window.*
 - It counts as sent only when the agent's own record shows it. One that fails keeps its reason and goes again only when the person asks.
 - While the agent works, Enter puts a message into the queue, and [Send now](adr/0007-send-now.md) sends it into the running turn, also for a session on another device. General can turn that around.
 - [Stop](adr/0014-stop-one-turn.md) one turn.
