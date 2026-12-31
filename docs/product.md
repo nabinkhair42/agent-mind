@@ -49,7 +49,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 
 - Send a follow-up to an open or a finished session, here and on another computer. It waits until the session is free, keeps its order and is sent at most once. It can be changed, moved and removed until it goes, and shows its pictures. *Pictures in the queue were not looked at in a real window.*
 - A message to a free session stands in the conversation from Enter on as it will once the record has it, with "Working" below it. Words say only what keeps it, or after 30 seconds that it takes longer than usual. New task does the same: it shows its message and an empty box where the page of the new session will have them, until that opens. *Tried in a real window with made-up agents only.*
-- A finished Claude Code session starts its program when the person begins to write, so a message arrives without waiting for the start. *Measured with a stand-in only.*
+- A finished Claude Code session starts its program when the person begins to write, so a message arrives without waiting for the start. *Tried in a real window with a made-up agent only.*
 - It counts as sent only when the agent's own record shows it. One that fails keeps its reason and goes again only when the person asks.
 - While the agent works, Enter puts a message into the queue, and [Send now](adr/0007-send-now.md) sends it into the running turn, also for a session on another device. General can turn that around.
 - [Stop](adr/0014-stop-one-turn.md) one turn.
