@@ -66,8 +66,10 @@ pub fn claude_commands(data: &Path, session: &str) -> Vec<crate::Command> {
 fn noted(file: &Path) -> Vec<crate::Command> {
     let listed: Vec<Value> =
         std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-    let offered =
-        |row: &&Value| row["source"] != "builtin" || row["name"].as_str().is_some_and(|name| BUILT_IN.contains(&name));
+    let offered = |row: &&Value| match row["name"].as_str() {
+        Some(name) => !name.starts_with('_') && (row["source"] != "builtin" || BUILT_IN.contains(&name)),
+        None => false,
+    };
     let command = |row: &Value| {
         Some(crate::Command {
             name: row["name"].as_str()?.into(),

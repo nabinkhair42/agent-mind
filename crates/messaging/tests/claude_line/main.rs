@@ -210,7 +210,11 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     assert!(live.can_send && live.joins && live.blocked.is_none());
     assert!(lab.read("started").contains(r#""ours":true"#), "the add-on in it has to keep still");
     let names: Vec<_> = commands(&lab.homes, Agent::Claude, &id).into_iter().map(|command| command.name).collect();
-    assert_eq!(names, ["compact", "ship"], "only those of its own that give the agent something to do");
+    assert_eq!(
+        names,
+        ["ship", "compact"],
+        "only those of its own that give the agent something to do, the person's first"
+    );
     let begun = events(&lab.store, Some(&id), 0).unwrap();
     assert!(begun.iter().any(|event| event.what == What::ProgramStarted && event.way == "a program of AgentMind"));
     lab.look(&id);
@@ -283,7 +287,7 @@ fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: 
     // An earlier session of ours left its list.
     assert_eq!(
         names(task_commands(&lab.store, &lab.homes, Agent::Claude, None, project).unwrap()),
-        ["compact", "ship"]
+        ["ship", "compact"]
     );
     let choice = Choice::default();
     let begin = |text: &str| start_typed(&lab.store, &lab.homes, Agent::Claude, project, None, text, &choice);
@@ -305,7 +309,7 @@ fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: 
     assert_eq!(lab.starts(), before);
 
     let id = lab.finished(&[]);
-    assert_eq!(names(finished_commands(&lab.store, &lab.homes, &id).unwrap()), ["compact", "ship"]);
+    assert_eq!(names(finished_commands(&lab.store, &lab.homes, &id).unwrap()), ["ship", "compact"]);
     enqueue_command(&lab.store, &id, "/ship it", &choice).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);

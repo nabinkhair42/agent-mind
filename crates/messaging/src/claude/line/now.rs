@@ -70,6 +70,13 @@ pub struct Now {
     /// They turned the checks on again in a program that began without.
     pub checked: bool,
     pub commands: Vec<Command>,
+    /// As `initialize` gave them, and the names of the skills among them from `system/init`. None from an older Claude
+    /// Code, which names none.
+    listed: Value,
+    skills: Option<Vec<String>>,
+    terminal: Vec<String>,
+    /// The commands changed since they were last written down.
+    pub relisted: bool,
     pub pid: Option<u64>,
     told: Told,
     step: u64,
@@ -104,6 +111,10 @@ impl Now {
             free: false,
             checked: false,
             commands: Vec::new(),
+            listed: Value::Null,
+            skills: None,
+            terminal: Vec::new(),
+            relisted: false,
             pid: None,
             told: Told::default(),
             step: 0,
@@ -148,14 +159,48 @@ impl Now {
     }
 
     pub fn begins(&mut self, said: &Value) {
-        let command = |one: &Value| {
-            let name = one["name"].as_str()?;
-            (one["builtin"] != true || BUILT_IN.contains(&name))
-                .then(|| Command { name: name.into(), about: one["description"].as_str().unwrap_or_default().into() })
-        };
-        self.commands = said["commands"].as_array().into_iter().flatten().filter_map(command).collect();
+        self.listed = said["commands"].clone();
+        // The person's own first, and otherwise in Claude Code's order.
+        if let Some(all) = self.listed.as_array_mut() {
+            all.sort_by_key(|one| one["builtin"] == true);
+        }
+        self.offer();
         self.mode = said["current_permission_mode"].as_str().map(String::from);
         self.pid = said["pid"].as_u64();
+    }
+
+    /// Those that give the agent something to do: the person's own, and of Claude Code's own the skills. Never those
+    /// that only its terminal can show, or one whose name begins with `_`.
+    fn offered(&self, one: &Value) -> bool {
+        let Some(name) = one["name"].as_str() else { return false };
+        let own = match &self.skills {
+            Some(skills) => skills.iter().any(|skill| skill == name),
+            None => BUILT_IN.contains(&name),
+        };
+        !name.starts_with('_') && !self.terminal.iter().any(|only| only == name) && (one["builtin"] != true || own)
+    }
+
+    fn offer(&mut self) {
+        let all = self.listed.as_array().into_iter().flatten();
+        let about = |one: &Value| one["description"].as_str().unwrap_or_default().to_string();
+        self.commands = all
+            .filter(|one| self.offered(one))
+            .map(|one| Command { name: one["name"].as_str().unwrap_or_default().into(), about: about(one) })
+            .collect();
+    }
+
+    /// In the form of `initialize`, where an offered one of Claude Code's own counts as the person's.
+    pub fn listed(&self) -> Value {
+        let mark = |one: &Value| {
+            let mut one = one.clone();
+            if self.offered(&one) {
+                one["builtin"] = false.into();
+            } else if one["builtin"] != true {
+                one["builtin"] = true.into(); // Hidden.
+            }
+            one
+        };
+        self.listed.as_array().into_iter().flatten().map(mark).collect()
     }
 
     /// A request that nobody here can answer gets the answer that this returns.
@@ -213,7 +258,17 @@ impl Now {
                 self.tells = true;
                 if row["state"] == "idle" { self.end() } else { self.begin() }
             }
-            "init" => self.begin(),
+            "init" => {
+                if let Some(skills) = row["skills"].as_array() {
+                    let names = |all: &[Value]| all.iter().filter_map(Value::as_str).map(String::from).collect();
+                    self.skills = Some(names(skills));
+                    self.terminal =
+                        names(row["terminal_slash_commands"].as_array().map(Vec::as_slice).unwrap_or_default());
+                    self.offer();
+                    self.relisted = true;
+                }
+                self.begin();
+            }
             // Another reason is a rule of the person or a hook, which words do not change.
             "permission_denied" if row["decision_reason_type"] == "classifier" => {
                 let text = |name: &str| row[name].as_str().unwrap_or_default().to_string();

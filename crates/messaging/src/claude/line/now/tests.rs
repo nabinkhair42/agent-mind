@@ -184,3 +184,27 @@ fn the_real_program_is_understood() {
     assert!(told.contains(&Did::Word("No answer from Claude, try 9 of 10".into())), "{told:?}");
     assert!(notes.contains(&Note::Unreached) && !notes.contains(&Note::Failed), "{notes:?}");
 }
+
+#[test]
+fn the_list_has_the_skills_of_claude_code_and_not_what_only_its_terminal_shows() {
+    let one = |name: &str, builtin: bool| json!({ "name": name, "description": "Made up", "builtin": builtin });
+    let commands = json!([
+        one("compact", true),
+        one("dataviz", true),
+        one("doctor", true),
+        one("config", true),
+        one("ship", false),
+        one("_hidden", false)
+    ]);
+    let names = |now: &Now| now.commands.iter().map(|command| command.name.clone()).collect::<Vec<_>>();
+    let mut now = Now::new("line-1".into(), false);
+    now.begins(&json!({ "commands": commands }));
+    assert_eq!(names(&now), ["ship", "compact"], "an older Claude Code keeps the six, and the person's own come first");
+    let init = json!({ "type": "system", "subtype": "init", "skills": ["dataviz", "doctor", "ship"], "terminal_slash_commands": ["doctor"] });
+    now.hear(&init);
+    assert!(now.relisted);
+    assert_eq!(names(&now), ["ship", "dataviz"]);
+    let listed = now.listed();
+    let shown: Vec<_> = listed.as_array().unwrap().iter().filter(|one| one["builtin"] == false).collect();
+    assert_eq!(shown.len(), 2, "the file for later lists has the same: {listed}");
+}

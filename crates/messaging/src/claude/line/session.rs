@@ -138,7 +138,8 @@ impl Session {
             session.why(why)
         })?;
         held(&session.now).begins(&said);
-        if let Err(e) = note_commands(data, id, &said["commands"]) {
+        let listed = held(&session.now).listed();
+        if let Err(e) = note_commands(data, id, &listed) {
             eprintln!("agentmind: the commands of a session were not noted: {e}");
         }
         Ok(session)
@@ -164,6 +165,11 @@ impl Session {
         let before = (now.turn.is_some(), now.asks(), now.answered);
         if let Some(answer) = now.hear(row) {
             self.pipe.write(&answer);
+        }
+        if std::mem::take(&mut now.relisted)
+            && let Err(e) = note_commands(&self.data, &self.id, &now.listed())
+        {
+            eprintln!("agentmind: the commands of a session were not noted: {e}");
         }
         let after = (now.turn.is_some(), now.asks(), now.answered);
         if before != after {
