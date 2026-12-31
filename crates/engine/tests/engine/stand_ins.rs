@@ -18,12 +18,13 @@ agents) cat "$FAKE/claude-agents" ;;
 esac
 "#;
 
-/// It answers each message at once, and writes that down. A task runs in its app server, which ends after one turn. The
-/// size of what it got keeps the times apart.
+/// It answers each message at once, and writes that down. A task runs in its app server, which ends after one turn. A
+/// count of what it wrote down keeps the times apart: two messages of one second at the same time count as one.
 const CODEX: &str = r#"#!/bin/sh
 write_down() {
   text=$(printf %s "$2" | sed 's/["\\]/\\&/g' | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
-  at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-got"))Z
+  printf . >> "$FAKE/codex-times"
+  at=$(date -u +%Y-%m-%dT%H:%M:%S).$(printf %09d $(wc -c < "$FAKE/codex-times"))Z
   for file in "$FAKE"/*codex/sessions/2026/01/02/rollout-*"$1.jsonl"; do
     {
       printf '{"type":"event_msg","timestamp":"%s","payload":{"type":"task_started"}}\n' "$at"
