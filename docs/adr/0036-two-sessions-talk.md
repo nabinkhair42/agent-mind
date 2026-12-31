@@ -18,7 +18,7 @@ So a question and a piece of work each begin an **exchange** with a number that 
 Words of another agent approve nothing, answer no permission question, and never count as typed by the person.
 
 - Only the two sessions write in an exchange. The command knows its own session from the variables in [Working with the agents](../between-sessions.md#which-session-calls), and refuses when it does not. A message from another device is compared with the exchange here: its device, its session and who began.
-- **A session that works without checks gets no work of another agent.** Words in its turn would run without anybody looking. But it may ask, tell and reply, since that only sends words, which `tell` could do before, and it hears the answers in its own exchanges ([decision 0050](0050-a-session-without-checks-hears-what-it-began.md)). A control room gets work too ([decision 0038](0038-the-control-room.md)).
+- **A session that works without checks gets no work of another agent.** Words in its turn would run without anybody looking. But it may ask, tell and reply, since that only sends words, which `tell` could do before, and it hears the answers in its own exchanges ([decision 0050](0050-a-session-without-checks-hears-what-it-began.md)). A control room gets work too ([decision 0038](0038-the-control-room.md)), and so does one that the person named with @ in a message to the session that writes ([decision 0052](0052-a-session-named-with-at.md)).
 - A teammate's messages wait until the session is free, and are signed twice as before.
 
 ## Considered options

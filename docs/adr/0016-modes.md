@@ -9,7 +9,7 @@ The prompt box offers the modes that an agent takes from outside, under the agen
 - While it works without checks, what a teammate or another agent (`agentmind tell`) writes to it is refused: their words would run without anybody looking.
 - AgentMind never changes the provider's settings to make it possible. Where the provider refuses, the window says what the person can do.
 
-**Added on 29 December 2026.** The person can make one session the control room of their others, and its work goes also into a session without checks: [decision 0038](0038-the-control-room.md). For all other agents the rule above stays.
+**Added on 29 December 2026.** The person can make one session the control room of their others, and its work goes also into a session without checks: [decision 0038](0038-the-control-room.md). For all other agents the rule above stays, except for one that the person named with @ in a message to the agent that writes ([decision 0052](0052-a-session-named-with-at.md), 31 December 2026).
 
 **Added on 28 December 2026.** A mode that waits for the next message shows on all devices of the same person ([decision 0031](0031-one-choice-on-all-devices.md)). One without checks was still turned on after a question, on the device where the person chose it. On the others it stands in red, a click on another mode takes it back, and it does not outlast a restart of the device with the session.
 

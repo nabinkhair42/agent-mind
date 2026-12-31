@@ -2,7 +2,7 @@
 
 For whoever touches the commands `ask`, `tell`, `tasks`, `reply`, `read`, `sessions`, `start`, `mode`, `model`, `stop`, `archive` and `wish`, the MCP server, the text behind a `#`, or the tabs Talks and Side chat. `agentmind help` lists the commands, and `crates/graph/src/mcp.rs` the same as tools.
 
-Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [without checks](adr/0050-a-session-without-checks-hears-what-it-began.md), [wishes](adr/0041-wishes-of-a-session.md), [suggested tasks](adr/0042-suggested-tasks.md).
+Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two sessions talk](adr/0036-two-sessions-talk.md), [the control room](adr/0038-the-control-room.md), [an agent starts a session](adr/0039-an-agent-starts-a-session.md), [without checks](adr/0050-a-session-without-checks-hears-what-it-began.md), [named with @](adr/0052-a-session-named-with-at.md), [wishes](adr/0041-wishes-of-a-session.md), [suggested tasks](adr/0042-suggested-tasks.md).
 
 ## Which words go where
 
@@ -18,7 +18,7 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 
 **The running turn takes the words of another session** in Claude Code (with the add-on or run by AgentMind), Codex (in its shared server or run by AgentMind), OpenCode, Copilot in VS Code, and Antigravity, Kiro and Grok Build that AgentMind runs. Copilot in a terminal takes them when its hello offers steering. In Cursor and in a Codex program of its own they stand first in the queue. [What a control room can do with each provider](adr/0038-the-control-room.md#what-it-can-do-with-each-provider).
 
-**A session without checks takes no work of another agent**, only of its control room. It hears all answers in the exchanges that it began, and all that AgentMind says. Work that it refuses is not shown on its page, and the agent that gave it hears why.
+**A session without checks takes no work of another agent**, only of its control room, and of a session whose person picked it with @ in their newest message to that session ([decision 0052](adr/0052-a-session-named-with-at.md)). Not yet on another device. It hears all answers in the exchanges that it began, and all that AgentMind says. Work that it refuses is not shown on its page, and the agent that gave it hears why.
 
 **`tell` sends nothing to an account at its limit**, and says at once until when. It never chooses another account. Claude Code and Codex tell the limits of the whole account. With every other provider only the session that was refused is known, and mostly without a time. Neither is known of a session on another device, so there the words go. While there is money left beside the subscription, a full window refuses nothing.
 
