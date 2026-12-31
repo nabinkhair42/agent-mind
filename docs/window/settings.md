@@ -43,14 +43,15 @@ The most important page: people connect, name and remove their computers here.
 - **Keyboard shortcuts:** a click on the keys records new ones, and Backspace leaves none. Keys that another feature has, that a text box needs or that belong to the system are refused.
 - **Import:** what came from each agent, which files could not be read and why, and where the data is. Each agent has a switch: on reads it at once, as "Import again" does; off reads nothing new of it, keeps what was imported, and the row says so. It asks nothing, because nothing is lost ([decision 0049](../adr/0049-ask-before-the-import.md)).
 
+- **Archived sessions:** the latest first, with Unarchive.
+- **Diagnostics:** what AgentMind did for each session, the problems first. It holds no words of a conversation, a command or a file. "Copy report" leaves out titles, folders and names.
+
 ## The question before the import
 
 - **Before anything is read,** one question over the board: "Import your sessions?", one line on what happens, and a row for each agent that is found here, with its mark, its name, quietly how many sessions from which folder, and a switch, all on. The button says what it does, "Import from 2 agents", and is dimmed with all off. "Not now" and Escape read none. Until the answer the board says "Nothing imported yet".
 - **Who had a graph before** gets it once as "Keep importing your sessions?" with "Keep". Until then everything is read as before, and Escape answers nothing.
-- It comes before "What is new", and never over a waiting question of an agent.
+- Until the first answer the window starts no program of an agent, neither to look for it nor for its models, unless the person opens New task. "What is new" waits for the question and comes right after it, never over a waiting question of an agent.
 - An agent that appears later is off, with a toast once: "Cursor is new on this computer", and "Import".
-- **Archived sessions:** the latest first, with Unarchive.
-- **Diagnostics:** what AgentMind did for each session, the problems first. It holds no words of a conversation, a command or a file. "Copy report" leaves out titles, folders and names.
 
 ## The window for updates
 

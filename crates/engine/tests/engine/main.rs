@@ -11,12 +11,6 @@ use agentmind_engine::app::App;
 use agentmind_engine::graph::{Paused, Place, Session, SubAgentState};
 use agentmind_engine::{Folders, Network};
 use stand_ins::{install, local};
-
-/// As the person does in the question at the first start: every agent may be read.
-fn say_yes(folders: &Folders) {
-    let all = agentmind_engine::graph::Agent::ALL;
-    agentmind_engine::import::answer(&Store::open(&folders.graph()).unwrap().conn, &all, &all).unwrap();
-}
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -25,6 +19,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use together::Ben;
+
+/// As the person does in the question at the first start: every agent may be read.
+fn say_yes(folders: &Folders) {
+    let all = agentmind_engine::graph::Agent::ALL;
+    agentmind_engine::import::answer(&Store::open(&folders.graph()).unwrap().conn, &all, &all).unwrap();
+}
 
 const ASKS: &str = "11111111-1111-1111-1111-111111111111";
 const OPEN: &str = "22222222-2222-2222-2222-222222222222";
