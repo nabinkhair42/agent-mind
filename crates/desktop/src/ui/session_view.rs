@@ -411,7 +411,7 @@ impl SessionView {
             c.blocks(blocked, cx);
         });
         let pending = self.composer.update(cx, |c, cx| c.arrange(asked.as_deref(), cx));
-        let working = self.shared.busy.borrow().line(&self.session, now());
+        let working = self.shared.busy.borrow().line(&self.session, ended, now());
         // The agent has it, so its record shows it soon.
         let taken = pending.iter().any(|p| p.taken || p.goes_on.is_some());
         let lively = !pending.is_empty() || working.is_some();

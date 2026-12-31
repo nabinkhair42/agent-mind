@@ -20,9 +20,10 @@ impl Working {
     }
 
     /// "Working · 12 s". None while it does not work or waits for the person, and without a time: the page says "Working"
-    /// above already.
-    pub fn line(&self, session: &Session, now: i64) -> Option<String> {
-        let since = self.since.get(&session.id).copied().flatten().filter(|_| session.state == State::Working)?;
+    /// above already. None too once the page saw the turn `ended`, which the list can say seconds later.
+    pub fn line(&self, session: &Session, ended: bool, now: i64) -> Option<String> {
+        let works = !ended && session.state == State::Working;
+        let since = self.since.get(&session.id).copied().flatten().filter(|_| works)?;
         Some(format!("Working · {}", words::lasts((now - since).max(0))))
     }
 }
@@ -37,7 +38,7 @@ mod tests {
         let (mut working, of) = (Working::default(), |state| session("a", 0, state));
         let mut see = |state, now| {
             working.see(&[Arc::new(of(state))], now);
-            working.line(&of(state), now)
+            working.line(&of(state), false, now)
         };
         assert_eq!([see(State::Looking, 0), see(State::Working, 5)], [None, None], "it worked before anybody asked");
         assert_eq!(see(State::Ready, 6), None);
@@ -45,6 +46,7 @@ mod tests {
             [see(State::Working, 10), see(State::Working, 22), see(State::Working, 300)].map(Option::unwrap),
             ["Working · 0 s", "Working · 12 s", "Working · 4 min"]
         );
-        assert_eq!(working.line(&Session { ..of(State::NeedsYou) }, 300), None);
+        assert_eq!(working.line(&of(State::NeedsYou), false, 300), None);
+        assert_eq!(working.line(&of(State::Working), true, 300), None, "nothing below a complete answer");
     }
 }
