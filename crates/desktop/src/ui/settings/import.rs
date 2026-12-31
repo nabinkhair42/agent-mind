@@ -155,6 +155,7 @@ impl Imports {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_right()
                 .text_color(quiet)
                 .font_features(theme::numbers())
                 .child(about);
