@@ -534,11 +534,14 @@ impl Claimed {
 /// a later message never overtakes an earlier one.
 pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     let next = take(store, session, &next(), "'sending', 'given'", "now")?;
-    // The turn that the person meant is over.
-    store.conn.execute(
-        "UPDATE follow_up SET now = NULL WHERE session = ?1 AND status IN ('waiting', 'sending') AND now = 1",
-        [session],
-    )?;
+    // The turn that the person meant is over. Without a row the one before it has not started yet, and that turn can
+    // still begin, so "send now" stands.
+    if next.is_some() {
+        store.conn.execute(
+            "UPDATE follow_up SET now = NULL WHERE session = ?1 AND status IN ('waiting', 'sending') AND now = 1",
+            [session],
+        )?;
+    }
     Ok(next.map(|next| Claimed { now: false, ..next }))
 }
 

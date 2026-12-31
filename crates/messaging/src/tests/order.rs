@@ -426,3 +426,22 @@ fn a_failure_that_arrived_after_all_lifts_the_stop_that_it_caused_and_no_other()
     round(1);
     assert_eq!((turns::went_on(&store.conn, "a").unwrap(), turns::went_on(&store.conn, "b").unwrap()), (true, false));
 }
+
+#[test]
+fn send_now_stands_while_the_one_before_it_has_not_started_yet() {
+    let store = memory();
+    let went = RefCell::new(Vec::new());
+    let send = |_: &LiveSession, followup: &Claimed| {
+        went.borrow_mut().push(followup.text.clone());
+        Ok(())
+    };
+    enqueue(&store, "a", "one").unwrap();
+    assert_eq!(deliver_to(&store, &[live("a", None)], send).unwrap(), 1);
+    let two = enqueue(&store, "a", "two").unwrap();
+    send_now(&store, "a", two).unwrap();
+    // Its agent took "one" but does not say that it is busy yet, so nothing can be claimed in between.
+    assert_eq!(deliver_to(&store, &[live("a", None)], send).unwrap(), 0);
+    let busy = LiveSession { joins: true, ..live("a", Some(true)) };
+    assert_eq!(deliver_to(&store, &[busy], send).unwrap(), 1);
+    assert_eq!(went.into_inner(), ["one", "two"]);
+}
