@@ -271,6 +271,38 @@ fn a_session_that_the_new_account_cannot_read_offers_a_quote(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_folder_without_its_yes_is_trusted_only_on_its_own_device(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-trust-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let session = |computer: Option<&str>| Session {
+        agent: Some(Agent::Claude),
+        computer: computer.map(String::from),
+        folder: Some(data.join("shop")),
+        id: "session:a".into(),
+        state: State::Ready,
+        ..Session::default()
+    };
+    let failed = Followup {
+        id: 1,
+        text: "hi".into(),
+        failed: Some(Blocked::FolderNotTrusted.to_string()),
+        ..Followup::default()
+    };
+    let (composer, cx) = resting(&data, session(None), cx);
+    for (computer, trust) in [(None, 1), (Some("Studio"), 0)] {
+        composer.update(cx, |composer, cx| {
+            composer.session = Some(Arc::new(session(computer)));
+            composer.queue = vec![failed.clone()];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let found = cx.update(|window, _| ["trust", "again"].map(|id| window.find_all(id).len()));
+        assert_eq!(found, [trust, 1 - trust], "{computer:?}");
+    }
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
 fn what_waits_or_failed_shows_its_pictures(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-small-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();

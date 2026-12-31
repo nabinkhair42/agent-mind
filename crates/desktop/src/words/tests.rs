@@ -170,6 +170,18 @@ fn waiting() -> Followup {
 }
 
 #[test]
+fn a_folder_of_another_device_is_trusted_there() {
+    let why = format!("Studio: {}", Blocked::FolderNotTrusted);
+    assert_eq!(
+        trust_there(&why, "Studio", "send this again").as_deref(),
+        Some(
+            "Claude Code does not trust this folder on Studio yet. Trust it in AgentMind there, then send this again."
+        )
+    );
+    assert_eq!(trust_there(&Blocked::FolderGone.to_string(), "Studio", "send this again"), None);
+}
+
+#[test]
 fn a_reason_is_a_few_words_long() {
     let short = |why: Blocked| brief(&why.to_string());
     assert_eq!(

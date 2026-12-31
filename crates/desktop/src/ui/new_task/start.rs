@@ -1,16 +1,32 @@
 use super::{DRAFT, Ended, NewTask, PATIENCE, Stage};
-use crate::ui::now;
+use crate::ui::{now, parts};
 use agentmind_desktop::app::{App as Backend, HERE, RUNNING, Reply, Wish};
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::task::{self, ALONE, NO_PROJECT};
 use agentmind_desktop::{wishes, words};
 use gpui_kit::*;
+use std::path::PathBuf;
 
 fn runs(started: &Reply<String>) -> bool {
     started.as_ref().map_or_else(|e| e.contains(RUNNING), |_| true)
 }
 
 impl NewTask {
+    /// Only a click of the person opens it, and the keyboard begins on Cancel.
+    pub(super) fn ask_to_trust(&self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, backend) = (cx.weak_entity(), self.shared.backend.clone());
+        let about = words::trusting(&folder);
+        parts::asking("Trust this folder?", about, "Trust and start").open(window, cx, move |window, cx| {
+            let (backend, folder, this) = (backend.clone(), folder.clone(), this.clone());
+            let trusted = cx.background_spawn(async move { backend.trust_folder(&folder) });
+            window.spawn(cx, async move |cx| {
+                trusted.await?;
+                let _ = this.update_in(cx, |this, window, cx| this.start(window, cx));
+                Ok(())
+            })
+        });
+    }
+
     pub(super) fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready(cx) {
             return;

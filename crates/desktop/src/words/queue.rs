@@ -427,6 +427,19 @@ pub fn brief(why: &str) -> String {
     }
 }
 
+/// What the person says yes to in "Trust folder".
+pub fn trusting(folder: &std::path::Path) -> String {
+    let folder = shown_path(&folder.to_string_lossy());
+    format!("Claude Code can then run what the settings of the project in {folder} hold: hooks, servers and commands.")
+}
+
+/// Only the device of the folder takes the yes. `then` is what the person does after it.
+pub fn trust_there(why: &str, device: &str, then: &str) -> Option<String> {
+    why.ends_with(&Blocked::FolderNotTrusted.to_string()).then(|| {
+        format!("Claude Code does not trust this folder on {device} yet. Trust it in AgentMind there, then {then}.")
+    })
+}
+
 pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
     let (who, online) = (who(session), session.state != State::Elsewhere);
     let says = match (followup.given, &followup.to) {

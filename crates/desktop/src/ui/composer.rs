@@ -18,8 +18,8 @@ use asking::Asking;
 pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::{NAMES, add_on};
-pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, tipped, writing};
-use pieces::{hint, outside, small_button};
+pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, small_button, tipped, writing};
+use pieces::{hint, outside};
 use queue::Lift;
 
 use super::in_context::InContext;

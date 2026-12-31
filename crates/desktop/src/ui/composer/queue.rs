@@ -152,7 +152,9 @@ impl Composer {
         });
         let refusal = followup.failed.as_deref().map(|why| {
             let open = self.session.as_ref().and_then(|session| words::elsewhere(why, session));
-            open.unwrap_or_else(|| words::refusal(why))
+            let device = self.session.as_ref().and_then(|session| session.computer.as_deref());
+            let there = device.and_then(|device| words::trust_there(why, device, "send this again"));
+            open.unwrap_or_else(|| words::refusal(there.as_deref().unwrap_or(why)))
         });
         let label = {
             let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
@@ -263,7 +265,14 @@ impl Composer {
                 .disabled(self.is_busy())
                 .on_click(cx.listener(move |this, _, window, cx| this.send_there(id, window, cx)))
         });
-        let again = (followup.failed.is_some() && come.is_none() && there.is_none()).then(|| {
+        // Only for a folder of this device: another one takes no yes from here.
+        let folder = self.session.as_ref().filter(|session| session.computer.is_none()).and_then(|s| s.folder.clone());
+        let trust = folder.filter(|_| named == Some(Blocked::FolderNotTrusted)).map(|folder| {
+            small_button("trust", "Trust folder", cx)
+                .disabled(self.is_busy())
+                .on_click(cx.listener(move |this, _, window, cx| this.ask_to_trust(id, folder.clone(), window, cx)))
+        });
+        let again = (followup.failed.is_some() && come.is_none() && there.is_none() && trust.is_none()).then(|| {
             parts::starts(small_button("again", "Send again", cx), assets::IconName::RefreshCw, self.runs(id))
                 .disabled(self.is_busy() && !self.runs(id))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_again(id, window, cx)))
@@ -301,6 +310,7 @@ impl Composer {
             .children(there)
             .children(come)
             .children(quote)
+            .children(trust)
             .children(again)
             .children(self.join(followup, cx))
             .children(no_edit)

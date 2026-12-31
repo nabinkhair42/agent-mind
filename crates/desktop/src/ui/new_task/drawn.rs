@@ -2,13 +2,13 @@
 
 use super::super::agent_menu::AgentMenu;
 use super::super::composer::chooser::{Before, Target, add_button, boxed, page, pictures_row, with_before, with_list};
-use super::super::composer::{field, known, quiet_line, refused, send_button, shelf, tipped, writing};
+use super::super::composer::{field, known, quiet_line, refused, send_button, shelf, small_button, tipped, writing};
 use super::super::picker::Picker;
 use super::super::session_menu::{self, What};
 use super::super::{icons, parts, secret};
 use super::{DRAFT, NewTask, Stage};
 use crate::theme;
-use agentmind_desktop::app::HERE;
+use agentmind_desktop::app::{Blocked, HERE};
 use agentmind_desktop::task::{self, ALONE};
 use agentmind_desktop::wishes;
 use agentmind_desktop::words::{self, Notice};
@@ -155,7 +155,18 @@ impl Render for NewTask {
             Err(why) => {
                 let here = self.at(cx).is_some_and(|computer| computer.id == HERE);
                 let folder = self.folder(cx).filter(|_| here).map(|folder| PathBuf::from(&folder.path));
-                refused(why.clone(), folder, None, cx).into_any_element()
+                // Only for a folder of this device: another one takes no yes from here.
+                let trust =
+                    folder.clone().filter(|_| Blocked::named(why) == Some(Blocked::FolderNotTrusted)).map(|folder| {
+                        small_button("trust", "Trust folder", cx)
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.ask_to_trust(folder.clone(), window, cx)),
+                            )
+                            .into_any_element()
+                    });
+                let there =
+                    self.at(cx).filter(|_| !here).and_then(|at| words::trust_there(why, &at.name, "start it again"));
+                refused(there.unwrap_or_else(|| why.clone()), folder, trust, cx).into_any_element()
             }
         });
         let say = |whole: &String| Notice { short: words::brief(whole), whole: whole.clone(), step: None };

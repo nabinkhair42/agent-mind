@@ -8,6 +8,7 @@ use agentmind_desktop::{queue, task, wishes, words};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -297,6 +298,21 @@ impl Composer {
             |_| {},
         );
         self.pressed = followup;
+    }
+
+    /// Only a click of the person opens it, and the keyboard begins on Cancel.
+    pub(super) fn ask_to_trust(&self, followup: i64, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, backend) = (cx.weak_entity(), self.shared.backend.clone());
+        let about = words::trusting(&folder);
+        parts::asking("Trust this folder?", about, "Trust and send").open(window, cx, move |window, cx| {
+            let (backend, folder, this) = (backend.clone(), folder.clone(), this.clone());
+            let trusted = cx.background_spawn(async move { backend.trust_folder(&folder) });
+            window.spawn(cx, async move |cx| {
+                trusted.await?;
+                let _ = this.update_in(cx, |this, window, cx| this.send_again(followup, window, cx));
+                Ok(())
+            })
+        });
     }
 
     pub(super) fn send_now(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
