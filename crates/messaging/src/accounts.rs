@@ -331,7 +331,7 @@ mod tests {
     fn walk(folder: &Path) -> Vec<(PathBuf, u64)> {
         let mut all = Vec::new();
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let meta = entry.path().symlink_metadata().unwrap();
+            let Ok(meta) = entry.path().symlink_metadata() else { continue };
             all.push((entry.path(), meta.len()));
             if meta.is_dir() {
                 all.extend(walk(&entry.path()));

@@ -152,10 +152,10 @@ A second account is another folder in `CLAUDE_CONFIG_DIR` ([decision 0029](../ad
 - **Never set the variable for the usual account.** Claude Code then looks for [another entry in the keychain](https://github.com/anthropics/claude-code/issues/92252) (a user's report).
 - `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` beat the login of every folder. So do [Bedrock, Vertex and Foundry](https://code.claude.com/docs/en/authentication#authentication-precedence).
 - For a key `claude auth status --json` says `"authMethod": "api_key"` and no address, and for a token in a variable only `oauth_token` (tried with a made-up key).
-- Since [2.1.347](https://code.claude.com/docs/en/memory) an added account can miss the personal `CLAUDE.md` and rules of the usual one.
+- Since [2.1.347](https://code.claude.com/docs/en/memory) an added account can miss the personal `CLAUDE.md` and rules of the usual one. **No documented setting shares skills, commands, agents, output styles or memory between two folders**: [`CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/en/env-vars) moves all of them, `--add-dir` reads only `.claude/` below a project folder, and personal skills lie in the config folder ([skills](https://code.claude.com/docs/en/skills)). So the folder of an added account gets a link for each of these entries of the usual one ([decision 0050](../adr/0050-the-persons-own-under-every-account.md)). Not tried with the real program.
 - **Another account goes on with the same session** ([decision 0033](../adr/0033-the-same-session-under-another-account.md)): `CLAUDE_CONFIG_DIR=<its folder> claude -p --resume <path of the transcript>`. Tried with two made-up logins:
   - The original file is written, sub-agents beside it, and the first account finds every message. By the id alone the second account finds nothing.
-  - Settings and skills are those of the second account. The model stays.
+  - Settings and plugins are those of the second account, the person's own skills and instructions those of both. The model stays.
   - **Claude Code lists a session only in the folder whose login runs it.** So AgentMind asks all folders, or two programs could write into one session.
   - [In another account the API leaves out earlier thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking), without an error (documentation).
   - Do not link the folder or the file: the program refuses a transcript that is a link.

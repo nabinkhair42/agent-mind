@@ -53,7 +53,7 @@ One small button with the same words wherever only the program that has the sess
 
 ## Lists, chips and pictures
 
-- `@` opens files and folders, `#` other sessions, `/` the commands and skills that work from here. `+` opens the same lists. **They have only rows**: no heading, and beside a name only what tells two apart. Two of our own stand there too and never go to the agent: `/wish` puts the words on the [wish list](right-panel.md#wishes) of this session, and `/btw` asks in the [Side chat](right-panel.md#side-chat).
+- `@` opens files and folders, `#` other sessions, `/` the commands and skills that work from here, the person's own first and those of the account that the session or the task has. `+` opens the same lists. **They have only rows**: no heading, and beside a name only what tells two apart. Two of our own stand there too and never go to the agent: `/wish` puts the words on the [wish list](right-panel.md#wishes) of this session, and `/btw` asks in the [Side chat](right-panel.md#side-chat).
 - **A sign counts only when it was typed just now where a word begins.** `and/or`, `#123`, a color, `C#` and a pasted text open nothing. The list closes when nothing fits, and then Enter sends as always. Escape closes it.
 - What was chosen is a chip that counts as one letter. The agent gets plain text.
 - Markdown and code have their look while they are written, and the signs stay visible. Pasted code gets fences when it is surely code, and one undo takes them away.
