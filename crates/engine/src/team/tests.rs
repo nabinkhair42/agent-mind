@@ -29,7 +29,7 @@ fn a_worktree_there_is_known_also_when_that_computer_is_offline() {
     std::fs::write(main.join(".git/worktrees/tree/HEAD"), "ref: refs/heads/fix/cart\n").unwrap();
     let sources =
         [("a", tree.clone()), ("b", tree), ("c", main)].map(|(id, folder)| (own(id), (Agent::Claude, folder)));
-    let live = Live { worktrees: graph::worktrees(&sources.into()), ..Live::default() };
+    let live = Live { worktrees: graph::worktrees(&sources.into()), version: "0.9.1".into(), ..Live::default() };
     let store = Store::open(std::path::Path::new(":memory:")).unwrap();
     note_open(
         &store,
@@ -130,4 +130,23 @@ fn what_was_open_there_stays_noted_until_all_agents_there_have_answered() {
     assert_eq!(open(&["a"], &[]).unwrap(), "a");
     assert_eq!(open(&["b"], &["codex"]).unwrap(), "a b");
     assert_eq!(open(&["b"], &[]).unwrap(), "b");
+}
+
+#[test]
+fn who_began_a_session_there_is_known_here_also_when_that_computer_is_offline() {
+    let by = |by: &str, on: Option<&str>| sync::Began { by: by.into(), on: on.map(String::from) };
+    let began =
+        [("a", by("lead", None)), ("b", by("lead", Some("cy"))), ("c", by("lead", Some("me"))), ("d", by("-x", None))];
+    let live =
+        Live { began: began.map(|(own, by)| (own.to_string(), by)).into(), version: "0.9.1".into(), ..Live::default() };
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    note_open(&store, &ben(live), &mut HashMap::new());
+    note_open(&store, &ben(Live::default()), &mut HashMap::new());
+    assert_eq!(began_on(&store, "ben").len(), 3, "a Live that has not come yet keeps what was said");
+    let computers = HashMap::from([(1, ("ben".to_string(), "Ben".to_string())), (2, ("cy".into(), "Cy".into()))]);
+    let kept = began_on(&store, "ben");
+    let here = |own: &str| began_here(&kept, 1, own, &computers);
+    assert_eq!(here("a").as_deref(), Some("session:@1/lead"), "on the same device");
+    assert_eq!(here("b").as_deref(), Some("session:@2/lead"), "on a third one");
+    assert_eq!([here("c"), here("d"), here("e")], [None, None, None], "this one, a wrong id, and an unknown session");
 }

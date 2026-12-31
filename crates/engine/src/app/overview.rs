@@ -7,14 +7,14 @@ use super::{App, Followup, HERE, Reply, SessionMarks, hide, text};
 use crate::graph::{self, Agent, Coming, Paused, Session, Starter, State, Waits, Worktree};
 use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
-use crate::team::{last_open_on, system_of, worktrees_on};
+use crate::team::{began_here, began_on, last_open_on, system_of, worktrees_on};
 use crate::worktrees;
 use agentmind::pictures;
 use agentmind::store::{Store, Waiting, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
 use agentmind_messaging::{self as messaging, Approval, Blocked, facts::GoesOn};
-use agentmind_sync::{Link, LiveSession, Near, Wants};
+use agentmind_sync::{Began, Link, LiveSession, Near, Wants};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -75,6 +75,7 @@ impl App {
             removed: &removed,
             last_open: HashMap::new(),
             worktrees: HashMap::new(),
+            began: HashMap::new(),
             systems: HashMap::new(),
         };
         // Many sessions share a few folders.
@@ -84,16 +85,13 @@ impl App {
         let mut leads = store.leads().map_err(text)?;
         let always = messaging::always(&store).map_err(text)?;
         let starters = messaging::starters(&store).map_err(text)?;
-        let titles: HashMap<_, _> = if starters.is_empty() {
-            HashMap::new()
-        } else {
-            sessions.iter().map(|session| (session.id.clone(), session.title.clone())).collect()
-        };
+        // A starter that is not here, or not shown, is none, so never a wrong one.
+        let titles: HashMap<_, _> =
+            sessions.iter().map(|session| (session.id.clone(), session.title.clone())).collect();
         for session in &mut sessions {
             session.lead = leads.remove(&session.id);
-            session.started_by = starters
-                .get(&session.id)
-                .and_then(|id| Some(Starter { id: id.clone(), title: titles.get(id)?.clone() }));
+            let by = starters.get(&session.id).cloned().or_else(|| teammates.began(&session.id));
+            session.started_by = by.and_then(|id| Some(Starter { title: titles.get(&id)?.clone(), id }));
             session.starts |= always.contains(session.id.trim_start_matches("session:"));
             if let Some(tree) = &mut session.worktree {
                 tree.ours = self.made(&tree.root);
@@ -283,10 +281,19 @@ struct Teammates<'a> {
     removed: &'a [String],
     last_open: HashMap<&'a str, Option<BTreeMap<String, Option<String>>>>,
     worktrees: HashMap<&'a str, BTreeMap<String, Option<String>>>,
+    began: HashMap<&'a str, BTreeMap<String, Began>>,
     systems: HashMap<&'a str, Option<String>>,
 }
 
 impl<'a> Teammates<'a> {
+    fn began(&mut self, session: &str) -> Option<String> {
+        let (n, own) = session.strip_prefix("session:@")?.split_once('/')?;
+        let n = n.parse().ok()?;
+        let (computer, _) = self.computers.get(&n)?;
+        let began = self.began.entry(computer).or_insert_with(|| began_on(self.store, computer));
+        began_here(began, n, own, self.computers)
+    }
+
     fn describe(&mut self, session: &mut Session, open: Option<&LiveSession>) -> Asked {
         let found = from_computer(&session.id).and_then(|n| self.computers.get(&n));
         let Some((computer, name)) = found else { return Asked::Away };

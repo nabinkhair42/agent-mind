@@ -28,7 +28,7 @@ From the top: New task, Search, Board, the pinned projects, the other projects, 
 - **Below a control room** only those that are open stand, and the finished ones fold into one row: "9 done". A click shows them, and its archive button archives all of them that may go, with an Undo in the toast.
 - When the first one is archived, deleted or not known here, each is a normal row again. A pinned one leaves its parent and stands with the pins of its own project, with its own below it.
 - A project whose sessions all stand elsewhere keeps its folder, after the others.
-- The sessions of another device stand alone, because that device does not say who began them.
+- The sessions of another device stand below the one that began them, as that device says, also while it is offline. What this device knows itself counts first. A starter on a third device stands there when that one is connected here; one on this device is known here anyway. From an AgentMind before 0.9.1 they stand alone.
 
 ## What a person does with a session
 

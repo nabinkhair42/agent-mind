@@ -27,6 +27,14 @@ pub type Pictures = Result<Vec<Option<Vec<u8>>>, String>;
 /// What an agent runs beside its work, the latest first, and what was printed by those that were asked for.
 pub type Behind = Vec<(Task, Option<Output>)>;
 
+/// The session that began one, by its id on its own device. `on` is that device, when it is not the one that says it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Began {
+    pub by: String,
+    #[serde(default)]
+    pub on: Option<String>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Live {
     /// Running sessions only.
@@ -60,6 +68,9 @@ pub struct Live {
     /// Its sessions that work in a linked worktree, each with the branch there. None is a commit without a branch.
     #[serde(default)]
     pub worktrees: BTreeMap<String, Option<String>>,
+    /// Its sessions that another session began, by their ids there. An older AgentMind does not say it.
+    #[serde(default)]
+    pub began: BTreeMap<String, Began>,
     /// The agents with which another computer can start a task there, beside Claude Code and Codex. An older
     /// AgentMind starts only these two.
     #[serde(default)]

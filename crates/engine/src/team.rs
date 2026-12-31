@@ -10,6 +10,7 @@ use crate::states::{Works, note_states};
 use crate::wanted::Starts;
 use crate::wishes::Told;
 use agentmind::attached::{self};
+use agentmind::models::is_id;
 use agentmind::secrets::clean;
 use agentmind::store::{Act, Store, held};
 use agentmind_messaging::{self as messaging, Outcome};
@@ -419,14 +420,15 @@ impl Drop for Theirs {
 /// By their ids there, each with why it took no follow-ups.
 type Open = BTreeMap<String, Option<String>>;
 
+const MOST_BEGAN: usize = 5000;
+
 /// Keeps what is open on a computer, its system, and which of its sessions are in a worktree, for when it is offline, also after a
 /// restart here. `noted` saves writing the same again.
 fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     let theirs = near.live.leads.as_deref().unwrap_or_default();
-    // Without a version it has not said anything yet.
-    if !near.live.version.is_empty()
-        && let Err(e) = store.hear_leads(&near.peer.id, theirs)
-    {
+    // Without a version it has not said anything yet, and an empty list would put the tree flat for a moment.
+    let said = !near.live.version.is_empty();
+    if said && let Err(e) = store.hear_leads(&near.peer.id, theirs) {
         eprintln!("agentmind: the control rooms of another device were not noted: {e}");
     }
     let now = near.live.sessions.iter().map(|s| (s.session.clone(), graph::refusal(s).as_deref().map(clean)));
@@ -438,7 +440,8 @@ fn note_open(store: &Store, near: &Near, noted: &mut HashMap<String, String>) {
     };
     for (what, now) in [
         ("open", open.and_then(|open| serde_json::to_string(&open).ok())),
-        ("worktrees", serde_json::to_string(&near.live.worktrees).ok()),
+        ("worktrees", serde_json::to_string(&near.live.worktrees).ok().filter(|_| said)),
+        ("began", serde_json::to_string(&heard_began(&near.live.began)).ok().filter(|_| said)),
         ("system", Some(near.live.system.clone().unwrap_or_default())),
     ] {
         let (key, Some(now)) = (format!("{what}:{}", near.peer.id), now) else { continue };
@@ -457,6 +460,36 @@ pub fn last_open_on(store: &Store, computer: &str) -> Option<Open> {
 pub fn worktrees_on(store: &Store, computer: &str) -> BTreeMap<String, Option<String>> {
     let noted = store.meta(&format!("worktrees:{computer}")).ok().flatten();
     noted.and_then(|noted| serde_json::from_str(&noted).ok()).unwrap_or_default()
+}
+
+/// What comes from there is untrusted, so valid ids only, and no more than a device has sessions.
+fn heard_began(theirs: &BTreeMap<String, sync::Began>) -> BTreeMap<&String, &sync::Began> {
+    let sound = |(own, began): &(&String, &sync::Began)| {
+        is_id(own) && is_id(&began.by) && began.on.as_deref().is_none_or(is_id)
+    };
+    theirs.iter().filter(sound).take(MOST_BEGAN).collect()
+}
+
+/// When it was last online, by its own ids, as `Live::began`.
+pub fn began_on(store: &Store, computer: &str) -> BTreeMap<String, sync::Began> {
+    let noted = store.meta(&format!("began:{computer}")).ok().flatten();
+    noted.and_then(|noted| serde_json::from_str(&noted).ok()).unwrap_or_default()
+}
+
+/// The session here, with `session:`, that began `own` of computer `n`, as that one said, also while it is offline.
+pub fn began_here(
+    began: &BTreeMap<String, sync::Began>,
+    n: i64,
+    own: &str,
+    computers: &HashMap<i64, (String, String)>,
+) -> Option<String> {
+    let began = began.get(own)?;
+    // One that began it on this device has no number here, and this device knows those itself.
+    let n = match &began.on {
+        None => n,
+        Some(on) => *computers.iter().find(|(_, (id, _))| id == on)?.0,
+    };
+    Some(format!("session:@{n}/{}", began.by))
 }
 
 /// Its operating system, as `Live::system`, when it was last online. None when it did not say it.

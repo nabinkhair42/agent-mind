@@ -3,7 +3,7 @@ mod calls;
 mod handler;
 
 pub use calls::Delivery;
-pub use handler::{Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Wants, Work};
+pub use handler::{Began, Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Wants, Work};
 
 use crate::contact::{cut, receive, why_closed};
 use crate::kept::{dropped, leave};

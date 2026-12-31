@@ -19,7 +19,8 @@ pub use files::{NEEDS_NEW, Opened, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{
-    Answered, Behind, Changed, Choices, Deed, Delivery, Fate, Handler, How, Live, LiveSession, Paused, Wants, Work,
+    Answered, Began, Behind, Changed, Choices, Deed, Delivery, Fate, Handler, How, Live, LiveSession, Paused, Wants,
+    Work,
 };
 pub use shells::{Grid, Printed, Program, Shown, Typed};
 
