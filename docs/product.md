@@ -54,6 +54,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - [Allow or deny](adr/0019-answer-a-question.md), [answer questions, approve plans, and allow for the session](adr/0026-more-answers.md).
 - See what Claude Code's auto mode blocked, and allow exactly that once. What the review of Codex denied is only shown.
 - [Continue here](adr/0034-continue-here.md): a session that is open in another program goes on in AgentMind once the person closed it there. "Let go" is the way back. Until then a message goes where it is open, [whichever login it has there](adr/0033-the-same-session-under-another-account.md). *Not tried with a real app.*
+- Trust a folder for Claude Code from the window, where a follow-up or a task fails without its yes. Only the person's click says it, on the device of the folder. *Not tried with a real Claude Code.*
 - After a stop, an error or used-up credit the queue waits. With a switch in General, sessions go on by themselves when credit is back. *Not tried with a real limit.*
 - A session whose agent took a message and gave no answer for five minutes says so.
 - Choose the model, the effort and the [mode](agents.md#modes), and see the choice on all of the person's devices.
