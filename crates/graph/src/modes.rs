@@ -78,6 +78,70 @@ const UNCHECKED: [Row; 6] = [
 const ASKS_NOTHING: &str = "Does everything without asking";
 pub const BYPASS: &str = "bypassPermissions";
 
+/// What a mode lets the agent do, from fewest rights to most. Edits and Auto are not compared: each falls back to Asks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Reads,
+    Asks,
+    Edits,
+    Auto,
+    Free,
+}
+
+/// For a switch to another provider (issue 100). OpenCode's are the person's own, and `dontAsk` works only with rules
+/// of the person, so they have none.
+const KINDS: [(Agent, &str, Kind); 31] = [
+    (Claude, "default", Kind::Asks),
+    (Claude, "acceptEdits", Kind::Edits),
+    (Claude, "plan", Kind::Reads),
+    (Claude, "auto", Kind::Auto),
+    (Claude, BYPASS, Kind::Free),
+    // Read only asks before every change (`on-request`), and Codex has no other one that does.
+    (Codex, "read-only", Kind::Reads),
+    (Codex, "workspace", Kind::Edits),
+    (Codex, "approve-for-me", Kind::Auto),
+    (Codex, "full-access", Kind::Free),
+    (Copilot, "interactive", Kind::Asks),
+    (Copilot, "plan", Kind::Reads),
+    (Copilot, "autopilot", Kind::Auto),
+    (Copilot, "allow-all", Kind::Free),
+    (Cursor, "agent", Kind::Asks),
+    (Cursor, "plan", Kind::Reads),
+    (Cursor, "ask", Kind::Reads),
+    (Grok, "default", Kind::Asks),
+    (Grok, "plan", Kind::Reads),
+    (Grok, "ask", Kind::Reads),
+    (Grok, "always-approve", Kind::Free),
+    (Antigravity, "default", Kind::Asks),
+    (Antigravity, "accept-edits", Kind::Edits),
+    (Antigravity, "auto", Kind::Auto),
+    (Antigravity, "plan", Kind::Reads),
+    (Antigravity, "always-proceed", Kind::Free),
+    // A specification is written and then carried out, so it is no mode that changes nothing.
+    (Kiro, "vibe", Kind::Asks),
+    (Kiro, "spec", Kind::Asks),
+    (Kiro, "quick-spec", Kind::Asks),
+    (Kiro, "bug-fix", Kind::Asks),
+    (Kiro, "plan", Kind::Reads),
+    (Kiro, "allow-all", Kind::Free),
+];
+
+/// The mode of `to` that means the same as `id` of `from`, and never one with more rights. Where it has none of that
+/// kind, the one that asks, and else one that only reads. None where nobody knows: then the agent decides.
+pub fn like(from: Agent, id: &str, to: Agent) -> Option<Mode> {
+    if from == to {
+        return known(to, id);
+    }
+    let (_, _, kind) = KINDS.iter().find(|(agent, one, _)| *agent == from && *one == id)?;
+    let tries: &[Kind] = match kind {
+        Kind::Reads => &[Kind::Reads],
+        Kind::Asks => &[Kind::Asks, Kind::Reads],
+        other => &[*other, Kind::Asks, Kind::Reads],
+    };
+    let of = |kind: &Kind| KINDS.iter().find(|(agent, _, one)| *agent == to && one == kind);
+    tries.iter().find_map(of).and_then(|(_, id, _)| known(to, id))
+}
+
 /// Known, so that a session can show it, and never offered: it works only with rules that the person wrote for it.
 const SHOWN: Row = Row { agent: Claude, id: "dontAsk", name: "Don't ask", about: "" };
 
@@ -152,6 +216,43 @@ mod tests {
                 && check(Kiro, Some("autonomous")).is_err(),
             "each agent has its own"
         );
+    }
+
+    #[test]
+    fn a_switch_takes_the_mode_that_means_the_same_and_never_more_rights() {
+        let agents = [Claude, Codex, Copilot, Cursor, Grok, Antigravity, Kiro];
+        let kind = |agent: Agent, id: &str| KINDS.iter().find(|(a, one, _)| *a == agent && *one == id).unwrap().2;
+        let rank = |kind: Kind| match kind {
+            Kind::Reads => 0,
+            Kind::Asks => 1,
+            Kind::Edits | Kind::Auto => 2,
+            Kind::Free => 3,
+        };
+        for (from, id, was) in KINDS {
+            assert!(known(from, id).is_some(), "{id} is a mode of its agent");
+            for to in agents {
+                let now = like(from, id, to).unwrap_or_else(|| panic!("{id} of {from:?} has one in {to:?}"));
+                let now = kind(to, &now.id);
+                assert!(rank(now) <= rank(was), "{id} of {from:?} gives {now:?} in {to:?}");
+                if was == Kind::Reads {
+                    assert_eq!(now, Kind::Reads, "{id} of {from:?} only reads in {to:?} too");
+                }
+            }
+        }
+        let id = |from: Agent, mode: &str, to: Agent| like(from, mode, to).map(|mode| mode.id);
+        assert_eq!(id(Claude, BYPASS, Codex).as_deref(), Some("full-access"));
+        assert_eq!(id(Claude, BYPASS, Cursor).as_deref(), Some("agent"), "Cursor has none without checks");
+        assert_eq!(id(Claude, "acceptEdits", Copilot).as_deref(), Some("interactive"));
+        assert_eq!(id(Claude, "default", Codex).as_deref(), Some("read-only"));
+        assert_eq!(id(Kiro, "spec", Kiro).as_deref(), Some("spec"));
+        assert_eq!(id(Claude, "dontAsk", Codex), None);
+        // There and back.
+        for (from, mode, to) in
+            [(Claude, BYPASS, Codex), (Claude, "acceptEdits", Antigravity), (Codex, "read-only", Grok)]
+        {
+            let there = id(from, mode, to).unwrap();
+            assert_eq!(id(to, &there, from).as_deref(), Some(mode));
+        }
     }
 
     #[test]
