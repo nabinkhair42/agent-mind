@@ -36,7 +36,7 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     })?;
     let next = loop {
         match if busy { claim_now(store, session)? } else { claim(store, session)? } {
-            Some(c) if !c.by_person() && !c.pushed && works_free(store, session)? => {
+            Some(c) if !c.may_go_free() && works_free(store, session)? => {
                 set_status(store, session, c.id, &format!("failed: {}", free::KEPT))?
             }
             Some(c) if let Err(why) = lead::may_choose(store, session, &c) => {

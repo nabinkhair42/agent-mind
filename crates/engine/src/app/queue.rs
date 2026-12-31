@@ -54,6 +54,12 @@ impl App {
     /// stays in the queue until that computer says that the agent has it, or why not. From this one on the session
     /// works with the `choice`, one of `session_models`, or the follow-up fails.
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
+        self.send_named(session, message, &[], choice)
+    }
+
+    /// `names` are the sessions that the person picked with @ in it. The session may then write to them (ADR 0052), and
+    /// not yet when it is on another device.
+    pub fn send_named(&self, session: &str, message: &str, names: &[String], choice: &Choice) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
             if let Some(near) = self.team.one(&computer).filter(|near| near.link.apart()) {
@@ -66,9 +72,15 @@ impl App {
             self.team.post();
             return Ok(id);
         }
+        let names: Vec<String> = names.iter().map(|name| bare(name).to_string()).collect();
         let command = self.is_command(session, message)?;
-        let enqueue = if command { messaging::enqueue_command } else { messaging::enqueue_with };
-        let id = enqueue(&self.graph()?.store(), bare(session), message, choice).map_err(text)?;
+        let store = self.graph()?.store();
+        let id = if command {
+            messaging::enqueue_command(&store, bare(session), message, choice)
+        } else {
+            messaging::enqueue_named(&store, bare(session), message, choice, &names)
+        };
+        let id = id.map_err(text)?;
         self.agents.wake();
         self.choices.leaves(bare(session), choice);
         Ok(id)
@@ -123,11 +135,18 @@ impl App {
 
     /// `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
+        self.reword_named(session, id, was, message, &[])
+    }
+
+    /// `names` as in `send_named`.
+    pub fn reword_named(&self, session: &str, id: i64, was: &str, message: &str, names: &[String]) -> Reply<()> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
         }
         let command = self.is_command(session, message)?;
-        messaging::reword(&self.graph()?.store(), bare(session), id, was, message, command).map_err(text)?;
+        let names: Vec<String> = names.iter().map(|name| bare(name).to_string()).collect();
+        messaging::reword_named(&self.graph()?.store(), bare(session), id, was, (message, &names), command)
+            .map_err(text)?;
         self.agents.wake();
         Ok(())
     }

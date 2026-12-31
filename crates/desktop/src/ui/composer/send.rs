@@ -245,11 +245,12 @@ impl Composer {
         let new = edit.now.clone();
         let back = edit.clone();
         let ask = move || {
-            backend.reword(
+            backend.reword_named(
                 &to,
                 edit.followup,
                 &edit.whole,
                 &whole(&new, &named, |id| backend.mention(id, from_computer(&to).is_none()))?,
+                &ids(&named),
             )?;
             // Without this answer it ends a little later.
             let _ = backend.hold_followup(&to, edit.followup, false);
@@ -432,6 +433,10 @@ impl Composer {
     }
 }
 
+fn ids(named: &[Mentioned]) -> Vec<String> {
+    named.iter().map(|one| one.id.clone()).collect()
+}
+
 /// One after the other. It goes on when the page or the window closes.
 pub(super) async fn bring(shared: &Shared, id: &String, page: &WeakEntity<Composer>, cx: &mut AsyncWindowContext) {
     if !shared.drafts().bring(id) {
@@ -443,7 +448,7 @@ pub(super) async fn bring(shared: &Shared, id: &String, page: &WeakEntity<Compos
         let answer = cx
             .background_spawn(async move {
                 let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
-                let queued = backend.send(&to, &whole, &choice)?;
+                let queued = backend.send_named(&to, &whole, &ids(&named), &choice)?;
                 // It is safe in the queue now. When the turn has just ended, it waits like any other.
                 if at_once && let Err(why) = backend.send_now(&to, queued) {
                     eprintln!("agentmind: a follow-up waits: {why}");

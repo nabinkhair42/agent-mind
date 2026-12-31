@@ -24,8 +24,13 @@ pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
 
 /// From this one on the session works with the `choice`.
 pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
+    enqueue_named(store, session, text, choice, &[])
+}
+
+/// `names` are the sessions that the person picked with @ in the window. Nothing else may give them.
+pub fn enqueue_named(store: &Store, session: &str, text: &str, choice: &Choice, names: &[String]) -> Res<i64> {
     check(text)?;
-    insert(store, session, text, None, None, choice)
+    insert(store, session, text, None, None, choice, names)
 }
 
 /// Whether the `sender` of a follow-up is a computer that is not connected any more. What comes from one that is counts as typed
@@ -49,7 +54,7 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, cho
         return Err(modes::NOT_YOURS.into());
     }
     let told = agent.or(told.then(Told::default));
-    insert(store, session, &text, Some(&sender.id), told.as_ref(), choice)
+    insert(store, session, &text, Some(&sender.id), told.as_ref(), choice, &[])
 }
 
 pub(super) fn may_choose(store: &Store, sender: &Peer, choice: &Choice) -> Res<()> {
@@ -88,8 +93,8 @@ fn again(store: &Store, session: &str, id: i64, there: bool) -> Res<i64> {
         if let Some(sent) = db.query_row(sql, params![id, session], |r| r.get(0)).optional()? {
             return Ok(Some(sent));
         }
-        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, login, request, at, again)
-                   SELECT session, text, sender, key, computer, iif(?3, NULL, choice), told, thread, mark, led, back, iif(?3, NULL, login), iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
+        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, login, names, named, request, at, again)
+                   SELECT session, text, sender, key, computer, iif(?3, NULL, choice), told, thread, mark, led, back, iif(?3, NULL, login), names, named, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session, there], |r| r.get(0)).optional()?;
@@ -107,7 +112,7 @@ fn again(store: &Store, session: &str, id: i64, there: bool) -> Res<i64> {
 /// For Claude Code only one that `commands` names: it can read any other as plain text. For the others `deliver` looks.
 pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
     check_command(text)?;
-    insert(store, session, text.trim(), None, None, choice)
+    insert(store, session, text.trim(), None, None, choice, &[])
 }
 
 /// Empty for an agent that reads them as text, or that cannot be asked now. Can take ten seconds.
@@ -233,13 +238,27 @@ pub(super) fn order(
 
 /// `was` is the text the person saw: when that is not what is stored, as with a hidden secret, nothing changes.
 pub fn reword(store: &Store, session: &str, id: i64, was: &str, text: &str, command: bool) -> Res<()> {
+    reword_named(store, session, id, was, (text, &[]), command)
+}
+
+/// `names` as in `enqueue_named`: the new words name their own sessions.
+pub fn reword_named(
+    store: &Store,
+    session: &str,
+    id: i64,
+    was: &str,
+    (text, names): (&str, &[String]),
+    command: bool,
+) -> Res<()> {
     let text = if command { check_command(text).map(|()| text.trim()) } else { check(text).map(|()| text) }?;
     store.conn.execute_batch(SCHEMA)?;
     let changed = change(store, session, |db| {
         // With its old key, OpenCode would answer new words with the old message.
-        let sql = "UPDATE follow_up SET text = ?4, key = iif(text = ?4, key, NULL)
+        let sql = "UPDATE follow_up SET text = ?4, key = iif(text = ?4, key, NULL), names = nullif(?5, '')
                    WHERE id = ?1 AND session = ?2 AND text = ?3 AND status = 'waiting' AND sender IS NULL AND told IS NULL RETURNING again";
-        let changed = db.query_row(sql, params![id, session, was, text], |r| r.get::<_, Option<i64>>(0)).optional()?;
+        let names = names.join("\n");
+        let changed =
+            db.query_row(sql, params![id, session, was, text, names], |r| r.get::<_, Option<i64>>(0)).optional()?;
         db.execute(EARLIER_TRIES, [changed.flatten()])?;
         Ok(changed)
     })?;
@@ -341,6 +360,7 @@ pub(super) fn insert(
     sender: Option<&str>,
     told: Option<&Told>,
     choice: &Choice,
+    names: &[String],
 ) -> Res<i64> {
     check_session(session)?;
     // It would wait for nothing.
@@ -353,8 +373,8 @@ pub(super) fn insert(
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = format!(
-            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led)
-               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}, ?9
+            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led, names, named)
+               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}, ?9, nullif(?10, ''), ?11
                WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed)) AND {} RETURNING id",
             room()
         );
@@ -363,10 +383,14 @@ pub(super) fn insert(
         }
         let (text, told) = numbered(db, text, told)?;
         let text = if told.is_some() { runs_here(text) } else { text };
-        let (kept, led) = told.as_ref().map_or((false, false), |told| (told.kept, told.led));
+        let (kept, led, named) = told.as_ref().map_or((false, false, false), |told| (told.kept, told.led, told.named));
         let (by, thread, mark) = told.map_or((None, None, None), |told| (Some(told.by), told.thread, told.mark));
         let id = db
-            .query_row(&sql, params![session, text, sender, choice, by, thread, mark, kept, led], |r| r.get(0))
+            .query_row(
+                &sql,
+                params![session, text, sender, choice, by, thread, mark, kept, led, names.join("\n"), named],
+                |r| r.get(0),
+            )
             .optional()?;
         if let Some(id) = id {
             agents_first(db, session, id)?;

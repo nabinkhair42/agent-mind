@@ -5,7 +5,8 @@ use crate::delivery::{Claimed, change};
 use crate::exchange::says;
 use crate::free::known_free;
 use crate::modes::NOT_YOURS;
-use crate::runs::{Caller, may_lead};
+use crate::queue::THEIRS;
+use crate::runs::{Caller, is_known, may_lead};
 use crate::started::surely_began;
 use crate::{Res, SCHEMA, ask};
 use agentmind::live::now;
@@ -22,8 +23,8 @@ pub const NOT_FREED: &str =
     "The control room may not turn on a mode without checks. Its person can allow that when they give it the role.";
 const NOT_ITS_OWN: &str = "Only the session that began it can put it away, or a control room for it, and yours is neither. Nothing was put away.";
 /// Behind a refusal of `free::KEPT`.
-pub(crate) const HOW: &str =
-    "Your person can make your session their control room in its menu in AgentMind, and then this works.";
+pub(crate) const HOW: &str = "Your person can name it with @ in a message to you, or make your session their control room in its \
+menu in AgentMind, and then this works.";
 const STOP: &str = "led_stop:";
 
 /// The role with which the session `by` leads the one with the agent's own id `to`, and whether its words go to that one
@@ -35,6 +36,21 @@ pub(crate) fn role(store: &Store, by: &str, to: &str, mark: &str, led: bool) -> 
     let hears = answers && (by.starts_with(TELL) || store.is_own(by)?);
     let lead = if led { store.lead_of(by, &format!("session:{to}"))? } else { None };
     Ok((lead.clone(), lead.is_some() || hears))
+}
+
+/// Whether the person picked the session `node` with @ in their newest message that reached the caller, which shows that it
+/// is the program of that session (ADR 0052). Looked at once, when the caller writes: what it wrote then goes also later.
+/// One that still waits gives nothing and ends nothing.
+pub(crate) fn named(store: &Store, caller: &Caller, node: &str) -> Res<bool> {
+    let Some(me) = caller.session.filter(|_| is_known(store, caller)) else { return Ok(false) };
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = format!(
+        "SELECT coalesce(names, '') FROM follow_up WHERE session = ?1 AND told IS NULL AND NOT {THEIRS}
+           AND status IN ('given', 'sent') ORDER BY claimed_at DESC, id DESC LIMIT 1"
+    );
+    let names: Option<String> = store.conn.query_row(&sql, [me], |r| r.get(0)).optional()?;
+    let bare = node.trim_start_matches("session:");
+    Ok(names.is_some_and(|names| names.lines().any(|name| name == bare)))
 }
 
 /// Whether a message may bring its model and its mode.

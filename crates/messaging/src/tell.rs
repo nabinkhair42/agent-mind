@@ -3,7 +3,7 @@
 
 use crate::exchange::{begin, frame, takes};
 use crate::free::KEPT;
-use crate::lead::{HOW, NO_ROLE, mode_id};
+use crate::lead::{HOW, NO_ROLE, mode_id, named};
 use crate::queue::agents_first;
 use crate::runs::{Caller, is_known, may_lead};
 use crate::{Agent, Homes, Res, accounts, change, in_shell, signed, source};
@@ -53,7 +53,9 @@ pub fn tell_with(
     let choice = Choice { mode, ..choice.clone() };
     choice.check()?;
     let free = !takes(store, homes, &node)?;
-    if free && !leads {
+    // Only work: the rest of a control room's role does not come with a name.
+    let named = free && !leads && named(store, caller, &node)?;
+    if free && !leads && !named {
         return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
     }
     // Of a session on another device nobody knows here whether it works without checks.
@@ -64,7 +66,7 @@ pub fn tell_with(
         return Err(format!("Its account is at its limit{until}. Nothing was sent. Give it the work after that, or ask your person: only they can choose another account.").into());
     }
     let led = leads && is_known(store, caller);
-    let (number, by) = begin(store, (teller, folder), &node, TELL, text, (&choice, led))?;
+    let (number, by) = begin(store, (teller, folder), &node, TELL, text, (&choice, led, named))?;
     hears(store, &by, number, back).map(|()| (number, node))
 }
 

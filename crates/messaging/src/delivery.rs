@@ -485,6 +485,8 @@ pub(super) struct Claimed {
     pub(super) lead: Option<Lead>,
     /// So it goes also into a session that works without checks.
     pub(super) pushed: bool,
+    /// Its person picked this session with @ in a message to the one that wrote it, when it wrote this.
+    pub(super) named: bool,
     pub(super) key: String,
     pub(super) now: bool,
     pub(super) choice: Choice,
@@ -503,6 +505,7 @@ impl Claimed {
             by: String::new(),
             lead: None,
             pushed: false,
+            named: false,
             key: String::new(),
             now: false,
             choice: Choice::default(),
@@ -512,6 +515,11 @@ impl Claimed {
 
     pub(super) fn by_person(&self) -> bool {
         self.sender.is_none() && !self.told
+    }
+
+    /// Also into a session that works without checks.
+    pub(super) fn may_go_free(&self) -> bool {
+        self.by_person() || self.pushed || self.named
     }
 
     pub(super) fn chosen_by_agent(&self) -> bool {
@@ -539,7 +547,7 @@ fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', now = {now}, claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1, login IS NOT NULL"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1, login IS NOT NULL, named = 1"
     );
     let row = |r: &rusqlite::Row| {
         let claimed = Claimed {
@@ -554,6 +562,7 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> 
             by: r.get(6)?,
             lead: None,
             pushed: false,
+            named: r.get::<_, Option<bool>>(10)? == Some(true),
         };
         Ok((claimed, r.get::<_, String>(7)?, r.get::<_, Option<bool>>(8)? == Some(true)))
     };

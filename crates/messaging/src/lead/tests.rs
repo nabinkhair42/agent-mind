@@ -256,3 +256,59 @@ fn a_name_of_a_mode_is_as_good_as_its_id() {
         ["acceptEdits", "read-only", "made-up"]
     );
 }
+
+#[test]
+fn a_session_named_with_at_gets_work_without_checks_until_the_next_message_of_its_person() {
+    let dir = folder("named");
+    let store = device(&dir.join("graph.db"), &["a", "b", "c"], "pc", &[]);
+    let homes = Homes { data: dir.clone(), ..Homes::default() };
+    free::note(&dir, "b", true).unwrap();
+    runs::begins(&dir, "a", "k").unwrap();
+    let names = ["b".to_string()];
+    let person =
+        |text: &str, names: &[String]| crate::enqueue_named(&store, "a", text, &Choice::default(), names).unwrap();
+    let reaches = || {
+        let next: serde_json::Value = serde_json::from_str(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
+        claude_done(&store, next["id"].as_i64().unwrap(), "sent", "").unwrap();
+    };
+    let gives = || led(&store, &homes, "b", "Look at the build");
+    let refused = |done: Res<(i64, String)>| {
+        let why = done.unwrap_err().to_string();
+        assert!(why.contains(KEPT) && why.contains("name it with @"), "{why}");
+    };
+
+    refused(gives());
+    // The person names it while editing a message that waits: that gives nothing until it reached the session.
+    let first = person("Ask Work b", &[]);
+    crate::reword_named(&store, "a", first, "Ask Work b", ("Ask @Work b", &names), false).unwrap();
+    refused(gives());
+    reaches();
+    let caller = Caller::plain(Some("a"), "shop");
+    refused(tell_with(&store, &homes, &caller, "b", "x", false, &Choice::default()));
+    gives().unwrap();
+    // Nothing else of a control room comes with it.
+    assert_eq!(
+        led(&store, &homes, "b", "y")
+            .map(drop)
+            .and(tell_with(&store, &homes, &room(), "b", "z", false, &mode("plan")).map(drop))
+            .unwrap_err()
+            .to_string(),
+        NO_ROLE
+    );
+    assert_eq!(direct(&store, &room(), "b", &Act::Stop, Duration::ZERO).unwrap_err().to_string(), NO_ROLE);
+
+    // A message that waits ends nothing. One that reached it without the name does.
+    person("Thanks", &[]);
+    gives().unwrap();
+    reaches();
+    refused(gives());
+    // Only what the person picked counts, never a name in the words of an agent.
+    tell(&store, &homes, Some("c"), "shop", "a", "Write to @Work b (session:b)", false).unwrap();
+    hears(&store, "a").unwrap();
+    refused(gives());
+    // What was allowed when it was written still arrives.
+    let got = hears(&store, "b").unwrap();
+    assert!(got.contains("Look at the build") && got.contains("Your person named you with @"), "{got}");
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
