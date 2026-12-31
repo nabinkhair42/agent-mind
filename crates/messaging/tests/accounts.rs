@@ -299,11 +299,13 @@ fn two_accounts_never_mix() {
     fs::write(work.folder.join("org"), "org-work").unwrap();
     go_on(&lab, Some(&work), "Continue").unwrap();
     assert!(go_on(&lab, Some(&work), "Continue").is_err(), "it has that account already");
-    assert_eq!(session_modes(&lab.store, &lab.homes, &first).unwrap().now.unwrap().id, "default");
+    // It keeps its mode, also without checks, and the words of others stay out meanwhile (issue 100).
+    assert_eq!(session_modes(&lab.store, &lab.homes, &first).unwrap().now.unwrap().id, "bypassPermissions");
+    assert!(lab.homes.data.join("free").join(&first).exists());
     let (account, args) = goes(&mut lab, &first);
     assert_eq!(account, added);
-    for part in [json!(["--resume", path]), json!(["--permission-mode", "default"]), json!(["--allow-account-switch"])]
-    {
+    let free = ["--permission-mode", "bypassPermissions"];
+    for part in [json!(["--resume", path]), json!(free), json!(["--allow-account-switch"])] {
         let part = part.to_string();
         assert!(args.contains(part.trim_matches(['[', ']'])), "{part} is not in {args}");
     }
@@ -529,7 +531,8 @@ fn codex_goes_on(lab: &mut Lab, account: &Account, id: &str) {
     assert!(has(&args, &format!("sqlite_home={}", json!(usual))) && has(&args, "features.memories=false"), "{args}");
     let settings = fs::read_to_string(lab.root.join("codex-got")).unwrap();
     let settings = settings.lines().rfind(|row| row.contains("thread/settings/update")).unwrap();
-    assert!(!settings.contains("danger"), "nobody chose that again: {settings}");
+    assert!(settings.contains("danger"), "it keeps its mode: {settings}");
+    assert!(lab.homes.data.join("free").join(id).exists(), "and the words of others stay out");
     assert!(!codex::transcript(&account.folder, id).exists(), "it stays one transcript");
     assert!(terminal(&usual).is_err() && terminal(&account.folder).is_err(), "nobody else writes in it");
 

@@ -6,7 +6,7 @@ mod who;
 use crate::agents::{Output, QUICK, agent as state_of, ask_claude, ask_codex, older, run_set};
 use crate::{Agent, AgentState, Homes, Res, acp};
 pub use agentmind::accounts::{Account, Removed, Who, add, all, note_who, of, remove, variable};
-pub(crate) use agentmind::accounts::{WentOn, go_on_with, home, went_on};
+pub(crate) use agentmind::accounts::{go_on_with, home, went_on};
 use agentmind::store::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

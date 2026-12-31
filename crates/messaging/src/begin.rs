@@ -360,18 +360,11 @@ pub fn go_on_as(
 /// What goes with the first words that another account gets, where `choice` leaves it to the session.
 pub(super) fn keeps(store: &Store, session: &str, transcript: &str, choice: &Choice) -> Res<Choice> {
     let mut choice = choice.clone();
-    match Agent::of_source(transcript) {
-        // Claude Code forgets the effort at each start, but not the model.
-        Agent::Claude => {
-            let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
-            let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
-            choice.effort = choice.effort.or(now.and_then(|now| Choice::from_body(&now).effort));
-        }
-        // Its transcript says what it may do, and Codex goes on with that.
-        Agent::Codex if choice.mode.is_none() && codex::present(Path::new(transcript)) == Some("full-access") => {
-            choice.mode = Some("workspace".into());
-        }
-        _ => {}
+    // Claude Code forgets the effort at each start, but not the model. Every agent keeps its mode (issue 100).
+    if Agent::of_source(transcript) == Agent::Claude {
+        let mut now = store.conn.prepare("SELECT body FROM node WHERE id = 'session:' || ?1")?;
+        let now = now.query_row([session], |r| r.get::<_, String>(0)).optional()?;
+        choice.effort = choice.effort.or(now.and_then(|now| Choice::from_body(&now).effort));
     }
     Ok(choice)
 }
@@ -384,11 +377,25 @@ pub(super) fn moves(
     folder: &Path,
     account: Option<&Account>,
 ) -> Res<()> {
-    match Agent::of_source(transcript) {
+    let agent = Agent::of_source(transcript);
+    // It keeps the mode that it is in now, also without checks (issue 100), and before its program ends, which notes it
+    // too. A note from before does not count when the person left that mode in the agent meanwhile.
+    let path = Path::new(transcript);
+    let present = match agent {
+        Agent::Claude => claude::present(path),
+        Agent::Codex => codex::present(path).map(String::from),
+        _ => None,
+    };
+    let free = free::runs(&homes.data, agent, session, path)
+        || present.as_deref().is_some_and(modes::unchecked)
+        || claude::is_free(session)
+        || acp::is_free(session);
+    match agent {
         Agent::Claude => claude::switch(&homes.data, session, folder, account),
         Agent::Codex => codex::go_on_with(homes, session, transcript, account),
         agent => acp::go_on_with(&homes.data, agent, session, transcript, account),
-    }
+    }?;
+    free::note(&homes.data, session, free)
 }
 
 pub fn copies(store: &Store, homes: &Homes, agent: Agent, session: &str, open: bool) -> Res<bool> {

@@ -204,7 +204,7 @@ pub fn go_on_with(data: &Path, agent: Agent, session: &str, transcript: &str, ac
     if open.is_some() && agent == Agent::Grok {
         std::thread::sleep(HOLDS);
     }
-    free::note(data, session, false)
+    Ok(())
 }
 
 fn settle(store: &Store, session: &Session) -> Res<()> {

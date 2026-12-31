@@ -12,7 +12,7 @@ mod open;
 mod settings;
 mod trust;
 
-use crate::accounts::{Account, Own, WORKS, WentOn, go_on_with, home, named, own, owns, went_on};
+use crate::accounts::{Account, Own, WORKS, go_on_with, home, named, own, owns, went_on};
 use crate::agents::{
     BUILT_IN, agent, claude_choice, claude_rows, claude_sessions as theirs, last_commands, signed_in, works,
 };
@@ -424,8 +424,6 @@ pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     let (all, last) = (modes::offered(Agent::Claude), modes(transcript).unwrap_or_default());
     let runs = line::ours(session).and_then(|session| session.mode());
     let now = runs.as_deref().or(last.last().map(|mode| mode.name.as_str()));
-    let asks = now == Some(BYPASS) && runs.is_none() && is_before(data, transcript, &last);
-    let now = if asks { Some(ASKS) } else { now };
     let known = |id: Option<&str>| id.and_then(|id| modes::known(Agent::Claude, id));
     let given = free::since(data, session);
     match can_start(data, session, transcript) {
@@ -553,7 +551,7 @@ fn go_on_by(
     // What another session here wrote gives no right to read what a person sent: nothing is from "".
     // The control room of the person leads it as it is, in the mode that they gave it.
     let reader = sender.or((text.starts_with(NOT_TYPED) && !followup.pushed).then_some(""));
-    let present = if reader.is_none() { goes_on_in(data, id, &transcript, &modes) } else { mode(&modes, false) };
+    let present = if reader.is_none() { goes_on_in(data, id, &modes) } else { mode(&modes, false) };
     let freed = present == BYPASS;
     if freed && choice.mode.is_none() {
         // From now on nobody else gets a word in.
@@ -625,22 +623,13 @@ fn go_on_by(
     session.say(&text, &pictures, &followup.key, false)
 }
 
-/// Whether nothing was said since it went on with another account. Without checks it does so only after a new yes.
-fn is_before(data: &Path, transcript: &Path, modes: &[mode::Mode]) -> bool {
-    went_on(data, transcript).is_some_and(|WentOn { at, .. }| !modes.iter().any(|mode| mode.prompt && mode.at > at))
-}
-
 /// Without checks when they had it there, in Claude Code or here, or turned it on after the last prompt.
-fn goes_on_in<'a>(data: &Path, session: &str, transcript: &Path, modes: &'a [mode::Mode]) -> &'a str {
+fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a str {
     let last = modes.iter().rfind(|mode| mode.prompt && mode.at > 0);
     let runs = line::ours(session).map(|session| session.free());
     let since = if runs == Some(true) { Some(i64::MAX) } else { free::since(data, session) };
     // What was chosen for a program that runs can be newer than its transcript.
-    if since.zip(last).is_some_and(|(since, last)| since > last.at) {
-        BYPASS
-    } else {
-        mode(modes, runs != Some(false) && !is_before(data, transcript, modes))
-    }
+    if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, runs != Some(false)) }
 }
 
 /// False when AgentMind runs none, and then the next message does it.
@@ -712,8 +701,7 @@ pub fn switch(data: &Path, session: &str, folder: &Path, account: Option<&Accoun
     let signed = signed_in(own)?;
     go_on_with(data, session, account.map(|account| &*account.id), signed.as_deref())?;
     end(session);
-    // After the program ended, which notes it again.
-    free::note(data, session, false)
+    Ok(())
 }
 
 pub fn refused(err: &str) -> Option<Blocked> {
