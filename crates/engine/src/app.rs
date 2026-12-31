@@ -394,6 +394,12 @@ impl App {
         Ok(Import { agents, ask: import::asks(conn).map_err(text)?, ..import })
     }
 
+    /// How many files the import has checked, and how many there are, while one runs. Only looks at what is in memory.
+    pub fn importing(&self) -> Option<(usize, usize)> {
+        let import = self.agents.import();
+        import.progress.filter(|_| import.reading)
+    }
+
     /// In the background. Stores nothing twice and removes nothing.
     pub fn import_again(&self) {
         self.agents.import_again();

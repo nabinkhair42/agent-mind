@@ -231,9 +231,9 @@ impl Shell {
                 let again = looked.is_none_or(|at: Instant| at.elapsed() > IMPORT);
                 let read = cx.background_spawn(async move {
                     let import = (first || again).then(|| backend.import().ok()).flatten();
-                    (import, if known { backend.overview() } else { backend.first() })
+                    (import, backend.importing(), if known { backend.overview() } else { backend.first() })
                 });
-                let (import, overview) = read.await;
+                let (import, importing, overview) = read.await;
                 if import.is_some() {
                     looked = Some(Instant::now());
                 }
@@ -242,8 +242,7 @@ impl Shell {
                     if import.is_some() {
                         this.import = import;
                     }
-                    let fills = this.import.as_ref().filter(|import| first && import.reading).map(words::importing);
-                    this.sidebar.update(cx, |sidebar, cx| sidebar.fills(fills, cx));
+                    this.sidebar.update(cx, |sidebar, cx| sidebar.fills(importing.map(words::importing), cx));
                     this.show(overview, window, cx);
                     // Not in `show`, which also runs before the window can have a dialog.
                     this.ask_approvals(window, cx);

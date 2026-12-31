@@ -51,8 +51,9 @@ pub(super) fn read(
     let mut reader = Reader::new(folders, agents)?;
     loop {
         let Some(Look { updated, more, took }) = reader.look(woken)? else { return Ok(()) };
-        let first = reader.note_end(more)?;
-        if !updated.is_empty() || first {
+        let (first, ended) = reader.note_end(more)?;
+        // The window holds its list until it hears that an import ended.
+        if !updated.is_empty() || first || ended {
             changed();
         }
         if !updated.is_empty() || first {
@@ -254,8 +255,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Returns whether this was the first look at everything.
-    fn note_end(&mut self, more: bool) -> Res<bool> {
+    /// Returns whether this was the first look at everything, and whether an import that the person asked for ended.
+    fn note_end(&mut self, more: bool) -> Res<(bool, bool)> {
         let agents = self.agents;
         let found = if !more && held(&agents.reading).before.is_some() {
             Some(import::sessions(&self.store.conn)?)
@@ -271,7 +272,7 @@ impl<'a> Reader<'a> {
             }
         }
         *held(&agents.doing) = self.ingester.doing();
-        Ok(first)
+        Ok((first, found.is_some()))
     }
 
     /// Whether a session that its list calls working wrote down the end of a turn since the last look. Without the

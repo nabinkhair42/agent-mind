@@ -664,8 +664,6 @@ fn a_message_sent_now_has_the_local_time_that_its_record_will_have() {
 }
 
 #[test]
-fn the_first_import_says_how_far_it_is_only_when_that_is_counted() {
-    let import = |progress| importing(&crate::import::Import { progress, ..Default::default() });
-    assert_eq!(import(Some((55, 84))), "Importing your sessions: 55 of 84 files");
-    assert_eq!(import(None), "Importing your sessions");
+fn the_first_import_says_how_far_it_is() {
+    assert_eq!(importing((55, 84)), "Importing your sessions: 55 of 84 files");
 }

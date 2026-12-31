@@ -22,11 +22,8 @@ use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentStat
 use crate::worktrees::Left;
 
 /// The line below the sidebar while the first import fills it. The engine counts files, and a sub-agent has one too.
-pub fn importing(import: &crate::import::Import) -> String {
-    match import.progress {
-        Some((done, all)) => format!("Importing your sessions: {done} of {all} files"),
-        None => "Importing your sessions".into(),
-    }
+pub fn importing((done, all): (usize, usize)) -> String {
+    format!("Importing your sessions: {done} of {all} files")
 }
 
 /// None when nobody told this computer which agent it was.
