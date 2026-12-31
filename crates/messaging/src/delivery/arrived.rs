@@ -4,31 +4,40 @@ use super::{NOT_STARTED, UNSURE, change, free, plugin_alive, set_status};
 use crate::{LiveSession, Res, unsure};
 use agentmind::pictures;
 use agentmind::store::{Store, clean_body};
+use agentmind::turns;
 use rusqlite::params;
 use std::path::Path;
 
 /// Also puts right what was given up on while the agent had it.
 pub(crate) fn confirm(store: &Store) -> Res<()> {
-    let taken: Vec<(i64, String, String, String, i64)> = store
+    let taken: Vec<(i64, String, String, String, i64, bool)> = store
         .conn
         .prepare_cached(
             // One that was sent again counts from its first try, which can be the one that arrived.
-            "SELECT id, session, text, status, coalesce((SELECT min(claimed_at) FROM follow_up e WHERE e.session = f.session AND e.key = f.key), claimed_at)
+            "SELECT id, session, text, status, coalesce((SELECT min(claimed_at) FROM follow_up e WHERE e.session = f.session AND e.key = f.key), claimed_at), stopped IS NOT NULL
              FROM follow_up f WHERE computer IS NULL AND claimed_at IS NOT NULL
                AND (status IN ('sending', 'given') OR status LIKE 'failed%' AND claimed_at > unixepoch() - 7 * 86400
                  AND NOT EXISTS (SELECT 1 FROM follow_up g WHERE g.session = f.session AND g.key = f.key AND g.id > f.id))
              -- One on its way takes its own record before an old failure of the same words can take it.
              ORDER BY status LIKE 'failed%', claimed_at, id",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<Result<_, _>>()?;
-    for (id, session, text, status, since) in taken {
+    for (id, session, text, status, since, stopped) in taken {
         if status.starts_with("failed") && !unsure(&status) {
             continue;
         }
         if let Some(at) = arrived(store, &session, &text, since)? {
-            let sql = "UPDATE follow_up SET status = 'sent', arrived = ?2 WHERE id = ?1 AND status = ?3";
-            change(store, &session, |db| db.execute(sql, params![id, at, status]))?;
+            let sql =
+                "UPDATE follow_up SET status = 'sent', arrived = ?2, stopped = NULL WHERE id = ?1 AND status = ?3";
+            change(store, &session, |db| {
+                let was = db.execute(sql, params![id, at, status])? > 0;
+                // Those behind it stood still because this one was given up on, and it arrived after all.
+                if was && stopped {
+                    turns::speaks(db, &session)?;
+                }
+                Ok(())
+            })?;
         }
     }
     Ok(())

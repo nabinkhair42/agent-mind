@@ -288,7 +288,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   wish INTEGER, -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do
   login INTEGER, -- 1 when the person chose the account of the session with it, so it runs under no other one
   names TEXT, -- the sessions that the person picked with @ in it, one id in each line, see `named`
-  named INTEGER); -- 1 when an agent wrote it to one of those, see `named`
+  named INTEGER, -- 1 when an agent wrote it to one of those, see `named`
+  stopped INTEGER); -- 1 while those behind it stand still because this one failed, at most one in a session, see `set_status`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN

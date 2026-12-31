@@ -37,6 +37,8 @@ pub enum Note {
     Read(String),
     /// It did not take the one with this key after all, or nobody knows it, for this reason.
     Unread(String, String),
+    /// A stop cancelled the turn that the one with this key was meant for, so it waits for the person again.
+    Waits(String),
     Failed(String),
     /// No provider says over the protocol when there is credit again.
     UsedUp,
@@ -541,8 +543,11 @@ impl Now {
             return Vec::new(); // To a question that nobody waits for any more.
         }
         match how.and_then(|end| self.failure(&end).map_or(Ok(end), Err)) {
-            // What was meant for the turn that ran was not read. Nobody knows whether the agent keeps it.
-            Ok(end) if end["stopReason"] == "cancelled" && self.prompts[&number].steers => {}
+            // What was meant for the turn that ran was cancelled with it, so it waits again, as with Codex.
+            Ok(end) if end["stopReason"] == "cancelled" && self.prompts[&number].steers => {
+                let waits = self.prompts.get_mut(&number).and_then(|prompt| prompt.waits.take());
+                self.notes.extend(waits.map(|(key, _)| Note::Waits(key)));
+            }
             Ok(_) => self.starts(number),
             Err(failed) => {
                 let used_up = matches!(failed, Failed::Refused(USED_UP, _));
@@ -778,5 +783,16 @@ mod tests {
         now.update(&json!({"sessionUpdate": "tool_call", "toolCallId": "t", "kind": "execute", "status": "completed", "rawInput": {"command": "npm run dev", "mode": "async"}}));
         now.end();
         assert!(now.serves() && now.behind.is_empty(), "nobody knows when it ends, so nothing is said about it");
+    }
+
+    /// Antigravity answers it with "cancelled" and writes nothing down, so nobody read it.
+    #[test]
+    fn a_prompt_for_the_running_turn_that_a_stop_cancelled_waits_for_the_person_again() {
+        let mut now = Now::new(provider(Agent::Antigravity).unwrap(), false);
+        now.begin();
+        now.prompts.insert(1, Prompt { waits: Some(("k".into(), "go on".into())), steers: true, watched: false });
+        now.stops = true;
+        assert!(now.answered(1, Ok(json!({"stopReason": "cancelled"}))).is_empty());
+        assert_eq!(now.notes.last(), Some(&Note::Waits("k".into())));
     }
 }

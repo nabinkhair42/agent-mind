@@ -221,6 +221,11 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
                 }
             }
             Note::Fills(used, size) => usage::fills(&store.conn, id, used, size)?,
+            Note::Waits(key) => {
+                if let Some(row) = given(store, id, &key)? {
+                    set_status(store, id, row, "waiting")?;
+                }
+            }
             Note::Unread(key, why) => match given(store, id, &key)? {
                 Some(row) => set_status(store, id, row, &format!("failed: {}", clip(&clean(&why), 300)))?,
                 // The first words of a task are in no queue.

@@ -399,6 +399,9 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
             && ![REFUSED, free::KEPT, open.as_str()].iter().any(|why| status.ends_with(why));
         if changed > 0 && stops && db.query_row(others, [session], |r| r.get(0))? {
             turns::stops(db, session, Why::Error)?;
+            // Only this one is the reason now, so `confirm` knows whose stop to lift when it arrives after all.
+            let whose = "UPDATE follow_up SET stopped = iif(id = ?2, 1, NULL) WHERE session = ?1 AND (id = ?2 OR stopped IS NOT NULL)";
+            db.execute(whose, params![session, id])?;
         }
         Ok(())
     })

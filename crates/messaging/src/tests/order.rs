@@ -405,3 +405,24 @@ fn an_old_failure_leaves_the_record_of_the_same_words_to_the_one_on_its_way() {
     give_up(&store, &free, &late(&store).unwrap()).unwrap();
     assert_eq!(queued(&store, "a").unwrap().iter().find(|q| q.id == again).unwrap().status, "sent");
 }
+
+#[test]
+fn a_failure_that_arrived_after_all_lifts_the_stop_that_it_caused_and_no_other() {
+    let store = memory();
+    let sessions = [live("a", Some(false)), live("b", Some(false))];
+    let round = |want: usize| assert_eq!(deliver_to(&store, &sessions, |_, _| Ok(())).unwrap(), want);
+    enqueue(&store, "a", "one").unwrap();
+    enqueue(&store, "b", "alone").unwrap();
+    round(2);
+    enqueue(&store, "a", "two").unwrap();
+    set(&store, "claimed_at = claimed_at - 121");
+    give_up(&store, &sessions, &late(&store).unwrap()).unwrap();
+    // Nothing waits behind the one of "b", so its failure stopped nothing: that stop is its agent's own.
+    turns::stops(&store.conn, "b", Why::Error).unwrap();
+    round(0);
+    ["a", "b"].iter().zip(["one", "alone"]).for_each(|(session, text)| arrive(&store, session, text));
+    confirm(&store).unwrap();
+    assert_eq!(statuses(&store, "a"), ["sent", "waiting"]);
+    round(1);
+    assert_eq!((turns::went_on(&store.conn, "a").unwrap(), turns::went_on(&store.conn, "b").unwrap()), (true, false));
+}
