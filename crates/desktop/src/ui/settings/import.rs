@@ -148,7 +148,16 @@ impl Imports {
                 _ if on => imported(agent, now()),
                 _ => format!("{} · Off, nothing new is read", imported(agent, now())),
             };
-            let about = div().flex_none().text_color(quiet).font_features(theme::numbers()).child(about);
+            // A long folder gives way, the switch never.
+            let about = div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(quiet)
+                .font_features(theme::numbers())
+                .child(about);
             let name = named(agent.agent, cx).flex_1().min_w(theme::SETTING);
             let which = agent.agent;
             let switch = Switch::new(SharedString::from(format!("import-{}", which.name())))
@@ -164,7 +173,7 @@ impl Imports {
                     .gap_y(theme::TIGHT)
                     .child(name)
                     .child(about)
-                    .child(switch)
+                    .child(div().flex_none().child(switch))
                     .into_any_element(),
             );
         }
