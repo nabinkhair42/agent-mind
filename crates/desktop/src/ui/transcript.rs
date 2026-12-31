@@ -156,8 +156,6 @@ pub struct Transcript {
     /// Why the person's messages cannot be edited now.
     fixed: Option<&'static str>,
     editing: Option<Editing>,
-    /// The key of the answer whose menu is open.
-    menu: Option<i64>,
     /// The exchanges of this session. None for a sub-agent.
     pub talks: Option<Entity<Talks>>,
     tasks: suggested::Tasks,
@@ -207,7 +205,6 @@ impl Transcript {
             now: None,
             fixed: None,
             editing: None,
-            menu: None,
             talks: None,
             tasks: Default::default(),
             _watch: [watch, files, pictures, runs],
@@ -225,7 +222,6 @@ impl Transcript {
         (self.older, self.newer) = (false, false);
         self.fixed = None;
         self.editing = None;
-        self.menu = None;
         self.tasks = Default::default();
         self.texts.clear();
         self.unfolded.clear();
@@ -244,7 +240,7 @@ impl Transcript {
         let Some(last) = last else { return self.open(session, agent, None, cx) };
         self.live = Some(Following::new(&self.shared, session.clone(), cx));
         (self.session, self.agent) = (Some(session), agent);
-        (self.lives, self.again, self.editing, self.menu) = (false, false, None, None);
+        (self.lives, self.again, self.editing) = (false, false, None);
         // Nothing of an earlier session can be edited, or branched from, in the one that goes on.
         Rc::make_mut(&mut self.rows).iter_mut().for_each(|row| row.at = None);
         self.read(Place::After(last), cx);

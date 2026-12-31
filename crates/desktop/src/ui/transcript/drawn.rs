@@ -270,13 +270,12 @@ pub(super) fn message(
         div().child(part).when(!always && hidden, |d| d.opacity(0.).group_hover("answer", |d| d.opacity(1.)))
     };
     let change = actions::pencil(row, view, cx).map(|button| seen(false, button.into_any_element()));
-    let more = copy.filter(|_| !row.you).and_then(|_| actions::more(row, view, cx));
-    let open = more.as_ref().is_some_and(|(_, open)| *open);
+    let branch = copy.filter(|_| !row.you).and_then(|_| actions::branch(row, view, cx));
     let copy = copy.map(|text| {
         let name = if row.you { "Copy the message" } else { "Copy the answer" };
         let button =
             Clipboard::new(("copy", row.key as u64)).value(text.clone()).tooltip("Copy").accessibility_label(name);
-        seen(!row.you && last || open, button.when(row.you, |button| button.xsmall()).into_any_element())
+        seen(!row.you && last, button.when(row.you, |button| button.xsmall()).into_any_element())
     });
     let (mine, copy) = if row.you { (copy, None) } else { (None, copy) };
     let said_at = row.from.as_ref().map_or(row.time.clone(), |from| format!("From {from} · {}", row.time)).into();
@@ -294,7 +293,7 @@ pub(super) fn message(
             .bottom(below - theme::COPY)
             .gap(theme::TIGHT)
             .child(button)
-            .children(more.map(|(button, _)| seen(last || open, button)))
+            .children(branch.map(|button| seen(last, button.into_any_element())))
     });
     let said =
         div().id("said").test_support().group("message").role(Role::Group).aria_label(format!("{name}, {}", row.time));

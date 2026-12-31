@@ -3,7 +3,6 @@ use crate::theme;
 use crate::ui::composer::chooser::{Chooser, Target, with_list};
 use crate::ui::composer::{field, problem, writing};
 use crate::ui::parts::{self, Toast, Tone};
-use crate::ui::popup::{self, Item, Opens};
 use crate::ui::secret;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{OpenSession, Shared, StopEditing};
@@ -15,7 +14,7 @@ use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 
@@ -326,31 +325,21 @@ pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
     )
 }
 
-pub fn more(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<(AnyElement, bool)> {
+/// Dimmed with the reason when there is no folder to fork in.
+pub fn branch(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
     let this = view.read(cx);
     let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| session.copies))?;
-    let icon = session_menu::face(What::Fork, &session.id, &this.shared).1;
     let why = (session.computer.is_none() && session.folder.is_none()).then_some("No folder");
-    let (key, menus) = (row.key, view.clone());
-    let button = Button::new(("more", key as u64))
+    let asked = Asked { id: session.id.clone(), what: What::Fork, at: Some(at) };
+    let view = view.clone();
+    let button = Button::new(("branch", row.key as u64))
         .ghost()
         .xsmall()
-        .icon(IconName::Ellipsis)
-        .tooltip("More")
-        .accessibility_label("More for the answer");
-    let rows = move |from: &Entity<Transcript>, _: &mut App| {
-        let (from, asked) = (from.clone(), Asked { id: session.id.clone(), what: What::Fork, at: Some(at.clone()) });
-        let branch =
-            Item::new("Branch in new chat", icon.clone(), move |_, cx| from.update(cx, |_, cx| cx.emit(asked.clone())));
-        vec![popup::Row::Item(Item { note: why.map(Into::into), off: why.is_some(), ..branch })]
-    };
-    let button = Opens::new(("more", key as u64), "Answer", view, rows, button).on_open_change(move |open, _, cx| {
-        menus.update(cx, |this, cx| {
-            this.menu = open.then_some(key);
-            cx.notify();
-        })
-    });
-    Some((button.into_any_element(), this.menu == Some(key)))
+        .icon(session_menu::face(What::Fork, &session.id, &this.shared).1)
+        .disabled(why.is_some())
+        .tooltip(why.unwrap_or("Branch in new chat"));
+    let label = why.map_or("Branch in new chat".to_string(), |why| format!("Branch in new chat, not possible: {why}"));
+    Some(button.accessibility_label(label).on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(asked.clone()))))
 }
 
 #[cfg(test)]
@@ -361,6 +350,7 @@ mod tests {
     use crate::ui::results::tests::session;
     use agentmind_desktop::BODY;
     use core::prelude::v1::test;
+    use gpui_kit::test::TestWindowExt as _;
 
     #[gpui_kit::test]
     fn an_edit_that_is_refused_or_left_is_not_lost(cx: &mut TestAppContext) {
@@ -418,5 +408,25 @@ mod tests {
         assert!(view.read_with(cx, |view, _| view.editing.is_none()));
         let edit = open(&view, cx);
         assert_eq!(words(&edit, cx), "The cart counts wrong.", "Cancel lets go of it");
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_branches_from_its_button_beside_copy(cx: &mut TestAppContext) {
+        let (view, cx) = window("branch", Default::default(), cx);
+        let answer = agentmind_desktop::graph::Message { id: Some("m20".into()), ..message(20, "agent", "Done.") };
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = asked.clone();
+        view.update(cx, |view, cx| {
+            let folder = Some(std::env::temp_dir());
+            let cart = Session { copies: true, folder, ..(*session("session:a", "Cart")).clone() };
+            view.shared.sessions.replace(vec![std::sync::Arc::new(cart)]);
+            view.add(Place::Latest, Rows { rows: page(vec![answer]), ..Rows::default() }, cx);
+            cx.subscribe(&cx.entity(), move |_, _, asked: &Asked, _| heard.borrow_mut().push(asked.clone())).detach();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.click(("branch", 20u64), cx));
+        cx.run_until_parked();
+        let asked = asked.borrow();
+        assert!(matches!(asked.as_slice(), [Asked { what: What::Fork, at: Some(at), .. }] if at == "m20"));
     }
 }
