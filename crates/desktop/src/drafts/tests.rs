@@ -554,3 +554,33 @@ fn another_account_begins_with_what_is_chosen_and_the_same_session_can_go_on() {
     let said = at(&mut drafts, State::Working, &[], &[(4, "go on")], 1).1;
     assert_eq!(said, ["and test it"], "the record has the first one");
 }
+
+#[test]
+fn under_another_account_the_text_stands_once_also_when_its_row_and_record_come_before_the_answer() {
+    let another =
+        Another { agent: Agent::Claude, picked: Picked::default(), account: Some("claude-2".into()), mode: None };
+    let mut drafts = Drafts::default();
+    let id = drafts.leave_to("s", another, "go on".into(), Vec::new(), 0);
+    let mut answered = drafts.clone();
+    let says = |drafts: &mut Drafts, queue: &[Followup], said: &[(i64, &str)], now| {
+        let session = Session { agent: Some(Agent::Claude), ..session("s", 0, State::Working) };
+        let asked = asked(said);
+        let look = Look { session: &session, queue, known: drafts.newest("s"), asked: Some(&asked), today: "", now };
+        let (tray, said) = drafts.look(&look);
+        (tray.len(), said.into_iter().map(|p| p.key).collect::<Vec<_>>())
+    };
+    let sending = Followup { sending: true, ..row(7, "go on") };
+    assert_eq!(says(&mut drafts, std::slice::from_ref(&sending), &[], 1), (0, vec![id]), "the row is the same message");
+    assert_eq!(says(&mut drafts, std::slice::from_ref(&sending), &[(4, "go on")], 2), (0, vec![]), "the record has it");
+    drafts.runs("s", id);
+    drafts.move_to("s", "s");
+    assert_eq!(says(&mut drafts, &[], &[(4, "go on")], 3), (0, vec![]), "also after the answer");
+    answered.runs("s", id);
+    answered.move_to("s", "s");
+    assert_eq!(says(&mut answered, std::slice::from_ref(&sending), &[], 1), (0, vec![id]), "the answer came first");
+    assert_eq!(says(&mut answered, &[sending], &[(4, "go on")], 2), (0, vec![]));
+    drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 4);
+    drafts.queued("s", 8, "go on");
+    let again = says(&mut drafts, &[row(8, "go on")], &[(4, "go on")], 5);
+    assert_eq!(again, (1, vec![]), "the same words once more are another message, on the tray while the agent works");
+}

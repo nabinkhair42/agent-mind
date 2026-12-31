@@ -333,6 +333,13 @@ impl Drafts {
             if list.iter().any(|s| s.unqueued() && s.plain == words) {
                 continue;
             }
+            // With another account the session can stay the same, and the engine puts the text that begins it into its
+            // queue, before or after `move_to`, which gives it an id below zero. It stays the one message.
+            let began = |s: &Sent| s.start.is_some() && s.id.is_none_or(|id| id < 0);
+            if let Some(sent) = list.iter_mut().find(|s| began(s) && !s.failed() && s.plain == words) {
+                (sent.id, sent.near) = (Some(q.id), true);
+                continue;
+            }
             self.count += 1;
             let at = q.at.unwrap_or(0);
             list.push(Sent {
