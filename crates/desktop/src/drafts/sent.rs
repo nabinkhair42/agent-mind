@@ -6,7 +6,8 @@ use crate::task::Picked;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// In seconds. So long a text stands in the conversation although nobody has taken it. Then it waits on the tray.
+/// In seconds. So long a text comes into the conversation before anybody has taken it, and stays there although the agent
+/// is not free. While the agent is free it stays for good, because a start can take minutes.
 const SOON: i64 = 10;
 
 /// In seconds, how long the first words of a session that started are waited for, on New task too. Another computer
@@ -464,8 +465,9 @@ impl Drafts {
                 continue;
             }
             // What the agent asks first can keep it for long.
-            let soon = now - sent.at < SOON && session.needs_you.is_none();
-            sent.near = edited != Some(q.id) && (taken || (soon && (sent.near || (free && !waits))));
+            let (soon, asks) = (now - sent.at < SOON, session.needs_you.is_some());
+            let stays = if sent.near { soon || free } else { soon && free && !waits };
+            sent.near = edited != Some(q.id) && (taken || !asks && stays);
             sent.begins |= sent.near && free;
             waits |= !taken;
             if sent.near {

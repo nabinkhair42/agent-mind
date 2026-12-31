@@ -353,7 +353,7 @@ fn it_waits_on_the_tray_while_the_agent_is_busy_or_nobody_takes_it() {
         texts(&["two"], &["one"]),
         "only the first goes out"
     );
-    assert_eq!(at(&mut drafts, State::Ready, &[row(1, "one")], &[], 30), texts(&["one", "two"], &[]), "nobody took it");
+    assert_eq!(at(&mut drafts, State::Ready, &[row(1, "one")], &[], 30), texts(&["two"], &["one"]), "it starts slowly");
     drafts.queued("s", 2, "two");
     // It left the queue, and the record does not show it yet.
     assert_eq!(at(&mut drafts, State::Working, &[row(2, "two")], &[], 31), texts(&["two"], &["one"]));
@@ -526,6 +526,22 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     );
     assert_eq!(failed.take_failed("s", id), Some((another(), "go on".into(), Vec::new())));
     assert_eq!(says(&mut failed, "s", State::Ready, &old, 4), (vec![], vec![]));
+}
+
+#[test]
+fn a_message_to_a_free_agent_that_is_slow_stays_in_the_conversation() {
+    let mut drafts = Drafts::default();
+    drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
+    drafts.queued("s", 7, "go on");
+    let waits = [row(7, "go on")];
+    for now in [1, 9, 10, 90] {
+        assert_eq!(at(&mut drafts, State::Ready, &waits, &[(3, "hello")], now), texts(&[], &["go on"]), "{now}");
+    }
+    let mut other = drafts.clone();
+    let sending = [Followup { sending: true, ..row(7, "go on") }];
+    assert_eq!(at(&mut drafts, State::Working, &sending, &[(3, "hello")], 91), texts(&[], &["go on"]));
+    // The agent began with something else, so it waits as any other.
+    assert_eq!(at(&mut other, State::Working, &waits, &[(3, "hello")], 91), texts(&["go on"], &[]));
 }
 
 #[test]
