@@ -10,6 +10,10 @@ use std::sync::Arc;
 /// In seconds. So long a text stands in the conversation although nobody has taken it. Then it waits on the tray.
 const SOON: i64 = 10;
 
+/// In seconds, how long the first words of a session that started are waited for, on New task too. Another computer
+/// sends them a little later.
+pub const PATIENCE: i64 = 30;
+
 #[derive(Clone, Default)]
 pub(super) struct Sent {
     nr: i64,
@@ -380,12 +384,14 @@ impl Drafts {
         let starting =
             |another: &Another| format!("Starting {}", words::agent(Some(another.agent)).unwrap_or_default());
         // Until its session says something, nothing else would show that it works.
-        let says = |s: &Sent| {
-            s.start
-                .as_ref()
-                .filter(|(another, _)| !same(another))
-                .map(|(another, _)| starting(another))
-                .unwrap_or_default()
+        let says = |s: &Sent| match &s.start {
+            Some((another, _)) if same(another) => String::new(),
+            Some((another, Start::Runs)) if now - s.at >= PATIENCE => {
+                let agent = words::agent(Some(another.agent)).unwrap_or_default();
+                format!("{agent} started, and its session has said nothing yet")
+            }
+            Some((another, _)) => starting(another),
+            None => String::new(),
         };
         let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, says(s))).collect();
         let free = free(session);

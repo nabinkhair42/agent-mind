@@ -28,8 +28,7 @@ const WORKTREE: &str = "worktree";
 /// How long the branches of a project are taken to be the same.
 const SAME: Duration = Duration::from_secs(10);
 
-/// How long to wait for the first words of a session that has started. Another computer sends them a little later.
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_secs(agentmind_desktop::drafts::PATIENCE as u64);
 
 #[derive(PartialEq)]
 enum Stage {

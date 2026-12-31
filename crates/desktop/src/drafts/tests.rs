@@ -459,7 +459,9 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     assert_eq!((drafts.next("new").unwrap().text.as_str(), drafts.text("new")), ("and test it", "a draft"));
     drafts.queued("new", 7, "and test it");
     drafts.forget("new", 7);
-    assert_eq!(says(&mut drafts, "new", State::Working, &old, 90), (vec![], begins("Starting Grok Build")));
+    assert_eq!(says(&mut drafts, "new", State::Working, &old, 29), (vec![], begins("Starting Grok Build")));
+    let told = begins("Grok Build started, and its session has said nothing yet");
+    assert_eq!(says(&mut drafts, "new", State::Working, &old, 90), (vec![], told), "it ends, and the text stays");
     let new = [old[0], (9, "Continue the work of @x go on")];
     assert_eq!(says(&mut drafts, "new", State::Working, &new, 91), (vec![], vec![]), "never twice");
 
