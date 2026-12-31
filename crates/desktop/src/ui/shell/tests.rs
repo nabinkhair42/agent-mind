@@ -664,6 +664,42 @@ fn a_look_for_updates_answers_in_a_window_that_shows_what_is_new(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_dialog_for_content_is_at_most_560_high_and_fits_into_a_low_window(cx: &mut TestAppContext) {
+    for high in [1200., 400.] {
+        let (_shell, cx) = window(&format!("content-{high}"), high, cx);
+        cx.update(|window, cx| {
+            let scroll = ScrollHandle::new();
+            window.open_dialog(cx, move |dialog, window, cx| {
+                let lines = (0..100).map(|n| div().child(format!("Line {n}")));
+                parts::Content {
+                    title: "Made up".into(),
+                    about: SharedString::default(),
+                    wide: theme::QUESTION,
+                    scroll: scroll.clone(),
+                    body: div().flex().flex_col().children(lines).into_any_element(),
+                    buttons: vec![parts::normal("last", "Close")],
+                }
+                .on(dialog, window, cx)
+            });
+        });
+        wait(cx);
+        cx.update(|window, _| {
+            let (title, last) = (window.find_all("dialog-title")[0].bounds(), window.find_all("last")[0].bounds());
+            let bottom = window.viewport_size().height - px(16.);
+            assert!(
+                title.top() >= px(16.) && last.bottom() <= bottom,
+                "{title:?} and {last:?} in a window {high} high"
+            );
+            if high > 1000. {
+                // The padding above the title and below the buttons, and the line of 1 px.
+                let all = last.bottom() - title.top() + theme::WIDE + theme::APART + px(2.);
+                assert_eq!(all, theme::DIALOG_HIGH);
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn what_is_new_comes_once_after_an_update_and_over_nothing_that_the_person_does(cx: &mut TestAppContext) {
     let (shell, cx) = window("news", 800., cx);
     let news = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {

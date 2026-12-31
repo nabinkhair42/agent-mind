@@ -76,6 +76,8 @@ pub const DIALOG_WIDTH: Pixels = px(520.);
 pub const DIALOG: Pixels = px(448.);
 /// Also a dialog whose content needs more.
 pub const QUESTION: Pixels = px(512.);
+/// A dialog for content, with its line, and not a question.
+pub const DIALOG_HIGH: Pixels = px(560.);
 pub const DIALOG_RADIUS: Pixels = px(12.);
 pub const DIALOG_TITLE: Pixels = px(16.);
 /// In a window narrower than this, its buttons stand below each other.

@@ -16,10 +16,10 @@ pub type Done = Result<(), String>;
 /// How far a key goes that moves by lines, as a part of the height.
 const LINES: f32 = 0.1;
 
-/// The window less 16 on each side, and the line of 1 px around the dialog.
-fn room(window: &Window) -> Pixels {
+/// The window less 16 on each side, at most `most`, less the line of 1 px around the dialog.
+fn room(window: &Window, most: Pixels) -> Pixels {
     let edges = window_paddings(window);
-    window.viewport_size().height - edges.top - edges.bottom - theme::APART * 2. - px(2.)
+    (window.viewport_size().height - edges.top - edges.bottom - theme::APART * 2.).min(most) - px(2.)
 }
 
 fn edge(cx: &App) -> Hsla {
@@ -27,8 +27,8 @@ fn edge(cx: &App) -> Hsla {
 }
 
 /// The kit gives a dialog its name only together with a title of its own size, so the group in it has the name.
-fn named(title: &SharedString, window: &Window) -> Stateful<Div> {
-    v_flex().id("dialog-parts").role(Role::Group).aria_label(title.clone()).w_full().max_h(room(window))
+fn named(title: &SharedString, high: Pixels) -> Stateful<Div> {
+    v_flex().id("dialog-parts").role(Role::Group).aria_label(title.clone()).w_full().max_h(high)
 }
 
 fn head(title: SharedString, about: SharedString, cx: &App) -> Div {
@@ -89,7 +89,7 @@ impl Content {
         });
         let close = untold("close", IconName::Close, "Close").on_click(|_, window, cx| window.close_dialog(cx));
         let scrolled = self.scroll;
-        let parts = named(&self.title, window)
+        let parts = named(&self.title, room(window, theme::DIALOG_HIGH))
             .on_key_down(move |event, window, _| {
                 let pages = match event.keystroke.key.as_str() {
                     "pageup" => -PAGE,
@@ -276,7 +276,7 @@ impl Question {
             let body = div().child(body(cx));
             div().id("dialog-body").min_h_0().overflow_y_scroll().child(body)
         });
-        let parts = named(&self.title, window)
+        let parts = named(&self.title, room(window, Pixels::MAX))
             .p(theme::WIDE)
             .gap(theme::WIDE)
             .track_focus(rest)
