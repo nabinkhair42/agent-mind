@@ -53,6 +53,11 @@ fn tokens(agent: Agent) -> &'static [&'static str] {
 const GROK_LOGIN: &str = "GROK_AUTH_PATH";
 
 pub(crate) fn enter(command: &mut Command, agent: Agent, own: Own) {
+    if agent == Agent::Claude
+        && let (Some(own), Some(usual)) = (own, usual(agent))
+    {
+        share(own, &usual);
+    }
     if let Some((folder, variable)) = own.zip(variable(agent)) {
         command.env(variable, folder);
         for token in tokens(agent) {
@@ -108,6 +113,50 @@ pub(crate) fn link(to: &Path, at: &Path) -> Res<()> {
             return Err("Windows could not link the folders of the two accounts.".into());
         }
     }
+    Ok(())
+}
+
+/// Folders of Claude Code in which the person keeps skills, commands, agents, output styles and rules for themselves. Each
+/// entry of the usual folder is linked into the folder of an added account, which would else lack them (issue 98). Claude
+/// Code fills `skills/synced` itself.
+const SHARED: [&str; 5] = ["skills", "commands", "agents", "output-styles", "rules"];
+const INSTRUCTIONS: &str = "CLAUDE.md";
+
+/// Never over what stands there, and nothing is written in `usual`. A link of ours whose entry is gone goes. Where the
+/// system allows no link, the entry is left out: on Windows a file needs a right that few people have.
+fn share(own: &Path, usual: &Path) {
+    if own.canonicalize().ok() == usual.canonicalize().ok() {
+        return;
+    }
+    let pairs = SHARED.iter().flat_map(|kind| {
+        let (from, to) = (usual.join(kind), own.join(kind));
+        let gone = std::fs::read_dir(&to).into_iter().flatten().flatten().map(|entry| entry.path());
+        gone.filter(|path| std::fs::read_link(path).is_ok_and(|target| target.starts_with(&from)) && !path.exists())
+            .for_each(|dead| drop(std::fs::remove_file(&dead).or_else(|_| std::fs::remove_dir(&dead))));
+        let entries = std::fs::read_dir(&from).into_iter().flatten().flatten();
+        let mine = entries.filter(move |entry| !(*kind == "skills" && entry.file_name() == "synced"));
+        mine.map(move |entry| (entry.path(), to.join(entry.file_name())))
+    });
+    let instructions = (usual.join(INSTRUCTIONS), own.join(INSTRUCTIONS));
+    if std::fs::read_link(&instructions.1).is_ok_and(|target| target == instructions.0) && !instructions.1.exists() {
+        let _ = std::fs::remove_file(&instructions.1);
+    }
+    for (from, at) in pairs.chain([instructions]) {
+        if at.symlink_metadata().is_ok() || !from.exists() {
+            continue;
+        }
+        if let Some(folder) = at.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = if from.is_dir() { link(&from, &at) } else { link_file(&from, &at) };
+    }
+}
+
+fn link_file(to: &Path, at: &Path) -> Res<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at)?;
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(to, at)?;
     Ok(())
 }
 
@@ -241,4 +290,53 @@ pub fn chosen(data: &Path, agent: Agent, id: Option<&str>) -> Result<Option<Acco
 /// Codex is asked by its folder, which is only named to it where it would take another one.
 pub(crate) fn codex(home: &Path) -> Own<'_> {
     (usual(Agent::Codex).as_deref() != Some(home)).then_some(home)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn an_added_account_has_the_skills_of_the_usual_one_and_keeps_its_own() {
+        let root = std::env::temp_dir().join(format!("agentmind-share-{}", std::process::id()));
+        let (usual, own) = (root.join("usual"), root.join("added"));
+        for dir in ["skills/review", "skills/mine", "skills/synced/theirs", "rules"] {
+            fs::create_dir_all(usual.join(dir)).unwrap();
+        }
+        fs::create_dir_all(own.join("skills/mine")).unwrap();
+        fs::create_dir_all(own.join("skills/synced")).unwrap();
+        fs::write(usual.join("skills/review/SKILL.md"), "made up").unwrap();
+        fs::write(usual.join("CLAUDE.md"), "made up").unwrap();
+        fs::write(usual.join("rules/style.md"), "made up").unwrap();
+        fs::write(own.join("skills/mine/SKILL.md"), "of the account").unwrap();
+        std::os::unix::fs::symlink(usual.join("skills/removed"), own.join("skills/removed")).unwrap();
+        let listing = |folder: &Path| {
+            let mut all: Vec<_> = walk(folder);
+            all.sort();
+            all
+        };
+        let before = listing(&usual);
+        share(&own, &usual);
+        assert_eq!(fs::read_to_string(own.join("skills/review/SKILL.md")).unwrap(), "made up");
+        assert_eq!(fs::read_to_string(own.join("skills/mine/SKILL.md")).unwrap(), "of the account", "its own wins");
+        assert!(!own.join("skills/synced/theirs").exists(), "Claude Code's own");
+        assert!(own.join("skills/removed").symlink_metadata().is_err(), "a dead link goes");
+        assert!(own.join("CLAUDE.md").exists() && own.join("rules/style.md").exists());
+        assert_eq!(listing(&usual), before, "nothing was written there");
+        share(&own, &usual);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn walk(folder: &Path) -> Vec<(PathBuf, u64)> {
+        let mut all = Vec::new();
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let meta = entry.path().symlink_metadata().unwrap();
+            all.push((entry.path(), meta.len()));
+            if meta.is_dir() {
+                all.extend(walk(&entry.path()));
+            }
+        }
+        all
+    }
 }
