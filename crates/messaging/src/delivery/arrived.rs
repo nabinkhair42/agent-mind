@@ -17,7 +17,8 @@ pub(crate) fn confirm(store: &Store) -> Res<()> {
              FROM follow_up f WHERE computer IS NULL AND claimed_at IS NOT NULL
                AND (status IN ('sending', 'given') OR status LIKE 'failed%' AND claimed_at > unixepoch() - 7 * 86400
                  AND NOT EXISTS (SELECT 1 FROM follow_up g WHERE g.session = f.session AND g.key = f.key AND g.id > f.id))
-             ORDER BY claimed_at, id",
+             -- One on its way takes its own record before an old failure of the same words can take it.
+             ORDER BY status LIKE 'failed%', claimed_at, id",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<Result<_, _>>()?;

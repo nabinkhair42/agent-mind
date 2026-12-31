@@ -389,3 +389,19 @@ fn a_change_at_the_moment_of_sending_wins_completely_or_not_at_all() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(got.into_inner().unwrap(), expected);
 }
+
+#[test]
+fn an_old_failure_leaves_the_record_of_the_same_words_to_the_one_on_its_way() {
+    let store = memory();
+    let free = [live("a", None)];
+    enqueue(&store, "a", "go on").unwrap();
+    deliver_to(&store, &free, |_, _| Err(UNSURE.into())).unwrap();
+    let again = enqueue(&store, "a", "go on").unwrap();
+    assert_eq!(deliver_to(&store, &free, |_, _| Ok(())).unwrap(), 1);
+    arrive(&store, "a", "go on");
+    confirm(&store).unwrap();
+    assert_eq!(statuses(&store, "a"), [format!("failed: {UNSURE}"), "sent".into()]);
+    set(&store, "claimed_at = claimed_at - 121");
+    give_up(&store, &free, &late(&store).unwrap()).unwrap();
+    assert_eq!(queued(&store, "a").unwrap().iter().find(|q| q.id == again).unwrap().status, "sent");
+}
