@@ -22,7 +22,7 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 - **A choice that cannot be used any more stays, and so does the text.** The line on the tray says "Opus 5.5 is not offered now", with "Keep its model". Until then Enter sends nothing.
 - **Another agent or account** stands in the same menu, above the models: the agent of the session, its other accounts, then the other agents. Choosing sends nothing and stays over a restart, but a waiting choice without checks does not. The mode button shows the mode that goes out: [the one that the session has](../agents.md#modes), also without checks and in red, until the person chooses another. Send then says "Go on with Codex" or "Go on with Ana Lee". Below the agent stands [whose login](settings.md#providers-and-accounts) the next message uses.
   - While the old agent works, the text stays in the box, and the tray says "Codex can start when Claude is done", with "Stop". It also says who gets the follow-ups that wait.
-  - The message shows at once below "Codex goes on from here". When the agent does not start, the message goes to the tray with the reason.
+  - The message shows at once below "Codex goes on from here". When the agent does not start, the message goes to the tray with the reason. However long it takes, the page, the message and what is in the box stay as they are until its session is there. Another account of the same agent has no such line.
   - Only agents that are installed on the device of the session are there.
 - The ring shows how full the context window is: amber from 70 %, red from 90 %. **Without a known size there is an icon and no ring**, because an empty ring would say that there is room.
 

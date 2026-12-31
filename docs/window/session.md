@@ -37,13 +37,14 @@ What matters about the session in one place. The button with the sign of a list,
 ## While the agent works
 
 - One line says what goes on: our mark, a word and how long the turn has run. **Claude Code's own word is shown letter for letter**, and every other agent has "Working". AgentMind invents none.
-- Below it stand the steps since the last message, the last eight at first, and then the words that the agent writes at this moment. The finished message takes their place without a jump.
+- Below it stand the steps since the last message, the last eight at first, and then the words that the agent writes at this moment. The finished message takes their place without a jump, also when the agent writes it down seconds after its turn.
 - The agent's list of things to do stands above that line.
 - The page follows the end only for a reader who is there. For anybody else the line at the top of the screen stays.
 - The time does not count while the agent needs the person.
 - **Without a stream nothing pretends to be one.** When a teammate's computer cannot tell the steps, one sentence says why.
 - A command in the background of a resting session is a quiet line at the end.
-- A message is in one place at a time: on the tray while it waits behind a running turn, else at the end of the conversation. **From Enter on it stands there as it will once the agent's own record shows it:** in full colour, with its time and Copy, so nothing changes when the record comes. "Working" begins below it at once and counts from Enter.
+- A message is in one place at a time: on the tray while it waits behind a running turn, else at the end of the conversation. **From Enter on it stands there as it will once the agent's own record shows it:** in full colour, with its time and Copy, so nothing changes when the record comes. "Working" begins below it at once and counts from Enter. It never goes back to the tray because its agent starts slowly.
+- **Messages stand in the order in which they went out**, which "Send now" can make another one than that of the queue, and none moves after it stands.
 - **Its way is no news.** A message has two looks: on the tray, where it says what it waits for, and in the conversation, in full colour with its time and Copy and nothing else, also after "Send now" however long the present step takes (issue 101). Only where the start of the agent itself hangs, after 30 seconds "This takes longer than usual" stands below it. A failed one goes to the tray with the reason, and its text is never lost.
 
 ## Edit and branch
