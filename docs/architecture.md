@@ -48,6 +48,8 @@ A node has an id, a kind, a label, a body and a time. An edge joins two nodes.
 - The state of a sub-agent is decided when someone looks. It is Finished only when its transcript says that it ended.
 - Reading is incremental, and leaves a half-written row for next time. Sub-agents come last.
 - **Nothing touches an agent without a yes:** the reader, `watch`, the limits and `agentmind scan` ask `import::allowed` first. A session that the person began or went on with here is read all the same.
+- **Nothing waits for git while a transcript is read**, because nobody else can write meanwhile. Git runs on a thread of its own, and the transcript is read again when it answered. A session waits 2 seconds for it, then stands under its folder's own project until git names the real one.
+- A session that was started here is read by its start, apart from the reader, which can be busy with an import.
 - Change nodes with plain INSERT, UPDATE and DELETE, because triggers keep the search in step.
 - When more than 5,000 messages match a search, the newest 5,000 count instead of the best.
 - A message and its `said_in` edge carry the same time. The board relies on it.
