@@ -14,6 +14,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes | yes | after each step |
 | Start a task, here and on another device | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Its program is ready before Enter | yes | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no¹ |
 | Go on with a finished session | yes | yes | yes | while VS Code runs | yes | yes² | yes² | yes² | yes² | no¹ |
 | Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
@@ -125,3 +126,4 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ²⁵ Its agent host says the GitHub user name in an answer that can also hold the password of a proxy. AgentMind [does not ask it yet](copilot.md#in-vs-code).
 - ²⁶ No mark of it is known. The page of each provider says how far anybody looked. One that began through AgentMind stands there with every provider.
 - ²⁷ Its transcript does not say it the same way, so its turn decides, and where it writes no end the time without a sign: then the task "seems done". Claude Code's sub-agents in the background are not counted either.
+- ²⁸ The program of a Claude Code session starts when the person begins to write ([agents.md](../agents.md#ready-before-enter)). Codex is there in half a second, and while its program waits no other one may open the session. OpenCode's server and VS Code's host belong to the person, and a service that AgentMind starts stays. `session/load` of the protocol tells the whole conversation again, some agents ask for a login at the start, and little was tried with real ones.

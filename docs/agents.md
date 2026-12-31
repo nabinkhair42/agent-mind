@@ -80,6 +80,16 @@ The longest time until the list knew it, measured on one Mac with stand-ins on 2
 
 A follow-up starts a finished session again. Which ones can go on is on the page of each provider.
 
+### Ready before Enter
+
+Where AgentMind would hand the message of a Claude Code session to a program of its own, that program starts when the person types the first letter, gets no words, and rests as long as any other. Then its start no longer stands between Enter and the answer: with a stand-in that takes 4 s to start, 4.1 s became 0.05 s (`a_program_is_ready_before_enter` in `crates/messaging/tests/claude_line`). It also saves the question to `claude agents` at Enter, which starts Claude Code and is the likely cause of the 0.3 to 0.6 s between "queued" and "handed" (not measured with the real program). The sender is woken at once, so no round is waited for.
+
+- None starts for a session that is open in another program or on another device, out of credit, in a folder without trust, without its folder, of another account than the one signed in, without checks, or before the person said yes to the import. Each would ask something or begin without checks before the person sent anything.
+- At most two wait for words. A third ends the oldest one that has none.
+- The mode, the model and the account at Enter count. Another account, or a choice of no checks, ends the waiting program and starts a new one, as without it.
+- A message while it starts waits for that program (`ready::Starts`), so there are never two.
+- Codex keeps its 30 s: its program holds the session, so the person's own Codex cannot open it meanwhile, and a new one starts in half a second. Why the others start nothing is in [the table](providers/README.md), note 28.
+
 ## Stopping a turn
 
 A stop names one turn ([decision 0014](adr/0014-stop-one-turn.md)). That an agent took it does not say that the turn ended, so AgentMind looks for five seconds and says when nobody confirms it. Claude Code and Codex check the name of the turn themselves. OpenCode, VS Code and the protocol do not, so AgentMind compares it right before.
