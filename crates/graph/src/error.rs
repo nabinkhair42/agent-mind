@@ -6,6 +6,9 @@ pub enum Error {
     /// The transcript is read again later.
     #[error("git did not answer in time in this session's project")]
     GitSilent,
+    /// Git is asked outside the transaction, which is rolled back, and the transcript is read again when it answered.
+    #[error("git has not answered yet in this session's project")]
+    GitLater,
     #[error(transparent)]
     AccountRemoved(#[from] crate::accounts::Removed),
     #[error(transparent)]

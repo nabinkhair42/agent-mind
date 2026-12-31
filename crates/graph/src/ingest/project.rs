@@ -1,5 +1,6 @@
 use super::{Ingester, Pass, Res};
 use crate::alone;
+use crate::error::Error;
 use crate::models::Choice;
 use crate::secrets::clean;
 use crate::store::{Store, local_id, moved, put_edge, put_node};
@@ -43,9 +44,14 @@ impl Ingester {
         Ok(pass.did(tx, "edited", &id, at)?)
     }
 
-    /// Returns the node of the project.
+    /// Returns the node of the project. A session waits no longer than `GIT_SOON` for its git: until that tells the
+    /// remote, the session stands under the folder's own project, from which `project` moves it.
     pub(crate) fn put_session(&mut self, tx: &Transaction, pass: &mut Pass, used: &Choice, at: &str) -> Res<String> {
-        let project = self.project(tx, &pass.src.cwd)?;
+        let project = match self.project(tx, &pass.src.cwd) {
+            Err(Error::GitSilent) => own(tx, &self.place(tx, &tidy(&pass.src.cwd))?.1)?,
+            Err(Error::GitLater) if self.waited() => own(tx, &self.place(tx, &tidy(&pass.src.cwd))?.1)?,
+            project => project?,
+        };
         let title = if pass.src.title.is_empty() { "Untitled session" } else { &pass.src.title };
         let (id, session) = (format!("project:{}", project.id), pass.session.clone());
         put_node(tx, &id, "project", &project.label, "", at)?;
@@ -70,9 +76,9 @@ impl Ingester {
             Some((project, asked)) if root.is_none() || asked.elapsed() < ASK_AGAIN => project,
             known => {
                 let remote = match root {
-                    Some(root) => match (self.git(&root, &["remote", "get-url", "origin"]), known) {
+                    Some(root) => match (self.git(&root, &["remote", "get-url", "origin"], fresh()), known) {
                         (Err(_), Some((project, _))) => return Ok(project), // Git is silent, and the session goes on.
-                        (answer, _) => answer?,
+                        (answer, _) => answer?.1,
                     },
                     None => None,
                 };
@@ -85,10 +91,7 @@ impl Ingester {
                     None if alone::of(Path::new(&place)).is_some() => {
                         Project { id: local_id(tx, alone::KEY)?, label: alone::PROJECT.into() }
                     }
-                    None => {
-                        let name = place.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("unknown");
-                        Project { id: local_id(tx, &place)?, label: clean(&format!("local/{name}")) }
-                    }
+                    None => own(tx, &place)?,
                 };
                 self.projects.insert(place.clone(), (project.clone(), Instant::now()));
                 project
@@ -156,11 +159,12 @@ impl Ingester {
         let folders =
             store.conn.prepare(folders)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
         for folder in folders {
-            let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            match self.project(&tx, &folder) {
-                Ok(_) => tx.commit()?,
-                Err(_) => self.projects.clear(), // Git is silent there. The others need not wait for it.
-            }
+            // Where git is silent, the others need not wait for it.
+            let _ = self.when_git_answers(|me| {
+                let tx = store.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                me.project(&tx, &folder)?;
+                Ok(tx.commit()?)
+            });
         }
         Ok(())
     }
@@ -176,6 +180,17 @@ impl Ingester {
         self.roots.insert(folder.to_string(), root.clone()); // Only what was found: an agent can make a repository any time.
         Some(root)
     }
+}
+
+fn own(tx: &Transaction, place: &str) -> Res<Project> {
+    let name = place.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("unknown");
+    Ok(Project { id: local_id(tx, place)?, label: clean(&format!("local/{name}")) })
+}
+
+/// For a remote that is asked again after `ASK_AGAIN`, in seconds since 1970.
+fn fresh() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    (now - ASK_AGAIN).as_secs() as i64
 }
 
 /// `project` is the same one as `old` by its present name.

@@ -104,12 +104,10 @@ impl Database {
 
     /// Returns whether it changed. OpenCode bumps `time_updated` for each message it adds, so only that is compared.
     pub fn read(&self, ingester: &mut Ingester, store: &mut Store, session: &Session) -> Res<bool> {
-        let done = catch_unwind(AssertUnwindSafe(|| self.session(ingester, store, session)));
-        let done = done.unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
-        if done.is_err() {
-            ingester.projects.clear(); // It can hold ids that were rolled back.
-        }
-        done
+        ingester.when_git_answers(|ingester| {
+            let done = catch_unwind(AssertUnwindSafe(|| self.session(ingester, store, session)));
+            done.unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()))
+        })
     }
 
     fn session(&self, ingester: &mut Ingester, store: &mut Store, session: &Session) -> Res<bool> {

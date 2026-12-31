@@ -8,9 +8,11 @@ use crate::store::put_node;
 use regex::Regex;
 use rusqlite::Transaction;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::{self, Read};
 use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct Commit {
@@ -32,10 +34,49 @@ pub(super) struct Log {
     commits: Vec<Commit>,
 }
 
-/// Shorter than others wait for the graph, which is locked while a transcript is read.
+/// Then its project counts as silent until `GIT_RETRY`.
 const GIT_LIMIT: Duration = Duration::from_secs(20);
 
 const GIT_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// How long a transcript waits for git before it is left for a later round. Git answers in milliseconds where it works.
+const GIT_SOON: Duration = Duration::from_secs(2);
+
+/// The folder and the arguments.
+type Question = (String, Vec<String>);
+
+/// None when git was cut off, as from `git`. With when it was asked, in seconds since 1970.
+type Answer = (Question, i64, Option<Option<String>>);
+
+/// Git runs on threads of its own, because nobody else can write to the graph while a transcript is read (issue 92).
+// shortcut: the databases of OpenCode and Cursor are still read in the transaction, and can hold the others for their busy
+// timeout, 5 s and 1 s. Read them before it if that is ever seen.
+pub(super) struct Asked {
+    pub(super) answers: HashMap<Question, (i64, Option<String>)>,
+    pub(super) open: HashMap<Question, Instant>,
+    /// When the question went out that the last read stopped at.
+    waits: Option<Instant>,
+    tell: Sender<Answer>,
+    heard: Receiver<Answer>,
+    /// For a test of what is done with the answer.
+    #[cfg(test)]
+    pub(super) at_once: bool,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        let (tell, heard) = channel();
+        Self {
+            answers: HashMap::new(),
+            open: HashMap::new(),
+            waits: None,
+            tell,
+            heard,
+            #[cfg(test)]
+            at_once: false,
+        }
+    }
+}
 
 /// It began at `from`, in seconds since 1970.
 pub(crate) struct Run<'a> {
@@ -123,11 +164,11 @@ impl Ingester {
         let known = self.logs.get(&repository);
         if known.is_none_or(|log| from < log.since || to > log.asked) {
             let since = known.map_or(from, |log| log.since.min(from)) - 30 * 86400;
-            let asked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             // Git takes a smaller number for another kind of date, and then shows no commits.
             let since_arg = format!("--since=@{}", since.max(100_000_000));
-            let out =
-                self.git(root, &["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg])?;
+            let args = ["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg];
+            // An agent's clock can be ahead.
+            let (asked, out) = self.git(root, &args, to.min(now()))?;
             let commit = |line: &str| {
                 let mut parts = line.splitn(3, ' ');
                 Some(Commit {
@@ -142,16 +183,74 @@ impl Ingester {
         Ok(&self.logs[&repository].commits)
     }
 
-    /// None when git refuses. An error when it was cut off, because "no commits" would be recorded for good.
-    pub(super) fn git(&mut self, root: &str, args: &[&str]) -> Res<Option<String>> {
-        if self.stuck.get(root).is_none_or(|at| at.elapsed() > GIT_RETRY) {
-            if let Some(answer) = git(root, args, GIT_LIMIT) {
-                return Ok(answer);
-            }
-            self.stuck.insert(root.into(), Instant::now());
+    /// None when git refuses, with when it was asked, not before `since` in seconds since 1970. An error when it was cut
+    /// off, because "no commits" would be recorded for good, and `GitLater` until it answered.
+    pub(super) fn git(&mut self, root: &str, args: &[&str], since: i64) -> Res<(i64, Option<String>)> {
+        while let Ok(answer) = self.asked.heard.try_recv() {
+            self.heard(answer);
         }
-        Err(Error::GitSilent)
+        if self.stuck.get(root).is_some_and(|at| at.elapsed() <= GIT_RETRY) {
+            return Err(Error::GitSilent);
+        }
+        let question = (root.to_string(), args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>());
+        if let Some(answer) = self.asked.answers.get(&question).filter(|(at, _)| *at >= since) {
+            return Ok(answer.clone());
+        }
+        let tell = self.asked.tell.clone();
+        let asked = *self.asked.open.entry(question.clone()).or_insert_with(|| {
+            std::thread::spawn(move || {
+                let at = now();
+                let args: Vec<&str> = question.1.iter().map(String::as_str).collect();
+                let answer = git(&question.0, &args, GIT_LIMIT);
+                let _ = tell.send((question, at, answer));
+            });
+            Instant::now()
+        });
+        self.asked.waits = Some(asked);
+        #[cfg(test)]
+        if self.asked.at_once {
+            let answer = self.asked.heard.recv().expect("an answer");
+            self.heard(answer);
+            return self.git(root, args, since);
+        }
+        Err(Error::GitLater)
     }
+
+    /// Whether the question that the last read stopped at went out longer than `GIT_SOON` ago.
+    pub(super) fn waited(&self) -> bool {
+        self.asked.waits.is_some_and(|asked| asked.elapsed() >= GIT_SOON)
+    }
+
+    fn heard(&mut self, (question, at, answer): Answer) {
+        self.asked.open.remove(&question);
+        match answer {
+            Some(answer) => drop(self.asked.answers.insert(question, (at, answer))),
+            None => drop(self.stuck.insert(question.0, Instant::now())),
+        }
+    }
+
+    /// Runs `read` again as long as git answers soon, and once more after `GIT_SOON`, when a session waits for it no
+    /// longer. What still needs git is read in a later round, with the default.
+    pub(crate) fn when_git_answers<T: Default>(&mut self, mut read: impl FnMut(&mut Self) -> Res<T>) -> Res<T> {
+        let mut waited = false;
+        loop {
+            let done = read(self);
+            if done.is_err() {
+                self.projects.clear(); // It can hold ids that were rolled back.
+            }
+            let Err(Error::GitLater) = done else { return done };
+            let left = self.asked.waits.and_then(|asked| GIT_SOON.checked_sub(asked.elapsed()));
+            match left.filter(|_| !waited).map(|left| self.asked.heard.recv_timeout(left)) {
+                Some(Ok(answer)) => self.heard(answer),
+                Some(Err(_)) => waited = true,
+                None => return Ok(T::default()),
+            }
+        }
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Runs a command that must not hold anything up for good. What it writes to standard error is left out.

@@ -119,6 +119,9 @@ fn a_folder_can_become_a_repository_and_get_a_remote_while_it_is_read() {
     goes_on(&mut store, &mut ingester);
     assert_eq!(labels(&store, "project"), ["local/shop"], "git is not asked each time");
     ingester.projects.values_mut().for_each(|(_, asked)| *asked = asked.checked_sub(ASK_AGAIN).unwrap());
+    ingester.asked.answers.values_mut().for_each(|(at, _)| *at -= ASK_AGAIN.as_secs() as i64 + 1);
+    // A known project goes on under its name until git answers, which here it does in this read.
+    ingester.asked.at_once = true;
     goes_on(&mut store, &mut ingester);
     assert_eq!(labels(&store, "project"), ["github.com/me/shop"]);
     drop(store);
@@ -139,6 +142,48 @@ fn a_commit_is_not_lost_when_git_does_not_answer() {
     assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap(), "it is read again");
     assert!(store.recent("", 24).unwrap().contains("1a2b3c4 Add coupons"));
     drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_session_comes_in_while_git_does_not_answer_and_nobody_waits_for_it() {
+    let (dir, mut store) = setup("silent");
+    let (repo, path) = (dir.join("shop"), dir.join(format!("{A}.jsonl")));
+    run_git(&repo, &["init", "-q"]);
+    run_git(&repo, &["remote", "add", "origin", "https://github.com/me/shop.git"]);
+    let mut first = user(&now(&store), "Add coupons");
+    first["cwd"] = json!(&repo);
+    write(&path, &[first]);
+    let mut ingester = Ingester::new();
+    // A stand-in for a git that never answers: the question went out, and no answer comes.
+    let remote = ["remote", "get-url", "origin"].map(String::from).to_vec();
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
+    ingester.asked.open.insert((tidy(&repo.to_string_lossy()), remote), long_ago);
+    assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap(), "it does not wait for git");
+    let labels = |store: &Store| column(store, "SELECT label FROM node WHERE kind IN ('project', 'file') ORDER BY id");
+    assert_eq!(labels(&store), ["local/shop"]);
+
+    let mut edited = edit(&now(&store), &repo.join("cart.rs").to_string_lossy());
+    edited["cwd"] = json!(&repo);
+    append(&path, format!("{edited}\n").as_bytes());
+    let other = Store::open(&dir.join("t.db")).unwrap();
+    // As if it went out just now: the reader waits for it a moment, with no transaction open.
+    ingester.asked.open.values_mut().for_each(|asked| *asked = Instant::now());
+    let (read, writes) = std::thread::scope(|scope| {
+        let read = scope.spawn(|| ingester.file(&mut store, Agent::Claude, &path).unwrap());
+        std::thread::sleep(Duration::from_millis(200));
+        let begun = Instant::now();
+        other.conn.execute("INSERT INTO meta VALUES ('made-up', '1')", []).unwrap();
+        let writes = begun.elapsed();
+        (read.join().unwrap(), writes)
+    });
+    assert!(!read && writes < Duration::from_secs(1), "another writes at once, and the edit waits: {writes:?}");
+    assert_eq!(labels(&store), ["local/shop"], "no file under a project that is not its own");
+
+    ingester.asked.open.clear(); // Git answers from now on.
+    assert!(ingester.file(&mut store, Agent::Claude, &path).unwrap());
+    assert_eq!(labels(&store), ["cart.rs", "github.com/me/shop"], "it moved, and the folder's own project is gone");
+    drop((store, other));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -235,7 +280,9 @@ fn sessions_move_with_the_name_of_their_project_and_with_nothing_else() {
 
     // Stopped in the middle, nothing has changed.
     let tx = store.conn.transaction().unwrap();
-    Ingester::new().project(&tx, &shop.to_string_lossy()).unwrap();
+    let mut ingester = Ingester::new();
+    ingester.asked.at_once = true;
+    ingester.project(&tx, &shop.to_string_lossy()).unwrap();
     drop(tx);
     assert_eq!(filed(&store).len(), 5);
     Ingester::new().move_quiet(&mut store).unwrap();
@@ -281,6 +328,7 @@ fn files_have_one_id_on_every_system() {
     }
     run_git(&dir.join("one/app"), &["remote", "add", "origin", "git@github.com:me/app.git"]);
     let mut ingester = Ingester::new();
+    ingester.asked.at_once = true;
     let tx = store.conn.transaction().unwrap();
     let mut id = |cwd: &str, file: &str| {
         let src = Source { cwd: dir.join(cwd).to_string_lossy().into(), ..Source::default() };

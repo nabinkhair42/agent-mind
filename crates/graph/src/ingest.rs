@@ -43,6 +43,7 @@ pub struct Ingester {
     logs: HashMap<String, Log>,
     /// Repositories where git did not answer, and when, so that every session in them does not wait for it again.
     stuck: HashMap<String, Instant>,
+    asked: commits::Asked,
     /// Size and time of every transcript that has nothing new. The graph knows them too, but asking it takes longer.
     seen: HashMap<PathBuf, (u64, i64)>,
     /// Kept between files, because a new one for each costs time and memory.
@@ -116,11 +117,7 @@ impl Ingester {
             self.seen.insert(path.into(), found);
             return Ok(false);
         }
-        let changed = self.read(store, &Transcript { agent, path, plain: &plain, state, found });
-        if changed.is_err() {
-            self.projects.clear(); // It can hold ids that were rolled back.
-        }
-        changed
+        self.when_git_answers(|me| me.read(store, &Transcript { agent, path, plain: &plain, state, found }))
     }
 }
 
