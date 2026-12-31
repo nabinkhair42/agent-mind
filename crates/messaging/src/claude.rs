@@ -498,8 +498,8 @@ pub(crate) fn go_on(
     }
 }
 
-/// The program of a session that nobody has open, before the person's words: one that would ask them something, or
-/// begin without checks, starts only with the words.
+/// The program of a session that nobody has open, before the person's words, as they would start it: one that would ask
+/// them something starts only with the words.
 pub(crate) fn ready(store: &Store, data: &Path, live: &LiveSession, job: Option<&Value>) -> Res<()> {
     go_on_by(store, data, live, job, &Claimed::nothing(), None, true)
 }
@@ -555,9 +555,6 @@ fn go_on_by(
     let reader = sender.or((text.starts_with(NOT_TYPED) && !followup.pushed).then_some(""));
     let present = if reader.is_none() { goes_on_in(data, id, &transcript, &modes) } else { mode(&modes, false) };
     let freed = present == BYPASS;
-    if freed && ready {
-        return Err("Without checks it starts only with the words.".into());
-    }
     if freed && choice.mode.is_none() {
         // From now on nobody else gets a word in.
         free::note(data, id, true)?;

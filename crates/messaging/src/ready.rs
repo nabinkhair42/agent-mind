@@ -25,6 +25,7 @@ pub fn ready(store: &Store, homes: &Homes, session: &str) -> Res<bool> {
     // A message that went meanwhile starts it itself.
     let Some(_starts) = Starts::now(session) else { return Ok(false) };
     if line::has(session) {
+        claude::line::ours(session).inspect(|session| session.awaits());
         return Ok(false);
     }
     // None while a window of Claude Code or its background has it.

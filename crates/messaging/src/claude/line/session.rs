@@ -317,6 +317,14 @@ impl Session {
         held(&self.now).busy()
     }
 
+    /// The person writes to it, so it rests from now on.
+    pub fn awaits(&self) {
+        let mut now = held(&self.now);
+        if !now.busy() {
+            now.last = std::time::Instant::now();
+        }
+    }
+
     pub fn unused(&self) -> bool {
         held(&self.now).unused()
     }

@@ -472,6 +472,20 @@ fn a_program_is_ready_before_enter(lab: &mut Lab) {
     assert!(lab.live(&id).is_none(), "nothing was asked");
     assert_eq!(lab.starts(), starts);
 
+    // One that goes on without checks starts so too, and keeps the words of others out meanwhile.
+    let free: Value =
+        serde_json::from_str(&stand_in::row(&lab.root.join("shop"), "bypassPermissions", "Go on")).unwrap();
+    let id = lab.finished(&[free]);
+    assert!(ready(&lab.store, &lab.homes, &id).unwrap());
+    assert!(lab.read("started").contains("bypassPermissions"), "{}", lab.read("started"));
+    assert!(lab.homes.data.join("free").join(&id).exists());
+    let other = lab.finished(&[]);
+    let told = tell(&lab.store, &lab.homes, Some(&other), "shop", &id, "From another session", false);
+    lab.deliver();
+    assert!(told.is_err() || lab.last(&id).starts_with("failed"), "{told:?} {}", lab.last(&id));
+    lab.says(&id, "mine");
+    assert_eq!(lab.last(&id), "sent");
+
     // At most two wait. The oldest without words ends first.
     let ids = [lab.finished(&[]), lab.finished(&[]), lab.finished(&[])];
     ids.iter().for_each(|id| assert!(ready(&lab.store, &lab.homes, id).unwrap()));
