@@ -53,6 +53,8 @@ const QUICK: Duration = Duration::from_millis(200);
 const LONG: Duration = Duration::from_secs(10);
 /// Longer than an agent may take to accept a follow-up.
 const LONGEST_STOP: Duration = Duration::from_secs(35);
+/// How long a session that was started here is looked for apart from the reader. Afterwards the reader finds it.
+const FIRST_WORDS: Duration = Duration::from_secs(60);
 /// The sub-agents of one session of which another device hears what they do.
 const MOST_HELPERS: usize = 100;
 
@@ -172,6 +174,25 @@ impl Agents {
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all.truncate(MOST_HELPERS);
         all
+    }
+
+    /// A session that was started or continued here comes into the graph by itself, whatever the reader is busy with.
+    /// `session` is without `session:`.
+    pub fn started(&self, folders: &Folders, session: &str) {
+        self.wake();
+        let (folders, session) = (folders.clone(), session.to_string());
+        spawn(move || {
+            let Ok(mut store) = Store::open(&folders.graph()) else { return };
+            let (mut reader, begun, node) = (folders.reader(), Instant::now(), format!("session:{session}"));
+            let known = "SELECT EXISTS (SELECT 1 FROM node WHERE id = ?1)";
+            while begun.elapsed() < FIRST_WORDS {
+                let _ = safely(|| Ok(reader.session(&mut store, &folders.transcripts(), &session)?));
+                if store.conn.query_row(known, [&node], |r| r.get(0)).unwrap_or(false) {
+                    return;
+                }
+                sleep(SOON);
+            }
+        });
     }
 
     pub fn wake(&self) {
@@ -377,7 +398,7 @@ impl Agents {
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&folders.graph())?;
         let id = messaging::start_typed(&store, &folders.homes(), agent, folder, account, task, choice)?;
-        self.wake();
+        self.started(folders, &id);
         Ok(format!("session:{id}"))
     }
 }

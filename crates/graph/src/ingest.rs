@@ -68,6 +68,13 @@ impl Ingester {
         self.turns.iter().filter_map(|(id, turn)| Some((id.clone(), turn.task()?))).collect()
     }
 
+    /// Reads one session from `all`, as `transcripts` lists them. None while it has no transcript.
+    pub fn session(&mut self, store: &mut Store, all: &[(Agent, PathBuf)], session: &str) -> Res<Option<bool>> {
+        // Codex goes on in a newer file after an edit, and its folders are named by the date.
+        let found = all.iter().rev().find(|(agent, path)| session_id(*agent, &plain(path)) == session);
+        found.map(|(agent, path)| self.file(store, *agent, path)).transpose()
+    }
+
     /// Returns false if nothing is new.
     pub fn file(&mut self, store: &mut Store, agent: Agent, path: &Path) -> Res<bool> {
         let meta = path.metadata()?;

@@ -259,7 +259,7 @@ pub(crate) fn fork(
         None => messaging::fork(&store, &homes, agent, session, task),
     };
     let id = id.map_err(|e| hide(&text(e)))?;
-    agents.wake();
+    agents.started(folders, &id);
     Ok(format!("session:{id}"))
 }
 
@@ -277,7 +277,7 @@ pub(crate) fn edit(
     }
     let id = messaging::edit(&store, &folders.homes(), session, at, words, choice);
     let id = id.map_err(|e| hide(&text(e)))?;
-    agents.wake();
+    agents.started(folders, &id);
     Ok(format!("session:{id}"))
 }
 

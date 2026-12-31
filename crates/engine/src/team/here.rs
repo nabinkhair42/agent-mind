@@ -111,7 +111,7 @@ impl Handler for Here {
         let with = (agent, account.as_ref());
         let id = messaging::start_from(&store, &self.folders.homes(), with, folder, sender, &text, choice)
             .map_err(app::text)?;
-        self.agents.wake();
+        self.agents.started(&self.folders, &id);
         Ok(id)
     }
 
@@ -137,7 +137,7 @@ impl Handler for Here {
         let homes = self.folders.homes();
         let id = messaging::start_in(&store, &homes, agent, &folder, account.as_ref(), &text, choice)
             .map_err(|e| clean(&app::text(e)))?;
-        self.agents.wake();
+        self.agents.started(&self.folders, &id);
         Ok(id)
     }
 

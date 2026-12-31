@@ -444,3 +444,39 @@ fn a_graph_from_before_is_read_until_the_answer() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_session_that_was_started_here_comes_in_without_the_reader() {
+    let root = std::env::temp_dir().join(format!("agentmind-started-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders {
+        data: root.join("data"),
+        claude: root.join("claude"),
+        codex: root.join("codex"),
+        opencode: root.join("opencode"),
+        copilot: root.join("copilot"),
+        gemini: root.join("gemini"),
+        kiro: root.join("kiro"),
+        grok: root.join("grok"),
+        cline: root.join("cline"),
+        ..Default::default()
+    };
+    let project = folders.claude.join("projects/shop");
+    std::fs::create_dir_all(&folders.data).unwrap();
+    let store = Store::open(&folders.graph()).unwrap();
+    // No reader runs, as while it is busy with a long import.
+    Agents::default().started(&folders, "new");
+    sleep(Duration::from_millis(300)); // The agent writes its transcript a moment after it began.
+    std::fs::create_dir_all(&project).unwrap();
+    let said = r#"{"type":"user","timestamp":"2026-01-02T03:04:05Z","message":{"content":"Add coupons"}}"#;
+    std::fs::write(project.join("new.jsonl"), format!("{said}\n")).unwrap();
+    let begun = Instant::now();
+    let known =
+        || store.conn.query_row("SELECT count(*) FROM node WHERE id = 'session:new'", [], |r| r.get::<_, i64>(0));
+    while known().unwrap() == 0 && begun.elapsed() < Duration::from_secs(5) {
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(known().unwrap(), 1, "it came in at once");
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
