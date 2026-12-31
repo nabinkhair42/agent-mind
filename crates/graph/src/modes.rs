@@ -132,6 +132,11 @@ pub fn like(from: Agent, id: &str, to: Agent) -> Option<Mode> {
     if from == to {
         return known(to, id);
     }
+    // Codex's Read only asks before every change (`on-request`), as Manual and Default ask before each one. So Manual
+    // comes back as Manual. The asking modes of the others ask only before commands, and there it stays one that reads.
+    if from == Codex && id == "read-only" && matches!(to, Claude | Antigravity) {
+        return known(to, "default");
+    }
     let (_, _, kind) = KINDS.iter().find(|(agent, one, _)| *agent == from && *one == id)?;
     let tries: &[Kind] = match kind {
         Kind::Reads => &[Kind::Reads],
@@ -233,8 +238,9 @@ mod tests {
             for to in agents {
                 let now = like(from, id, to).unwrap_or_else(|| panic!("{id} of {from:?} has one in {to:?}"));
                 let now = kind(to, &now.id);
-                assert!(rank(now) <= rank(was), "{id} of {from:?} gives {now:?} in {to:?}");
-                if was == Kind::Reads {
+                let asks_each = from == Codex && id == "read-only" && matches!(to, Claude | Antigravity);
+                assert!(rank(now) <= rank(was) || asks_each, "{id} of {from:?} gives {now:?} in {to:?}");
+                if was == Kind::Reads && !asks_each {
                     assert_eq!(now, Kind::Reads, "{id} of {from:?} only reads in {to:?} too");
                 }
             }
@@ -244,12 +250,19 @@ mod tests {
         assert_eq!(id(Claude, BYPASS, Cursor).as_deref(), Some("agent"), "Cursor has none without checks");
         assert_eq!(id(Claude, "acceptEdits", Copilot).as_deref(), Some("interactive"));
         assert_eq!(id(Claude, "default", Codex).as_deref(), Some("read-only"));
+        assert_eq!(id(Claude, "plan", Codex).as_deref(), Some("read-only"), "Plan stays one that reads");
+        assert_eq!(id(Codex, "read-only", Cursor).as_deref(), Some("plan"));
         assert_eq!(id(Kiro, "spec", Kiro).as_deref(), Some("spec"));
         assert_eq!(id(Claude, "dontAsk", Codex), None);
         // There and back.
-        for (from, mode, to) in
-            [(Claude, BYPASS, Codex), (Claude, "acceptEdits", Antigravity), (Codex, "read-only", Grok)]
-        {
+        let pairs = [
+            (Claude, BYPASS, Codex),
+            (Claude, "default", Codex),
+            (Antigravity, "default", Codex),
+            (Claude, "acceptEdits", Antigravity),
+            (Codex, "read-only", Grok),
+        ];
+        for (from, mode, to) in pairs {
             let there = id(from, mode, to).unwrap();
             assert_eq!(id(to, &there, from).as_deref(), Some(mode));
         }
