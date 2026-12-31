@@ -288,6 +288,28 @@ pub fn done_below(sessions: &[Arc<Session>], lead: &str, archived: impl Fn(&str)
 /// `new` with the rows in the places of `old`, so that none moves away from below the pointer. With `grows` a row that is
 /// missing comes in all the same, because the session is new or needs the person.
 pub fn hold(old: &[Line], new: Vec<Line>, sessions: &[Arc<Session>], grows: bool) -> Vec<Line> {
+    hold_with(old, new, sessions, |_, at, _| grows.then_some(at))
+}
+
+/// While the first import fills the list, nothing that stands there moves (issue 97): a row comes in where it is the last
+/// of the projects, a new project at their end, and an open session and the `current` one anywhere. The rest waits for
+/// the end of the import.
+pub fn filling(old: &[Line], new: Vec<Line>, sessions: &[Arc<Session>], current: Option<&str>) -> Vec<Line> {
+    hold_with(old, new, sessions, |line, at, end| match line {
+        _ if at == end && !line.is_child() => Some(at),
+        Line::Project { .. } => Some(end),
+        Line::Session(session, _) if is_open(session) || current == Some(session.id.as_str()) => Some(at),
+        _ => None,
+    })
+}
+
+/// `place` says where a missing row comes in, from its own place and the end of the projects, or that it waits.
+fn hold_with(
+    old: &[Line],
+    new: Vec<Line>,
+    sessions: &[Arc<Session>],
+    place: impl Fn(&Line, usize, usize) -> Option<usize>,
+) -> Vec<Line> {
     let known: HashMap<_, _> = new.iter().map(|line| (line.key(), line)).collect();
     let now = |line: &Line| match (known.get(&line.key()), line) {
         (Some(new), _) if new.is_child() == line.is_child() => (*new).clone(),
@@ -302,7 +324,7 @@ pub fn hold(old: &[Line], new: Vec<Line>, sessions: &[Arc<Session>], grows: bool
     let mut held: Vec<Line> = old.iter().map(now).collect();
     let mut there = HashSet::new();
     held.retain(|line| there.insert((line.key().0, line.key().1.to_string())));
-    for (ix, line) in new.iter().enumerate().filter(|_| grows) {
+    for (ix, line) in new.iter().enumerate() {
         if there.contains(&(line.key().0, line.key().1.to_string())) {
             continue;
         }
@@ -313,6 +335,8 @@ pub fn hold(old: &[Line], new: Vec<Line>, sessions: &[Arc<Session>], grows: bool
         if !line.is_child() {
             at += held[at..].iter().take_while(|line| line.is_child()).count();
         }
+        let end = held.len() - held.last().is_some_and(|line| matches!(line, Line::More { .. })) as usize;
+        let Some(at) = place(line, at, end) else { continue };
         held.insert(at, line.clone());
     }
     held

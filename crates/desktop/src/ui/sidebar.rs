@@ -8,7 +8,7 @@ use crate::theme;
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
-use agentmind_desktop::sidebar::{Line, Place, Unfolded, hold, lines, same_places};
+use agentmind_desktop::sidebar::{Line, Place, Unfolded, filling, hold, lines, same_places};
 use drawn::{buttons, target};
 use gpui_kit::component::menu::{AppMenuBar, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
@@ -62,6 +62,8 @@ pub struct Sidebar {
     resting: Task<()>,
     /// While it is there, the rows keep their places.
     held: Option<Task<()>>,
+    /// What the line below the list says while the first import fills it.
+    filling: Option<String>,
     /// The left button went down here and did not come up yet.
     pressed: bool,
     unfolded: Unfolded,
@@ -95,9 +97,20 @@ impl Sidebar {
             card: None,
             resting: Task::ready(()),
             held: None,
+            filling: None,
             pressed: false,
             unfolded: Unfolded::default(),
             menu: super::menu::IN_WINDOW.then(|| AppMenuBar::new(cx)),
+        }
+    }
+
+    /// `words` say how far the first import is, and while there are some the rows keep their places, see `filling`. At its
+    /// end the whole list comes once.
+    pub fn fills(&mut self, words: Option<String>, cx: &mut Context<Self>) {
+        let ended = self.filling.is_some() && words.is_none();
+        self.filling = words;
+        if ended {
+            self.arrange(false, cx);
         }
     }
 
@@ -174,7 +187,9 @@ impl Sidebar {
             _ => (None, None),
         };
         let mut new = lines(&self.sessions, &self.shared.kept(), current, project, &self.unfolded);
-        if self.held.is_some() && !now {
+        if self.filling.is_some() && !now {
+            new = filling(&self.lines, new, &self.sessions, current);
+        } else if self.held.is_some() && !now {
             new = hold(&self.lines, new, &self.sessions, !self.pressed);
         }
         // The card would go with its row.
@@ -457,6 +472,12 @@ impl Render for Sidebar {
                 .child(parts::fades(&self.list, side, px(0.)))
                 .child(Scrollbar::vertical(&self.list)),
         )
+        // Below the list, so that it pushes no row.
+        .when_some(self.filling.clone(), |view, words| {
+            let quiet = theme::label(cx.theme());
+            let line = div().px(PAD + theme::CLOSE).text_size(theme::SMALL).text_color(quiet).child(words.clone());
+            view.child(div().id("filling").flex_none().role(Role::Status).aria_label(words).child(line))
+        })
         .child(h_flex().flex_none().h(theme::FOOTER).px(theme::CLOSE).child(self.user(cx)))
     }
 }

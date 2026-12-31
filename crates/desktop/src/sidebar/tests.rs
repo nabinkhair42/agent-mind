@@ -332,3 +332,24 @@ fn what_claudes_app_began_stands_below_its_session_from_the_first_turn_on() {
     drop((app, store));
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn while_the_first_import_fills_the_list_no_row_moves() {
+    let rows = |sessions: &[Arc<Session>]| lines(sessions, &Kept::default(), None, None, &Unfolded::default());
+    let before = [session("s9", "shop", 9, State::Closed)];
+    let old = rows(&before);
+    let after = [
+        session("s9", "shop", 9, State::Closed),
+        session("s5", "shop", 5, State::Closed),
+        session("b10", "blog", 10, State::Closed),
+        session("w", "api", 1, State::Working),
+        session("seen", "shop", 3, State::Closed),
+    ];
+    let fills = |current| read(filling(&old, rows(&after), &after, current));
+    assert_eq!(read(rows(&after)), "api:1 w blog:0 b10 shop:0 s9 s5 seen");
+    // A new project comes at the end, with its newest. An older one of a project above waits, but not an open one.
+    assert_eq!(fills(None), "shop:0 s9 api:1 w blog:0 b10");
+    assert_eq!(fills(Some("seen")), "shop:0 s9 seen api:1 w blog:0 b10", "the one on screen");
+    assert_eq!(read(filling(&old, rows(&after[..2]), &after[..2], None)), "shop:0 s9 s5", "its project is the last");
+    assert_eq!(read(filling(&[], rows(&after), &after, None)), read(rows(&after)), "it fills from nothing");
+}

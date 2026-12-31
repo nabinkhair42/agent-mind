@@ -662,3 +662,10 @@ fn a_message_sent_now_has_the_local_time_that_its_record_will_have() {
     assert_eq!(local(at, 10 * 3600 + 1800, "2026-02-01"), "2026-02-01 00:35");
     assert_eq!(local(at, 0, ""), "", "unknown before the day is read");
 }
+
+#[test]
+fn the_first_import_says_how_far_it_is_only_when_that_is_counted() {
+    let import = |progress| importing(&crate::import::Import { progress, ..Default::default() });
+    assert_eq!(import(Some((55, 84))), "Importing your sessions: 55 of 84 files");
+    assert_eq!(import(None), "Importing your sessions");
+}

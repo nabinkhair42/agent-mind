@@ -27,6 +27,7 @@ use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place, WhereLeft};
 use agentmind_desktop::task::STARTS;
+use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
@@ -241,6 +242,8 @@ impl Shell {
                     if import.is_some() {
                         this.import = import;
                     }
+                    let fills = this.import.as_ref().filter(|import| first && import.reading).map(words::importing);
+                    this.sidebar.update(cx, |sidebar, cx| sidebar.fills(fills, cx));
                     this.show(overview, window, cx);
                     // Not in `show`, which also runs before the window can have a dialog.
                     this.ask_approvals(window, cx);
