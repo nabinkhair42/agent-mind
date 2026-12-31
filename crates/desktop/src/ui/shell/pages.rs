@@ -24,6 +24,8 @@ impl Shell {
     pub(in crate::ui) fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
         self.over = false;
         self.leave_sidebar(window, cx);
+        // A card of the session panel is for that moment.
+        self.shared.keep_layout(|layout| layout.session_card = false, cx);
         match go {
             Go::NewTask => {
                 self.task.update(cx, |task, cx| task.go_on_from(None, window, cx));

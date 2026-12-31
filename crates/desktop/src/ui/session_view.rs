@@ -60,6 +60,7 @@ pub struct SessionView {
     wanted: Option<Hit>,
     /// The changes were not asked for, because nobody could see them.
     unread: bool,
+    card: panel::Card,
     detail_task: Task<()>,
     clock: Option<Task<()>>,
     pub transcript: Entity<Transcript>,
@@ -228,6 +229,7 @@ impl SessionView {
             failed: None,
             wanted: None,
             unread: false,
+            card: Default::default(),
             detail_task: Task::ready(()),
             clock: None,
             transcript,

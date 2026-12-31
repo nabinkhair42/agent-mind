@@ -14,6 +14,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// More rows of one kind stand behind "Show more", and "Show less" folds them again.
 const FEW: usize = 3;
@@ -106,6 +108,15 @@ impl Line {
     }
 }
 
+/// What closes the card, as a menu closes.
+#[derive(Default)]
+pub(super) struct Card {
+    /// A menu of the card is open. It lies outside of the card, but a press in it belongs to the card.
+    menu: Rc<Cell<bool>>,
+    /// Where the press was that closed it. The click of its button that follows must not open it again.
+    closed_at: Option<Point<Pixels>>,
+}
+
 /// A section without rows is not there.
 #[derive(Default)]
 struct Section {
@@ -130,6 +141,22 @@ impl SessionView {
         self.changes_seen(window) || self.shared.page_width(window) < theme::SESSION_ROOM
     }
 
+    /// For a test without a made-up account to switch to.
+    #[cfg(test)]
+    pub fn card_menu(&self) -> Rc<Cell<bool>> {
+        self.card.menu.clone()
+    }
+
+    fn toggle_panel_by(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let down = match click {
+            ClickEvent::Mouse(click) => Some(click.down.position),
+            _ => None,
+        };
+        if self.card.closed_at.take().is_none_or(|at| Some(at) != down) {
+            self.toggle_panel(window, cx);
+        }
+    }
+
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let floats = self.panel_floats(window);
         self.shared.keep_layout(
@@ -150,7 +177,7 @@ impl SessionView {
             let button = parts::icon("toggle-session-panel", assets::IconName::List, words)
                 .aria_expanded(shown)
                 .when(shown, |b| b.bg(cx.theme().sidebar_accent))
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)));
+                .on_click(cx.listener(|this, click, window, cx| this.toggle_panel_by(click, window, cx)));
             div().id("session-panel-button").flex_none().child(button)
         })
     }
@@ -197,8 +224,10 @@ impl SessionView {
                 let (session, shared) = (session.clone(), self.shared.clone());
                 let rows = move |from: &Entity<Self>, _: &mut App| session_menu::accounts(from, &session, &shared);
                 let button = parts::small(parts::quiet("switch-account", "Switch"));
+                let menu = self.card.menu.clone();
                 Opens::new("switch-account-menu", "Other accounts", &cx.entity(), rows, button)
                     .anchor(Anchor::TopRight)
+                    .on_open_change(move |open, _, _| menu.set(open))
                     .into_any_element()
             });
             lines.push(Line {
@@ -425,7 +454,15 @@ impl SessionView {
             .border_1()
             .border_color(line)
             .bg(ground)
-            .shadow_lg();
+            .shadow_lg()
+            // The press still does what it does there.
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if !this.card.menu.get() {
+                    this.card.closed_at = Some(event.position);
+                    this.shared.keep_layout(|layout| layout.session_card = false, cx);
+                    cx.notify();
+                }
+            }));
         // The prompt box begins that much higher.
         let below = theme::OVERLAP + theme::SESSION_CARD_EDGE;
         let place = div().absolute().inset_0().flex().justify_end().items_start();

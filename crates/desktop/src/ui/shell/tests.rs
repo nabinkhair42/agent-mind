@@ -216,6 +216,38 @@ fn the_session_panel_is_a_column_and_a_card_beside_the_right_panel(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_press_outside_closes_the_card_of_the_session_panel_and_never_the_column(cx: &mut TestAppContext) {
+    let (shell, cx) = window("session-card", 800., cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    let shown = |cx: &mut VisualTestContext| cx.update(|window, _| !window.find_all("panel-device").is_empty());
+    // In the conversation, left of the right panel.
+    let outside = |cx: &mut VisualTestContext| {
+        cx.simulate_click(point(px(400.), px(400.)), Modifiers::default());
+        cx.run_until_parked();
+    };
+    outside(cx);
+    assert!(shown(cx), "the column covers nothing");
+    click("toggle-changes", cx);
+    click("toggle-session-panel", cx);
+    click("panel-device", cx);
+    assert!(shown(cx), "a press inside");
+    let menu = shell.read_with(cx, |shell, cx| shell.session.as_ref().unwrap().read(cx).card_menu());
+    menu.set(true);
+    outside(cx);
+    assert!(shown(cx), "a press in a menu of the card");
+    menu.set(false);
+    outside(cx);
+    assert!(!shown(cx), "a press outside");
+    click("toggle-session-panel", cx);
+    click("toggle-session-panel", cx);
+    assert!(!shown(cx), "its button closes it, and does not open it again");
+    click("toggle-session-panel", cx);
+    go(Go::Settings(Page::General), &shell, cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    assert!(!shown(cx), "no card is left behind");
+}
+
+#[gpui_kit::test]
 fn a_session_has_its_card_also_for_the_arrow_keys(cx: &mut TestAppContext) {
     let (shell, cx) = window("card", 800., cx);
     let sidebar = shell.read_with(cx, |shell, _| shell.sidebar.clone());

@@ -166,7 +166,8 @@ impl SessionView {
             if self.task.is_some() {
                 self.beside_task ^= true;
             } else {
-                self.shared.keep_layout(|layout| layout.panel_open ^= true, cx);
+                self.shared
+                    .keep_layout(|layout| (layout.panel_open, layout.session_card) = (!layout.panel_open, false), cx);
             }
             self.whole = false;
             if !self.changes_seen(window) {
