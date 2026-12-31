@@ -26,6 +26,7 @@ pub use background::{BackgroundTask, TaskState};
 pub(crate) use background::{behind, end_behind};
 pub use begin::STILL_WORKS;
 pub(crate) use begin::{edit, fork, their_models, their_modes};
+pub use delete::Removal;
 pub(crate) use delete::delete;
 use devices::{not_shown, too_old};
 pub(crate) use files::there;

@@ -280,3 +280,21 @@ pub fn what_runs_behind_is_shown_and_ended(root: &Path) {
     until("ben is offline", 5, || ana.link() == Some(Link::Offline));
     assert!(ana.app.background(&there, &[]).unwrap_err().contains("is offline"));
 }
+
+/// Ben removes what was imported of Claude Code, and ana loses it too, until ben switches it on again (issue 91).
+pub fn what_was_imported_is_removed_on_both(root: &Path) {
+    println!("Remove what was imported:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    work(&ben.folders.claude, 2, 3);
+    ben.join(&ana.invite().unwrap()).unwrap();
+    until("ben's session is there", 20, || ana.sees(2, 3) && ana.link() == Some(Link::Online));
+    let file = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
+    let before = fs::read(&file).unwrap();
+
+    assert_eq!(ben.app.remove_imported(Agent::Claude).unwrap(), [format!("session:{}", session(2))]);
+    until("it is gone on ana's device", 20, || ana.lists(2) == [false; 2]);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    ben.app.import_agent(Agent::Claude, true).unwrap();
+    until("on again, ana has it again", 40, || ana.sees(2, 3));
+}

@@ -175,8 +175,11 @@ pub fn answer(conn: &Connection, found: &[Agent], on: &[Agent]) -> Res<()> {
     Ok(())
 }
 
-/// What was imported of it stays when it is off: only nothing new is read.
+/// What was imported of it stays when it is off: only nothing new is read. On, what Remove took out is read again.
 pub fn choose(conn: &Connection, agent: Agent, on: bool) -> Res<()> {
+    if on {
+        agentmind::store::import_again(conn, agent.name())?;
+    }
     conn.execute(
         "INSERT OR REPLACE INTO meta VALUES ('import:' || ?1, ?2)",
         (agent.name(), if on { "1" } else { "0" }),

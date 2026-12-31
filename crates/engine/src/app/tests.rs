@@ -348,3 +348,49 @@ fn only_what_the_person_wrote_comes_back() {
     drop(app);
     let _ = std::fs::remove_dir_all(data);
 }
+
+/// Remove in Settings > Import takes what Delete takes, until the agent is switched on again (issue 91).
+#[test]
+fn removed_sessions_come_back_only_when_their_agent_is_on_again() {
+    let root = std::env::temp_dir().join(format!("agentmind-remove-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders { data: root.join("data"), claude: root.join("claude"), ..Folders::default() };
+    let project = folders.claude.join("projects/shop");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&folders.data).unwrap();
+    let said = r#"{"type":"user","timestamp":"2026-01-02T03:04:05Z","message":{"content":"Fix the made-up cart"}}"#;
+    let files: Vec<_> = ["a", "b", "deleted", "begun"].map(|id| project.join(format!("{id}.jsonl"))).into();
+    files.iter().for_each(|file| std::fs::write(file, format!("{said}\n")).unwrap());
+    let app = App::open(folders.clone()).unwrap();
+    let read_all = || {
+        let (mut store, mut ingester) = (Store::open(&folders.graph()).unwrap(), folders.reader());
+        for file in &files {
+            ingester.file(&mut store, Agent::Claude, file).unwrap();
+        }
+    };
+    let store = Store::open(&folders.graph()).unwrap();
+    import::answer(&store.conn, &[Agent::Claude], &[Agent::Claude]).unwrap();
+    read_all();
+    app.delete(&["session:deleted".into()]).unwrap();
+    agentmind_messaging::note_of(&store.conn, Some(Agent::Claude), "begun", agentmind_messaging::What::Started, "");
+    assert_eq!(app.removal(Agent::Claude).unwrap(), Removal { goes: 2, begun: 1, works: 0 });
+
+    let before: Vec<_> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    assert_eq!(app.remove_imported(Agent::Claude).unwrap(), ["session:a", "session:b"]);
+    let known = |id: &str| store.about(&format!("session:{id}")).unwrap().is_some();
+    assert_eq!(["a", "b", "deleted", "begun"].map(known), [false, false, false, true]);
+    let hits = app.search("cart").unwrap();
+    assert_eq!(hits.iter().map(|hit| hit.session.as_str()).collect::<Vec<_>>(), ["session:begun"], "the search");
+    let found = store.search("cart", "").unwrap();
+    assert!(found.contains("begun") && !found.contains("session:a"), "what agents find: {found}");
+    assert_eq!(files.iter().map(|file| std::fs::read(file).unwrap()).collect::<Vec<_>>(), before);
+    assert_eq!(import::agents(&store.conn).unwrap()[0].on, Some(false), "it is off, or they come back");
+    read_all();
+    assert!(!known("a"), "a reader in the middle of a look leaves it out");
+
+    app.import_agent(Agent::Claude, true).unwrap();
+    read_all();
+    assert_eq!(["a", "b", "deleted", "begun"].map(known), [true, true, false, true]);
+    drop((app, store));
+    std::fs::remove_dir_all(root).unwrap();
+}

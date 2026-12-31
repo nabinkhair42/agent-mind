@@ -6,9 +6,16 @@ use super::wishes::drop_wishes_of;
 use crate::steps;
 use rusqlite::{Connection, Result, Transaction, TransactionBehavior};
 
-/// `session` is the agent's own id.
+/// `session` is the agent's own id. Also while it is taken out with the rest of its agent, until that agent is switched on
+/// again.
 pub fn is_deleted(conn: &Connection, session: &str) -> Result<bool> {
-    conn.prepare_cached("SELECT 1 FROM meta WHERE key = 'deleted:' || ?1")?.exists([session])
+    conn.prepare_cached("SELECT 1 FROM meta WHERE key IN ('deleted:' || ?1, 'taken out:' || ?1)")?.exists([session])
+}
+
+/// The sessions of `agent` that were taken out can be imported again.
+pub fn import_again(conn: &Connection, agent: &str) -> Result<()> {
+    conn.execute("DELETE FROM meta WHERE key GLOB 'taken out:*' AND value = ?1", [agent])?;
+    Ok(())
 }
 
 /// With its sub-agents and everything they said. The reader finds it again unless it is noted as deleted.
@@ -50,6 +57,16 @@ impl Store {
             take_out(&tx, id)?;
         }
         drop_wishes_of(&tx, sessions)?;
+        tx.commit()
+    }
+
+    /// As `delete`, but only until `agent`, by its name, is switched on again for the import (issue 91). The reader,
+    /// which may be in the middle of a look, leaves it out until then.
+    pub fn take_out(&mut self, session: &str, agent: &str) -> Result<()> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('taken out:' || ?1, ?2)", [session, agent])?;
+        take_out(&tx, session)?;
+        drop_wishes_of(&tx, &[session.to_string()])?;
         tx.commit()
     }
 }

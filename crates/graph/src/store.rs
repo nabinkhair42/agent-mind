@@ -11,8 +11,8 @@ mod tells;
 mod upgrade;
 mod wishes;
 
-pub use delete::is_deleted;
 pub(crate) use delete::take_out;
+pub use delete::{import_again, is_deleted};
 pub use exchanges::{ASK, Exchange, MOST_SAID, Party, Said, Waiting};
 pub use facts::{Does, does};
 pub use find::{FILLERS, States};

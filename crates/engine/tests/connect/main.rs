@@ -235,6 +235,7 @@ fn computers_connect_and_come_back_by_themselves() {
     #[cfg(unix)] // The shell of the test is `sh`.
     terminal::a_shell_on_the_other_device(&root.join("terminal"));
     own_device::the_wish_list_is_the_same_on_both(&root.join("wishes"));
+    own_device::what_was_imported_is_removed_on_both(&root.join("removed"));
     fs::remove_dir_all(root).unwrap();
 }
 
