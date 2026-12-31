@@ -24,6 +24,7 @@ fn quiet_commits_are_found_and_those_of_others_are_not() {
     append(&path, format!("{}\n", result(&now(&store), "c2", "")).as_bytes());
     ingester.file(&mut store, Agent::Claude, &path).unwrap();
     assert_eq!(commits(&store).len(), 2, "{:?}", commits(&store));
+    assert!(ingester.asked.answers.keys().all(|(_, args)| args[0] != "log"), "a log is kept once, in `logs`");
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }

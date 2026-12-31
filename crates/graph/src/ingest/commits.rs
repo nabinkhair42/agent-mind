@@ -169,6 +169,8 @@ impl Ingester {
             let args = ["log", "--all", "--reflog", "--no-show-signature", "--format=%ct %H %s", &since_arg];
             // An agent's clock can be ahead.
             let (asked, out) = self.git(root, &args, to.min(now()))?;
+            // `logs` has it from now on, also after a rollback, and each commit asks with another `--since`.
+            self.asked.answers.remove(&(root.to_string(), args.map(String::from).to_vec()));
             let commit = |line: &str| {
                 let mut parts = line.splitn(3, ' ');
                 Some(Commit {
