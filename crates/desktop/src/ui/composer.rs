@@ -148,7 +148,14 @@ impl Composer {
                     let mut drafts = this.shared.drafts();
                     match drafts.edits.get_mut(&session.id) {
                         Some(edit) => edit.now = text,
-                        None => drafts.write(&session.id, text),
+                        None => {
+                            let first = drafts.text(&session.id).is_empty() && !text.is_empty();
+                            drafts.write(&session.id, text);
+                            if first {
+                                let (backend, id) = (this.shared.backend.clone(), session.id.clone());
+                                cx.background_spawn(async move { backend.ready(&id) }).detach();
+                            }
+                        }
                     }
                 }
                 this.shared.save_drafts(cx);

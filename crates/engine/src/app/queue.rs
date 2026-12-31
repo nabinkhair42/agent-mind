@@ -74,6 +74,21 @@ impl App {
         Ok(id)
     }
 
+    /// The person began to write to `session`. Where AgentMind would hand the message to a program of its own, that
+    /// program starts now in the background, without a word, so that it is there at Enter (issue 96).
+    pub fn ready(&self, session: &str) {
+        if !self.may_read().contains(&Agent::Claude) || !matches!(self.elsewhere(session), Ok(None)) {
+            return;
+        }
+        let (folders, session) = (self.folders.clone(), bare(session).to_string());
+        // A reason why none started is no news: the message says it again at Enter.
+        std::thread::spawn(move || {
+            if let Ok(store) = Store::open(&folders.graph()) {
+                let _ = messaging::ready(&store, &folders.homes(), &session);
+            }
+        });
+    }
+
     /// As it was written, which the window never sees if it holds a secret.
     pub fn send_again(&self, session: &str, id: i64) -> Reply<()> {
         messaging::send_again(&self.graph()?.store(), bare(session), id).map_err(text)?;
