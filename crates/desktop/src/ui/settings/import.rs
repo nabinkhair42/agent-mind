@@ -224,7 +224,8 @@ impl Imports {
                     .gap_y(theme::TIGHT)
                     .child(name)
                     .child(about)
-                    .child(h_flex().flex_none().gap(theme::NEAR).children(remove).child(switch))
+                    // As high with Remove as without, so that the rows below do not move when it goes.
+                    .child(h_flex().flex_none().h(theme::SMALL_BUTTON).gap(theme::NEAR).children(remove).child(switch))
                     .into_any_element(),
             );
         }
