@@ -143,6 +143,9 @@ pub struct Drafts {
     about: BTreeMap<String, String>,
     #[serde(skip)]
     count: i64,
+    /// The messages of the record that were ours, by their keys. Nothing else of ours can be one of them.
+    #[serde(skip)]
+    over: BTreeSet<i64>,
     /// How many reads of a queue began, see `Known`.
     #[serde(skip)]
     reads: u64,

@@ -588,6 +588,29 @@ fn a_message_that_names_a_session_stands_once_from_the_first_frame() {
 }
 
 #[test]
+fn messages_stand_in_the_order_in_which_they_went_out() {
+    let mut drafts = Drafts::default();
+    for (id, text) in [(7, "three"), (8, "four")] {
+        drafts.leave("s", text.into(), Vec::new(), false, Choice::default(), 0);
+        drafts.queued("s", id, text);
+    }
+    let (three, four) = (row(7, "three"), row(8, "four"));
+    let given = |row: &Followup| Followup { sending: true, given: Some(Given::Now), ..row.clone() };
+    let old = [(3, "hello")];
+    let works = State::Working;
+    assert_eq!(at(&mut drafts, works, &[three.clone(), four.clone()], &old, 1), texts(&["three", "four"], &[]));
+    assert_eq!(at(&mut drafts, works, &[three.clone(), given(&four)], &old, 20), texts(&["three"], &["four"]));
+    let both = [given(&three), given(&four)];
+    assert_eq!(at(&mut drafts, works, &both, &old, 21), texts(&[], &["four", "three"]));
+    // The record has them in that order too, so nothing moves, whichever way it is read.
+    let mut at_once = drafts.clone();
+    let record = [(3, "hello"), (11, "four"), (12, "three")];
+    assert_eq!(at(&mut drafts, works, &both, &record[..2], 22), texts(&[], &["three"]));
+    assert_eq!(at(&mut drafts, works, &[], &record, 23), texts(&[], &[]));
+    assert_eq!(at(&mut at_once, works, &[], &record, 23), texts(&[], &[]), "both came with one read");
+}
+
+#[test]
 fn nothing_moves_until_the_session_of_another_agent_is_there() {
     let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let mut drafts = Drafts::default();

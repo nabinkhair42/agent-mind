@@ -39,6 +39,8 @@ pub(super) struct Sent {
     begins: bool,
     /// The record has it, as the message with this key. With how many reads of the queue had begun by then.
     pub(super) seen: Option<(u64, i64)>,
+    /// Its place in the conversation, from the moment on that it stands there. The queue can have another order.
+    place: Option<usize>,
     /// It left the box before the end of the conversation was loaded, so that can have it already.
     blind: bool,
     /// Since when the queue no longer has it.
@@ -378,7 +380,8 @@ impl Drafts {
         let left = |id: Option<i64>| row(id).is_none() && id.is_some_and(|id| id <= known.newest);
         list.retain(|s| !left(s.id) || s.id.is_some_and(|id| id < 0 || look.sent.contains(&id)));
 
-        let (mut floor, mut over) = (0, 0);
+        // Each message of the record is only one of ours. They can go out in another order than they were written in.
+        let mut ours: Vec<_> = list.iter().filter_map(|s| Some(s.seen?.1)).collect();
         for sent in list.iter_mut() {
             let queued = row(sent.id);
             let left = left(sent.id);
@@ -398,37 +401,34 @@ impl Drafts {
             // The queue was read again since, and it still waits: somebody else said the same words.
             let waits = queued.is_some_and(|q| !q.sending);
             let after = match sent.seen.take_if(|(nr, _)| waits && known.nr > *nr) {
-                Some((_, key)) => *sent.after.insert(key),
+                Some((_, key)) => {
+                    ours.retain(|ours| *ours != key);
+                    *sent.after.insert(key)
+                }
                 None => after,
             };
-            let place = |of: i64| asked.iter().position(|(key, _)| *key == of).map_or(0, |ix| ix + 1);
-            // Once an earlier one is over, only this still says which message of the record it was.
-            if over > place(after) {
-                sent.after = Some(asked[over - 1].0);
-            }
-            // The record can be read before the queue says that the agent has it. Each message there is only one of
-            // them, and they come in their order.
+            // The record can be read before the queue says that the agent has it.
             if sent.seen.is_none() {
-                let from = place(after).max(floor);
-                let same = (from..asked.len()).find(|ix| asked[*ix].1 == sent.plain);
+                let from = asked.iter().position(|(key, _)| *key == after).map_or(0, |ix| ix + 1);
+                let mut new = asked[from..].iter().filter(|(key, _)| !ours.contains(key) && !self.over.contains(key));
+                let same = new.clone().find(|(_, words)| *words == sent.plain);
                 // The agent can have changed the words, as it does with a command. Else the next message is only ours when it
                 // began the session, or after a while: the words of somebody else can be written down before it.
                 let begins = sent.id.is_some_and(|id| id < 0);
                 let other = sent.gone.is_some_and(|at| begins || sent.is_command() || now - at >= SOON);
-                let found = same.or_else(|| (other && from < asked.len()).then_some(from));
-                sent.seen = found.map(|ix| (self.reads, asked[ix].0));
-            }
-            floor = floor.max(sent.seen.map_or(0, |(_, key)| place(key)));
-            if sent.seen.is_some() && left {
-                over = floor;
+                let found = same.or_else(|| new.next().filter(|_| other));
+                sent.seen = found.map(|(key, _)| (self.reads, *key));
+                ours.extend(sent.seen.map(|(_, key)| key));
             }
         }
         // No record has to show a command.
         let long = |s: &Sent| if s.is_command() { SOON } else { SHOWS };
         list.retain(|s| match (s.gone, s.seen) {
             (None, _) => true,
-            // Those behind it have to hear where it stands.
-            (_, Some(_)) => look.asked.is_none(),
+            (_, Some((_, key))) => {
+                self.over.insert(key);
+                false
+            }
             (Some(at), None) => now - at < long(s) || s.start.is_some(),
         });
 
@@ -446,8 +446,7 @@ impl Drafts {
             local: String::new(),
         };
         let others = |s: &Sent| s.start.as_ref().is_some_and(|(another, _)| !same(another));
-        let mut said: Vec<Pending> =
-            list.iter().filter(|s| s.gone.is_some() && s.seen.is_none()).map(|s| pending(s, !others(s))).collect();
+        let mut said: Vec<Pending> = list.iter().filter(|s| s.gone.is_some()).map(|s| pending(s, !others(s))).collect();
         let free = free(session);
         let mut waits = false;
         let mut tray = Vec::new();
@@ -499,6 +498,12 @@ impl Drafts {
             } else {
                 tray.push(on_tray(sent));
             }
+        }
+        // Those that stand there already stay before the new ones.
+        let stood = |p: &Pending| list.iter().find(|s| p.key == -s.nr)?.place;
+        said.sort_by_key(|p| stood(p).unwrap_or(usize::MAX));
+        for sent in list.iter_mut() {
+            sent.place = said.iter().position(|p| p.key == -sent.nr);
         }
         let failed = queue.iter().any(|q| q.from.is_none() && q.failed.is_some());
         self.settle(session, failed, now);

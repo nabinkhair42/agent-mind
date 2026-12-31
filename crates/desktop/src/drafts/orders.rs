@@ -17,6 +17,7 @@ enum Step {
     Row(usize),
     /// The window hears the number of that row.
     Number(usize),
+    /// The second one can go before the first, with "Send now".
     Claim(usize),
     /// The agent has it, so it leaves the queue.
     Taken(usize),
@@ -54,6 +55,12 @@ struct Message {
 #[derive(Clone, Default)]
 struct World {
     all: Vec<Message>,
+    /// In which order the agent got them.
+    went: Vec<usize>,
+    /// Those that stood in the conversation the last time, by their keys.
+    stood: Vec<i64>,
+    /// One went back to the tray, or changed its place.
+    moved: bool,
     drafts: Drafts,
     queue: Vec<Followup>,
     sent: Vec<i64>,
@@ -79,13 +86,12 @@ impl World {
             steps.extend((!self.short).then_some(Step::Other));
         }
         for (ix, one) in self.all.iter().enumerate() {
-            // `bring` takes one after the other, and so does the agent.
+            // `bring` takes one after the other, and the agent writes them down as they came.
             let before = ix.checked_sub(1).map(|ix| self.all[ix]);
-            let over = before.is_none_or(|one| matches!(one.row, Row::Sent | Row::Removed));
-            let told = before.is_none_or(|one| one.written || one.row == Row::Removed);
+            let told = self.went.iter().take_while(|went| **went != ix).all(|went| self.all[*went].written);
             match one.row {
                 Row::None if before.is_none_or(|one| one.number) => steps.push(Step::Row(ix)),
-                Row::Waits if over => steps.extend([Step::Claim(ix), Step::Remove(ix)]),
+                Row::Waits => steps.extend([Step::Claim(ix), Step::Remove(ix)]),
                 Row::Sending => steps.push(Step::Taken(ix)),
                 _ => {}
             }
@@ -111,7 +117,10 @@ impl World {
                 self.all[ix].number = true;
                 self.drafts.queued("s", id(ix), WORDS);
             }
-            Step::Claim(ix) => self.all[ix].row = Row::Sending,
+            Step::Claim(ix) => {
+                self.all[ix].row = Row::Sending;
+                self.went.push(ix);
+            }
             Step::Taken(ix) => self.all[ix].row = Row::Sent,
             Step::Write(ix) => self.all[ix].written = true,
             Step::Remove(ix) => self.all[ix].row = Row::Removed,
@@ -156,6 +165,10 @@ impl World {
             now: self.now,
         };
         let (tray, said) = self.drafts.look(&look);
+        let said: Vec<_> = said.iter().map(|p| p.key).collect();
+        self.stood.retain(|key| said.contains(key) || tray.iter().any(|f| [f.id, 6 - f.id].contains(key)));
+        self.moved = !said.starts_with(&self.stood);
+        self.stood = said.clone();
         let Some(record) = &self.record else { return (0, 0) };
         let written = record.iter().filter(|(_, words)| **words == *WORDS).count();
         (tray.len() + said.len() + written, self.all.iter().filter(|one| !one.heard).count())
@@ -166,21 +179,21 @@ impl World {
         let mut sent = self.drafts.sent.clone();
         let matched = sent.values_mut().flatten().filter_map(|one| one.seen.as_mut());
         matched.for_each(|(nr, _)| *nr = u64::from(self.known.nr > *nr));
-        let known = self.known.newest;
+        let (known, over) = (self.known.newest, &self.drafts.over);
         format!(
-            "{:?} {:?} {known} {:?} {:?} {:?} {sent:?}",
+            "{:?} {:?} {known} {:?} {:?} {:?} {sent:?} {over:?}",
             self.all,
             self.queue,
             self.sent,
             self.record,
-            (self.now, self.other)
+            (self.now, self.other, &self.went, &self.stood)
         )
     }
 }
 
 /// Breadth first, so the first order that is found is one of the shortest.
 #[test]
-fn a_message_stands_once_in_every_order_of_what_the_window_hears() {
+fn a_message_stands_once_and_does_not_move_in_every_order_of_what_the_window_hears() {
     for (state, loaded) in [(State::Ready, true), (State::Working, true), (State::Ready, false)] {
         let mut start = World { short: !loaded, ..World::default() };
         if loaded {
@@ -198,7 +211,7 @@ fn a_message_stands_once_in_every_order_of_what_the_window_hears() {
                     way.push(step);
                     let found = world.look(state);
                     orders += 1;
-                    if found.0 != found.1 {
+                    if found.0 != found.1 || world.moved {
                         wrong.push((found, way));
                     } else if seen.insert(world.key()) {
                         next.push((world, way));
