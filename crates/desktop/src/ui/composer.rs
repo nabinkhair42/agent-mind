@@ -127,6 +127,8 @@ pub struct Composer {
     narrow: bool,
     /// The add-on of Claude Code.
     adding: bool,
+    /// When the program of a session was last asked to be ready.
+    readied: Option<(String, Instant)>,
     _watch: Subscription,
 }
 
@@ -149,12 +151,16 @@ impl Composer {
                     match drafts.edits.get_mut(&session.id) {
                         Some(edit) => edit.now = text,
                         None => {
-                            let first = drafts.text(&session.id).is_empty() && !text.is_empty();
-                            drafts.write(&session.id, text);
-                            if first {
+                            // While the person writes, so that a long text or an old draft has its program at Enter.
+                            let due = this.readied.as_ref().is_none_or(|(id, at)| {
+                                *id != session.id || at.elapsed() > std::time::Duration::from_secs(60)
+                            });
+                            if due && !text.is_empty() {
+                                this.readied = Some((session.id.clone(), Instant::now()));
                                 let (backend, id) = (this.shared.backend.clone(), session.id.clone());
                                 cx.background_spawn(async move { backend.ready(&id) }).detach();
                             }
+                            drafts.write(&session.id, text);
                         }
                     }
                 }
@@ -217,6 +223,7 @@ impl Composer {
             focused: false,
             narrow: false,
             adding: false,
+            readied: None,
             _watch: watch,
         }
     }
