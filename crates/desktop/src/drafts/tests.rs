@@ -560,6 +560,21 @@ fn a_message_sent_now_stands_above_the_running_turn_from_enter_on() {
 }
 
 #[test]
+fn nobody_else_goes_on_when_only_the_account_changes() {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Grok] {
+        let another = Another { agent, picked: Picked::default(), account: Some("second".into()), mode: None };
+        let mut drafts = Drafts::default();
+        drafts.leave_to("s", another, "go on".into(), Vec::new(), 0);
+        let who = |drafts: &mut Drafts, agent| {
+            let (session, known) = (Session { agent, ..session("s", 0, State::Ready) }, drafts.known("s"));
+            let look = Look { session: &session, sent: &SENT, queue: &[], known, asked: Some(&[]), today: "", now: 1 };
+            drafts.look(&look).1[0].goes_on
+        };
+        assert_eq!((who(&mut drafts, Some(agent)), who(&mut drafts, Some(Agent::Kiro))), (None, Some(agent)));
+    }
+}
+
+#[test]
 fn nothing_moves_until_the_session_of_another_agent_is_there() {
     let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
     let mut drafts = Drafts::default();

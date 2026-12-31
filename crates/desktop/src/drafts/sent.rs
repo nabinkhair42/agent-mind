@@ -432,9 +432,8 @@ impl Drafts {
             (Some(at), None) => now - at < long(s) || s.start.is_some(),
         });
 
-        // With another account Claude Code goes on in this same session, so nobody else does.
-        let claude = Some(Agent::Claude);
-        let same = |another: &Another| session.agent == claude && Some(another.agent) == claude;
+        // With another account the same agent goes on, mostly in this same session, so nobody else does.
+        let same = |another: &Another| session.agent == Some(another.agent);
         let pending = |s: &Sent, taken: bool| Pending {
             key: -s.nr,
             text: s.shown.clone(),
