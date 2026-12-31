@@ -41,7 +41,7 @@ fn session(agent: Agent) -> Target {
 }
 
 fn task(agent: Agent, computer: &str) -> Target {
-    Target::Task { agent: Some(agent), computer: computer.into(), folder: "/none/shop".into() }
+    Target::Task { agent: Some(agent), account: None, computer: computer.into(), folder: "/none/shop".into() }
 }
 
 /// Types into an empty box, and then the agent has answered with these commands.

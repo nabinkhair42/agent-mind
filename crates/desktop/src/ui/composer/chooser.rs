@@ -36,7 +36,7 @@ use std::sync::Arc;
 #[derive(Clone, PartialEq)]
 pub enum Target {
     Session { id: String, agent: Option<Agent>, project: String, folder: Option<String>, computer: Option<String> },
-    Task { agent: Option<Agent>, computer: String, folder: String },
+    Task { agent: Option<Agent>, account: Option<String>, computer: String, folder: String },
 }
 
 impl Target {
@@ -70,10 +70,11 @@ impl Target {
                 all.push(wish);
                 Ok(all)
             }
-            Self::Task { agent: Some(agent), computer, folder, .. } => {
+            Self::Task { agent: Some(agent), account, computer, folder } => {
                 // The folder that the task gets does not exist yet, so only what the person has everywhere counts.
                 let home = || std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-                backend.task_commands(computer, *agent, &if folder == ALONE { home() } else { folder.clone() })
+                let folder = if folder == ALONE { home() } else { folder.clone() };
+                backend.task_commands(computer, *agent, account.as_deref(), &folder)
             }
             Self::Task { .. } => Ok(Vec::new()),
         }

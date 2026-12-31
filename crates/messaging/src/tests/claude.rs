@@ -109,7 +109,7 @@ fn a_folder_has_the_commands_that_its_last_session_listed_or_else_the_last_of_an
     std::fs::write(tree.join(".git"), format!("gitdir: {}", shop.join(".git/worktrees/tree").display())).unwrap();
     let store = Store::open(&data.join("graph.db")).unwrap();
     let ask = |folder: &Path| {
-        let found = agents::last_commands(&store, &data, folder).unwrap();
+        let found = agents::last_commands(&store, &data, folder, None).unwrap();
         found.into_iter().map(|command| command.name).collect::<Vec<_>>()
     };
     assert!(ask(&shop).is_empty());
@@ -128,6 +128,15 @@ fn a_folder_has_the_commands_that_its_last_session_listed_or_else_the_last_of_an
     // Half a file says nothing, however new it is.
     std::fs::write(data.join("claude/d.commands"), "[{").unwrap();
     assert_eq!([ask(&shop), ask(&tree), ask(&data.join("other"))], [["new"], ["new"], ["any"]]);
+    // New task and a finished session take the list of their account first.
+    let added = agentmind::accounts::add(&data, crate::Agent::Claude).unwrap();
+    let path = added.folder.join("a.jsonl").to_string_lossy().into_owned();
+    store.conn.execute("UPDATE source SET path = ?1 WHERE session = 'a'", [&path]).unwrap();
+    let of = |account: Option<&Path>| {
+        let found = agents::last_commands(&store, &data, &shop, Some(account)).unwrap();
+        found.into_iter().map(|command| command.name).collect::<Vec<_>>()
+    };
+    assert_eq!([of(Some(&added.folder)), of(None)], [["old"], ["new"]]);
     drop(store); // Windows does not delete an open file.
     std::fs::remove_dir_all(data).unwrap();
 }

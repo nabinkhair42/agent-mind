@@ -202,12 +202,20 @@ impl App {
     }
 
     /// `folder` is one of `computer`. Can take ten seconds.
-    pub fn task_commands(&self, computer: &str, agent: Agent, folder: &str) -> Reply<Vec<Command>> {
+    /// `account` is the one that the task starts with, None for the usual one.
+    pub fn task_commands(
+        &self,
+        computer: &str,
+        agent: Agent,
+        account: Option<&str>,
+        folder: &str,
+    ) -> Reply<Vec<Command>> {
         if computer != HERE {
             return self.commands_there(computer, Some(agent.name()), folder);
         }
         let store = Store::open(&self.folders.graph()).map_err(text)?;
-        let all = messaging::task_commands(&store, &self.folders.homes(), agent, None, Path::new(folder));
+        let account = messaging::accounts::chosen(&self.folders.data, agent, account).map_err(text)?;
+        let all = messaging::task_commands(&store, &self.folders.homes(), agent, account.as_ref(), Path::new(folder));
         Ok(self.know(all.map_err(text)?))
     }
 

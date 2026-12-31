@@ -125,7 +125,9 @@ pub fn task_commands(
     folder: &Path,
 ) -> Res<Vec<Command>> {
     match agent {
-        Agent::Claude => agents::last_commands(store, &homes.data, folder),
+        Agent::Claude => {
+            agents::last_commands(store, &homes.data, folder, Some(account.map(|account| account.folder.as_path())))
+        }
         Agent::Codex => Ok(codex::skills(account.map_or(&homes.codex, |account| &account.folder), folder)),
         _ => Ok(Vec::new()),
     }

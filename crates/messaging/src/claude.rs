@@ -519,7 +519,7 @@ fn go_on_by(
     // What the program lists counts, once it runs. A name that nobody ever saw starts none.
     let known = || {
         let built_in = BUILT_IN.map(|name| Command { name: name.into(), about: String::new() });
-        [last_commands(store, data, folder).unwrap_or_default(), built_in.into()].concat()
+        [last_commands(store, data, folder, None).unwrap_or_default(), built_in.into()].concat()
     };
     offered(text, || runs.as_ref().map_or_else(known, |session| session.commands()))?;
     let (text, pictures) = with_pictures(data, text, sender)?;

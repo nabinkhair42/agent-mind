@@ -126,7 +126,11 @@ pub fn commands(homes: &Homes, agent: Agent, session: &str) -> Vec<Command> {
 pub fn finished_commands(store: &Store, homes: &Homes, session: &str) -> Res<Vec<Command>> {
     let Some((path, folder)) = source(store, session)? else { return Ok(Vec::new()) };
     match Agent::of_source(&path) {
-        Agent::Claude => agents::last_commands(store, &homes.data, Path::new(&folder)),
+        Agent::Claude => {
+            // The one that the person chose for it last.
+            let account = agentmind::accounts::of(&homes.data, Path::new(&path)).ok().flatten().map(|one| one.folder);
+            agents::last_commands(store, &homes.data, Path::new(&folder), Some(account.as_deref()))
+        }
         Agent::Codex => Ok(commands(homes, Agent::Codex, session)),
         _ => Ok(Vec::new()),
     }

@@ -95,7 +95,13 @@ pub(crate) fn note_commands(data: &Path, session: &str, listed: &Value) -> Res<(
 
 /// The last ones of the folder, or else of any. Only remembered, because asking Claude Code without a session would
 /// start the hooks and plugins of the person.
-pub(crate) fn last_commands(store: &Store, data: &Path, folder: &Path) -> Res<Vec<crate::Command>> {
+/// `account` first, when it is named: None in it is the usual one.
+pub(crate) fn last_commands(
+    store: &Store,
+    data: &Path,
+    folder: &Path,
+    account: Option<Own>,
+) -> Res<Vec<crate::Command>> {
     // A worktree has what its project has.
     let main = worktree::of(folder).and_then(|tree| {
         let rest = folder.strip_prefix(&tree.root).ok()?;
@@ -106,12 +112,20 @@ pub(crate) fn last_commands(store: &Store, data: &Path, folder: &Path) -> Res<Ve
     let here = stmt
         .query_map([folder.to_string_lossy(), main.to_string_lossy()], |r| r.get(0))?
         .collect::<Result<HashSet<String>, _>>()?;
+    let mut path = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1 LIMIT 1")?;
+    let mut other = |session: &str| {
+        let Some(account) = account else { return false };
+        let path: Option<String> = path.query_row([session], |r| r.get(0)).ok();
+        let of = path.map(|path| agentmind::accounts::of(data, Path::new(&path)).ok().flatten().map(|one| one.folder));
+        of.is_none_or(|of| of.as_deref() != account)
+    };
     let files = std::fs::read_dir(data.join("claude")).into_iter().flatten().flatten();
     let mut files: Vec<_> = files
         .filter_map(|file| {
-            let elsewhere = !here.contains(file.file_name().to_str()?.strip_suffix(".commands")?);
+            let session = file.file_name().to_str()?.strip_suffix(".commands")?.to_string();
             // The file itself, see `signs`.
-            Some((elsewhere, Reverse(file.path().symlink_metadata().ok()?.modified().ok()?), file.path()))
+            let at = Reverse(file.path().symlink_metadata().ok()?.modified().ok()?);
+            Some((other(&session), !here.contains(&session), at, file.path()))
         })
         .collect();
     files.sort();

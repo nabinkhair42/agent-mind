@@ -50,7 +50,9 @@ impl Render for NewTask {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let from = self.from.now.clone().map(|from| self.origin(&from, cx));
         let agent = self.with(cx);
-        let target = |computer: String, folder: String| Target::Task { agent, computer, folder };
+        let account = self.agent.read(cx).account();
+        let target =
+            |computer: String, folder: String| Target::Task { agent, account: account.clone(), computer, folder };
         let target = match &self.from.now {
             Some(task::Source { session, .. }) => {
                 session.folder.as_ref().map(|folder| target(HERE.into(), folder.to_string_lossy().to_string()))
