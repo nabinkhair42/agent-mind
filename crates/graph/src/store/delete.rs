@@ -62,11 +62,13 @@ impl Store {
 
     /// As `delete`, but only until `agent`, by its name, is switched on again for the import (issue 91). The reader,
     /// which may be in the middle of a look, leaves it out until then.
-    pub fn take_out(&mut self, session: &str, agent: &str) -> Result<()> {
+    pub fn take_out(&mut self, sessions: &[String], agent: &str) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("INSERT OR REPLACE INTO meta VALUES ('taken out:' || ?1, ?2)", [session, agent])?;
-        take_out(&tx, session)?;
-        drop_wishes_of(&tx, &[session.to_string()])?;
+        for id in sessions {
+            tx.execute("INSERT OR REPLACE INTO meta VALUES ('taken out:' || ?1, ?2)", [id, agent])?;
+            take_out(&tx, id)?;
+        }
+        drop_wishes_of(&tx, sessions)?;
         tx.commit()
     }
 }

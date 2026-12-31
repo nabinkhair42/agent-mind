@@ -376,7 +376,8 @@ fn removed_sessions_come_back_only_when_their_agent_is_on_again() {
     assert_eq!(app.removal(Agent::Claude).unwrap(), Removal { goes: 2, begun: 1, works: 0 });
 
     let before: Vec<_> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
-    assert_eq!(app.remove_imported(Agent::Claude).unwrap(), ["session:a", "session:b"]);
+    let (went, done) = app.remove_imported(Agent::Claude);
+    assert_eq!((went, done), (vec!["session:a".to_string(), "session:b".into()], Ok(())));
     let known = |id: &str| store.about(&format!("session:{id}")).unwrap().is_some();
     assert_eq!(["a", "b", "deleted", "begun"].map(known), [false, false, false, true]);
     let hits = app.search("cart").unwrap();
@@ -391,6 +392,15 @@ fn removed_sessions_come_back_only_when_their_agent_is_on_again() {
     app.import_agent(Agent::Claude, true).unwrap();
     read_all();
     assert_eq!(["a", "b", "deleted", "begun"].map(known), [true, true, false, true]);
+
+    // One that begins to work in the middle of it stays, and the others go.
+    app.agents.set_open("session:b", agentmind_sync::LiveSession { busy: Some(true), ..Default::default() });
+    let marks = (&*app.choices, &*app.team.marks);
+    let group = ["session:a".to_string(), "session:b".into()];
+    let graph = app.graph().unwrap();
+    let (went, done) = super::delete::take_out(&folders, &graph.main, &app.agents, marks, &group, Some(Agent::Claude));
+    assert_eq!((went, done), (vec!["session:a".to_string()], Ok(())));
+    assert_eq!(["a", "b"].map(known), [false, true]);
     drop((app, store));
     std::fs::remove_dir_all(root).unwrap();
 }

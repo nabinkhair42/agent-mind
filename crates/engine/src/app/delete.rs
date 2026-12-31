@@ -11,7 +11,7 @@ use agentmind::team::from_computer;
 use agentmind_messaging as messaging;
 use agentmind_sync::Deed;
 use rusqlite::Connection;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 
 /// What Remove takes of the sessions of an agent on this device, and what stays.
@@ -39,7 +39,7 @@ impl App {
             self.does_all(computer)?;
         }
         if !here.is_empty() {
-            delete(&self.folders, &self.graph()?.main, &self.agents, (&self.choices, &self.team.marks), &here, None)?;
+            delete(&self.folders, &self.graph()?.main, &self.agents, (&self.choices, &self.team.marks), &here)?;
             held(&self.known).take_if(|(of, ..)| here.contains(of));
         }
         for (computer, sessions) in there {
@@ -55,34 +55,49 @@ impl App {
     }
 
     /// Takes the sessions of `agent` on this device out of AgentMind, as Delete does, except those begun here and those
-    /// that work. It switches the agent off first, or the next look would bring them back, and switching it on does.
-    /// Each session goes in one piece, so this can stop between two. Returns those that went, with `session:`.
-    pub fn remove_imported(&self, agent: Agent) -> Reply<Vec<String>> {
-        self.import_agent(agent, false)?;
-        let graph = self.graph()?;
-        let (goes, ..) = removable(&graph.store(), &self.agents, agent)?;
-        for id in &goes {
-            let one = std::slice::from_ref(id);
-            delete(&self.folders, &graph.main, &self.agents, (&self.choices, &self.team.marks), one, Some(agent))?;
-        }
-        held(&self.known).take_if(|(of, ..)| goes.contains(of));
-        Ok(goes)
+    /// that work, also one that begins to work meanwhile. It switches the agent off first, or the next look would bring
+    /// them back, and switching it on does. Returns those that went, with `session:`, also when it failed after them.
+    pub fn remove_imported(&self, agent: Agent) -> (Vec<String>, Reply<()>) {
+        let mut went = Vec::new();
+        let done = (|| {
+            self.import_agent(agent, false)?;
+            let graph = self.graph()?;
+            let (goes, ..) = removable(&graph.store(), &self.agents, agent)?;
+            // The store is let go between them, so that others can write.
+            for group in goes.chunks(GROUP) {
+                let marks = (&*self.choices, &*self.team.marks);
+                let (these, done) = take_out(&self.folders, &graph.main, &self.agents, marks, group, Some(agent));
+                went.extend(these);
+                done?;
+            }
+            Ok(())
+        })();
+        held(&self.known).take_if(|(of, ..)| went.contains(of));
+        (went, done)
     }
 }
+
+/// Sessions that Remove takes out in one transaction.
+const GROUP: usize = 50;
 
 /// Those of `agent` that Remove takes, with `session:`, how many were begun here, and how many work.
 fn removable(store: &Store, agents: &Agents, agent: Agent) -> Reply<(Vec<String>, usize, usize)> {
     let (ours, busy) = (messaging::begun_here(store).map_err(text)?, busy(&store.conn, agents)?);
+    // A sub-agent has a file too, but no session.
+    let sessions: HashSet<String> = store
+        .conn
+        .prepare("SELECT id FROM node WHERE kind = 'session'")
+        .and_then(|mut stmt| stmt.query_map([], |r| r.get(0))?.collect())
+        .map_err(text)?;
     let mut all: Vec<String> = graph::sources(&store.conn)
         .map_err(text)?
         .into_iter()
-        .filter(|(_, (of, _))| *of == agent)
+        .filter(|(id, (of, _))| *of == agent && sessions.contains(id))
         .map(|(id, _)| id)
         .collect();
     all.sort_unstable();
     let (mut goes, mut begun, mut works) = (Vec::new(), 0, 0);
-    // A sub-agent has a file too, but no session.
-    for id in all.into_iter().filter(|id| store.about(id).is_ok_and(|known| known.is_some())) {
+    for id in all {
         match () {
             _ if ours.contains(id.trim_start_matches("session:")) => begun += 1,
             _ if busy(&id).is_some() => works += 1,
@@ -108,41 +123,68 @@ fn busy<'a>(conn: &Connection, agents: &'a Agents) -> Reply<impl Fn(&str) -> Opt
     })
 }
 
-/// `sessions` are of this device, with `session:`. With `until`, the reader leaves them out only until that agent is
-/// switched on again for the import; without, for good.
+/// `sessions` are of this device, with `session:`.
 pub(crate) fn delete(
+    folders: &Folders,
+    store: &Mutex<Store>,
+    agents: &Agents,
+    marks: (&Choices, &Marks),
+    sessions: &[String],
+) -> Reply<()> {
+    take_out(folders, store, agents, marks, sessions, None).1
+}
+
+/// Without `until`, for good, and nothing goes when one of them works. With it, only until that agent is switched on again
+/// for the import, and one that works stays. Returns those that went, and after that what failed.
+pub(super) fn take_out(
     folders: &Folders,
     store: &Mutex<Store>,
     agents: &Agents,
     (choices, marks): (&Choices, &Marks),
     sessions: &[String],
     until: Option<Agent>,
-) -> Reply<()> {
+) -> (Vec<String>, Reply<()>) {
     if sessions.iter().any(|id| from_computer(id).is_some()) {
-        return Err("Only the device that a session is on can delete it.".into());
+        return (Vec::new(), Err("Only the device that a session is on can delete it.".into()));
     }
     let mut store = held(store);
-    let busy = busy(&store.conn, agents)?;
-    if let Some(why) = sessions.iter().find_map(|id| busy(id)) {
-        return Err(why.into());
-    }
-    let ids: Vec<String> = sessions.iter().map(|id| id.trim_start_matches("session:").into()).collect();
-    let mut copies = Vec::new();
-    for id in sessions {
-        copies.extend(pictures::copies_of(&store.conn, id).map_err(text)?);
-    }
-    match until {
-        Some(agent) => ids.iter().try_for_each(|id| store.take_out(id, agent.name())).map_err(text)?,
-        None => store.delete(&ids).map_err(text)?,
-    }
+    let taken = (|| {
+        let busy = busy(&store.conn, agents)?;
+        let went: Vec<String> = match until {
+            None => match sessions.iter().find_map(|id| busy(id)) {
+                Some(why) => return Err(why.into()),
+                None => sessions.to_vec(),
+            },
+            Some(_) => sessions.iter().filter(|id| busy(id).is_none()).cloned().collect(),
+        };
+        let mut copies = Vec::new();
+        for id in &went {
+            copies.extend(pictures::copies_of(&store.conn, id).map_err(text)?);
+        }
+        let ids: Vec<String> = went.iter().map(|id| id.trim_start_matches("session:").into()).collect();
+        match until {
+            Some(agent) => store.take_out(&ids, agent.name()),
+            None => store.delete(&ids),
+        }
+        .map_err(text)?;
+        Ok((went, ids, copies))
+    })();
+    let (went, ids, mut copies) = match taken {
+        Ok(taken) => taken,
+        Err(why) => return (Vec::new(), Err(why)),
+    };
+    // They are gone from the graph now, so what follows must not lose them.
+    let mut done = Ok(());
     for id in &ids {
-        let waited = messaging::forget(&store, id).map_err(text)?;
-        copies.extend(
-            waited
-                .iter()
-                .flat_map(|said| pictures::taken(said).1)
-                .filter_map(|path| pictures::copy(&folders.data, &path)),
-        );
+        match messaging::forget(&store, id) {
+            Ok(waited) => copies.extend(
+                waited
+                    .iter()
+                    .flat_map(|said| pictures::taken(said).1)
+                    .filter_map(|path| pictures::copy(&folders.data, &path)),
+            ),
+            Err(e) => done = Err(text(e)),
+        }
     }
     drop(store);
     choices.forget(&ids);
@@ -153,5 +195,5 @@ pub(crate) fn delete(
         let _ = std::fs::remove_file(copy);
     }
     agents.wake();
-    Ok(())
+    (went, done)
 }

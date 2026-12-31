@@ -132,12 +132,13 @@ impl Imports {
                     let (backend, this) = (backend.clone(), this.clone());
                     let removing = cx.background_spawn(async move { backend.remove_imported(agent) });
                     cx.spawn(async move |cx| {
-                        let ids = removing.await?;
+                        // Also those that went before it failed, so that their tabs and drafts go too.
+                        let (ids, done) = removing.await;
                         let _ = this.update(cx, |this, cx| {
                             cx.emit(Removed(ids));
                             this._importing = Self::follow(this.shared.backend.clone(), false, cx);
                         });
-                        Ok(())
+                        done
                     })
                 });
             });

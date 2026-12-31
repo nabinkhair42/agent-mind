@@ -292,7 +292,8 @@ pub fn what_was_imported_is_removed_on_both(root: &Path) {
     let file = ben.folders.claude.join(format!("projects/shop/{}.jsonl", session(2)));
     let before = fs::read(&file).unwrap();
 
-    assert_eq!(ben.app.remove_imported(Agent::Claude).unwrap(), [format!("session:{}", session(2))]);
+    let (went, done) = ben.app.remove_imported(Agent::Claude);
+    assert_eq!((went, done), (vec![format!("session:{}", session(2))], Ok(())));
     until("it is gone on ana's device", 20, || ana.lists(2) == [false; 2]);
     assert_eq!(fs::read(&file).unwrap(), before);
     ben.app.import_agent(Agent::Claude, true).unwrap();

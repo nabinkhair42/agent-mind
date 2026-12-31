@@ -145,7 +145,7 @@ impl Handler for Here {
         match deed {
             Deed::Delete { sessions } => {
                 let sessions: Vec<String> = sessions.iter().map(|id| own(id)).collect();
-                app::delete(&self.folders, &self.store, &self.agents, (&self.choices, &self.marks), &sessions, None)?
+                app::delete(&self.folders, &self.store, &self.agents, (&self.choices, &self.marks), &sessions)?
             }
             Deed::Lead { session, role } => app::set_lead(&held(&self.store), session, *role)?,
             Deed::AsksFirst { session } => messaging::set_always(&held(&self.store), session, false).map_err(text)?,
