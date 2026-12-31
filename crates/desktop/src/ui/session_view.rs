@@ -561,7 +561,7 @@ impl SessionView {
                 .child(self.composer.read(cx).stand_in(cx));
         }
         // Not over the prompt box, where the person writes.
-        let card = (self.panel_seen(window) && self.panel_floats(window)).then(|| self.panel_card(cx));
+        let card = (self.panel_seen(window, cx) && self.panel_floats(window)).then(|| self.panel_card(cx));
         let above = div().relative().flex_1().min_h_0().child(still(&self.transcript, window)).children(card);
         self.composer
             .read(cx)
@@ -587,7 +587,7 @@ impl Render for SessionView {
         let layout = self.shared.layout.get();
         let narrow = self.narrow(window);
         let seen = self.changes_seen(window);
-        let panel = self.panel_seen(window);
+        let panel = self.panel_seen(window, cx);
         if (seen || panel) && self.unread {
             cx.on_next_frame(window, |this, window, cx| this.show_changes(window, cx));
         }

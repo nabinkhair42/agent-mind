@@ -224,6 +224,8 @@ pub const NARROW: Pixels = px(720.);
 pub const SMALLEST_CONVERSATION: Pixels = px(340.);
 /// The session panel: as a column, and as a card with the space around it.
 pub const SESSION_COLUMN: Pixels = px(320.);
+/// From this width of the page up the column stands there by itself: the conversation keeps 600 beside it.
+pub const SESSION_ROOM: Pixels = px(920.);
 pub const SESSION_CARD: Pixels = px(306.);
 pub const SESSION_CARD_EDGE: Pixels = px(10.);
 /// From this width up the state of an agent that is open in the right panel stands in words beside its title.

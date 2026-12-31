@@ -117,22 +117,34 @@ struct Section {
 
 impl SessionView {
     /// The person wants it, and the conversation that it belongs to can be seen.
-    pub fn panel_seen(&self, window: &Window) -> bool {
-        self.shared.layout.get().session_panel && self.reads(window)
+    pub fn panel_seen(&self, window: &Window, cx: &App) -> bool {
+        let layout = self.shared.layout.get();
+        let wants = if self.panel_floats(window) { layout.session_card } else { !layout.session_panel_off };
+        // A task that went out is the session's page already, so the conversation does not move when that comes.
+        let sent = self.task.as_ref().is_some_and(|task| task.read(cx).sent().is_some()) && !self.covered(window);
+        wants && (self.reads(window) || sent)
     }
 
+    /// A column would lie over the conversation or leave it too little room.
     pub(super) fn panel_floats(&self, window: &Window) -> bool {
-        self.changes_seen(window) || self.narrow(window)
+        self.changes_seen(window) || self.shared.page_width(window) < theme::SESSION_ROOM
     }
 
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shared.keep_layout(|layout| layout.session_panel ^= true, cx);
+        let floats = self.panel_floats(window);
+        self.shared.keep_layout(
+            |layout| match floats {
+                true => layout.session_card ^= true,
+                false => layout.session_panel_off ^= true,
+            },
+            cx,
+        );
         self.show_changes(window, cx);
         cx.notify();
     }
 
     pub(super) fn panel_toggle(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let shown = self.panel_seen(window);
+        let shown = self.panel_seen(window, cx);
         let words = if shown { "Hide the session panel" } else { "Show the session panel" };
         self.reads(window).then(|| {
             let button = parts::icon("toggle-session-panel", assets::IconName::List, words)

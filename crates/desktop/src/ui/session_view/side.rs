@@ -92,7 +92,7 @@ impl SessionView {
 
     /// Git is only asked while somebody looks at the answer.
     pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (seen, panel) = (self.changes_seen(window), self.panel_seen(window));
+        let (seen, panel) = (self.changes_seen(window), self.panel_seen(window, cx));
         self.unread = !seen && !panel;
         if self.tab == Tab::Files && seen {
             self.files.update(cx, |files, cx| files.refresh(window, cx));

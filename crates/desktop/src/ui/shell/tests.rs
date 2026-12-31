@@ -186,11 +186,11 @@ fn the_session_panel_is_a_column_and_a_card_beside_the_right_panel(cx: &mut Test
             row.map(|row| (row.left().as_f32(), row.right().as_f32()))
         })
     };
-    assert_eq!(stands(cx), None);
-    click("toggle-session-panel", cx);
-    let column = stands(cx).expect("a column");
+    let column = stands(cx).expect("with room a column at first");
     assert!(column.0 > 1200. - 320. && column.1 < 1200., "{column:?}");
     click("toggle-changes", cx);
+    assert_eq!(stands(cx), None, "not by itself beside the right panel");
+    click("toggle-session-panel", cx);
     let card = stands(cx).expect("a card");
     let edge = 1200. - Layout::default().changes_width;
     assert!(card.0 > edge - 320. && card.1 < edge, "left of the right panel: {card:?}");
@@ -204,7 +204,13 @@ fn the_session_panel_is_a_column_and_a_card_beside_the_right_panel(cx: &mut Test
     cx.simulate_resize(size(px(1200.), px(800.)));
     cx.run_until_parked();
     click("toggle-changes", cx);
-    assert_eq!(stands(cx), Some(column), "remembered");
+    assert_eq!(stands(cx), Some(column), "back when the right panel closes");
+    click("toggle-session-panel", cx);
+    click("toggle-changes", cx);
+    click("toggle-changes", cx);
+    assert_eq!(stands(cx), None, "hidden stays hidden");
+    assert!(shell.read_with(cx, |shell, _| shell.shared.layout.get().session_panel_off), "also after a restart");
+    click("toggle-session-panel", cx);
     click("panel-happened", cx);
     assert!(shell.read_with(cx, |shell, _| shell.settings.is_some()));
 }
