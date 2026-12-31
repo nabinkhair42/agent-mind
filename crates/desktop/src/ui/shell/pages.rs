@@ -2,7 +2,7 @@ use super::{Page, Shell};
 use crate::ui::parts::{Toast, Tone};
 use crate::ui::session_menu::Asked;
 use crate::ui::session_view::{CloseTab, SessionView};
-use crate::ui::settings::Settings;
+use crate::ui::settings::{Removed, Settings};
 use crate::ui::sidebar::Go;
 use crate::ui::update_window::UpdateWindow;
 use crate::ui::updates::VERSION;
@@ -264,6 +264,8 @@ impl Shell {
                 cx.subscribe_in(&settings, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx))
                     .detach();
                 cx.subscribe_in(&settings, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx))
+                    .detach();
+                cx.subscribe_in(&settings, window, |this, _, Removed(ids), window, cx| this.gone(ids, window, cx))
                     .detach();
                 self.settings = Some(settings);
                 self.shared.listed.set(Some(true));

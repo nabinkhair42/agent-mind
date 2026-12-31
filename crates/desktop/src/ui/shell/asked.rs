@@ -441,24 +441,27 @@ impl Shell {
         let deleting = cx.background_spawn(async move { backend.delete(&all) });
         cx.spawn_in(window, async move |this, cx| {
             deleting.await?;
-            let _ = this.update_in(cx, |this, window, cx| {
-                ids.iter().for_each(|id| this.shared.end_terminals(id, cx));
-                this.shared.kept().forget(&ids);
-                this.shared.drafts().drop_all(&ids);
-                aside::forget(&ids, cx);
-                this.shared.save_kept(cx);
-                this.shared.save_drafts(cx);
-                this.drop_tabs(&ids, cx);
-                if this.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
-                    match this.writing || this.settings.is_some() {
-                        true => this.session = None,
-                        false => this.show_board(this.project.clone(), window, cx),
-                    }
-                }
-                this.refresh();
-            });
+            let _ = this.update_in(cx, |this, window, cx| this.gone(&ids, window, cx));
             Ok(())
         })
+    }
+
+    /// After Delete, and after Remove in Settings > Import.
+    pub(super) fn gone(&mut self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        ids.iter().for_each(|id| self.shared.end_terminals(id, cx));
+        self.shared.kept().forget(ids);
+        self.shared.drafts().drop_all(ids);
+        aside::forget(ids, cx);
+        self.shared.save_kept(cx);
+        self.shared.save_drafts(cx);
+        self.drop_tabs(ids, cx);
+        if self.session.as_ref().is_some_and(|open| ids.contains(&open.read(cx).session().id)) {
+            match self.writing || self.settings.is_some() {
+                true => self.session = None,
+                false => self.show_board(self.project.clone(), window, cx),
+            }
+        }
+        self.refresh();
     }
 
     fn bring_back(&mut self, session: Arc<Session>, window: &mut Window, cx: &mut Context<Self>) {

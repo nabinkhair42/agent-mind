@@ -24,6 +24,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use import::Imports;
+pub use import::Removed;
 use shortcuts::Shortcuts;
 use std::sync::Arc;
 use usage::Usage;
@@ -111,6 +112,7 @@ pub struct Settings {
 
 impl EventEmitter<Go> for Settings {}
 impl EventEmitter<Asked> for Settings {}
+impl EventEmitter<Removed> for Settings {}
 
 impl Focusable for Settings {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -148,7 +150,11 @@ impl Settings {
             Page::General => View::General,
             Page::Shortcuts => View::Shortcuts(cx.new(Shortcuts::new)),
             Page::Usage => View::Usage(cx.new(|cx| Usage::new(self.shared.clone(), window, cx))),
-            Page::Import => View::Import(cx.new(|cx| Imports::new(self.shared.clone(), cx))),
+            Page::Import => {
+                let imports = cx.new(|cx| Imports::new(self.shared.clone(), cx));
+                cx.subscribe(&imports, |_, _, removed: &Removed, cx| cx.emit(removed.clone())).detach();
+                View::Import(imports)
+            }
             Page::Archived => {
                 let archived = cx.new(|cx| Archived::new(self.shared.clone(), self.sessions.clone(), window, cx));
                 cx.subscribe(&archived, |_, _, go: &Go, cx| cx.emit(go.clone())).detach();

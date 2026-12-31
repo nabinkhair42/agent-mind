@@ -1,3 +1,4 @@
+use super::super::parts::{Toast, Tone};
 use super::super::{Shared, folder, now, parts};
 use super::agents::named;
 use super::{Note, Page, card, heading, line, say, still_loading};
@@ -5,7 +6,7 @@ use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::import::{Ask, Import};
-use agentmind_desktop::settings::{folder_size, found, imported, look, room, unread};
+use agentmind_desktop::settings::{folder_size, found, imported, look, removing, room, unread};
 use agentmind_desktop::words;
 use agentmind_engine::Folders;
 use gpui_kit::component::switch::Switch;
@@ -20,6 +21,10 @@ use std::time::Duration;
 const FAST: Duration = Duration::from_millis(300);
 const SLOW: Duration = Duration::from_secs(1);
 
+/// Sessions that Remove took out, with `session:`.
+#[derive(Clone)]
+pub struct Removed(pub Vec<String>);
+
 pub struct Imports {
     shared: Shared,
     /// Where the data is and how much room it takes. None until it was measured.
@@ -30,6 +35,8 @@ pub struct Imports {
     _measuring: Task<()>,
     _importing: Task<()>,
 }
+
+impl EventEmitter<Removed> for Imports {}
 
 impl Imports {
     pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
@@ -105,6 +112,39 @@ impl Imports {
         cx.notify();
     }
 
+    /// The question counts what really goes, because a session that was begun here or works stays.
+    fn ask_remove(&mut self, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.shared.backend.clone();
+        let team = backend.computers().len() > 1;
+        let this = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            let counting = backend.clone();
+            let removal = cx.background_spawn(async move { counting.removal(agent) }).await;
+            let _ = cx.update(|window, cx| {
+                let removal = match removal {
+                    Ok(removal) => removal,
+                    Err(why) => {
+                        return Toast::new("remove", Tone::Bad, "That did not work").about(why).show(window, cx);
+                    }
+                };
+                let (title, about, verb) = removing(agent, removal, team);
+                parts::asking_to_lose(title, about, verb).open(window, cx, move |_, cx| {
+                    let (backend, this) = (backend.clone(), this.clone());
+                    let removing = cx.background_spawn(async move { backend.remove_imported(agent) });
+                    cx.spawn(async move |cx| {
+                        let ids = removing.await?;
+                        let _ = this.update(cx, |this, cx| {
+                            cx.emit(Removed(ids));
+                            this._importing = Self::follow(this.shared.backend.clone(), false, cx);
+                        });
+                        Ok(())
+                    })
+                });
+            });
+        })
+        .detach();
+    }
+
     fn imports(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let import = match &self.import {
             Some(Ok(import)) => import,
@@ -165,6 +205,10 @@ impl Imports {
                 .accessibility_label(words::agent(Some(which)).unwrap_or_default())
                 .checked(on)
                 .on_click(cx.listener(move |this, on: &bool, _, cx| this.switch(which, *on, cx)));
+            let remove = (agent.sessions > 0).then(|| {
+                parts::small(parts::danger(SharedString::from(format!("remove-{}", which.name())), "Remove", cx))
+                    .on_click(cx.listener(move |this, _, window, cx| this.ask_remove(which, window, cx)))
+            });
             rows.push(
                 h_flex()
                     .flex_wrap()
@@ -174,7 +218,7 @@ impl Imports {
                     .gap_y(theme::TIGHT)
                     .child(name)
                     .child(about)
-                    .child(div().flex_none().child(switch))
+                    .child(h_flex().flex_none().gap(theme::NEAR).children(remove).child(switch))
                     .into_any_element(),
             );
         }

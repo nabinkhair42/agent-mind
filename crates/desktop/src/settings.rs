@@ -1,6 +1,6 @@
 use crate::app::{
-    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Reply, Step,
-    WHOLE, Why, loads_alone, program,
+    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Removal,
+    Reply, Step, WHOLE, Why, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
 use crate::import::{Found, Import, Imported, Unread};
@@ -106,6 +106,25 @@ pub fn import_from(on: &[Agent]) -> Option<String> {
         [one] => Some(format!("Import from {}", words::agent(Some(*one)).unwrap_or_default())),
         all => Some(format!("Import from {}", count(all.len(), "agent"))),
     }
+}
+
+/// The question before Remove in Settings > Import (issue 91): its title, its line and its button. `team` when other
+/// devices are connected.
+pub fn removing(agent: Agent, removal: Removal, team: bool) -> (String, String, String) {
+    let name = words::agent(Some(agent)).unwrap_or_default();
+    let from = if team { ", here and on all connected devices" } else { " on this device" };
+    let stay = |n: usize, what: &str| match n {
+        0 => String::new(),
+        1 => format!(" 1 that {what} stays."),
+        n => format!(" {n} that {what} stay."),
+    };
+    let about = format!(
+        "They go from AgentMind{from}. {name} keeps its own files, and you can import them again by switching it on.{}{}",
+        stay(removal.begun, "you began in AgentMind"),
+        stay(removal.works, "works now"),
+    );
+    let title = format!("Remove the sessions of {name} from AgentMind?");
+    (title, about, format!("Remove {}", count(removal.goes, "session")))
 }
 
 /// How many files, then a line for each of the first folders and one for the rest.

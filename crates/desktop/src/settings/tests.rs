@@ -204,6 +204,20 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
         [None, Some("Import from Claude Code".into()), Some("Import from 2 agents".into())]
     );
 
+    let (title, about, verb) = removing(Agent::Claude, Removal { goes: 87, begun: 0, works: 0 }, true);
+    assert_eq!(
+        (title.as_str(), about.as_str(), verb.as_str()),
+        (
+            "Remove the sessions of Claude Code from AgentMind?",
+            "They go from AgentMind, here and on all connected devices. Claude Code keeps its own files, and you can import them again by switching it on.",
+            "Remove 87 sessions"
+        )
+    );
+    let (_, about, verb) = removing(Agent::Claude, Removal { goes: 1, begun: 2, works: 1 }, false);
+    assert!(about.starts_with("They go from AgentMind on this device."), "{about}");
+    assert!(about.ends_with(" 2 that you began in AgentMind stay. 1 that works now stays."), "{about}");
+    assert_eq!(verb, "Remove 1 session");
+
     let folder = |n: usize| Unread { folder: format!("~/made-up/{n}"), why: "It is damaged.", files: n };
     assert_eq!(unread(&[]), None);
     assert_eq!(

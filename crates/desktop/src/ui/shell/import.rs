@@ -94,7 +94,14 @@ impl Shell {
                     .child(what)
                     .child(div().flex_none().child(switch))
             });
-            v_flex().children(rows).into_any_element()
+            // Not in the first question, where nothing was imported yet.
+            let later = (ask == Ask::Keep).then(|| {
+                div()
+                    .pt(theme::NEAR)
+                    .text_color(quiet)
+                    .child("What was imported can be taken out under Settings > Import.")
+            });
+            v_flex().children(rows).children(later).into_any_element()
         });
         let shown = chosen.clone();
         let question = match ask {
