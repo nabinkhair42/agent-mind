@@ -63,6 +63,8 @@ pub struct Shell {
     import: Option<Import>,
     /// The question about the import came in this run.
     import_asked: bool,
+    /// And was closed again.
+    import_closed: bool,
     /// The agents that were new on this device in this run.
     told_new: Vec<agentmind_desktop::graph::Agent>,
     /// Why the last reading failed, while the one before it stays on screen.
@@ -176,6 +178,7 @@ impl Shell {
             overview: None,
             import: None,
             import_asked: false,
+            import_closed: false,
             told_new: Vec::new(),
             sessions: Vec::new(),
             listed: Vec::new(),
@@ -242,6 +245,9 @@ impl Shell {
                     // Not in `show`, which also runs before the window can have a dialog.
                     this.ask_approvals(window, cx);
                     this.ask_import(window, cx);
+                    if !this.import_waits(true) {
+                        this.let_programs_start(cx);
+                    }
                     this.show_news(window, cx);
                 });
                 if shown.is_err() {
@@ -328,6 +334,9 @@ impl Shell {
 
     /// One that was found is not asked again.
     fn look_for_starters(&self, cx: &mut Context<Self>) {
+        if self.shared.held.get() {
+            return;
+        }
         for agent in STARTS.into_iter().filter(|agent| !self.shared.starters.borrow().contains(agent)) {
             let (backend, starters) = (self.shared.backend.clone(), self.shared.starters.clone());
             cx.spawn(async move |this, cx| {

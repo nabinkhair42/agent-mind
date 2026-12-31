@@ -71,7 +71,10 @@ impl AgentMenu {
         self.read(cx);
     }
 
-    fn read(&mut self, cx: &mut Context<Self>) {
+    pub fn read(&mut self, cx: &mut Context<Self>) {
+        if self.shared.held.get() {
+            return;
+        }
         let backend = self.shared.backend.clone();
         let key = self.key();
         let (agent, account) = (self.agent, self.account());

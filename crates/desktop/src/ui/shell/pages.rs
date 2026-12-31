@@ -290,6 +290,10 @@ impl Shell {
     /// no field has the keyboard, so it hides no question of an agent and takes no key from somebody who writes. Until
     /// then it waits.
     pub(super) fn show_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // It comes after the question about the import.
+        if self.import_waits(false) {
+            return;
+        }
         let starting = self.left.is_none() && std::mem::take(&mut self.starting);
         let asked = !matches!(&self.overview, Some(Ok(overview)) if overview.approvals.is_empty());
         let away = self.session.is_some() || self.writing || self.settings.is_some();
@@ -337,6 +341,8 @@ impl Shell {
             return;
         }
         self.close_settings();
+        // Their click: the agent of the page may be asked for its models now.
+        self.let_programs_start(cx);
         self.writing = true;
         self.watch(window, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NewTask, cx));

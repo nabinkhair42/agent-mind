@@ -151,6 +151,7 @@ impl Main {
             left: Rc::new(RefCell::new(WhereLeft::load())),
             name: Rc::default(),
             starters: Rc::default(),
+            held: Rc::new(Cell::new(true)),
             sessions: Rc::default(),
             tabs: Rc::default(),
             tab_row: Default::default(),

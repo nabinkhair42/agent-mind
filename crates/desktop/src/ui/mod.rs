@@ -169,6 +169,8 @@ pub struct Shared {
     pub left: Rc<RefCell<WhereLeft>>,
     /// The agents on this computer that can start a task. Empty until they have answered.
     pub starters: Rc<RefCell<Vec<Agent>>>,
+    /// No program of an agent starts by itself until the first question about the import was answered (issue 90).
+    pub held: Rc<Cell<bool>>,
     /// With the names they have here, the latest first.
     pub sessions: Rc<RefCell<Vec<Arc<Session>>>>,
     /// In the order of the tabs. The shell keeps it.
@@ -248,6 +250,7 @@ impl Shared {
             last: Rc::default(),
             left: Rc::default(),
             starters: Rc::default(),
+            held: Rc::default(),
             sessions: Rc::default(),
             tabs: Rc::default(),
             tab_row: Default::default(),

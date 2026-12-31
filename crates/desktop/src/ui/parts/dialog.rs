@@ -127,6 +127,7 @@ type Body = Box<dyn Fn(&App) -> AnyElement>;
 type Refused = Box<dyn Fn(&mut Window, &mut App)>;
 /// The words of the button, and whether it can be pressed.
 type Verb = Box<dyn Fn(&App) -> (SharedString, bool)>;
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Before something happens. Only its first button and Escape close it, and neither while the action runs.
 pub struct Question {
@@ -142,6 +143,8 @@ pub struct Question {
     written: bool,
     /// Instead of `verb`, for a button that says what the choices in the body make of it.
     verb_by: Option<Verb>,
+    /// After it closed, with a yes or without.
+    then: Option<Then>,
 }
 
 #[derive(Default)]
@@ -149,6 +152,7 @@ struct Doing {
     dialog: Option<DialogId>,
     runs: bool,
     failed: Option<String>,
+    then: Option<Then>,
 }
 
 pub fn asking(
@@ -167,6 +171,7 @@ pub fn asking(
         by_itself: false,
         written: false,
         verb_by: None,
+        then: None,
     }
 }
 
@@ -218,6 +223,11 @@ impl Question {
         Self { verb_by: Some(Box::new(verb)), ..self }
     }
 
+    /// Runs once the dialog has gone, after a yes, a no or Escape.
+    pub fn then(self, then: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { then: Some(Rc::new(then)), ..self }
+    }
+
     /// The keys that the person presses at this moment are meant for something else.
     pub fn by_itself(self) -> Self {
         Self { by_itself: true, ..self }
@@ -231,7 +241,7 @@ impl Question {
             None if self.by_itself => rest.clone(),
             None => no.clone(),
         };
-        let doing = cx.new(|_| Doing::default());
+        let doing = cx.new(|_| Doing { then: self.then.clone(), ..Doing::default() });
         let (this, act, now): (_, Act, _) = (Rc::new(self), Rc::new(act), doing.clone());
         let dialog = window
             .open_alert_dialog(cx, move |alert, window, cx| this.draw(alert, &now, &act, (&no, &rest), window, cx));
@@ -255,10 +265,11 @@ impl Question {
             move |window: &mut Window, cx: &mut App| this.refused.iter().for_each(|refused| refused(window, cx))
         };
         let (pressed, wrote) = ((doing.clone(), act.clone()), (doing.clone(), act.clone()));
-        let refused = refuse.clone();
+        let (refused, then) = (refuse.clone(), now.then.clone());
         let no = normal("no", self.no.clone()).track_focus(first).disabled(runs).on_click(move |_, window, cx| {
             refused(window, cx);
             window.close_dialog(cx);
+            then.iter().for_each(|then| then(window, cx));
         });
         let (verb, can) = self.verb_by.as_ref().map_or((self.verb.clone(), true), |verb| verb(cx));
         let yes = if self.loses { danger("yes", verb, cx) } else { main("yes", verb) };
@@ -317,6 +328,10 @@ impl Question {
                 let closes = !asked.read(cx).runs;
                 if closes {
                     refuse(window, cx);
+                    // The kit closes it after this.
+                    if let Some(then) = asked.read(cx).then.clone() {
+                        window.defer(cx, move |window, cx| then(window, cx));
+                    }
                 }
                 closes
             })
@@ -343,7 +358,12 @@ fn run(doing: &Entity<Doing>, act: &Act, window: &mut Window, cx: &mut App) {
                 doing.dialog.filter(|_| failed.is_none())
             });
             match (dialog, failed) {
-                (Ok(Some(dialog)), _) => window.close_dialog_by_id(dialog, cx),
+                (Ok(Some(dialog)), _) => {
+                    window.close_dialog_by_id(dialog, cx);
+                    if let Ok(Some(then)) = doing.read_with(cx, |doing, _| doing.then.clone()) {
+                        then(window, cx);
+                    }
+                }
                 // A menu of the app closed the dialog meanwhile.
                 (Err(_), Some(why)) => {
                     super::Toast::new("asked", super::Tone::Bad, "That did not work").about(why).show(window, cx)

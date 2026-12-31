@@ -110,6 +110,7 @@ impl Seen {
                 // The board, as at a first start.
                 left: Rc::default(),
                 starters: Rc::default(),
+                held: Rc::default(),
                 sessions: Rc::clone(&sessions),
                 tabs: Rc::default(),
                 tab_row: Default::default(),

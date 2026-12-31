@@ -57,6 +57,8 @@ fn window_left<'a>(
         shell.update(cx, |shell, cx| {
             // The store of this test has none of these sessions, and would take them away again.
             shell._reading = Task::ready(());
+            // Answered already, so no question about the import holds anything back.
+            shell.import = Some(Import::default());
             // The place of the window would be kept in the person's own folder.
             shell.placing = Task::ready(());
             // The page of a session would ask each of them for its models.
@@ -975,32 +977,71 @@ fn the_board_takes_the_place_of_tabs_that_are_all_gone(cx: &mut TestAppContext) 
     assert!(on_screen(&shell, cx).is_none() && shell.read_with(cx, |shell, _| shell.tabs.is_empty()));
 }
 
+fn importing(agents: Vec<(Agent, bool)>, reading: bool) -> agentmind_desktop::import::Import {
+    use agentmind_desktop::import::{Ask, Found, Import, Imported};
+    let found =
+        |here: bool| here.then(|| Found { sessions: Some(2500), folder: "/made-up/a/long/folder/of/an/agent".into() });
+    let agents =
+        agents.into_iter().map(|(agent, here)| Imported { agent, sessions: 0, at: None, on: None, found: found(here) });
+    Import { ask: Some(Ask::First), agents: agents.collect(), reading, ..Import::default() }
+}
+
 #[gpui_kit::test]
 fn the_import_is_asked_once_only_for_the_agents_found_and_escape_is_not_now(cx: &mut TestAppContext) {
-    use agentmind_desktop::import::{Ask, Found, Import, Imported};
     let (shell, cx) = window("import", 800., cx);
-    let agent = |agent, found| Imported { agent, sessions: 0, at: None, on: None, found };
-    let here = Some(Found { sessions: Some(2), folder: "~/.made-up".into() });
-    let import = Import {
-        ask: Some(Ask::First),
-        agents: vec![agent(Agent::Claude, here), agent(Agent::Codex, None)],
-        ..Import::default()
-    };
-    let ask = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            shell.update(cx, |shell, cx| {
-                shell.import = Some(import.clone());
-                shell.ask_import(window, cx)
-            })
-        });
-        wait(cx);
-    };
-    ask(cx);
+    let import = importing(vec![(Agent::Claude, true), (Agent::Codex, false)], false);
+    let held = |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).shared.held.get());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.shared.held.set(true); // As at a start.
+            shell.shared.kept().news = "0.0.1".into(); // What is new waits too.
+            shell.import = Some(import.clone());
+            shell.ask_import(window, cx);
+            shell.show_news(window, cx);
+        })
+    });
+    wait(cx);
     assert!(asked(cx));
     assert_eq!(label("yes", cx).as_deref(), Some("Import from Claude Code"), "Codex is not here");
+    assert!(held(cx), "no program of an agent starts before the answer");
+    let (switch, dialog) = cx.update(|window, _| {
+        let switch = window.find_all(("import-agent", 0usize)).first().map(|found| found.bounds());
+        // The buttons end where the dialog does, less its padding.
+        (switch, window.find_all("yes")[0].bounds())
+    });
+    let switch = switch.expect("the switch of Claude Code is drawn");
+    assert!(
+        switch.right() <= dialog.right() && switch.size.width > px(0.),
+        "a long folder gives way: {switch:?} {dialog:?}"
+    );
     press("escape", cx);
     wait(cx);
-    assert!(!asked(cx), "Escape is Not now");
-    ask(cx);
+    assert!(!held(cx), "they start after it, without a restart");
+    assert!(cx.update(|_, cx| shell.read(cx).update_window.upgrade().is_some()), "What is new comes at once after it");
+    cx.update(|window, cx| window.close_dialog(cx));
+    wait(cx);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.ask_import(window, cx)));
     assert!(!asked(cx), "once");
+}
+
+#[gpui_kit::test]
+fn programs_wait_for_the_question_unless_the_person_opens_new_task_or_no_agent_is_here(cx: &mut TestAppContext) {
+    let (shell, cx) = window("import-held", 800., cx);
+    let (held, waits) = (
+        |shell: &Entity<Shell>, cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).shared.held.get()),
+        |shell: &Entity<Shell>, cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).import_waits(false)),
+    );
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.shared.held.set(true);
+            shell.import = None;
+        })
+    });
+    assert!(waits(&shell, cx), "nobody knows yet whether a question comes");
+    go(Go::NewTask, &shell, cx);
+    assert!(!held(&shell, cx), "a click of the person");
+
+    let nobody = importing(vec![(Agent::Claude, false)], false);
+    cx.update(|_, cx| shell.update(cx, |shell, _| shell.import = Some(nobody)));
+    assert!(!waits(&shell, cx), "no agent is here, so none comes and What is new does not wait for ever");
 }

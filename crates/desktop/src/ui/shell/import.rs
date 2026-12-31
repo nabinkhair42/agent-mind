@@ -13,6 +13,29 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 impl Shell {
+    /// Whether a question about the import is still to come in this run, or open. `first` only the one before anything was
+    /// read: with the other everything goes on as before. Not when no agent is here, because then none comes.
+    pub(super) fn import_waits(&self, first: bool) -> bool {
+        let Some(import) = &self.import else { return true }; // Not known yet.
+        let asks = import.ask.is_some_and(|ask| !first || ask == Ask::First);
+        let here = import.reading || import.agents.iter().any(|agent| agent.found.is_some());
+        !self.import_closed && asks && here
+    }
+
+    /// Once: the agents are looked for, and the New task page asks its agent for the models.
+    pub(super) fn let_programs_start(&mut self, cx: &mut Context<Self>) {
+        if self.shared.held.replace(false) {
+            self.look_for_starters(cx);
+            self.task.update(cx, |task, cx| task.read_models(cx));
+        }
+    }
+
+    fn import_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.import_closed = true;
+        self.let_programs_start(cx);
+        self.show_news(window, cx);
+    }
+
     /// Once in each run, and never over what an agent waits for.
     pub(super) fn ask_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(import) = &self.import else { return };
@@ -53,12 +76,22 @@ impl Shell {
                         chosen.update(cx, |chosen, _| chosen[ix].1 = *on);
                         window.refresh();
                     });
+                // A long folder gives way, the switch never.
+                let what = div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(quiet)
+                    .font_features(theme::numbers())
+                    .child(what.clone());
                 h_flex()
                     .min_h(theme::NAV_ROW)
                     .gap(theme::APART)
-                    .child(h_flex().flex_1().gap(theme::CLOSE).child(mark(Some(agent), cx)).child(name))
-                    .child(div().text_color(quiet).font_features(theme::numbers()).child(what.clone()))
-                    .child(switch)
+                    .child(h_flex().flex_none().gap(theme::CLOSE).child(mark(Some(agent), cx)).child(name))
+                    .child(what)
+                    .child(div().flex_none().child(switch))
             });
             v_flex().children(rows).into_any_element()
         });
@@ -80,6 +113,10 @@ impl Shell {
             // Nothing is answered: it comes again at the next start, and until then all is read as before.
             Ask::Keep => question.or("Not now", |_, _| {}),
         };
+        let this = cx.weak_entity();
+        let question = question.then(move |window, cx| {
+            let _ = this.update(cx, |this, cx| this.import_closed(window, cx));
+        });
         let backend = self.shared.backend.clone();
         question.open(window, cx, move |_, cx| {
             let (backend, on) = (backend.clone(), on(&chosen, cx));

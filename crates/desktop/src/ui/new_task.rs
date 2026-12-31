@@ -280,6 +280,11 @@ impl NewTask {
         cx.defer_in(window, |this, window, cx| this.focus(window, cx));
     }
 
+    /// Asks the agent for its models, once no question about the import holds that back.
+    pub fn read_models(&mut self, cx: &mut Context<Self>) {
+        self.agent.update(cx, |menu, cx| menu.read(cx));
+    }
+
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let computers = self.shared.backend.computers();
         let chosen =
