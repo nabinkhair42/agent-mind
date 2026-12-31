@@ -13,7 +13,7 @@ use commits::Log;
 pub use commits::output;
 pub(crate) use commits::{Run, can_commit};
 pub use copilot::helper as copilot_helper;
-pub use files::{ANTIGRAVITY, Agent, open, transcripts};
+pub use files::{ANTIGRAVITY, Agent, open, session_of, transcripts};
 pub(crate) use files::{open_alone, packed, parent_session, plain, read_json, session_id};
 pub(crate) use pass::{Pass, iso, said_in};
 pub(crate) use project::Project;

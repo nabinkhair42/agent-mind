@@ -1,9 +1,10 @@
 use agentmind::ingest::Agent;
+use agentmind::ingest::session_of;
 use agentmind::models::Choice;
 use agentmind::store::{self, Act, Store};
 use agentmind::{accounts, mcp};
-use agentmind_engine::Folders;
 use agentmind_engine::app::{App, WHOLE, only_nearby};
+use agentmind_engine::{Folders, import};
 use agentmind_messaging::{self as messaging, Caller, Wanted};
 use std::path::Path;
 use std::time::Duration;
@@ -22,7 +23,7 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind invite                    like run, and make an invite for one other computer
   agentmind join <invite>             like run, and join the team that made the invite
   agentmind remove <computer>         remove a computer from the team for good, by its name or id
-  agentmind scan                      update the graph once
+  agentmind scan                      update the graph once, with the agents chosen in the window
   agentmind recent [project] [hours]  what agents worked on lately (default: 24 hours)
   agentmind search <words>            search every session
   agentmind sessions [words]          find a session by its name or words from it (default: the newest)
@@ -267,14 +268,29 @@ fn work(folders: Folders, command: &str, words: &str) -> Res<()> {
     Ok(())
 }
 
+/// Only the agents that the person said yes to in the window, and the sessions that they began or went on with there.
 fn scan(folders: &Folders, store: &mut Store) -> Res<()> {
+    if import::asks(&store.conn)? == Some(import::Ask::First) {
+        eprintln!(
+            "agentmind: nothing was read. Open AgentMind and choose which agents it may read, or later in Settings, Import."
+        );
+        return Ok(());
+    }
+    let files = folders.transcripts();
+    let found: Vec<Agent> = folders.found(&files).into_iter().map(|(agent, _)| agent).collect();
+    let (allowed, ours) = (import::allowed(&store.conn, &found)?, messaging::begun_here(store)?);
     let (mut ingester, mut updated) = (folders.reader(), 0);
     let db = folders.opencode.join("opencode.db");
-    match agentmind::opencode::read(&mut ingester, store, &db) {
-        Ok(changed) => updated += changed as u32,
-        Err(e) => eprintln!("agentmind: skipped {}: {e}", db.display()),
+    // shortcut: OpenCode's sessions that were begun in AgentMind are read only by the app while it is off.
+    match allowed.contains(&Agent::OpenCode).then(|| agentmind::opencode::read(&mut ingester, store, &db)) {
+        Some(Ok(changed)) => updated += changed as u32,
+        Some(Err(e)) => eprintln!("agentmind: skipped {}: {e}", db.display()),
+        None => {}
     }
-    for (agent, path) in folders.transcripts() {
+    let wanted = |(agent, path): &(Agent, std::path::PathBuf)| {
+        allowed.contains(agent) || ours.contains(&session_of(*agent, path))
+    };
+    for (agent, path) in files.into_iter().filter(wanted) {
         match ingester.file(store, agent, &path) {
             Ok(changed) => updated += changed as u32,
             Err(e) => eprintln!("agentmind: skipped {}: {e}", path.display()),

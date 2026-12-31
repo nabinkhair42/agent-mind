@@ -1,7 +1,8 @@
 use crate::app::shown_path;
 use crate::error::{Error, Res};
 use crate::graph::Agent;
-use rusqlite::Connection;
+use agentmind::ingest::session_of;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
@@ -19,6 +20,16 @@ pub struct Import {
     /// For the last look that the person asked for, once it ended.
     pub found: Option<usize>,
     pub unread: Vec<Unread>,
+    /// The question that waits for the person, about which agents may be read on this device.
+    pub ask: Option<Ask>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ask {
+    /// Nothing was read yet, and nothing is until the answer.
+    First,
+    /// The graph is from before the question, and everything is read as before until the answer.
+    Keep,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -28,6 +39,19 @@ pub struct Imported {
     pub sessions: usize,
     /// When something new was last imported, in seconds since 1970. None when nobody noted it.
     pub at: Option<i64>,
+    /// Whether it may be read on this device. None while nobody said it.
+    pub on: Option<bool>,
+    /// None when it is not on this device.
+    pub found: Option<Found>,
+}
+
+/// What would be read of an agent, known from the names of its files.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Found {
+    /// None where the names do not say it, as in OpenCode's database.
+    pub sessions: Option<usize>,
+    /// As it may be drawn.
+    pub folder: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -45,6 +69,8 @@ pub struct Reading {
     pub progress: Option<(usize, usize)>,
     pub found: Option<usize>,
     pub failed: BTreeMap<PathBuf, Failed>,
+    /// From the last look. Empty until the first.
+    pub here: Vec<(Agent, Found)>,
 }
 
 pub struct Failed {
@@ -89,16 +115,92 @@ pub fn why(error: &Error) -> Option<&'static str> {
 
 pub fn unread(failed: &BTreeMap<PathBuf, Failed>) -> Vec<Unread> {
     let mut all: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
-    let home = std::env::home_dir().filter(|home| !home.as_os_str().is_empty());
     for (path, failed) in failed {
-        let folder = path.parent().unwrap_or(path);
-        let folder = match home.as_ref().and_then(|home| folder.strip_prefix(home).ok()) {
-            Some(below) => format!("~{MAIN_SEPARATOR}{}", below.display()),
-            None => folder.display().to_string(),
-        };
-        *all.entry((shown_path(&folder), failed.why)).or_default() += 1;
+        *all.entry((shown(path.parent().unwrap_or(path)), failed.why)).or_default() += 1;
     }
     all.into_iter().map(|((folder, why), files)| Unread { folder, why, files }).collect()
+}
+
+/// Below the home folder with `~`.
+pub fn shown(folder: &Path) -> String {
+    let home = std::env::home_dir().filter(|home| !home.as_os_str().is_empty());
+    let folder = match home.as_ref().and_then(|home| folder.strip_prefix(home).ok()) {
+        Some(below) => format!("~{MAIN_SEPARATOR}{}", below.display()),
+        None => folder.display().to_string(),
+    };
+    shown_path(&folder)
+}
+
+/// The question that waits, if any.
+pub fn asks(conn: &Connection) -> Res<Option<Ask>> {
+    let asked: Option<String> =
+        conn.query_row("SELECT value FROM meta WHERE key = 'import'", [], |r| r.get(0)).optional()?;
+    Ok(match asked.as_deref() {
+        Some("ask") => Some(Ask::First),
+        Some("old") => Some(Ask::Keep),
+        _ => None,
+    })
+}
+
+/// The agents that may be read on this device, by the person's choice in the graph. `found` are those here now.
+pub fn allowed(conn: &Connection, found: &[Agent]) -> Res<Vec<Agent>> {
+    match asks(conn)? {
+        Some(Ask::First) => return Ok(Vec::new()),
+        Some(Ask::Keep) => return Ok(found.to_vec()),
+        None => {}
+    }
+    let mut on = Vec::new();
+    for agent in Agent::ALL {
+        if choice(conn, agent)? == Some(true) {
+            on.push(agent);
+        }
+    }
+    Ok(on)
+}
+
+/// None for an agent that nobody was asked about.
+fn choice(conn: &Connection, agent: Agent) -> rusqlite::Result<Option<bool>> {
+    let sql = "SELECT value = '1' FROM meta WHERE key = 'import:' || ?1";
+    conn.query_row(sql, [agent.name()], |r| r.get(0)).optional()
+}
+
+/// The answer to the question at the first start: `on` of those that were `found`.
+pub fn answer(conn: &Connection, found: &[Agent], on: &[Agent]) -> Res<()> {
+    let tx = conn.unchecked_transaction()?;
+    for agent in found {
+        choose(&tx, *agent, on.contains(agent))?;
+    }
+    tx.execute("INSERT OR REPLACE INTO meta VALUES ('import', 'answered')", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// What was imported of it stays when it is off: only nothing new is read.
+pub fn choose(conn: &Connection, agent: Agent, on: bool) -> Res<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO meta VALUES ('import:' || ?1, ?2)",
+        (agent.name(), if on { "1" } else { "0" }),
+    )?;
+    Ok(())
+}
+
+/// What the names of the files say, for each agent that has any.
+pub fn found(files: &[(Agent, PathBuf)], homes: &[(Agent, &Path)], opencode: &Path) -> Vec<(Agent, Found)> {
+    let mut sessions: BTreeMap<&str, (Agent, HashSet<String>)> = BTreeMap::new();
+    for (agent, path) in files {
+        sessions.entry(agent.name()).or_insert((*agent, HashSet::new())).1.insert(session_of(*agent, path));
+    }
+    let home =
+        |agent: Agent| homes.iter().find(|(own, _)| *own == agent).map_or(String::new(), |(_, home)| shown(home));
+    let mut all: Vec<_> = sessions
+        .into_values()
+        .map(|(agent, sessions)| (agent, Found { sessions: Some(sessions.len()), folder: home(agent) }))
+        .collect();
+    if opencode.join("opencode.db").is_file() {
+        all.push((Agent::OpenCode, Found { sessions: None, folder: shown(opencode) }));
+    }
+    all.sort_by_key(|(agent, _)| Agent::ALL.iter().position(|one| one == agent));
+    all
 }
 
 pub fn agents(conn: &Connection) -> rusqlite::Result<Vec<Imported>> {
@@ -112,7 +214,8 @@ pub fn agents(conn: &Connection) -> rusqlite::Result<Vec<Imported>> {
         .into_iter()
         .map(|agent| {
             let sessions = sessions.iter().filter(|(name, _)| *name == agent.name()).count();
-            Ok(Imported { agent, sessions, at: at.query_row([agent.name()], |r| r.get(0))? })
+            let at = at.query_row([agent.name()], |r| r.get(0))?;
+            Ok(Imported { agent, sessions, at, on: choice(conn, agent)?, found: None })
         })
         .collect()
 }

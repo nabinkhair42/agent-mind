@@ -384,13 +384,51 @@ impl App {
         let graph = self.graph()?;
         // Asked before the counts, which would else miss what was read between the two.
         let import = self.agents.import();
-        let agents = import::agents(&graph.store().conn).map_err(text)?;
-        Ok(Import { agents, ..import })
+        let conn = &graph.store().conn;
+        let mut agents = import::agents(conn).map_err(text)?;
+        let found = self.agents.found();
+        for agent in &mut agents {
+            agent.found = found.iter().find(|(one, _)| *one == agent.agent).map(|(_, found)| found.clone());
+        }
+        Ok(Import { agents, ask: import::asks(conn).map_err(text)?, ..import })
     }
 
     /// In the background. Stores nothing twice and removes nothing.
     pub fn import_again(&self) {
         self.agents.import_again();
+    }
+
+    /// The agents that the person said yes to, here. Nothing else is asked about them.
+    pub(crate) fn may_read(&self) -> Vec<Agent> {
+        let found: Vec<Agent> = self.agents.found().into_iter().map(|(agent, _)| agent).collect();
+        let allowed = self.graph().ok().map(|graph| import::allowed(&graph.store().conn, &found));
+        allowed.and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// The answer to the question about the import: of the agents found here, `on` may be read.
+    pub fn answer_import(&self, on: &[Agent]) -> Reply<()> {
+        let found: Vec<Agent> = self.agents.found().into_iter().map(|(agent, _)| agent).collect();
+        import::answer(&self.graph()?.adder().conn, &found, on).map_err(text)?;
+        self.import_again();
+        Ok(())
+    }
+
+    /// On reads it at once, as Import again does. Off reads nothing new of it, and what was imported stays.
+    /// A switch in Settings answers the question too, as it stands.
+    pub fn import_agent(&self, agent: Agent, on: bool) -> Reply<()> {
+        let found: Vec<Agent> = self.agents.found().into_iter().map(|(agent, _)| agent).collect();
+        let graph = self.graph()?;
+        let store = graph.adder();
+        let conn = &store.conn;
+        if import::asks(conn).map_err(text)?.is_some() {
+            import::answer(conn, &found, &import::allowed(conn, &found).map_err(text)?).map_err(text)?;
+        }
+        import::choose(conn, agent, on).map_err(text)?;
+        drop(store);
+        if on {
+            self.import_again();
+        }
+        Ok(())
     }
 
     pub fn stay_awake(&self, on: bool) {

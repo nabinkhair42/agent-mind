@@ -231,6 +231,12 @@ pub(crate) fn parent_session(path: &Path) -> Option<String> {
     Some(folder.file_name()?.to_string_lossy().into_owned())
 }
 
+/// The session that a transcript belongs to, from its name alone: that of the session for a sub-agent of Claude Code.
+pub fn session_of(agent: Agent, path: &Path) -> String {
+    let parent = if agent == Agent::Claude { parent_session(path) } else { None };
+    parent.unwrap_or_else(|| session_id(agent, &plain(path)))
+}
+
 pub(crate) fn session_id(agent: Agent, plain: &Path) -> String {
     let folder = |n: usize| {
         plain.ancestors().nth(n).and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned()

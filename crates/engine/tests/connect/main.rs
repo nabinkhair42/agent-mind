@@ -101,6 +101,9 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
         documents: folder("documents"),
     };
     fs::create_dir_all(&folders.data).unwrap();
+    // As the person does in the question at the first start: every agent may be read.
+    let (all, graph) = (agentmind_engine::graph::Agent::ALL, agentmind::store::Store::open(&folders.graph()).unwrap());
+    agentmind_engine::import::answer(&graph.conn, &all, &all).unwrap();
     let app = App::open_on(folders.clone(), network.clone()).unwrap();
     app.start(|| {});
     Computer { app, folders }

@@ -2,6 +2,7 @@ use super::folders::Folders;
 use super::{Agents, LOOK, PAUSE, Part, QUICK, safely, wait};
 use crate::error::Res;
 use crate::graph::Agent;
+use crate::import;
 use crate::keeper::{Fact, kept};
 use crate::live::wants;
 use crate::wishes::Runs;
@@ -68,6 +69,12 @@ pub(super) fn watch(
     let mut asking = HashSet::new();
     let mut looked: Option<Instant> = None;
     loop {
+        if !may_ask(agent, &store, agents)? {
+            if !wait(woken, PAUSE) {
+                return Ok(());
+            }
+            continue;
+        }
         let asked = Instant::now();
         let heard = safely(|| Ok(messaging::facts::facts(&store, &folders.homes(), agent)));
         let took = asked.elapsed();
@@ -138,6 +145,14 @@ pub(super) fn watch(
             return Ok(());
         }
     }
+}
+
+/// Before the person said yes to its import, an agent is not asked anything and none of its programs starts, except
+/// for a session that they began or went on with here, while our own program runs it (issue 90).
+fn may_ask(agent: Agent, store: &Store, agents: &Agents) -> Res<bool> {
+    let found: Vec<Agent> = agents.found().into_iter().map(|(agent, _)| agent).collect();
+    Ok(import::allowed(&store.conn, &found)?.contains(&agent)
+        || messaging::facts::own_facts().iter().any(|fact| fact.live.agent == agent))
 }
 
 pub(super) fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &Receiver<()>) -> Res<()> {

@@ -82,7 +82,7 @@ const ALL: [(What, &str, &str); 29] = [
 ];
 
 impl What {
-    fn row(self) -> (&'static str, &'static str) {
+    pub(crate) fn row(self) -> (&'static str, &'static str) {
         ALL.iter().find(|(what, ..)| *what == self).map_or(("", ""), |(_, name, says)| (name, says))
     }
 

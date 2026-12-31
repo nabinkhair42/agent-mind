@@ -65,7 +65,7 @@ impl App {
     /// is that nobody asked yet. Only when the person looks. Takes seconds, and returns whether somebody was asked.
     pub fn ask_limits(&self) -> bool {
         let several = |agent| Some((agent, self.accounts(agent))).filter(|(_, logins)| logins.len() > 1);
-        let all = Agent::ALL.into_iter().filter_map(several);
+        let all = self.may_read().into_iter().filter_map(several);
         let all = all.flat_map(|(agent, logins)| logins.into_iter().map(move |login| (agent, login)));
         let (new, all): (Vec<_>, Vec<_>) = all.partition(|(_, login)| login.whose == Whose::NotAsked);
         std::thread::scope(|scope| {

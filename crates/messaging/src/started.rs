@@ -65,6 +65,18 @@ pub fn start_session(store: &Store, caller: &Caller, wanted: &Wanted) -> Res<Str
     }
 }
 
+/// The sessions that the person began or went on with in AgentMind, by the agent's own id. They are read also when their
+/// agent is switched off for the import. The log forgets a start after two weeks, but a session that went on has a
+/// follow-up.
+pub fn begun_here(store: &Store) -> Res<HashSet<String>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT session FROM follow_up WHERE computer IS NULL AND session <> ''
+               UNION SELECT session FROM event WHERE what = ?1 AND session <> ''";
+    let mut stmt = store.conn.prepare_cached(sql)?;
+    let started = crate::log::What::Started.row().0;
+    Ok(stmt.query_map([started], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
 /// `session` is the agent's own id of the one that starts others.
 pub fn room(store: &Store, session: &str) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;

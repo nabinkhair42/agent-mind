@@ -3,7 +3,7 @@ use super::{Agents, LONG, LOOK, PAUSE, SELDOM, SOON, safely, wait};
 use crate::error::Res;
 use crate::graph::Agent;
 use crate::import::{self, Failed, RETRY};
-use agentmind::ingest::Ingester;
+use agentmind::ingest::{Ingester, session_of};
 use agentmind::opencode::{Database, Session};
 use agentmind::store::{Store, held};
 use agentmind::usage;
@@ -33,7 +33,7 @@ impl Source<'_> {
     }
 }
 
-struct Look {
+pub(super) struct Look {
     updated: Vec<Agent>,
     /// It ended before its end, so that what open sessions say does not wait.
     more: bool,
@@ -70,7 +70,7 @@ pub(super) fn read(
     }
 }
 
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     folders: &'a Folders,
     agents: &'a Agents,
     store: Store,
@@ -86,7 +86,7 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(folders: &'a Folders, agents: &'a Agents) -> Res<Self> {
+    pub(super) fn new(folders: &'a Folders, agents: &'a Agents) -> Res<Self> {
         let mut store = Store::open(&folders.graph())?;
         let mut ingester = folders.reader();
         if let Err(e) = safely(|| Ok(ingester.move_quiet(&mut store)?)) {
@@ -107,22 +107,34 @@ impl<'a> Reader<'a> {
     }
 
     /// None when the engine stops.
-    fn look(&mut self, woken: &Receiver<()>) -> Res<Option<Look>> {
+    pub(super) fn look(&mut self, woken: &Receiver<()>) -> Res<Option<Look>> {
         let (mut updated, mut last) = (Vec::new(), Instant::now());
         if held(&self.agents.reading).asked {
             self.begin_again(last)?;
         }
+        let all = self.folders.transcripts();
+        let here = self.folders.found(&all);
+        let found: Vec<Agent> = here.iter().map(|(agent, _)| *agent).collect();
+        held(&self.agents.reading).here = here;
+        // Only what the person said yes to, and what they began or went on with here (issue 90).
+        let allowed = import::allowed(&self.store.conn, &found)?;
+        let ours = messaging::begun_here(&self.store)?;
+        let wanted = |agent: Agent, session: &str| allowed.contains(&agent) || ours.contains(session);
         let db = self.folders.opencode.join("opencode.db");
-        let opencode = self.open_opencode(&db, last);
+        let opencode = (allowed.contains(&Agent::OpenCode) || !ours.is_empty()).then(|| self.open_opencode(&db, last));
+        let opencode = opencode.flatten();
         // Claude Code keeps sub-agents in a folder of this name. They come last, because there can be thousands, and after
         // an update all of them are read again.
         let helper = |path: &Path| path.iter().any(|part| part == "subagents");
-        let files = self.folders.transcripts().into_iter().map(|(agent, path)| (path, Source::File(agent)));
+        let all = all.into_iter().filter(|(agent, path)| wanted(*agent, &session_of(*agent, path)));
+        let files = all.map(|(agent, path)| (path, Source::File(agent)));
         let (helpers, files): (Vec<_>, Vec<_>) = files.partition(|(path, _)| helper(path));
         let (begun, mut more, mut checked) = (Instant::now(), false, 0);
         self.note_files(&files, &helpers);
-        let sessions =
-            opencode.iter().flat_map(|open| open.sessions.iter().map(|s| (db.join(&s.id), Source::Session(open, s))));
+        let sessions = opencode.iter().flat_map(|open| {
+            let sessions = open.sessions.iter().filter(|s| wanted(Agent::OpenCode, &s.id));
+            sessions.map(|s| (db.join(&s.id), Source::Session(open, s)))
+        });
         for (path, source) in files.into_iter().chain(sessions).chain(helpers) {
             if woken.try_recv() == Err(TryRecvError::Disconnected) {
                 return Ok(None);

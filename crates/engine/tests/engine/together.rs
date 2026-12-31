@@ -73,6 +73,7 @@ impl Ben {
     }
 
     fn start(&self) -> (Arc<App>, Receiver<()>) {
+        crate::say_yes(&self.folders);
         let other = Arc::new(App::open_on(self.folders.clone(), self.network.clone()).unwrap());
         let (changed, changes) = channel();
         other.start(move || changed.send(()).unwrap_or_default());

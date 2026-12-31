@@ -157,6 +157,11 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "secure_delete", "FAST")?; // What is taken out of a row does not stay in the file.
+        let new = !conn.query_row::<bool, _, _>(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'node')",
+            [],
+            |r| r.get(0),
+        )?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(turns::SCHEMA)?;
         conn.execute_batch(names::SCHEMA)?;
@@ -167,6 +172,8 @@ impl Store {
         team::prepare(&mut conn)?;
         upgrade(&mut conn)?;
         clean_again(&mut conn)?;
+        // Nobody said yet which agents may be read on this device, see `import::allowed` in the engine.
+        conn.execute("INSERT OR IGNORE INTO meta VALUES ('import', iif(?1, 'ask', 'old'))", [new])?;
         Ok(Self { conn })
     }
 

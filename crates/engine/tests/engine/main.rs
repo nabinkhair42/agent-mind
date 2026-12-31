@@ -11,6 +11,12 @@ use agentmind_engine::app::App;
 use agentmind_engine::graph::{Paused, Place, Session, SubAgentState};
 use agentmind_engine::{Folders, Network};
 use stand_ins::{install, local};
+
+/// As the person does in the question at the first start: every agent may be read.
+fn say_yes(folders: &Folders) {
+    let all = agentmind_engine::graph::Agent::ALL;
+    agentmind_engine::import::answer(&Store::open(&folders.graph()).unwrap().conn, &all, &all).unwrap();
+}
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -171,6 +177,7 @@ impl Here {
         drop(theirs);
 
         let network = local();
+        say_yes(&folders);
         let app = App::open_on(folders.clone(), network.clone()).unwrap();
         assert!(App::open(folders.clone()).is_err_and(|e| e.contains("already running")));
         let (changed, changes) = channel();

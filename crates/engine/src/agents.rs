@@ -225,7 +225,13 @@ impl Agents {
             progress: reading.progress,
             found: reading.found,
             unread: import::unread(&reading.failed),
+            ask: None,
         }
+    }
+
+    /// What the last look found of each agent, from the names of the files.
+    pub fn found(&self) -> Vec<(Agent, import::Found)> {
+        held(&self.reading).here.clone()
     }
 
     #[cfg(test)]

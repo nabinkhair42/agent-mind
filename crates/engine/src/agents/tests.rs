@@ -120,6 +120,8 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
         )
         .unwrap();
 
+    let yes = Store::open(&folders.graph()).unwrap();
+    import::answer(&yes.conn, &Agent::ALL, &Agent::ALL).unwrap();
     let agents = Arc::new(Agents::default());
     assert!(agents.import().reading, "nothing was looked at yet");
     let (f, a) = (folders.clone(), agents.clone());
@@ -344,4 +346,101 @@ fn a_codex_session_that_was_closed_was_opened_after_that() {
     hears(&agents, Agent::OpenCode, None);
     hears(&agents, Agent::OpenCode, Some(None));
     assert_eq!(agents.keeper.open("session:a").unwrap().started_at, None);
+}
+
+/// Two made-up agents in a new data folder: nothing is read before the answer, and then only what has a yes (issue 90).
+#[test]
+fn only_the_agents_with_a_yes_are_read() {
+    let root = std::env::temp_dir().join(format!("agentmind-yes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders {
+        data: root.join("data"),
+        claude: root.join("claude"),
+        codex: root.join("codex"),
+        ..Default::default()
+    };
+    let (project, day) = (folders.claude.join("projects/shop"), folders.codex.join("sessions/2026/01/02"));
+    for folder in [&folders.data, &project, &day] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let said = |text: &str| {
+        format!("{{\"type\":\"user\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{{\"content\":\"{text}\"}}}}\n")
+    };
+    std::fs::write(project.join("a.jsonl"), said("Fix the cart")).unwrap();
+    let id = "00000000-0000-7000-8000-000000000001";
+    let rows = [
+        format!(r#"{{"type":"session_meta","timestamp":"2026-01-02T03:04:05Z","payload":{{"id":"{id}","cwd":"/none/shop"}}}}"#),
+        r#"{"type":"response_item","timestamp":"2026-01-02T03:04:05Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add coupons"}]}}"#.into(),
+    ];
+    std::fs::write(day.join(format!("rollout-2026-01-02T03-04-05-{id}.jsonl")), rows.join("\n") + "\n").unwrap();
+
+    let (agents, (_wake, woken)) = (Agents::default(), channel());
+    let store = Store::open(&folders.graph()).unwrap();
+    let sessions = || import::agents(&store.conn).unwrap()[..2].iter().map(|agent| agent.sessions).collect::<Vec<_>>();
+    let mut reader = read::Reader::new(&folders, &agents).unwrap();
+    let mut look = || assert!(reader.look(&woken).unwrap().is_some());
+    look();
+    assert_eq!((import::asks(&store.conn).unwrap(), sessions()), (Some(import::Ask::First), vec![0, 0]));
+    let found = agents.found();
+    assert_eq!(
+        found.iter().map(|(agent, found)| (*agent, found.sessions)).collect::<Vec<_>>(),
+        [(Agent::Claude, Some(1)), (Agent::Codex, Some(1))]
+    );
+
+    import::answer(&store.conn, &[Agent::Claude, Agent::Codex], &[]).unwrap();
+    look();
+    assert_eq!(sessions(), [0, 0], "Not now reads none");
+    import::choose(&store.conn, Agent::Claude, true).unwrap();
+    look();
+    assert_eq!(sessions(), [1, 0], "only the one that is on");
+
+    // Off later: what is there stays, and a new row is not read.
+    import::choose(&store.conn, Agent::Claude, false).unwrap();
+    std::fs::write(project.join("a.jsonl"), said("Fix the cart") + &said("And the tax")).unwrap();
+    std::fs::write(project.join("b.jsonl"), said("Add a page")).unwrap();
+    let size = || {
+        store.conn.query_row("SELECT size FROM source WHERE path LIKE '%a.jsonl'", [], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    let before = size();
+    look();
+    assert_eq!((sessions(), size()), (vec![1, 0], before));
+
+    // One that was begun in AgentMind is read all the same.
+    messaging::note_of(&store.conn, Some(Agent::Claude), "b", messaging::What::Started, "");
+    look();
+    assert_eq!((sessions(), size()), (vec![2, 0], before));
+
+    import::choose(&store.conn, Agent::Claude, true).unwrap();
+    look();
+    assert!(size() > before, "on again, the new row is read");
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// After an update from before the question everything is read as before, until the answer stops one (issue 90).
+#[test]
+fn a_graph_from_before_is_read_until_the_answer() {
+    let root = std::env::temp_dir().join(format!("agentmind-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders { data: root.join("data"), claude: root.join("claude"), ..Default::default() };
+    let project = folders.claude.join("projects/shop");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&folders.data).unwrap();
+    let said = r#"{"type":"user","timestamp":"2026-01-02T03:04:05Z","message":{"content":"Fix the cart"}}"#;
+    std::fs::write(project.join("a.jsonl"), format!("{said}\n")).unwrap();
+    let store = Store::open(&folders.graph()).unwrap();
+    store.conn.execute("UPDATE meta SET value = 'old' WHERE key = 'import'", []).unwrap(); // As 0.9.0 left it.
+
+    let (agents, (_wake, woken)) = (Agents::default(), channel());
+    let mut reader = read::Reader::new(&folders, &agents).unwrap();
+    let mut look = || assert!(reader.look(&woken).unwrap().is_some());
+    let claude = || import::agents(&store.conn).unwrap()[0].sessions;
+    look();
+    assert_eq!((import::asks(&store.conn).unwrap(), claude()), (Some(import::Ask::Keep), 1));
+    import::answer(&store.conn, &[Agent::Claude], &[]).unwrap();
+    std::fs::write(project.join("b.jsonl"), format!("{said}\n")).unwrap();
+    look();
+    assert_eq!((import::asks(&store.conn).unwrap(), claude()), (None, 1), "Keep with it off stops it");
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
 }
