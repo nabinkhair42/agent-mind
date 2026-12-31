@@ -150,6 +150,7 @@ impl App {
                 starts: queue.iter().any(|q| q.sending && q.given.is_none() && q.to.is_none()),
                 paused: pause.map(|(why, ..)| why),
                 helpers: session.agents_working,
+                works: self.agents.keeper.page(&session.id),
             };
             session.state = keeper::state(&about);
             session.closed = open.is_none();
@@ -395,7 +396,7 @@ pub(super) fn finished_there(session: &mut Session, near: &Near) -> Asked {
 }
 
 fn was(last: &LiveSession) -> State {
-    keeper::state(&About { open: Some(last), asked: Asked::Yes, starts: false, paused: None, helpers: 0 })
+    keeper::state(&About { open: Some(last), asked: Asked::Yes, starts: false, paused: None, helpers: 0, works: None })
 }
 
 pub(super) fn own_id(session: &str) -> &str {

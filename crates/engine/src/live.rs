@@ -54,6 +54,7 @@ impl App {
     pub fn follow(self: &Arc<Self>, id: &str, tell: impl Fn(Live) + Send + 'static) -> Following {
         let (stop, stopped) = channel();
         let (app, mut page) = (Arc::downgrade(self), Page::new(id));
+        let left = id.to_string();
         spawn(move || {
             let mut shown = Live::default();
             // A problem ends the live part of this page, and the conversation goes on without it.
@@ -68,6 +69,8 @@ impl App {
                     }
                 }
             }));
+            // Nobody reads that transcript any more, so the list says again what it knows by itself.
+            app.upgrade().inspect(|app| app.agents.keeper.page_gone(&left));
             if done.is_err() {
                 eprintln!("agentmind: following a page stopped");
                 tell(Live::default());
@@ -273,7 +276,10 @@ impl Page {
             let gone = gone.and_then(|source| agents.keeper.asked(source.agent));
             let says = LiveSession { busy: Some(self.file.runs()), ..LiveSession::default() };
             facts.push(Fact { from: facts::Source::Transcript, age: now - self.file.last, says });
-            keeper::works(&facts, gone, self.file.tools() > 0)
+            let works = keeper::works(&facts, gone, self.file.tools() > 0);
+            // Nobody else reads this transcript while it grows, so the list, the board, Stop and Enter go by this.
+            agents.keeper.page_found(&self.lead, works);
+            works
         };
         let pause = if stream.is_some() { STREAM } else { LOOK };
         // The stream of the agent itself knows it best.

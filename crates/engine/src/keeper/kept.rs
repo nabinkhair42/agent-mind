@@ -22,6 +22,9 @@ pub struct Keeper {
     answers: Mutex<HashMap<String, (String, Instant)>>,
     /// Since when two sources differ about a session, and whether the log has it.
     differ: Mutex<HashMap<String, (Instant, bool)>>,
+    /// What [`super::works`] found for an open page, and when. Only a page reads a transcript while it grows, so the
+    /// list has this of its sessions alone and goes by it, which keeps the two from saying different things.
+    pages: Mutex<HashMap<String, (bool, Instant)>>,
     tell: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -232,6 +235,27 @@ impl Keeper {
         answers.get(session).is_some_and(|(id, at)| id == question && at.elapsed().as_secs() < STOPS)
     }
 
+    /// What the page of a session found with [`super::works`], so that everybody else can say the same.
+    pub fn page_found(&self, session: &str, works: bool) {
+        let before = held(&self.pages).insert(session.into(), (works, Instant::now()));
+        if before.is_none_or(|(before, _)| before != works) {
+            self.tell();
+        }
+    }
+
+    pub fn page_gone(&self, session: &str) {
+        if held(&self.pages).remove(session).is_some() {
+            self.tell();
+        }
+    }
+
+    /// None when no page has it open, or its last look is older than a reading of the lists.
+    pub fn page(&self, session: &str) -> Option<bool> {
+        let pages = held(&self.pages);
+        let (works, at) = pages.get(session)?;
+        (at.elapsed().as_secs() < BEHIND as u64).then_some(*works)
+    }
+
     /// Only once, when they have differed for some time, until they agree.
     pub fn differs(&self, session: &str, better: (Source, bool), other: (Source, bool)) -> Option<String> {
         let mut differ = held(&self.differ);
@@ -254,6 +278,11 @@ impl Keeper {
     /// `ago` is in seconds.
     pub fn stop_of(&self, session: &str, ago: u64) {
         held(&self.stops).insert(session.into(), Stop { at: past(ago), end: None });
+    }
+
+    /// `ago` is in seconds.
+    pub fn page_found_ago(&self, session: &str, works: bool, ago: u64) {
+        held(&self.pages).insert(session.into(), (works, past(ago)));
     }
 
     pub fn differs_since(&self, session: &str, ago: u64) {

@@ -16,7 +16,7 @@ fn says(from: Source, age: i64, busy: Option<bool>) -> Fact {
 }
 
 fn about(open: Option<&LiveSession>, asked: Asked) -> About<'_> {
-    About { open, asked, starts: false, paused: None, helpers: 0 }
+    About { open, asked, starts: false, paused: None, helpers: 0, works: None }
 }
 
 fn does(facts: &[Fact]) -> State {
@@ -77,6 +77,32 @@ fn an_open_page_also_goes_by_what_the_agent_wrote() {
         !works(&[says(Own, 0, Some(false)), says(Transcript, 1, Some(true))], None, false),
         "its program knows better"
     );
+}
+
+#[test]
+fn what_a_page_read_counts_until_the_page_is_gone_or_its_look_is_old() {
+    let keeper = Keeper::default();
+    assert_eq!(keeper.page(ID), None, "nobody has it open");
+    keeper.page_found(ID, true);
+    assert_eq!(keeper.page(ID), Some(true));
+    keeper.page_found_ago(ID, true, BEHIND as u64);
+    assert_eq!(keeper.page(ID), None, "that look says nothing any more");
+    keeper.page_found(ID, false);
+    keeper.page_gone(ID);
+    assert_eq!(keeper.page(ID), None);
+}
+
+/// One and the same reading of a transcript: the page, the list, the sidebar, the board, Stop and Enter say the same.
+#[test]
+fn the_page_and_the_list_say_the_same_about_the_same_facts() {
+    use Source::*;
+    for (list, wrote) in [(Some(false), true), (Some(true), false)] {
+        let facts = [says(List, 3, list), says(Transcript, 1, Some(wrote))];
+        let works = works(&facts, None, false);
+        let page = About { works: Some(works), ..about(best(&facts), Asked::Yes) };
+        assert_eq!((works, state(&page) == State::Working), (wrote, wrote), "{facts:?}");
+        assert_eq!(does(&facts), if list == Some(true) { State::Working } else { State::Ready }, "no page reads it");
+    }
 }
 
 #[test]

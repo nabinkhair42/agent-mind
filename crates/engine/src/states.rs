@@ -25,7 +25,9 @@ pub(crate) fn note_states(
     let mut now =
         States { silent: agents.keeper.silent().into_keys().map(String::from).collect(), ..States::default() };
     let note = |now: &mut States, id: String, open: &LiveSession, paused: Option<Why>, helpers: usize| {
-        let state = keeper::state(&About { open: Some(open), asked: Asked::Yes, starts: false, paused, helpers });
+        let works = agents.keeper.page(&id);
+        let state =
+            keeper::state(&About { open: Some(open), asked: Asked::Yes, starts: false, paused, helpers, works });
         now.waits.extend(open.needs_you.as_deref().map(|why| (id.clone(), clean(why))));
         now.blocked.extend(graph::refusal(open).map(|why| (id.clone(), clean(&why))));
         now.open.insert(id, name(state).into());

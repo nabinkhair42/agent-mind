@@ -81,13 +81,17 @@ pub struct About<'a> {
     pub starts: bool,
     pub paused: Option<Why>,
     pub helpers: usize,
+    /// What [`works`] found for the open page of the session, which also reads the transcript. None when no page has it.
+    pub works: Option<bool>,
 }
 
 pub fn state(about: &About) -> State {
+    // Where a page reads the transcript, `works` is the one answer, so the page and the list never differ.
+    let works = about.works.unwrap_or(about.open.is_some_and(|open| open.busy == Some(true)));
     match (about.open, about.asked) {
         (Some(open), _) if open.stopping && open.works() => State::Stopping,
         (Some(open), _) if open.needs_you.is_some() => State::NeedsYou,
-        (Some(open), _) if open.busy == Some(true) => State::Working,
+        _ if works => State::Working,
         (None, Asked::NotYet) => State::Looking,
         (None, Asked::Silent) => State::Unknown,
         (None, Asked::Away) => State::Elsewhere,
