@@ -9,7 +9,7 @@ use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
     HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide, mode_for, unchecked,
 };
-use agentmind_desktop::drafts::{Another, LONGER, Mentioned, whole};
+use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::mention;
 use agentmind_desktop::task::{self, Picked, works_with};
@@ -21,8 +21,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// A new session has a page only when it was read, which can take so long. The person can go on writing meanwhile.
-const PATIENCE: Duration = Duration::from_secs(120);
+/// A new session has a page only when it was read. The person can go on writing meanwhile, and nothing moves until then.
+/// One that is not there after so long never comes.
+const PATIENCE: Duration = Duration::from_secs(10 * 60);
+const NEVER: &str = "It started, but its session did not come. Look for it on the board before you send this again.";
 const LOOK: Duration = Duration::from_millis(100);
 
 type Turn = Box<dyn Fn(&mut Composer, &mut Context<Composer>)>;
@@ -244,37 +246,31 @@ pub fn go_on(
                 cx.background_executor().timer(LOOK).await;
             }
         }
-        let (late, new) = (!same && next().is_none(), next().or_else(|| started.clone().ok()));
-        let went = match (&new, started) {
-            (Some(new), _) => {
-                let mut drafts = shared.drafts();
-                drafts.move_to(&key, new);
-                if late {
-                    drafts.trouble(&key, format!("{LONGER}. Its session comes here as soon as it says something."));
-                }
-                Ok(())
-            }
-            (None, why) => Err(words::plainly(&why.err().unwrap_or_default())),
+        let went = match (if same { Some(key.clone()) } else { next() }, started) {
+            (Some(new), _) => Ok(new),
+            (None, Ok(_)) => Err(NEVER.into()),
+            (None, Err(why)) => Err(words::plainly(&why)),
         };
-        if let Err(why) = &went {
-            shared.drafts().did_not_start(&key, sent, why.clone());
+        match &went {
+            Ok(new) => shared.drafts().move_to(&key, new),
+            Err(why) => shared.drafts().did_not_start(&key, sent, why.clone()),
         }
         let _ = cx.update(|_, cx| shared.save_drafts(cx));
         let _ = page.update_in(cx, |page, window, cx| {
             // Someone who went on to another page stays there.
             if page.id().as_ref() == Some(&key) {
-                match &new {
-                    Some(new) if !late && !same => cx.emit(Did::Moved(new.clone())),
+                match &went {
+                    Ok(new) if !same => cx.emit(Did::Moved(new.clone())),
                     _ => page.refill(window, cx),
                 }
             }
             cx.emit(Did::Sent);
             cx.notify();
         });
-        if let Some(new) = &new {
+        if let Ok(new) = &went {
             bring(&shared, new, &page, cx).await;
         }
-        went
+        went.map(drop)
     })
 }
 

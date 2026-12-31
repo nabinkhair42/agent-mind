@@ -529,6 +529,26 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
 }
 
 #[test]
+fn nothing_moves_until_the_session_of_another_agent_is_there() {
+    let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
+    let mut drafts = Drafts::default();
+    let id = drafts.leave_to("s", another, "go on".into(), Vec::new(), 0);
+    drafts.write("s", "first".into());
+    drafts.runs("s", id);
+    // It takes minutes, and the person goes on writing.
+    assert_eq!(at(&mut drafts, State::Ready, &[], &[(3, "hello")], 300), texts(&[], &["go on"]));
+    assert_eq!(drafts.text("s"), "first");
+    drafts.write("s", "first and second".into());
+    let mut never = drafts.clone();
+    drafts.move_to("s", "new");
+    drafts.move_to("s", "new"); // The page does it too.
+    assert_eq!((drafts.text("s"), drafts.text("new")), ("", "first and second"));
+    // When it never comes, the box keeps its text and says why.
+    never.did_not_start("s", id, "It did not come.".into());
+    assert_eq!((never.text("s"), never.problem("s").unwrap().as_str()), ("first and second", "It did not come."));
+}
+
+#[test]
 fn nothing_stays_of_a_deleted_session_and_everything_of_the_others() {
     let mut drafts = Drafts::default();
     for key in ["a", "a edit m1", "ab", "b edit m1"] {
