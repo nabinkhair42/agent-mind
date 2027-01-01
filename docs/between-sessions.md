@@ -64,6 +64,18 @@ The commits and files are those of the transcript in that time, never compared w
 
 **`tell --from tell:42`** gives the work to another session, account or provider with what was done so far: the state, the commits, the files and the last words. The first session goes on until somebody stops it. `--after`, which would hold a task until another one is over, is not there: a hold in the queue would have to travel to other devices with it.
 
+## A finished task goes away by itself
+
+A session that another one began goes to the archive of its own device when all of this held without a break (`crates/engine/src/app/finished.rs`, issue 119):
+
+- All work that it got is Answered, and each giver had the end, or wanted none. Failed, stopped, at a limit or needing its person: it stays. Work from another device keeps it, because this device cannot see that giver.
+- It rests: no turn, nothing in its queue, no command in the background, no question or work of its own open, and it leads nothing.
+- Nobody wrote in it themselves, in AgentMind or where it is open, and it is not pinned on this device. Its transcript is read first, and when it cannot be, it stays. An answer to a question or a permission is no writing.
+- In a worktree: nothing is uncommitted, and its commits are in the branch that it began from, also after a rebase (`git cherry`) or a squash (a merge would change nothing). A worktree that is gone counts as nothing left. Elsewhere: every giver said something after it had the end.
+- Ten minutes long, thirty when an end was only guessed from the quiet. A new line in it begins the time anew, and so does a break of two minutes between two looks, as while AgentMind did not run. The time is kept in `meta`, so a restart does not lose it.
+
+Right before the mark, the queue is asked again under the lock of the graph, so a tell in that moment keeps it here. The giver hears nothing. The log says "Archived by itself, its work is done". A message brings it back as always. The switch is "Put finished tasks away" in Settings > General, on at first.
+
 ## Which session calls
 
 An exchange, a control room and `start` need to know the session that calls (`caller` in `crates/graph/src/mcp.rs`). A command refuses when it does not know.

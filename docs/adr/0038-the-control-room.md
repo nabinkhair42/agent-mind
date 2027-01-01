@@ -10,7 +10,7 @@ The owner wants one session that leads the others: it gives them work in whateve
 - **A mode without checks** it turns on only when the person allowed that too, with a switch of its own in the question, off at first. A session that is in one already stays in it.
 - **Where a mode cannot be had, the work arrives all the same,** and the control room hears why.
 - **It answers no question for the person.** What the other session asks because of its mode, it still asks them. Each message keeps the line that no person typed it.
-- **It puts finished sessions away** with `agentmind archive`, and so does every session with those that it began itself (30 December 2026). That is the archive of the device on which it asks, as after a click of the person there. A session that works, needs the person or has changes in its worktree that are not committed stays.
+- **It puts finished sessions away** with `agentmind archive`, and so does every session with those that it began itself (30 December 2026). That is the archive of the device on which it asks, as after a click of the person there. A session that works, needs the person or has changes in its worktree that are not committed stays. Since 1 January 2027 a task that another session began also goes by itself once its work is over ([between-sessions.md](../between-sessions.md#a-finished-task-goes-away-by-itself)).
 - **Its own stop** does not hold back what it says next. A stop of the person does, as always.
 - **Sixty new exchanges in an hour,** where others have ten. An exchange still ends at 20 messages.
 
