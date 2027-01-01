@@ -683,3 +683,27 @@ fn the_program_of_the_session_starts_only_for_a_message_to_it(cx: &mut TestAppCo
     assert!(readied("And the coupon?", None, cx));
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn a_closed_menu_gives_the_keyboard_to_the_box(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-keyboard-{}", std::process::id()));
+    let session = Session { agent: Some(Agent::Codex), folder: Some("/none/shop".into()), ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    composer.update(cx, |composer, cx| {
+        composer.shared.starters.borrow_mut().push(Agent::Claude);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = cx.update(|window, _| window.find_all("Model")[0].bounds().center());
+    cx.simulate_click(at, Modifiers::default());
+    let states = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        composer.update_in(cx, |composer, window, cx| {
+            (composer.opener.read(cx).is_open(), composer.input.focus_handle(cx).is_focused(window))
+        })
+    };
+    assert_eq!(states(cx), (true, false));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(states(cx), (false, true));
+    let _ = std::fs::remove_dir_all(data);
+}

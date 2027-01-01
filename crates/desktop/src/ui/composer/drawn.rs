@@ -263,6 +263,11 @@ impl Composer {
         )
     }
 
+    /// The person chose for the next message, and writes that now. A box that takes nothing does not get the keyboard.
+    fn back(&self, now: &Now, cx: &App) -> Option<FocusHandle> {
+        now.open.then(|| self.input.focus_handle(cx))
+    }
+
     fn model(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
         let session = &now.session;
         // Another account of the same agent begins with what the session has.
@@ -288,6 +293,7 @@ impl Composer {
             .child(
                 Opens::new("model", "Model", &cx.entity(), model_rows, button)
                     .opener(&self.opener)
+                    .back(self.back(now, cx))
                     .anchor(Anchor::BottomLeft)
                     .aside()
                     .on_open_change(move |open, _, cx| {
@@ -311,7 +317,7 @@ impl Composer {
             let id = mode.as_ref().map(|mode| mode.id.as_str());
             let none = if self.is_own(other) { "Mode" } else { "Default mode" };
             let name = mode.as_ref().map_or(none, |mode| &mode.name).to_string();
-            let shown = Shown { id, name, narrow: self.narrow, disabled: false };
+            let shown = Shown { id, name, narrow: self.narrow, disabled: false, back: self.back(now, cx) };
             let button = model_menu::mode_button(&self.mode_opener, &cx.entity(), modes, shown, cx);
             return Some(button.into_any_element());
         }
@@ -330,7 +336,7 @@ impl Composer {
                     &self.mode_opener,
                     &cx.entity(),
                     mode_rows,
-                    Shown { id, name, narrow: self.narrow, disabled: false },
+                    Shown { id, name, narrow: self.narrow, disabled: false, back: self.back(now, cx) },
                     cx,
                 )
                 .into_any_element(),
@@ -495,7 +501,8 @@ impl Render for Composer {
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
-            .overflow_hidden()
+            // Above and below, the ring of the one with the keyboard needs the room.
+            .overflow_x_hidden()
             // The icon of the model's button stands where that of the words does, and its left edge is not cut off.
             .ml(-theme::CLOSE)
             .pl(theme::CLOSE)

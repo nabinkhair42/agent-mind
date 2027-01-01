@@ -253,7 +253,7 @@ impl AgentMenu {
         }
         let mode = menu.mode();
         let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
-        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow, disabled };
+        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow, disabled, back: None };
         Some(model_menu::mode_button(&menu.modes, this, mode_rows, shown, cx))
     }
 }

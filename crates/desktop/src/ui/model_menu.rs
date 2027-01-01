@@ -121,6 +121,8 @@ pub struct Shown<'a> {
     pub name: String,
     pub narrow: bool,
     pub disabled: bool,
+    /// Where the keyboard goes when the menu closes, when not to the button.
+    pub back: Option<FocusHandle>,
 }
 
 pub fn mode_button<T: 'static>(
@@ -130,7 +132,7 @@ pub fn mode_button<T: 'static>(
     shown: Shown,
     cx: &App,
 ) -> Div {
-    let Shown { id, name, narrow, disabled } = shown;
+    let Shown { id, name, narrow, disabled, back } = shown;
     let said = format!("Mode: {name}");
     let words = label(if narrow { String::new() } else { name }, None, cx);
     let looks = Looks { small: true, open: opener.read(cx).is_open(), disabled, ..Looks::default() };
@@ -143,6 +145,7 @@ pub fn mode_button<T: 'static>(
     let button = picker::button("Mode", icon, words, looks, cx).when(narrow, |b| b.tooltip(said.clone()));
     let opens = Opens::new("mode", "Mode", owner, rows, button.accessibility_label(said))
         .opener(opener)
+        .back(back)
         .anchor(Anchor::BottomRight)
         .aside();
     div().flex_none().max_w(theme::BRANCH).child(opens)

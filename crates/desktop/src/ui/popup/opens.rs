@@ -11,12 +11,14 @@ type Told = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub struct Opener {
     pub(super) button: FocusHandle,
+    /// Gets the keyboard from a closed menu, in place of the button.
+    back: Option<FocusHandle>,
     open: Option<(Entity<Menu>, Subscription)>,
 }
 
 impl Opener {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { button: cx.focus_handle(), open: None }
+        Self { button: cx.focus_handle(), back: None, open: None }
     }
 
     pub fn is_open(&self) -> bool {
@@ -32,7 +34,7 @@ impl Opener {
                 let closes = cx.subscribe_in(&menu, window, move |this, menu, _: &DismissEvent, window, cx| {
                     this.open = None;
                     if menu.read(cx).focus.contains_focused(window, cx) {
-                        this.button.focus(window, cx);
+                        this.back.as_ref().unwrap_or(&this.button).focus(window, cx);
                     }
                     if let Some(told) = &told {
                         told(false, window, cx);
@@ -55,6 +57,7 @@ pub struct Opens<T: 'static> {
     button: Button,
     opener: Option<Entity<Opener>>,
     focus: Option<FocusHandle>,
+    back: Option<FocusHandle>,
     anchor: Anchor,
     aside: Pixels,
     wide: [Pixels; 2],
@@ -77,6 +80,7 @@ impl<T: 'static> Opens<T> {
             button,
             opener: None,
             focus: None,
+            back: None,
             anchor: Anchor::TopLeft,
             aside: px(0.),
             wide: [theme::SMALL_MENU, theme::MENU],
@@ -91,6 +95,11 @@ impl<T: 'static> Opens<T> {
     /// The button's own, for somebody who gives it the keyboard.
     pub fn focus(self, focus: &FocusHandle) -> Self {
         Self { focus: Some(focus.clone()), ..self }
+    }
+
+    /// Where the keyboard goes when the menu closes, when not to the button.
+    pub fn back(self, back: Option<FocusHandle>) -> Self {
+        Self { back, ..self }
     }
 
     /// The corner that the menu shares with the button.
@@ -114,13 +123,15 @@ impl<T: 'static> Opens<T> {
 
 impl<T: 'static> RenderOnce for Opens<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, name, owner, rows, button, opener, focus, anchor, aside, wide, told } = self;
+        let Self { id, name, owner, rows, button, opener, focus, back, anchor, aside, wide, told } = self;
         let opener = opener.unwrap_or_else(|| {
             window.use_keyed_state(id.clone(), cx, |_, cx| Opener {
                 button: focus.unwrap_or_else(|| cx.focus_handle()),
+                back: None,
                 open: None,
             })
         });
+        opener.update(cx, |opener, _| opener.back = back);
         let (menu, focus) =
             (opener.read(cx).open.as_ref().map(|(menu, _)| menu.clone()), opener.read(cx).button.clone());
         let right = matches!(anchor, Anchor::TopRight | Anchor::BottomRight);
