@@ -1,7 +1,7 @@
-use super::devices::outdated;
+use super::devices::{cannot, outdated};
 use super::work::{folder, shown_path};
 use super::{App, HERE, Reply, text};
-use crate::files::change::{self, Edit, Saved, Stamp};
+use crate::files::change::{self, Counted, Edit, Saved, Stamp};
 use crate::graph::{self, Folder};
 use agentmind::alone::PROJECT;
 use agentmind::secrets::clean as hide;
@@ -114,6 +114,15 @@ impl App {
         }
     }
 
+    /// Everything below that folder, what git ignores as well, for the question before it goes to the trash.
+    /// `Counted::more` says that the counting stopped at `MOST_COUNTED`, so that `node_modules` costs nothing.
+    pub fn count_files(&self, session: &str, path: &str) -> Reply<Counted> {
+        match self.writing(session)? {
+            Ok(folder) => change::count(&folder, path),
+            Err(at) => self.team.ask(&at.0, async |team| team.count_files(&at.0, &at.1, path).await),
+        }
+    }
+
     /// The true text, without the filter for secrets, for the editor of this window alone: never store it, log it or send
     /// it anywhere else. On another device a file that can hold keys, or in which the filter covers something, is refused.
     pub fn edit_file(&self, session: &str, path: &str) -> Reply<Edit> {
@@ -138,13 +147,22 @@ impl App {
         let Some((computer, there)) = self.elsewhere(session)? else {
             return Ok(Ok(folder(&self.graph()?.main, session)?));
         };
-        self.writes_files(&computer)?;
+        self.device_writes(&computer)?;
         Ok(Err((computer, there)))
     }
 
-    fn writes_files(&self, computer: &str) -> Reply<()> {
+    /// Whether a file of that session can be written at all, so that a menu can dim its rows beforehand. It asks no other
+    /// device: nothing for a session here, and one cached query over the table of devices for one elsewhere.
+    pub fn writes_files(&self, session: &str) -> Reply<()> {
+        match self.elsewhere(session)? {
+            Some((computer, _)) => self.device_writes(&computer),
+            None => Ok(()),
+        }
+    }
+
+    fn device_writes(&self, computer: &str) -> Reply<()> {
         match self.team.one(computer) {
-            Some(near) if near.link.online() && !near.live.changes_files => Err(outdated(&near.peer.name)),
+            Some(near) if near.link.online() && !near.live.changes_files => Err(cannot(&near.peer.name)),
             _ => Ok(()),
         }
     }

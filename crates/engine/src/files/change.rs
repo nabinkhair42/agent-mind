@@ -3,7 +3,7 @@
 
 use super::{below, has_keys, plain, stamp};
 use agentmind::secrets::clean;
-pub use agentmind_sync::{Edit, LARGEST_EDIT, Saved, Stamp};
+pub use agentmind_sync::{Counted, Edit, LARGEST_EDIT_THERE, MOST_COUNTED, Saved, Stamp};
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,16 @@ pub const OUTSIDE: &str = "This is outside of the folder of this session.";
 pub const GIT: &str = "This is git's own folder.";
 pub const OVER: &str = "There is already something with that name.";
 pub const NOTHING: &str = "This is no longer there.";
-pub const TOO_LARGE_TO_EDIT: &str = "This file is too large to edit.";
+pub const CANNOT: &str = "This cannot be changed here.";
+pub const INTO_ITSELF: &str = "A folder cannot go into itself.";
+/// On this device the text only lies in memory. A file of another device travels in one question, so that one is smaller.
+pub const LARGEST_EDIT: u64 = 1024 * 1024;
+
+/// Says the limit, because a person can only shorten a file when they know it.
+fn too_large(most: u64) -> String {
+    let size = if most >= 1 << 20 { format!("{} MB", most >> 20) } else { format!("{} KB", most >> 10) };
+    format!("A file to edit can have {size} at most.")
+}
 pub const NOT_TEXT: &str = "This file is not text that can be edited.";
 /// What each system calls the place that `trash` moves into.
 pub const TRASH: &str = if cfg!(target_os = "windows") { "Recycle Bin" } else { "Trash" };
@@ -38,18 +47,22 @@ pub fn place(folder: &Path, path: &str) -> Result<PathBuf, String> {
         at = at.join(part);
         if let Ok(real) = at.canonicalize() {
             at = plain(real);
-            if !at.starts_with(&root) {
-                return Err(OUTSIDE.into());
+            let Ok(inner) = at.strip_prefix(&root) else { return Err(OUTSIDE.into()) };
+            // A link can lead into git's own folder under a name of its own, which the words of the path do not show.
+            if inner.components().any(|part| is_git(part.as_os_str())) {
+                return Err(GIT.into());
             }
         }
     }
     Ok(folder.join(inner))
 }
 
-/// Windows takes a name with dots or spaces at its end for the one without them, and all three systems can be blind to
-/// upper and lower case.
+/// Windows takes a name with dots or spaces at its end for the one without them, knows `.git` as `GIT~1` as well, and all
+/// three systems can be blind to upper and lower case. So a folder of a person that is really called `git~1` is refused too.
 fn is_git(part: &OsStr) -> bool {
-    part.to_string_lossy().trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")
+    let name = part.to_string_lossy();
+    let name = name.trim_end_matches(['.', ' ']);
+    name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")
 }
 
 pub fn make_file(folder: &Path, path: &str) -> Result<(), String> {
@@ -71,17 +84,23 @@ pub fn move_file(folder: &Path, from: &str, to: &str) -> Result<(), String> {
     if from.symlink_metadata().is_err() {
         return Err(NOTHING.into());
     }
-    // A rename writes over what is in the way without a word, so it is asked for first. Only a change of upper and lower
-    // case alone is let through, where both names are the same file.
-    let same = || match (from.canonicalize(), to.canonicalize()) {
-        (Ok(from), Ok(to)) => from == to,
-        _ => false,
-    };
-    if to.symlink_metadata().is_ok() && !same() {
+    // Before the folders on the way are made, which would otherwise be left behind.
+    if to.starts_with(&from) && to != from {
+        return Err(INTO_ITSELF.into());
+    }
+    // A rename writes over what is in the way without a word, so it is asked for first. Only the same name in the same
+    // folder, spelled with other upper and lower case, is let through: on such a file system it is the file itself. Where
+    // both paths only lead to the same file — a link and what it points to — a rename would put the link over the file.
+    if to.symlink_metadata().is_ok() && !only_case(&from, &to) {
         return Err(OVER.into());
     }
     parents(&to)?;
     std::fs::rename(&from, &to).map_err(why)
+}
+
+fn only_case(from: &Path, to: &Path) -> bool {
+    let named = |at: &Path| Some(at.file_name()?.to_string_lossy().to_lowercase());
+    from.parent() == to.parent() && from.file_name() != to.file_name() && named(from) == named(to)
 }
 
 /// Into the trash of the system, never deleted for good. Gives what that system calls the place.
@@ -100,22 +119,30 @@ pub fn trash(folder: &Path, path: &str) -> Result<&'static str, String> {
 }
 
 pub fn edit(folder: &Path, path: &str) -> Result<Edit, String> {
+    opened(folder, path, LARGEST_EDIT)
+}
+
+fn opened(folder: &Path, path: &str, most: u64) -> Result<Edit, String> {
     let place = place(folder, path)?;
     // Before the text, so that a change in between makes the stamp older than what was read, never newer: a save then says
     // `Changed` instead of writing over that change.
     let stamp = stamp(folder, path).ok_or(NOTHING)?;
-    if stamp.1 > LARGEST_EDIT {
-        return Err(TOO_LARGE_TO_EDIT.into());
+    if stamp.1 > most {
+        return Err(too_large(most));
     }
     let bytes = std::fs::read(&place).map_err(why)?;
-    if bytes.len() as u64 > LARGEST_EDIT {
-        return Err(TOO_LARGE_TO_EDIT.into());
+    if bytes.len() as u64 > most {
+        return Err(too_large(most));
     }
     let (text, _) = shown(&bytes).ok_or(NOT_TEXT)?;
     Ok(Edit { text, stamp })
 }
 
-pub fn save(folder: &Path, path: &str, text: &str, opened: Stamp) -> Result<Saved, String> {
+pub fn save(folder: &Path, path: &str, text: &str, stamp: Stamp) -> Result<Saved, String> {
+    written(folder, path, text, stamp, LARGEST_EDIT)
+}
+
+fn written(folder: &Path, path: &str, text: &str, opened: Stamp, most: u64) -> Result<Saved, String> {
     let place = place(folder, path)?;
     let now = stamp(folder, path).ok_or(NOTHING)?;
     if now != opened {
@@ -127,8 +154,8 @@ pub fn save(folder: &Path, path: &str, text: &str, opened: Stamp) -> Result<Save
         return Err(COVERED.into());
     }
     let bytes = form.bytes(text);
-    if bytes.len() as u64 > LARGEST_EDIT {
-        return Err(TOO_LARGE_TO_EDIT.into());
+    if bytes.len() as u64 > most {
+        return Err(too_large(most));
     }
     // A link that stays below the folder keeps its place; the file it names is written.
     let real = place.canonicalize().map_err(why)?;
@@ -139,7 +166,7 @@ pub fn save(folder: &Path, path: &str, text: &str, opened: Stamp) -> Result<Save
 /// `edit` for another device, which never gets a file that can hold keys or in which the filter covers something: the click
 /// for "Show the values" would send the secrets over the connection (ADR 0044 and 0045).
 pub fn edit_there(folder: &Path, path: &str) -> Result<Edit, String> {
-    let edit = edit(folder, path)?;
+    let edit = opened(folder, path, LARGEST_EDIT_THERE)?;
     let real = || Some(place(folder, path).ok()?.canonicalize().ok()?.to_string_lossy().into_owned());
     let keys = has_keys(path) || real().is_some_and(|real| has_keys(&real));
     if keys || clean(&edit.text) != edit.text { Err(KEYS_THERE.into()) } else { Ok(edit) }
@@ -147,11 +174,36 @@ pub fn edit_there(folder: &Path, path: &str) -> Result<Edit, String> {
 
 pub fn save_there(folder: &Path, path: &str, text: &str, opened: Stamp) -> Result<Saved, String> {
     edit_there(folder, path)?;
-    save(folder, path, text, opened)
+    written(folder, path, text, opened, LARGEST_EDIT_THERE)
+}
+
+/// Everything below that folder, what git ignores as well, so that the question before the trash says a true number. A link
+/// counts as one and is not followed: it leads to files that stay where they are. Stops at `MOST_COUNTED`.
+pub fn count(folder: &Path, path: &str) -> Result<Counted, String> {
+    let place = place(folder, path)?;
+    let mut counted = Counted::default();
+    let mut todo = vec![place];
+    while let Some(at) = todo.pop() {
+        for entry in std::fs::read_dir(&at).map_err(why)?.flatten() {
+            if counted.files >= MOST_COUNTED {
+                return Ok(Counted { more: true, ..counted });
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() && !is_git(&entry.file_name()) => todo.push(entry.path()),
+                Ok(kind) if kind.is_dir() => {}
+                _ => counted.files += 1,
+            }
+        }
+    }
+    Ok(counted)
 }
 
 /// Whole or not at all: a file beside it, then a rename, with the rights of the file that was there.
 fn whole(real: &Path, bytes: &[u8]) -> Result<(), String> {
+    // A rename asks only the folder, so a file that nobody may write would go without a word.
+    if real.metadata().is_ok_and(|about| about.permissions().readonly()) {
+        return Err(CANNOT.into());
+    }
     let name = real.file_name().unwrap_or(OsStr::new("file")).to_string_lossy().into_owned();
     let beside = real.with_file_name(format!(".{name}.agentmind-{}", std::process::id()));
     let _ = std::fs::remove_file(&beside);
@@ -184,7 +236,7 @@ fn why(e: std::io::Error) -> String {
     match e.kind() {
         AlreadyExists => OVER.into(),
         NotFound => NOTHING.into(),
-        PermissionDenied => "This cannot be changed here.".into(),
+        PermissionDenied => CANNOT.into(),
         // The words of the system name no path of the person, only the kind of what went wrong.
         _ => format!("This did not work: {}.", e.kind()),
     }

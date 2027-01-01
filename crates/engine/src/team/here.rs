@@ -24,8 +24,8 @@ use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Around, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
 use agentmind_sync::{
-    self as sync, Behind, Changed, Deed, Edit, Fate, Grid, Handler, How, Live, Opened, Printed, Program, Saved, Stamp,
-    Work,
+    self as sync, Behind, Changed, Counted, Deed, Edit, Fate, Grid, Handler, How, Live, Opened, Printed, Program,
+    Saved, Stamp, Work,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
@@ -587,6 +587,10 @@ impl Handler for Here {
 
     fn trash_file(&self, session: &str, path: &str) -> Reply<String> {
         change::trash(&app::folder(&self.store, &own(session))?, path).map(String::from)
+    }
+
+    fn count_files(&self, session: &str, path: &str) -> Reply<Counted> {
+        change::count(&app::folder(&self.store, &own(session))?, path)
     }
 
     fn edit_file(&self, session: &str, path: &str) -> Reply<Edit> {
