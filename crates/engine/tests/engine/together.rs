@@ -264,8 +264,14 @@ pub fn a_task_begins_there(here: &Here, ben: &Ben) {
             .is_err_and(|e| e.contains("not available there"))
     );
     assert!(
-        app.start_task(&team[1].id, Agent::Claude, None, cwd, "Add a picture", &Default::default())
+        app.start_task(&team[1].id, Agent::Cursor, None, cwd, "Add a picture", &Default::default())
             .is_err_and(|e| e.contains("not available there"))
+    );
+    assert!(app.can_start(&team[1].id, Agent::Claude), "installed there, and no session of it yet");
+    assert!(
+        app.start_task(&team[1].id, Agent::Claude, None, cwd, "Add a picture", &Default::default())
+            .is_err_and(|e| e.contains("does not trust this folder")),
+        "only Claude Code itself refuses"
     );
 }
 

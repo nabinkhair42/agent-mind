@@ -71,8 +71,8 @@ pub struct Live {
     /// Its sessions that another session began, by their ids there. An older AgentMind does not say it.
     #[serde(default)]
     pub began: BTreeMap<String, Began>,
-    /// The agents with which another computer can start a task there, beside Claude Code and Codex. An older
-    /// AgentMind starts only these two.
+    /// The agents with which another computer can start a task there, beside Claude Code and Codex when `agents` has
+    /// them. One before 0.9.2 refuses these two until they had a session there, and never names them here.
     #[serde(default)]
     pub starts: Vec<String>,
     /// It lists models, and takes the choice of one for a new task. An older AgentMind would ignore the choice.

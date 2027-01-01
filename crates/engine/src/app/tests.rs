@@ -486,3 +486,18 @@ fn a_skill_of_another_agent_goes_to_a_task_with_its_path_and_opens_from_our_list
     drop(app); // Windows does not delete an open file.
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Issue 125: one before 0.9.2 says that Codex goes on there, and still refuses a task for it before its first session.
+#[test]
+fn only_what_another_device_says_it_starts_is_offered_there() {
+    use super::begin::starts_there;
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let there = |starts: &[&str]| {
+        let peer = agentmind::team::Peer { id: "ben".into(), name: "Ben".into(), synced_at: String::new() };
+        let goes_on = names(&["claude", "codex"]);
+        let live = sync::Live { agents: names(&["claude"]), goes_on, starts: names(starts), ..Default::default() };
+        starts_there(&Near { peer, link: Link::Online, live })
+    };
+    assert_eq!(there(&["cursor"]), [Agent::Claude, Agent::Cursor], "an older one");
+    assert_eq!(there(&["codex", "cursor"]), [Agent::Claude, Agent::Codex, Agent::Cursor]);
+}

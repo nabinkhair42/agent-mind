@@ -366,10 +366,11 @@ impl Handler for Here {
         }
         let Offered { folders, projects, agents, again, whose, copies, stuck, worktrees } =
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
-        let goes_on = messaging::facts::FIRST
+        let goes_on: Vec<String> = messaging::facts::FIRST
             .into_iter()
             .filter(|agent| self.agents.goes_on(*agent) == Some(Ok(true)))
-            .map(|agent| agent.name().into());
+            .map(|agent| agent.name().into())
+            .collect();
         let looks = messaging::ASKED
             .into_iter()
             .filter(|agent| self.agents.goes_on(*agent).is_none() || silent.contains_key(agent.name()))
@@ -385,11 +386,10 @@ impl Handler for Here {
             }
         };
         let again = again.into_iter().filter(|one| here(one.agent, one.vscode)).map(|one| one.session).collect();
-        let starts = starts
-            .iter()
-            .filter(|agent| !messaging::facts::FIRST.contains(agent))
-            .map(|agent| agent.name().into())
-            .collect();
+        // An older AgentMind takes Claude Code and Codex from `agents` too, and would show them twice.
+        let first = goes_on.iter().filter(|name| !agents.contains(name)).cloned();
+        let others = starts.iter().filter(|agent| !messaging::facts::FIRST.contains(agent));
+        let starts = first.chain(others.map(|agent| agent.name().into())).collect();
         let accounts = Accounts::read(&self.folders.data);
         let accounts = Agent::ALL.into_iter().map(|agent| (agent.name().into(), accounts.logins(agent)));
         let known =
@@ -413,7 +413,7 @@ impl Handler for Here {
             stuck,
             worktrees,
             starts,
-            goes_on: goes_on.collect(),
+            goes_on,
             looks,
             chooses: true,
             switches: true,

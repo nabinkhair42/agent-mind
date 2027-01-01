@@ -86,11 +86,9 @@ fn ben(live: Live) -> Near {
     Near { peer, link: Link::Online, live }
 }
 
-#[test]
-fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
-    let agents = Arc::new(Agents::default());
+fn here(agents: &Arc<Agents>) -> Here {
     let team = Arc::new(Others::new(sync::internet(), Default::default()));
-    let here = Here {
+    Here {
         starts: Starts { folders: Folders::default(), agents: agents.clone(), team },
         choices: Default::default(),
         wishes: Default::default(),
@@ -102,7 +100,32 @@ fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
         works: Works::default(),
         background: Mutex::default(),
         answering: Semaphore::new(ANSWERING),
-    };
+    }
+}
+
+/// Issue 125: it was known there only by its sessions.
+#[test]
+fn an_installed_agent_starts_on_another_device_before_its_first_session_there() {
+    let agents = Arc::new(Agents::default());
+    let here = here(&agents);
+    let starts = || sync::Handler::live(&here).starts;
+    assert!(starts().is_empty());
+    agents.set_goes_on(Agent::Codex, Ok(true));
+    agents.set_goes_on(Agent::Claude, Ok(false));
+    agents.note_start(Agent::Cursor, true);
+    assert_eq!(starts(), ["codex", "cursor"]);
+    let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title)
+                  VALUES ('/made/up/rollout-1.jsonl', 0, 'c-1', '/work/shop', '', 0)";
+    held(&here.store).conn.execute(source, []).unwrap();
+    *held(&here.offer) = None;
+    let live = sync::Handler::live(&here);
+    assert_eq!((live.agents, live.starts), (vec!["codex".to_string()], vec!["cursor".to_string()]), "named once");
+}
+
+#[test]
+fn an_agent_that_does_not_answer_here_is_named_to_the_team() {
+    let agents = Arc::new(Agents::default());
+    let here = here(&agents);
     let looks = || sync::Handler::live(&here).looks;
     for agent in messaging::ASKED {
         agents.set_goes_on(agent, Ok(true));

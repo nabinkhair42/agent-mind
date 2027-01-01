@@ -79,6 +79,8 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 
 The terminal and Run belong to a project or a folder, so they work with every provider.
 
+A task for another device can start with every agent that is installed there, also before its first session there. An AgentMind before 0.9.2 over there takes Claude Code and Codex only after that.
+
 The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
 
 ## Skills
