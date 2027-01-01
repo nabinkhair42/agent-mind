@@ -178,6 +178,7 @@ pub struct Transcript {
 
 impl EventEmitter<OpenFile> for Transcript {}
 impl EventEmitter<OpenSession> for Transcript {}
+impl EventEmitter<crate::ui::OpenSkill> for Transcript {}
 impl EventEmitter<Moved> for Transcript {}
 impl EventEmitter<ShowBackground> for Transcript {}
 impl EventEmitter<RunBlock> for Transcript {}

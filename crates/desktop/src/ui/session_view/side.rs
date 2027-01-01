@@ -7,7 +7,7 @@ use crate::ui::named::Wants;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
 use crate::ui::transcript::{RunBlock, Transcript};
-use crate::ui::{buttons_at_right, still};
+use crate::ui::{OpenSkill, buttons_at_right, still};
 use agentmind_desktop::app::{Detail, Link, shown_path};
 use agentmind_desktop::drafts::{Mentioned, Pending};
 use agentmind_desktop::files::Root;
@@ -34,6 +34,26 @@ impl SessionView {
         self.front(Tab::Changes, cx);
         self.changes.update(cx, |changes, cx| changes.show_file(path.into(), line, window, cx));
         cx.notify();
+    }
+
+    /// Its `SKILL.md` in the Files tab, from the device of the session or the task.
+    pub(super) fn show_skill<E>(
+        &mut self,
+        _: &Entity<E>,
+        open: &OpenSkill,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (backend, session) = (self.shared.backend.clone(), self.session.id.clone());
+        let OpenSkill { name, task } = open.clone();
+        let asked = name.clone();
+        let read = move || match task {
+            Some((computer, agent, folder)) => backend.task_skill(&computer, agent, &folder, &asked),
+            None => backend.skill(&session, &asked),
+        };
+        self.front(Tab::Files, cx);
+        self.files.update(cx, |files, cx| files.open_skill(name, read, window, cx));
+        self.see(window, cx);
     }
 
     /// A file below the folder that the session did not change.

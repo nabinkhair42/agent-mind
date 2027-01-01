@@ -102,7 +102,7 @@ pub fn prose(
     }
     let text = text
         .plugin(InSession(view.clone()))
-        .plugin(InSkill)
+        .plugin(InSkill(view.clone()))
         .plugin(secret::InMarkdown::Sentence)
         .plugin(secret::InMarkdown::InlineCode)
         .plugin(secret::InMarkdown::Block)
@@ -189,7 +189,7 @@ impl MarkdownPlugin for InSession {
     }
 }
 
-struct InSkill;
+struct InSkill(Entity<Transcript>);
 
 impl MarkdownPlugin for InSkill {
     fn name(&self) -> &str {
@@ -214,7 +214,17 @@ impl MarkdownPlugin for InSkill {
             .font_family(cx.theme().font_family.clone())
             .text_size(theme::BODY)
             .aria_label(format!("Skill {name}"))
-            .child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(name));
+            .child(div().min_w_0().truncate().text_color(cx.theme().foreground).child(name.clone()));
+        // Only one that the list found a `SKILL.md` for opens.
+        let file = self.0.read(cx).shared.backend.skill_files().contains(name.as_ref());
+        let view = self.0.clone();
+        let chip = chip.when(file, |d| {
+            let open = crate::ui::OpenSkill { name: name.to_string(), task: None };
+            d.role(Role::Link)
+                .cursor_pointer()
+                .hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover)))
+                .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(open.clone())))
+        });
         in_line(at, chip.test_support())
     }
 }

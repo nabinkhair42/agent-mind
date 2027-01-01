@@ -189,6 +189,8 @@ impl SessionView {
             cx.subscribe_in(&transcript, window, |this, _, OpenFile(path), window, cx| {
                 this.show_file(path, None, window, cx)
             }),
+            cx.subscribe_in(&transcript, window, Self::show_skill),
+            cx.subscribe_in(&composer, window, Self::show_skill),
             cx.subscribe_in(&transcript, window, |this, _, _: &ShowBackground, window, cx| {
                 let tab = if this.session.agents_working > 0 { Tab::Agents } else { Tab::Background };
                 this.show_tab(tab, window, cx)
@@ -285,6 +287,7 @@ impl SessionView {
     pub fn for_task(shared: Shared, task: Entity<NewTask>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(shared, Arc::default(), window, cx);
         this._watch.push(cx.observe_in(&task, window, |this, _, window, cx| this.follow_task(window, cx)));
+        this._watch.push(cx.subscribe_in(&task, window, Self::show_skill));
         this.task = Some(task);
         this
     }

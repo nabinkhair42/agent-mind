@@ -439,6 +439,13 @@ impl Shared {
     }
 }
 
+/// A click on a skill. `task` is the device, the agent and the folder of a new task, else it is of the session.
+#[derive(Clone)]
+pub struct OpenSkill {
+    pub name: String,
+    pub task: Option<(String, agentmind_desktop::graph::Agent, String)>,
+}
+
 #[derive(Clone)]
 pub struct OpenSession {
     pub id: String,

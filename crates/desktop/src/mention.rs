@@ -258,8 +258,9 @@ pub fn quoted(text: &str) -> Vec<(&str, &str)> {
     text.match_indices(&format!("\n{QUOTED}")).filter_map(session).collect()
 }
 
-/// Without the quotes below it, which tell the agent about the sessions that it names.
+/// Without the quotes below it, which tell the agent about the sessions that it names, and the note about the skills.
 pub fn sentence(text: &str) -> &str {
+    let text = crate::app::cut_skill_note(text);
     let end = text.find(&format!("\n{QUOTED}")).map(|at| text[..at].rfind("\n\n").unwrap_or(at));
     &text[..end.unwrap_or(text.len())]
 }

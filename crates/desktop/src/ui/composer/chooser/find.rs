@@ -233,10 +233,8 @@ impl Chooser {
             _ if self.copies && !self.codex() => Some("Only inside a text".into()),
             (_, None) => Some("Looking for commands".into()),
             (_, Some(Err(why))) => Some(why.clone().into()),
-            (Some(target), Some(Ok(_))) => {
-                let none = self.offered().next().is_none();
-                none.then(|| format!("{} takes none from here", target.agent_name()).into())
-            }
+            // Skills are looked for in the folders of every agent, so none were found.
+            (Some(_), Some(Ok(_))) => self.offered().next().is_none().then(|| "No commands or skills here".into()),
         }
     }
 

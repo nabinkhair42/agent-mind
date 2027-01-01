@@ -19,7 +19,7 @@ use edit::{EditFile, Editing};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator, DiffGutterMarker};
 use gpui_kit::component::list::ListState;
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -83,6 +83,15 @@ pub struct FilesView {
     edit_next: Option<String>,
     /// How high the cards over the file stood when last drawn, which the file leaves free at its end.
     cards: std::rc::Rc<std::cell::Cell<Pixels>>,
+    /// The `SKILL.md` of a skill, in place of a file of the folder. It can lie outside of it.
+    skill: Option<Skill>,
+}
+
+struct Skill {
+    name: SharedString,
+    file: SharedString,
+    /// None while it is read, with the words of the error when it cannot be.
+    text: Option<Result<(Entity<TextViewState>, SharedString), SharedString>>,
 }
 
 impl Focusable for FilesView {
@@ -142,11 +151,88 @@ impl FilesView {
             bringing: None,
             edit_next: None,
             cards: Default::default(),
+            skill: None,
         }
+    }
+
+    /// Shows the page of a skill as it is read: `read` gives its path and its Markdown, None when no folder has it.
+    pub fn open_skill(
+        &mut self,
+        name: String,
+        read: impl FnOnce() -> Result<Option<(String, String)>, String> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.skill = Some(Skill { name: name.clone().into(), file: SharedString::default(), text: None });
+        self.file_task = cx.spawn_in(window, async move |this, cx| {
+            let read = cx.background_spawn(async move { read() }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(skill) = this.skill.as_mut().filter(|skill| skill.name == name) else { return };
+                skill.text = Some(match read {
+                    Ok(Some((file, words))) => {
+                        skill.file = file.into();
+                        let words = crate::ui::secret::markdown(&words);
+                        Ok((cx.new(|cx| TextViewState::markdown(&words, cx).hit_testable(true)), words.into()))
+                    }
+                    Ok(None) => Err("AgentMind finds no SKILL.md for this skill here.".into()),
+                    Err(why) => Err(why.into()),
+                });
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    fn skill_page(&self, skill: &Skill, cx: &mut Context<Self>) -> Div {
+        let back = parts::back(
+            "Back to the files",
+            cx.listener(|this, _, _, cx| {
+                this.skill = None;
+                cx.notify();
+            }),
+        );
+        let top = h_flex()
+            .flex_none()
+            .gap(theme::TIGHT)
+            .px(theme::APART)
+            .py(theme::TIGHT)
+            .children(back.map(|(_, button)| button))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(skill.name.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::SMALL)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(shown_path(&skill.file).to_string()),
+            );
+        let body = match &skill.text {
+            None => div(),
+            Some(Err(why)) => note(None, why.clone(), cx),
+            Some(Ok((text, words))) => {
+                let text = prose(
+                    TextView::new(text).scrollable(true),
+                    (words, Some(text.clone())),
+                    &self.talk,
+                    &self.rich,
+                    None,
+                    cx,
+                );
+                div()
+                    .size_full()
+                    .px(theme::APART)
+                    .pt(theme::TIGHT)
+                    .text_size(theme::READING)
+                    .line_height(relative(theme::READING_LINES))
+                    .child(text)
+            }
+        };
+        v_flex().size_full().child(top).child(div().flex_1().min_h_0().child(body))
     }
 
     pub fn show(&mut self, at: Option<Root>, session: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.put(None, cx);
+        self.skill = None;
         (self.at, self.session) = (at, session.into());
         self.asked = None;
         self.list = Self::new_list(window, cx);
@@ -174,6 +260,7 @@ impl FilesView {
     }
 
     pub fn open(&mut self, path: String, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        self.skill = None;
         (self.browsing, self.source) = (false, line.is_some());
         self.uncovered &= self.wanted.as_ref().is_some_and(|(before, _)| *before == path);
         self.wanted = Some((path.clone(), line));
@@ -532,6 +619,9 @@ impl Render for FilesView {
         let page = parts::measured(page, self.width, cx, |this, width, _| this.width = width);
         if self.width == px(0.) {
             return page;
+        }
+        if let Some(skill) = &self.skill {
+            return page.child(self.rich.card.clone()).child(self.skill_page(skill, cx));
         }
         if self.in_place() {
             return page.child(self.tree(window, cx));

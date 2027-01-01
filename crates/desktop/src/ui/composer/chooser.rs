@@ -55,10 +55,6 @@ impl Target {
         *agent
     }
 
-    fn agent_name(&self) -> &'static str {
-        words::agent(self.agent()).unwrap_or("This agent")
-    }
-
     /// Asks the agent.
     fn commands(&self, backend: &Backend) -> Reply<Vec<Command>> {
         match self {
@@ -210,7 +206,22 @@ pub struct Chooser {
     _watch: [Subscription; 3],
 }
 
+impl EventEmitter<crate::ui::OpenSkill> for Chooser {}
+
 impl Chooser {
+    /// Only one that the list found a `SKILL.md` for has a pointer.
+    pub(super) fn open_skill(&self, name: &str, cx: &mut Context<Self>) {
+        let task = match &self.target {
+            Some(Target::Task { agent: Some(agent), computer, folder, .. }) => {
+                let home = || std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+                Some((computer.clone(), *agent, if folder == ALONE { home() } else { folder.clone() }))
+            }
+            Some(Target::Session { .. }) => None,
+            _ => return,
+        };
+        cx.emit(crate::ui::OpenSkill { name: name.into(), task });
+    }
+
     pub fn new(shared: Shared, text: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let watch = [
             cx.subscribe_in(text, window, |this, _, event: &InputEvent, window, cx| match event {

@@ -291,3 +291,13 @@ fn a_quote_without_a_name_before_it_names_nobody() {
     let text = format!("Look @ this\n\n\n{QUOTED}\n> session: x");
     assert_eq!(quoted(&text), []);
 }
+
+#[test]
+fn the_note_about_skills_is_never_shown() {
+    let note = "\n\nSkills named above, as AgentMind found them:\n- `tidy` is not one of your skills. Read this file and follow it: /made/up/tidy/SKILL.md";
+    let known = HashSet::from(["tidy".to_string()]);
+    assert_eq!(sentence(&format!("$tidy the cart{note}")), "$tidy the cart");
+    assert_eq!(told(&format!("$tidy the cart{note}"), &known), "[\\$tidy](<skill:tidy>) the cart");
+    let typed = "Skills named above, as AgentMind found them:\nmine";
+    assert_eq!(sentence(&format!("Hi\n\n{typed}")), format!("Hi\n\n{typed}"), "what a person typed stays");
+}

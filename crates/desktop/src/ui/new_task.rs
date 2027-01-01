@@ -85,6 +85,7 @@ pub struct NewTask {
 }
 
 impl EventEmitter<Ended> for NewTask {}
+impl EventEmitter<crate::ui::OpenSkill> for NewTask {}
 
 impl NewTask {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -148,6 +149,7 @@ impl NewTask {
                     this.chose(window, cx)
                 }
             }),
+            cx.subscribe(&chooser, |_, _, open: &crate::ui::OpenSkill, cx| cx.emit(open.clone())),
             cx.subscribe_in(&place, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&start, window, |this, _, _: &Chosen, window, cx| this.chose(window, cx)),
             cx.subscribe_in(&agent, window, |this, menu, _: &Chosen, window, cx| {

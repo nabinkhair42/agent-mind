@@ -139,10 +139,11 @@ pub struct Composer {
     adding: bool,
     /// When the program of a session was last asked to be ready.
     readied: Option<(String, Instant)>,
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
 }
 
 impl EventEmitter<Did> for Composer {}
+impl EventEmitter<crate::ui::OpenSkill> for Composer {}
 
 impl Composer {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -188,6 +189,7 @@ impl Composer {
                 this.ask_other(cx);
             }
         });
+        let skill = cx.subscribe(&chooser, |_, _, open: &crate::ui::OpenSkill, cx| cx.emit(open.clone()));
         let small = cx.new(|_| Small::new(shared.backend.clone()));
         cx.observe(&small, |_, _, cx| cx.notify()).detach();
         Self {
@@ -246,7 +248,7 @@ impl Composer {
             narrow: false,
             adding: false,
             readied: None,
-            _watch: [watch, back],
+            _watch: [watch, back, skill],
         }
     }
 

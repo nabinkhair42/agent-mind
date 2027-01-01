@@ -23,6 +23,7 @@ enum Beside {
 pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
     let chooser = chooser.clone();
     text.token(move |token, _, cx| {
+        let chooser_entity = chooser.clone();
         let name = token.token().id().clone();
         let chooser = chooser.read(cx);
         let (shared, drafts) = (&chooser.shared, chooser.shared.drafts());
@@ -53,6 +54,16 @@ pub fn with_chips(text: Textarea, chooser: &Entity<Chooser>) -> Textarea {
             .text_color(words);
         let chip = if token.is_selected() { chip } else { chip.bg(theme::tint(blue)) };
         let chip = div().id("named").h(token.line_height()).flex().items_center().child(chip);
+        let skill = name.strip_prefix(['/', '$']).filter(|skill| shared.backend.skill_files().contains(*skill));
+        let chip = match skill.map(String::from) {
+            Some(skill) => {
+                let chooser = chooser_entity.clone();
+                chip.cursor_pointer().on_click(move |_, _, cx| {
+                    chooser.update(cx, |chooser, cx| chooser.open_skill(&skill, cx));
+                })
+            }
+            None => chip,
+        };
         match beside {
             Beside::Session(session) => on_rest(chip, session, shared.clone(), true),
             Beside::Words(whole) => outside(chip, whole),
