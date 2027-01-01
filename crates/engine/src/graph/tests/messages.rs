@@ -148,9 +148,37 @@ fn a_message_has_the_work_since_the_one_before_it() {
         read(Place::Latest).into_iter().map(|m| m.id).collect()
     };
     let [first, middle, last] = ["0", "1", "2"].map(|id| Some(id.to_string()));
-    assert_eq!(ids("/x/b.jsonl"), [first.clone(), middle, last.clone()]);
-    assert_eq!(ids("/x/rollout-b.jsonl"), [first, None, last], "Codex cuts only between two turns");
+    for path in ["/x/b.jsonl", "/x/rollout-b.jsonl"] {
+        assert_eq!(ids(path), [first.clone(), middle.clone(), last.clone()]);
+    }
     assert_eq!(ids("/x/events.jsonl"), [None, None, None]);
+}
+
+/// Issue 125: its own device made them, and takes them back for a copy that ends there.
+#[test]
+fn messages_of_another_device_keep_their_ids_where_its_agent_can_copy() {
+    let graph = graph("ids-there");
+    let ids = |agent: &str| {
+        let mut store = graph.store();
+        let tx = store.conn.transaction().unwrap();
+        let (session, at) = (format!("session:@1/{agent}"), "2026-03-01T10:00:00Z");
+        let body = format!("\n\n{agent}");
+        put_node(&tx, &session, "session", "Theirs", &body, at).unwrap();
+        for (key, who) in [("17.0", "user"), ("90.1", "assistant")] {
+            let id = format!("message:@1/{agent}:{key}");
+            put_node(&tx, &id, "message", who, "Made up", at).unwrap();
+            put_edge(&tx, &id, "said_in", &session, at).unwrap();
+        }
+        tx.commit().unwrap();
+        let page = messages(&store.conn, &session, Place::Latest).unwrap();
+        page.messages.into_iter().filter_map(|message| message.id).collect::<Vec<_>>()
+    };
+    for agent in ["claude", "codex", "opencode"] {
+        assert_eq!(ids(agent), ["17.0", "90.1"], "{agent}");
+    }
+    for agent in ["copilot", "cursor", "kiro"] {
+        assert!(ids(agent).is_empty(), "{agent}");
+    }
 }
 
 #[test]

@@ -54,6 +54,19 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
 }
 
 #[test]
+fn a_branch_begins_only_where_the_agent_can_cut() {
+    use agentmind_desktop::graph::{Ended, Message};
+    let ended = Some(Ended { at: "2026-01-31 14:05".into(), seconds: None });
+    let at = |agent| {
+        let say =
+            |key, who: &str| Message { id: Some(format!("{key}.0")), agent: Some(agent), ..message(key, who, "a") };
+        let all = vec![say(1, "user"), say(2, "assistant"), Message { ended: ended.clone(), ..say(3, "assistant") }];
+        page(all).iter().filter_map(|row| row.at.clone()).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!([at(Agent::Claude), at(Agent::Codex)], ["1.0 2.0 3.0", "1.0 3.0"], "Codex cuts only between two turns");
+}
+
+#[test]
 fn a_teammates_words_stand_without_the_note_for_the_agent() {
     let text = |name: &str| {
         format!(

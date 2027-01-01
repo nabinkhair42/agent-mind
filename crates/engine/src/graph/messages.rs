@@ -29,7 +29,8 @@ pub struct Message {
     pub thought: Option<Thought>,
     /// Only on the last thing an agent said in a turn.
     pub ended: Option<Ended>,
-    /// For `App::fork` and `App::edit`. None when the agent has no id for it.
+    /// For `App::fork` and `App::edit`. None when the agent has no id for it. Where it `cuts_between_turns`, a fork takes only
+    /// that of an answer with `ended`.
     pub id: Option<String>,
     /// A chat can have gone through several agents.
     pub agent: Option<Agent>,
@@ -233,15 +234,16 @@ fn page(conn: &Connection, session: &str, place: Place) -> Result<Page> {
     let mut messages = with_work(conn, session, read)?;
     let of = agent(conn, session)?;
     messages.iter_mut().for_each(|message| message.agent = of);
-    // A teammate's id has `:@` in it.
-    let here = session.starts_with("session:") && !session.contains(":@");
-    // Whether it is open says nothing about the ids.
-    let cuts =
-        here && steps::transcript(conn, session)?.0.is_some_and(|path| facts::keeps_messages(&path, true).is_none());
-    let inside = |message: &Message| {
-        of.is_some_and(facts::cuts_between_turns) && message.who != "user" && message.ended.is_none()
-    };
-    messages.iter_mut().filter(|message| !cuts || inside(message)).for_each(|message| message.id = None);
+    let cuts = session.starts_with("session:")
+        && match steps::transcript(conn, session)?.0 {
+            // Whether it is open says nothing about the ids.
+            Some(path) => facts::keeps_messages(&path, true).is_none(),
+            // The ids come from the device of the session as they are. One of that kind has `:@` in its own.
+            None => session.contains(":@") && of.is_some_and(|agent| facts::keeps_messages_there(agent).is_none()),
+        };
+    if !cuts {
+        messages.iter_mut().for_each(|message| message.id = None);
+    }
     Ok(Page { today, messages, older, newer })
 }
 

@@ -6,7 +6,7 @@ use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
 use agentmind_desktop::app::{Mark, Output, QUOTES, Steps, clip, hide, own_words, sender, shown_path, teller, writer};
 use agentmind_desktop::drafts::{Waiting, plain};
-use agentmind_desktop::graph::{Agent, Kind, Page, Step};
+use agentmind_desktop::graph::{Agent, Kind, Page, Step, cuts_between_turns};
 use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
 use agentmind_desktop::talk::{Talk, Verb, printed as unquoted, talk};
@@ -235,6 +235,8 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
             let done = Done { n: 0, depth: 0, what, open: opens.then_some(false), inner: Vec::new() };
             Row { key: m.key, done: Some(done), ..Row::default() }
         }));
+        // Of another device's session the ends of the turns come later than the messages.
+        let inside = !you && m.ended.is_none() && m.agent.is_some_and(cuts_between_turns);
         let moment = words::moment(m.ended.as_ref().map_or(&m.at, |ended| &ended.at)).into();
         let ended = m.ended.map(|ended| words::ended(&ended, &page.today).into());
         rows.push(Row {
@@ -248,7 +250,7 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
             body,
             pictures,
             copy,
-            at: m.id,
+            at: m.id.filter(|_| !inside),
             asked,
             plain,
             ended,

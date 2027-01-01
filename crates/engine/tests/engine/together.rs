@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// Numbered by time, as Codex does.
 const THEIRS: &str = "33333333-3333-7333-8333-333333333333";
 /// With rights that are known, so that a teammate can start it again.
-const TURN: &str = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}"#;
+const TURN: &str = r#"{"type":"turn_context","payload":{"turn_id":"t-1","sandbox_policy":{"type":"workspace-write"}}}"#;
 
 pub struct Ben {
     folders: Folders,
@@ -350,7 +350,7 @@ pub fn a_turn_there_is_followed(here: &Here, ben: &Ben, other: &Arc<App>) {
     assert!(!here.got().contains("Too late?"));
 }
 
-pub fn its_thoughts_stay_there(here: &Here, ben: &Ben) {
+pub fn its_thoughts_stay_there(here: &Here, ben: &Ben, other: &App) {
     let Here { app, .. } = here;
     let Ben { there, .. } = ben;
     let mut page = app.messages(there, Place::Latest).unwrap();
@@ -364,6 +364,17 @@ pub fn its_thoughts_stay_there(here: &Here, ben: &Ben) {
         "{last:?}"
     );
     assert!(app.late_work(there, app.messages(there, Place::Latest).unwrap()).unwrap().is_none(), "it is asked once");
+    let ids = |app: &App, id: &str| -> Vec<_> {
+        let page = app.messages(id, Place::Latest).unwrap();
+        page.messages.into_iter().map(|m| (m.who, m.id, m.ended.is_some())).collect()
+    };
+    let (theirs, own) = (ids(app, there), ids(other, &format!("session:{THEIRS}")));
+    assert!(
+        theirs == own && theirs.last().unwrap().2 && theirs.iter().all(|(_, id, _)| id.is_some()),
+        "{theirs:?} {own:?}"
+    );
+    let edited = app.edit(there, theirs[0].1.as_deref().unwrap(), "Write two posts", &Choice::default());
+    assert_eq!(edited.unwrap(), format!("session:@1/{TASK}"), "the copy is there too");
     let steps = app.steps(last.key).unwrap();
     assert!(steps.note.is_none() && steps.steps.iter().any(|step| step.more == "I look."), "{steps:?}");
 }

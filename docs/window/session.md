@@ -50,7 +50,7 @@ What matters about the session in one place. The button with the sign of a list,
 ## Edit and branch
 
 - **Edit** is a pencil below the person's own message. A box takes the place of the bubble and says: "The chat goes on from here in a new session. This one keeps its later messages." What was typed stays until Cancel. It is dimmed for a message with a hidden secret and for one that the graph has only in part.
-- **Branch in new chat** is the button beside Copy below an answer, only for an agent whose sessions can be forked. It is dimmed for a session without a folder, and its text says why.
+- **Branch in new chat** is the button beside Copy below an answer, only for an agent whose sessions can be forked. It is dimmed for a session without a folder, and its text says why. For a session of another device Edit and this button are there as well, except with Copilot in VS Code: a message has the same id on both devices, and the copy begins there. With Codex the button comes a moment later, when that device has said where the turns end.
 - Fork and branch open New task and send nothing before the person does.
 
 ## Links, files and tables

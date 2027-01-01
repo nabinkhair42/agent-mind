@@ -60,7 +60,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
     together::it_goes_away(&here, &ben, other);
     let (other, their_changes) = together::it_comes_back(&here, &ben);
     together::a_turn_there_is_followed(&here, &ben, &other);
-    together::its_thoughts_stay_there(&here, &ben);
+    together::its_thoughts_stay_there(&here, &ben, &other);
     together::an_older_session_gets_what_it_lacks(&here);
     together::a_session_there_says_who_can_go_on(&here, &ben);
     together::it_sees_this_computer_too(&other, &their_changes);
