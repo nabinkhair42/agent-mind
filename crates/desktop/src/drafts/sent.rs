@@ -4,6 +4,7 @@ use crate::graph::{Agent, Session, State};
 use crate::pictures::cleaned;
 use crate::task::Picked;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// In seconds. So long a text comes into the conversation before anybody has taken it, and stays there although the agent
@@ -448,10 +449,18 @@ impl Drafts {
     pub fn look(&mut self, look: &Look) -> (Vec<Followup>, Vec<Pending>) {
         let Look { session, queue, known, now, .. } = *look;
         let edited = self.edits.get(&session.id).map(|edit| edit.followup);
-        let row = |id: Option<i64>| queue.iter().find(|q| Some(q.id) == id);
+        // By id and by key, as a queue and a conversation can be long and this runs with each change of either (issue 127).
+        // Backwards, so that the first one with an id wins, as with a search.
+        let rows: HashMap<_, _> = queue.iter().rev().map(|q| (q.id, q)).collect();
+        let row = |id: Option<i64>| rows.get(&id?).copied();
+        let by_id = |list: &[Sent]| -> HashMap<_, _> {
+            list.iter().enumerate().rev().filter_map(|(ix, s)| Some((s.id?, ix))).collect()
+        };
         let list = self.sent.entry(session.id.clone()).or_default();
+        let had = by_id(list);
         for q in queue.iter().filter(|q| q.by.is_some() || q.from.is_none() && q.failed.is_none()) {
-            if let Some(sent) = list.iter_mut().find(|s| s.id == Some(q.id)) {
+            if let Some(&ix) = had.get(&q.id) {
+                let sent = &mut list[ix];
                 if sent.shown != q.text {
                     (sent.shown, sent.plain) = (q.text.clone(), plain(&q.text));
                 }
@@ -501,6 +510,7 @@ impl Drafts {
 
         // Each message of the record is only one of ours. They can go out in another order than they were written in.
         let mut ours: Vec<_> = list.iter().filter_map(|s| Some(s.seen?.1)).collect();
+        let mut places = None;
         for sent in list.iter_mut() {
             let queued = row(sent.id);
             let left = left(sent.id);
@@ -528,7 +538,9 @@ impl Drafts {
             };
             // The record can be read before the queue says that the agent has it.
             if sent.seen.is_none() {
-                let from = asked.iter().position(|(key, _)| *key == after).map_or(0, |ix| ix + 1);
+                let places: &HashMap<_, _> = places
+                    .get_or_insert_with(|| asked.iter().enumerate().rev().map(|(ix, (key, _))| (*key, ix)).collect());
+                let from = places.get(&after).map_or(0, |ix| ix + 1);
                 let mut new = asked[from..].iter().filter(|(key, _)| !ours.contains(key) && !self.over.contains(key));
                 let same = new.clone().find(|(_, words)| *words == sent.plain);
                 // The agent can have changed the words, as it does with a command. Else the next message is only ours when it
@@ -577,8 +589,9 @@ impl Drafts {
         let free = free(session);
         let mut waits = false;
         let mut tray = Vec::new();
+        let at = by_id(list);
         for q in queue {
-            let Some(sent) = list.iter_mut().find(|s| s.id == Some(q.id)) else {
+            let Some(sent) = at.get(&q.id).map(|&ix| &mut list[ix]) else {
                 // The rest is a text that was just saved, which stands below as a new one.
                 if q.from.is_some() || q.failed.is_some() {
                     waits |= q.failed.is_none();
@@ -641,10 +654,11 @@ impl Drafts {
             }
         }
         // Those that stand there already stay before the new ones.
-        let stood = |p: &Pending| list.iter().find(|s| p.key == -s.nr)?.place;
-        said.sort_by_key(|p| stood(p).unwrap_or(usize::MAX));
+        let stood: HashMap<_, _> = list.iter().filter_map(|s| Some((-s.nr, s.place?))).collect();
+        said.sort_by_key(|p| stood.get(&p.key).copied().unwrap_or(usize::MAX));
+        let places: HashMap<_, _> = said.iter().enumerate().rev().map(|(ix, p)| (p.key, ix)).collect();
         for sent in list.iter_mut() {
-            sent.place = said.iter().position(|p| p.key == -sent.nr);
+            sent.place = places.get(&-sent.nr).copied();
         }
         let failed = queue.iter().any(|q| q.from.is_none() && q.failed.is_some());
         self.settle(session, failed, now);
