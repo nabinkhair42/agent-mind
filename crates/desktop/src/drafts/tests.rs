@@ -221,6 +221,23 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
         });
         drafts.mode("s").map(|mode| mode.id)
     };
+    // The turn that began with it is in it, before the record says so and while the next text waits with the same one.
+    let mut went = Drafts::default();
+    went.choose_mode("s", plan.clone(), Some(&ask));
+    for id in [7, 8] {
+        let planned = Choice { mode: Some("plan".into()), ..Choice::default() };
+        went.leave("s", format!("text {id}"), Vec::new(), false, planned, 0);
+        went.queued("s", id, &format!("text {id}"));
+    }
+    look(&mut went, &[row(7, "text 7"), row(8, "text 8")], 1);
+    assert_eq!(went.mode_went("s"), None, "both still wait");
+    look(&mut went, &[Followup { sending: true, ..row(7, "text 7") }, row(8, "text 8")], 2);
+    assert_eq!(went.mode_went("s").as_deref(), Some("plan"));
+    look(&mut went, &[row(8, "text 8")], 3);
+    assert_eq!(went.mode_went("s").as_deref(), Some("plan"));
+    went.is_in("s", Some(&plan));
+    assert_eq!((went.mode_went("s"), went.mode("s")), (None, None), "the record says it, so nobody asks again");
+
     let mut drafts = Drafts::default();
     drafts.choose_mode("s", ask.clone(), Some(&ask));
     assert_eq!(drafts.mode("s"), None, "it is in that already");

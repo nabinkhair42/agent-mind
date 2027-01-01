@@ -111,6 +111,7 @@ Who may answer is in [decision 0019](adr/0019-answer-a-question.md), and what ca
 - The list comes from the agent's own program on the computer where the task will run, so it fits that version and account. It is kept for ten minutes.
 - Efforts are the agent's own words, and new ones appear.
 - A choice goes with the next follow-up. The running turn takes one only in OpenCode and in a Claude Code that AgentMind runs.
+- **What the running turn has already is no change**, so a text with the same model and mode goes into it everywhere. The turn has what the last text went out with in the last minute, else what the record says: Codex writes its mode down about five seconds after a turn began. While a chosen mode went out and the record does not show it, the window asks again with each read of the record (issue 113).
 - **A choice that cannot be used any more holds the message back**, and the box says why. That also holds when the list of models cannot be read.
 - OpenCode and VS Code accept a model that they do not have, without a word. So AgentMind looks into their list first.
 

@@ -18,6 +18,9 @@ pub(super) struct ChosenMode {
     pub(super) mode: Mode,
     /// Once a text left with it: when one still waited.
     pub(super) left: Option<i64>,
+    /// An agent took one with it, so the session is in it from that turn on, whatever its record says yet.
+    #[serde(skip)]
+    pub(super) went: bool,
 }
 
 impl Drafts {
@@ -59,8 +62,13 @@ impl Drafts {
             self.drop_mode(key);
         } else {
             self.picks.push((key.into(), Pick::Mode(mode.clone()), true));
-            self.modes.insert(key.into(), ChosenMode { mode, left: None });
+            self.modes.insert(key.into(), ChosenMode { mode, left: None, went: false });
         }
+    }
+
+    /// The mode that a turn began with and that nobody saw in the record yet.
+    pub fn mode_went(&self, key: &str) -> Option<String> {
+        self.modes.get(key).filter(|chosen| chosen.went).map(|chosen| chosen.mode.id.clone())
     }
 
     /// The mode that the next text of a session goes with, while the session is not in it.
@@ -97,7 +105,7 @@ impl Drafts {
         }
         match (mode, &before.1) {
             (Some(mode), Some(old)) if old.mode.id == mode.id => {}
-            (Some(mode), _) => drop(self.modes.insert(key.into(), ChosenMode { mode, left: None })),
+            (Some(mode), _) => drop(self.modes.insert(key.into(), ChosenMode { mode, left: None, went: false })),
             (None, Some(old)) if old.left.is_none() => drop(self.modes.remove(key)),
             (None, _) => {}
         }
@@ -117,7 +125,7 @@ impl Drafts {
             chosen.left = Some(now);
         } else if let Some(at) = chosen.left.filter(|_| list.is_empty()) {
             if failed {
-                chosen.left = None;
+                (chosen.left, chosen.went) = (None, false);
             } else if !session.works() && now - at > SHOWS {
                 self.drop_mode(&session.id);
             }

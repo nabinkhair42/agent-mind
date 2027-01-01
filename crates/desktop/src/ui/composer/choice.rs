@@ -2,10 +2,11 @@ use super::Composer;
 use super::other::rows;
 use crate::ui::model_menu;
 use crate::ui::popup::{Item, Row};
-use agentmind_desktop::app::{Mode, from_computer};
+use agentmind_desktop::app::{Followup, Mode, from_computer};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::keeper::{self, Turn};
-use agentmind_desktop::task::Picked;
+use agentmind_desktop::queue;
+use agentmind_desktop::task::{self, Picked};
 use agentmind_desktop::words::{self, Notice, Step};
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
@@ -42,6 +43,25 @@ impl Composer {
                 cx.notify();
             });
         });
+    }
+
+    /// The mode of the running turn, as far as anybody knows.
+    pub(super) fn mode_now(&self) -> Option<String> {
+        let went = self.shared.drafts().mode_went(&self.session.as_ref()?.id);
+        went.or_else(|| Some(self.modes.as_ref()?.now.as_ref()?.id.clone()))
+    }
+
+    /// Whether the running turn takes this follow-up, or why it takes only others.
+    pub(super) fn goes_now(&self, followup: &Followup) -> Option<Result<(), Notice>> {
+        let session =
+            self.session.as_ref().filter(|s| keeper::can(s, Turn::Open).now.yes() && queue::joins(followup))?;
+        let mode = self.mode_now();
+        if task::joins(session, &followup.choice, mode.as_deref()) {
+            return Some(Ok(()));
+        }
+        let changes = task::changes(session, &followup.choice, mode.as_deref());
+        let modes = self.modes.as_ref().map(|modes| &*modes.all).unwrap_or_default();
+        Some(Err(words::starts_with(&changes, modes, session)))
     }
 
     /// The mode that the person chose and that the session is not in yet.

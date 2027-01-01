@@ -430,6 +430,10 @@ impl Drafts {
                 ours.extend(sent.seen.map(|(_, key)| key));
             }
         }
+        if let Some(chosen) = self.modes.get_mut(&session.id) {
+            let took = |s: &Sent| s.gone.is_some() || row(s.id).is_some_and(|q| q.sending);
+            chosen.went |= list.iter().any(|s| s.choice.mode.as_ref() == Some(&chosen.mode.id) && took(s));
+        }
         // No record has to show a command.
         let long = |s: &Sent| if s.is_command() { SOON } else { SHOWS };
         list.retain(|s| match (s.gone, s.seen) {
