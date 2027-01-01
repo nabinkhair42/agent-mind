@@ -42,11 +42,11 @@ pub fn can_start(session: &Session) -> bool {
 
 /// What the list does next, or what it waits for. None for an empty one.
 pub fn next(session: &Session, wishes: &[&Wish], paused: bool) -> Option<String> {
-    if wishes.is_empty() {
-        return None;
-    }
     if let Err(why) = sending(session) {
         return Some(why);
+    }
+    if wishes.is_empty() {
+        return None;
     }
     if session.state == State::Elsewhere {
         return Some(format!(
@@ -143,6 +143,7 @@ mod tests {
         // Nothing can be sent there, and the reason is the one of the prompt box.
         let cline = Session { agent: Some(Agent::Cline), ..rests.clone() };
         assert_eq!(says(&cline), sending(&cline).unwrap_err());
+        assert_eq!(next(&cline, &[], false), sending(&cline).err(), "only project wishes");
         assert_eq!([can_start(&rests), can_start(&works), can_start(&cline)], [true, false, false]);
         let there = Session { computer: Some("Ben".into()), ..rests };
         assert!(!has_list(&there) && has_list(&Session { system: Some(String::new()), ..there }));

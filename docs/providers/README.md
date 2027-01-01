@@ -13,7 +13,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Show its sessions, on every device | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | Follow an answer as it is written | yes | yes | yes | yes | yes | yes | yes | yes | yes | after each step |
 | Start a task, here and on another device | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
-| Send a follow-up | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Send a follow-up, a wish or the output of Run | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Its program is ready before Enter | yes | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no¹ |
 | Go on with a finished session | yes | yes | yes | while VS Code runs | yes | yes² | yes² | yes² | yes² | no¹ |
 | Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
@@ -76,7 +76,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | A task it got Works while its commands in the background run | on this device | no²⁷ | no²⁷ | no²⁷ | on this device | no²⁷ | no²⁷ | no²⁷ | no²⁷ | no¹ |
 | Its suggested tasks are cards in the conversation | yes | with `agentmind start`²⁴ | with `agentmind start`²⁴ | no²¹ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | with `agentmind start`²⁴ | no¹ |
 
-The terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.
+The terminal and Run belong to a project or a folder, so they work with every provider.
 
 The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
 
@@ -138,7 +138,7 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ¹⁷ Cursor and Antigravity do not write tokens into their transcripts, and Kiro counts credits. Cline's files do not say how large the window is.
 - ¹⁸ Only Claude Code and Codex tell it.
 - ¹⁹ In sessions that AgentMind runs, through our MCP server. OpenCode, Copilot in VS Code and every session in a window of its own need the server set up by the person, or the text behind a `#`.
-- ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead, and the Side chat says that it cannot.
+- ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead. Side chat suggests a follow-up only where one can go.
 - ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
 - ²² In the tab only. Nobody hears when one ends, so the card says nothing.
 - ²³ Auto becomes Interactive. Copilot in a terminal would allow everything in Autopilot.

@@ -35,7 +35,7 @@ impl Runs {
 struct Run {
     /// Where the output goes.
     session: String,
-    agent: &'static str,
+    agent: Option<&'static str>,
     command: String,
     step: Step,
     terminal: WeakEntity<Terminal>,
@@ -70,7 +70,7 @@ impl Shared {
         });
         let run = Run {
             session: session.id.clone(),
-            agent: words::speaker(session.agent),
+            agent: (!keeper::takes_nothing(session)).then(|| words::speaker(session.agent)),
             command: command.clone(),
             step: Step::Waits,
             terminal: terminal.downgrade(),
@@ -86,7 +86,12 @@ impl Shared {
     fn became(&self, block: Block, became: &Became, cx: &mut App) {
         let step = match became {
             Became::Begun { ends } => Step::Runs { ends: *ends },
-            Became::Ended(output) if self.layout.get().tell_runs => return self.tell_run(block, output.clone(), cx),
+            Became::Ended(output)
+                if self.layout.get().tell_runs
+                    && self.runs.read(cx).all.get(&block).is_some_and(|run| run.agent.is_some()) =>
+            {
+                return self.tell_run(block, output.clone(), cx);
+            }
             Became::Ended(output) => Step::Ended(output.clone()),
             Became::Refused => Step::Refused,
             Became::Gone => {
@@ -174,9 +179,10 @@ pub fn sign(shared: &Shared, block: Block, run: impl Fn(&mut App) + 'static, cx:
     let known = shared.runs.read(cx).all.get(&block);
     let step = known.map(|run| &run.step);
     let runs = matches!(step, Some(Step::Waits | Step::Runs { ends: true } | Step::Sending));
-    let sends = matches!(step, Some(Step::Runs { .. } | Step::Ended(_)));
-    let says = match (step, known) {
-        (Some(Step::Sent { .. }), Some(run)) => Some(format!("Sent to {}", run.agent)),
+    let agent = known.and_then(|run| run.agent);
+    let sends = agent.is_some() && matches!(step, Some(Step::Runs { .. } | Step::Ended(_)));
+    let says = match (step, agent) {
+        (Some(Step::Sent { .. }), Some(agent)) => Some(format!("Sent to {agent}")),
         (Some(Step::Refused), _) => Some("This shell takes only one line at a time".into()),
         _ => None,
     };
@@ -212,13 +218,13 @@ mod tests {
         cx.update(gpui_kit::init);
         let session = Session { id: "session:a".into(), folder: Some(data.clone()), ..Session::default() };
         let block = (1, 0);
-        let step = |tells: bool, became: Became, cx: &mut TestAppContext| {
+        let step = |session: &Session, tells: bool, became: Became, cx: &mut TestAppContext| {
             cx.update(|cx| {
                 let mut layout = shared.layout.get();
                 layout.tell_runs = tells;
                 shared.layout.set(layout);
-                let terminals = shared.terminals(&session, cx).unwrap();
-                shared.run(&session, block, "ls".into(), &terminals, cx);
+                let terminals = shared.terminals(session, cx).unwrap();
+                shared.run(session, block, "ls".into(), &terminals, cx);
                 shared.became(block, &became, cx);
                 match shared.runs.read(cx).all.get(&block).map(|run| &run.step) {
                     None => "none",
@@ -229,9 +235,11 @@ mod tests {
             })
         };
         let ended = || Became::Ended(Output { text: "a".into(), lines: 1, code: Some(0) });
-        assert_eq!(step(true, ended(), cx), "sending");
-        assert_eq!(step(false, ended(), cx), "ended", "it waits for \"Send output\"");
-        assert_eq!(step(true, Became::Gone, cx), "none");
+        assert_eq!(step(&session, true, ended(), cx), "sending");
+        assert_eq!(step(&session, false, ended(), cx), "ended", "it waits for \"Send output\"");
+        let cline = Session { agent: Some(agentmind_desktop::graph::Agent::Cline), ..session.clone() };
+        assert_eq!(step(&cline, true, ended(), cx), "ended");
+        assert_eq!(step(&session, true, Became::Gone, cx), "none");
         cx.run_until_parked();
         let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
     }

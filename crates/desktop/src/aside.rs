@@ -61,13 +61,20 @@ pub fn answers(session: &Session) -> bool {
 }
 
 /// What works in place of it, as far as the agent's own documentation says.
-pub fn instead(agent: Option<Agent>) -> &'static str {
-    match agent {
+pub fn instead(session: &Session) -> String {
+    if let Err(why) = crate::words::sending(session) {
+        return why;
+    }
+    if session.needs_app {
+        return "Open VS Code to continue there.".into();
+    }
+    match session.agent {
         Some(Agent::Copilot) => "In a terminal its own /ask does. Here, send a follow-up.",
         Some(Agent::Grok | Agent::Antigravity) => "In its own window /btw does. Here, send a follow-up.",
         Some(Agent::Cursor) => "In Cursor itself a side chat does. Here, send a follow-up.",
         _ => "Send a follow-up, which it answers when it is free.",
     }
+    .into()
 }
 
 #[cfg(test)]
@@ -108,7 +115,10 @@ mod tests {
         for agent in Agent::ALL {
             let can = matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode);
             assert_eq!(answers(&Session { agent: Some(agent), ..Session::default() }), can, "{agent:?}");
-            assert!(instead(Some(agent)).contains("end a follow-up"));
+            let session = Session { agent: Some(agent), state: crate::graph::State::Ready, ..Session::default() };
+            assert_eq!(instead(&session).contains("end a follow-up"), agent != Agent::Cline);
+            let blocked = Session { blocked: Some("Open it there.".into()), ..session };
+            assert!(!instead(&blocked).contains("send a follow-up"));
         }
         assert_eq!([can(None, true), can(None, false)], [true, false]);
     }

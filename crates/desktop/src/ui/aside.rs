@@ -474,7 +474,7 @@ impl Render for Aside {
             }));
         if !takes {
             let name = words::agent(self.session.agent).unwrap_or("This agent");
-            let instead = format!("{name} cannot answer on the side from here. {}", aside::instead(self.session.agent));
+            let instead = format!("{name} cannot answer on the side from here. {}", aside::instead(&self.session));
             return page.track_focus(&self.focus).child(note(None, instead, cx));
         }
         let count = self.thread.read(cx).all.len();

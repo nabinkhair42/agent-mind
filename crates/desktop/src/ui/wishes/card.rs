@@ -99,7 +99,7 @@ impl Column {
                     }
                 }))
         });
-        let act = (waits || !own).then(|| {
+        let act = ((waits || !own) && words::sending(&self.session).is_ok()).then(|| {
             let (name, about) = if own { ("allow", "Allow") } else { ("take", "Add to this session") };
             let (wish, at) = (wish.clone(), self.session.id.clone());
             parts::small(parts::normal(SharedString::from(format!("{name}-{id}")), about)).on_click(cx.listener(

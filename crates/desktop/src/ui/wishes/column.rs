@@ -368,6 +368,7 @@ impl Column {
             .child(pause)
             .child(
                 parts::icon("add-wish", IconName::Plus, "Add a wish")
+                    .disabled(sending(&self.session).is_err())
                     .size(theme::SMALL_BUTTON)
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
