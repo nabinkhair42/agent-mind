@@ -267,6 +267,8 @@ impl Render for Toast {
 struct Clear {
     prompt: Option<Bounds<Pixels>>,
     card: Option<Bounds<Pixels>>,
+    /// This frame drew the card.
+    drawn: bool,
 }
 
 impl Global for Clear {}
@@ -279,10 +281,24 @@ pub fn keep_clear(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
 
 /// `of` is a card that floats over an open file. None once it is gone.
 pub fn keep_clear_of_card(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
-    if cx.default_global::<Clear>().card != of {
-        cx.global_mut::<Clear>().card = of;
+    let clear = cx.default_global::<Clear>();
+    clear.drawn = of.is_some();
+    if clear.card != of {
+        clear.card = of;
         lift(window, cx);
     }
+}
+
+/// Before each frame of the window. A card that the frame does not draw went with its page, as when another tab is
+/// chosen, and then nothing else says that it is gone.
+pub fn forget_card_unless_drawn(window: &Window, cx: &mut App) {
+    cx.default_global::<Clear>().drawn = false;
+    // After the frame is drawn.
+    window.defer(cx, |window, cx| {
+        if !cx.global::<Clear>().drawn {
+            keep_clear_of_card(None, window, cx);
+        }
+    });
 }
 
 fn lift(window: &Window, cx: &mut App) {

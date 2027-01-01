@@ -148,3 +148,27 @@ fn a_short_wait_shows_no_shape(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(seen(cx));
 }
+
+#[gpui_kit::test]
+fn the_toasts_come_down_when_the_card_goes_with_its_page(cx: &mut TestAppContext) {
+    struct Files(bool);
+    impl Render for Files {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            forget_card_unless_drawn(window, cx);
+            let card = div().absolute().bottom_0().right_0().w(px(300.)).h(px(80.));
+            let card = card.on_prepaint(|bounds, window, cx| keep_clear_of_card(Some(bounds), window, cx));
+            div().size_full().relative().when(self.0, |d| d.child(card))
+        }
+    }
+    cx.update(gpui_kit::init);
+    let (files, cx) = cx.add_window_view(|_, _| Files(true));
+    cx.run_until_parked();
+    let bottom = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.theme().notification.margins.bottom);
+    assert!(bottom(cx) > theme::TOAST_EDGE, "above the card");
+    files.update(cx, |files, cx| {
+        files.0 = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(bottom(cx), theme::TOAST_EDGE, "another tab, and nothing said that the card is gone");
+}
