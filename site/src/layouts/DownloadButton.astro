@@ -1,0 +1,11 @@
+---
+// A download button with the sign and name of the visitor's system. download.js fills it in; without it, it leads to the install part.
+import { github } from './links.js';
+const systems = import.meta.glob('../systems/*.svg', { eager: true, query: '?raw', import: 'default' });
+const release = `${github}/releases/latest/download`;
+const { look = 'lg' } = Astro.props;
+---
+<a class={`button get ${look}`} href={`${github}#install`} data-mac={`${release}/AgentMind-mac-arm64.dmg`} data-windows={`${release}/AgentMind-windows-x64-setup.exe`}>
+  {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
+  <span>Download</span>
+</a>

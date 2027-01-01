@@ -1,7 +1,7 @@
 ---
 // The button with the sign of the visitor's system, and what comes after the click. download.js fills it in.
 import { github } from './links.js';
-const systems = import.meta.glob('../systems/*.svg', { eager: true, query: '?raw', import: 'default' });
+import DownloadButton from './DownloadButton.astro';
 const install = `${github}#install`;
 const release = `${github}/releases/latest/download`;
 const mac = `${release}/AgentMind-mac-arm64.dmg`;
@@ -9,10 +9,7 @@ const windows = `${release}/AgentMind-windows-x64-setup.exe`;
 ---
 <div class="download">
   <div class="actions">
-    <a class="button lg get" href={install} data-mac={mac} data-windows={windows}>
-      {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
-      <span>Download</span>
-    </a>
+    <DownloadButton />
     <slot />
   </div>
   <div class="needs">

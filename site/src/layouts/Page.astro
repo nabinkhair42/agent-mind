@@ -1,6 +1,7 @@
 ---
 import '../style.css';
 import { github, logo } from './links.js';
+import DownloadButton from './DownloadButton.astro';
 const { title, description, kind = 'text' } = Astro.props;
 ---
 <!doctype html>
@@ -14,6 +15,8 @@ const { title, description, kind = 'text' } = Astro.props;
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- Lets CSS hide what the page's script will show, before the first picture. -->
+    <script is:inline>document.documentElement.classList.add('js')</script>
     <link rel="preload" href="/fonts/geist-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin />
   </head>
@@ -22,12 +25,9 @@ const { title, description, kind = 'text' } = Astro.props;
       <div class="wrap">
         <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
         <nav aria-label="Main">
-          <a href="/#how">How it works</a>
-          <a href="/#control">Control room</a>
-          <a href="/#worktrees">Worktrees</a>
-          <a href="/#faq">FAQ</a>
+          {[['/#why', 'Why'], ['/#how', 'How it works'], ['/#control', 'Control room'], ['/#faq', 'FAQ']].map(([href, name]) => <a href={href}><span class="wipe" data-text={name}>{name}</span></a>)}
         </nav>
-        <a class="button secondary sm" href="/#download">Download</a>
+        {kind === 'home' ? <DownloadButton look="secondary sm" /> : <a class="button secondary sm" href="/#download">Download</a>}
       </div>
     </header>
     <main class="wrap"><slot /></main>
@@ -35,17 +35,16 @@ const { title, description, kind = 'text' } = Astro.props;
       <div class="wrap">
         <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
         <nav aria-label="Footer">
-          <a href="/#how">How it works</a>
-          <a href="/#faq">FAQ</a>
-          <a href={github}>GitHub</a>
-          <a href={`${github}/blob/main/LICENSE`}>MIT license</a>
-          <a href="/privacy">Privacy</a>
+          {[['/#how', 'How it works'], ['/#faq', 'FAQ'], [github, 'GitHub'], [`${github}/blob/main/LICENSE`, 'MIT license'], ['/privacy', 'Privacy']].map(([href, name]) => <a href={href}><span class="wipe" data-text={name}>{name}</span></a>)}
         </nav>
       </div>
     </footer>
     {kind === 'home' && <script>
       import { download } from '../download.js';
-      for (const button of document.querySelectorAll('.get')) download(button, button.closest('.download').querySelector('.next'));
+      // Every download button knows the system; the first-launch steps go below the one that has them, or else the first.
+      for (const button of document.querySelectorAll('.get')) {
+        download(button, (button.closest('.download') ?? document).querySelector('.next') ?? document.createElement('div'));
+      }
     </script>}
   </body>
 </html>

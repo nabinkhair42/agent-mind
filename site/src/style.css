@@ -5,7 +5,7 @@
 
 /* The names of shadcn/ui, with the values that the app gives its kit (`config` in crates/desktop/src/theme/colors.rs;
    sizes.rs and docs/design.md for corners and motion). Change them there first. An element with `color-scheme: dark`
-   takes the dark look of all of them, as the band and the terminals do. */
+   takes the dark look of all of them, as the band does. */
 :root {
   color-scheme: light dark;
   interpolate-size: allow-keywords;
@@ -30,6 +30,10 @@
   /* Focus, links, and whatever waits for the person. */
   --ring: light-dark(#1450d8, #629fff);
   --sidebar: light-dark(#f5f6f7, #1f2225);
+  /* Only in the window: the person's bubble, the prompt box, and what worked. */
+  --bubble: light-dark(#e4edfb, #183e76);
+  --composer: light-dark(#f1f1f1, #343434);
+  --done: light-dark(#166b2f, #5bc97b);
   --radius: 10px;
   --radius-sm: calc(var(--radius) * .6);
   --radius-md: calc(var(--radius) * .8);
@@ -38,7 +42,11 @@
   --shadow-xs: 0 1px 2px 0 #0000000d;
   --shadow-sm: 0 1px 3px 0 #0000001a, 0 1px 2px -1px #0000001a;
   --focus: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
-  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  /* The curves of the launch film: arriving, in and out, going to a place, and a pop. */
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-inout: cubic-bezier(.65, 0, .35, 1);
+  --ease-travel: cubic-bezier(.6, 0, .12, 1);
+  --ease-pop: cubic-bezier(.34, 1.56, .64, 1);
   /* Hover, press and closing; opening and switching. */
   --fast: 120ms;
   --open: 180ms;
@@ -59,30 +67,35 @@ code { font: 13px var(--mono) }
 @keyframes rise { from { opacity: 0; translate: 0 4px } }
 @keyframes fade { from { opacity: 0 } }
 
+/* A link is lit from left to right while the pointer is on it, and goes dark the same way. */
+.wipe { position: relative; isolation: isolate; display: inline-block }
+.wipe::after {
+  content: attr(data-text) / ''; position: absolute; inset: 0 -3px; padding-inline: 3px; z-index: 1;
+  background: var(--primary); color: var(--primary-foreground); clip-path: inset(0 100% 0 0); transition: clip-path 160ms var(--ease-inout);
+}
+@media (hover: hover) { a:hover .wipe::after, .tools li:hover .wipe::after { clip-path: inset(0) } }
+a:focus-visible .wipe::after { clip-path: inset(0) }
+
 /* Header and footer */
 .top { position: sticky; top: 0; z-index: 10; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--background) 88%, transparent); backdrop-filter: blur(12px) }
-.top .wrap { display: flex; align-items: center; gap: 16px; height: 64px; padding-inline: 40px }
+.top .wrap { display: flex; align-items: center; gap: 32px; height: 64px; padding-inline: 40px }
 .logo { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; border-radius: var(--radius-md); font-size: 20px; font-weight: 600; letter-spacing: -.05em; text-decoration: none }
 .logo svg { width: 22px; color: var(--ring) }
-/* shadcn's navigation menu trigger */
-.top nav { display: flex; gap: 4px }
-.top nav a { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border-radius: var(--radius-md); font-size: 14px; font-weight: 500; text-decoration: none; transition: background-color var(--fast) ease-out }
-@media (hover: hover) { .top nav a:hover { background: var(--accent) } }
-.top nav a:focus-visible, .logo:focus-visible { outline: none; box-shadow: var(--focus) }
+.top nav { display: flex; gap: 32px; font-size: 14px; font-weight: 500 }
+.top nav a, .bottom nav a { border-radius: 2px; text-decoration: none }
+.logo:focus-visible { outline: none; box-shadow: var(--focus) }
 .bottom { border-top: 1px solid var(--border) }
 .bottom .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; min-height: 84px; padding: 20px 40px }
 .bottom .logo { font-size: 17px }
 .bottom .logo svg { width: 18px }
 .bottom nav { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted-foreground); font-size: 14px }
-.bottom nav a { text-decoration: none; transition: color var(--fast) ease-out }
-@media (hover: hover) { .bottom nav a:hover { color: var(--foreground) } }
 
 /* Button (shadcn): the default is the blue one, `secondary` and `ghost` are grey; sizes `sm` and `lg`. */
 .button {
   display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px;
   border: 0; border-radius: var(--radius-md); background: linear-gradient(var(--primary-top), var(--primary)); color: var(--primary-foreground); box-shadow: var(--shadow-xs);
   font: 500 14px/1 Geist, system-ui, sans-serif; white-space: nowrap; text-decoration: none; cursor: pointer; user-select: none;
-  transition: background-color var(--fast) ease-out, box-shadow var(--fast) ease-out, scale 160ms var(--ease-out);
+  transition: background-color var(--fast) ease-out, box-shadow var(--fast) ease-out, opacity var(--fast) ease-out, scale 160ms var(--ease-out);
 }
 .button:has(svg) { padding-inline: 12px }
 .button svg { width: 16px; height: 16px; flex-shrink: 0; pointer-events: none }
@@ -96,6 +109,7 @@ code { font: 13px var(--mono) }
   .ghost:hover { background: var(--accent) }
 }
 .sm { height: 32px; gap: 6px; padding-inline: 12px }
+.sm:has(svg) { padding-inline: 10px }
 .lg { height: 40px; padding-inline: 24px }
 .lg:has(svg) { padding-inline: 16px }
 .button [data-os=mac] { translate: 0 -1px } /* The leaf makes it look too low. */
@@ -105,7 +119,6 @@ code { font: 13px var(--mono) }
 
 /* Badge and Kbd (shadcn) */
 .badge { display: inline-flex; width: fit-content; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid transparent; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 500 12px/18px Geist, system-ui, sans-serif; white-space: nowrap }
-.badge.outline { border-color: var(--border); background: none; color: var(--foreground) }
 kbd { display: inline-flex; height: 20px; min-width: 20px; align-items: center; justify-content: center; padding: 0 4px; border-radius: var(--radius-sm); background: var(--muted); color: var(--muted-foreground); font: 500 12px/1 Geist, system-ui, sans-serif; vertical-align: 1px; user-select: none }
 kbd + kbd { margin-left: 2px }
 
@@ -136,7 +149,10 @@ kbd + kbd { margin-left: 2px }
 
 /* The pieces of the page */
 .hatch { background-image: repeating-linear-gradient(-45deg, var(--input) 0 1px, transparent 1px 6px) }
-.noise { position: absolute; inset: 0; overflow: hidden; color: var(--accent); font: 11px/16px var(--mono); letter-spacing: .5em; user-select: none; pointer-events: none; mask-image: radial-gradient(closest-side, #000 40%, #0000) }
+/* Letters, which field.js draws again on a canvas that lights them under the pointer; the caret color is theirs for it. */
+.noise { position: absolute; inset: 0; overflow: hidden; color: var(--accent); caret-color: var(--accent); font: 11px/16px var(--mono); letter-spacing: .5em; user-select: none; pointer-events: none; mask-image: radial-gradient(closest-side, #000 40%, #0000) }
+.noise.live { color: transparent }
+.noise canvas { position: absolute; inset: 0; width: 100%; height: 100% }
 .art svg { display: block; width: 100%; height: 100% }
 .art .t { fill: var(--card) }
 .art .s { fill: var(--muted) }
@@ -167,8 +183,47 @@ kbd + kbd { margin-left: 2px }
 /* Sessions go to AgentMind: the dashes move along the lines towards it. */
 @media (prefers-reduced-motion: no-preference) { .hero .ac { animation: flow 1.6s linear infinite } }
 @keyframes flow { to { stroke-dashoffset: -10 } }
-.gutter { left: auto; right: 100%; width: calc((100vw - 100%) / 2); height: 340px; color: var(--border); mask-image: linear-gradient(#000, #0000) }
+.gutter { left: auto; right: 100%; width: calc((100vw - 100%) / 2); height: 340px; color: var(--border); caret-color: var(--input); mask-image: linear-gradient(#000, #0000) }
+.gutter.live { color: transparent }
 .gutter + .gutter { left: 100%; right: auto }
+
+/* Why: the Dock of nine agent apps, which make room for one. */
+.why .head { text-align: center }
+.why .head > * { margin-inline: auto }
+.why .now { color: var(--ring) }
+.desk {
+  display: grid; place-items: end center; height: 240px; margin-top: 40px; padding-bottom: 24px; border-radius: var(--radius-xl); overflow: hidden;
+  background: radial-gradient(90% 120% at 15% 0%, #6ea0ff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #1a52b5 0%, #0000 60%), linear-gradient(150deg, #123b8c, #1f5fd0 50%, #0c2560);
+}
+.dock { display: flex; align-items: flex-end; padding: 8px 4px; border: 1px solid #ffffff59; border-radius: 22px; background: #ffffff38; backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 10px 30px -10px #00000066 }
+.app { display: grid; width: 56px; height: 56px; flex: none; margin-inline: 4px; place-items: center; border-radius: 13px; background: var(--tile, #1c1c1c); color: var(--ink, #fff); box-shadow: inset 0 0 0 .5px #0000001f, 0 2px 4px #0000002e }
+.app svg { width: 30px; height: 30px }
+.app.system { background: linear-gradient(#3a3a3a, #121212); color: #e6e6e6; font: 600 17px var(--mono) }
+.app.files { background: linear-gradient(#7fb2ff, #3b7de8); color: #fff }
+.app.files svg { width: 28px; height: 28px }
+.app.mind { width: 0; margin-inline: 0; scale: 0; opacity: 0; background: linear-gradient(#2f2f2f, #111); color: #fff }
+.app.mind svg { width: 28px; height: 28px }
+.after { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; margin-top: 20px; color: var(--muted-foreground); font-size: 14px; text-align: center }
+.again { opacity: 0; pointer-events: none }
+/* The film's six seconds, shorter: the focus runs along the row, the nine leave from the middle out, the row closes, and AgentMind lands. */
+:root.js .why:not(.play) .now { opacity: 0 }
+@media (prefers-reduced-motion: no-preference) {
+  .play .agent {
+    animation: peek 360ms var(--ease-inout) calc(200ms + var(--i) * 70ms) both, leave 520ms var(--ease-travel) calc(1150ms + var(--d) * 50ms) forwards, close 420ms var(--ease-inout) 1500ms forwards;
+  }
+  .play .mind { animation: land 560ms var(--ease-pop) 1850ms forwards }
+  .play .now { animation: fade 400ms var(--ease-out) 2250ms both }
+  .play .again { animation: fade 300ms var(--ease-out) 2700ms forwards; pointer-events: auto }
+}
+@keyframes peek { 50% { translate: 0 -10px; scale: 1.2 } }
+@keyframes leave { to { translate: calc((var(--i) - 4) * 36px) calc(-70px - var(--d) * 10px); rotate: calc((var(--i) - 4) * 9deg); scale: .5; filter: blur(8px); opacity: 0 } }
+@keyframes close { to { width: 0; margin-inline: 0 } }
+@keyframes land { to { width: 56px; margin-inline: 4px; scale: 1; opacity: 1 } }
+@media (prefers-reduced-motion: reduce) {
+  .play .agent { display: none }
+  .play .mind { width: auto; aspect-ratio: 1; margin-inline: 4px; scale: 1; opacity: 1 }
+  .play .again { opacity: 1; pointer-events: auto }
+}
 
 /* The board */
 .shot { padding: 0 40px 96px }
@@ -185,36 +240,54 @@ kbd + kbd { margin-left: 2px }
 .cards .cap { transition: translate 160ms var(--ease-out) calc(var(--i) * 60ms) }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) { .cards .card:hover .cap { translate: 0 4px } }
 
-/* Terminals, always in the dark look */
-.term { color-scheme: dark; border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: 13px/24px var(--mono); box-shadow: 0 24px 48px -16px #0006, 0 0 0 1px var(--border) }
-.term header { display: flex; justify-content: space-between; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px }
-.term header b { color: var(--foreground); font-weight: 400 }
-.term .body { padding: 16px 20px }
-.term p + p { margin-top: 8px }
-.term .ask { padding: 6px 12px; border-radius: var(--radius-sm); background: var(--accent) }
-.term .ask::before, .term .input::before { content: '> '; color: var(--ring) }
-.term .tool { color: var(--muted-foreground) }
-.term .tool::before { content: '● '; color: var(--ring) }
-.term .tool b { color: var(--foreground); font-weight: 400 }
-.term .said { padding-left: 16px; color: var(--muted-foreground) }
-.term .input { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted-foreground) }
-.term .input span { flex: 1 }
-.term .note { color: var(--muted-foreground); font-size: 12px }
+/* The window of the app, drawn as docs say it: 14 px text, the person's bubble, steps, and the prompt box. */
+.window { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font-size: 14px; line-height: 1.57; box-shadow: 0 24px 48px -20px #00000059 }
+.top-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 48px; padding: 0 16px 0 10px; border-bottom: 1px solid var(--border) }
+.top-line .name { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 7px; background: var(--accent); font-weight: 500 }
+.top-line .name svg { color: var(--muted-foreground) }
+.who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--muted-foreground); font-size: 12px; white-space: nowrap }
+.who svg, .model svg:first-child, .facts svg, .tasks svg { width: 14px; height: 14px; flex: none; color: var(--muted-foreground) }
+.window .talk { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 24px 28px 16px }
+.window code { padding: 0 4px; border-radius: 5px; background: var(--accent); font-size: 12.5px }
+.bubble { align-self: flex-end; max-width: 82%; padding: 10px 16px; border-radius: 18px; background: var(--bubble) }
+.step, .worked, .busy { display: flex; align-items: center; gap: 6px; min-height: 28px; color: var(--muted-foreground); font-size: 13px }
+.step > svg { flex: none }
+.step > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.step b { color: var(--foreground); font-weight: 400 }
+.talks { display: grid; flex: none; width: 24px; height: 24px; margin-left: auto; place-items: center; border-radius: var(--radius-md) }
+.step time { flex: none; margin-left: 12px; font-size: 12px; font-variant-numeric: tabular-nums }
+.busy .works { color: var(--ring) }
+.block { padding: 10px 12px; border-radius: 9px; background: var(--muted); font-size: 13px }
+.block p + p { margin-top: 6px }
+.block b { font-weight: 500 }
+.meta { color: var(--muted-foreground); font-size: 12px; text-align: right }
+.composer { margin: 0 16px 16px; padding: 8px; border-radius: 22px; background: var(--composer) }
+.placeholder { display: block; min-height: 44px; padding: 4px 6px; color: var(--muted-foreground) }
+.bar { display: flex; align-items: center; gap: 4px }
+.bar .icon { display: grid; width: 28px; height: 28px; place-items: center; color: var(--muted-foreground) }
+.model { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; color: var(--muted-foreground); font-size: 12px }
+.send { display: grid; width: 28px; height: 28px; margin-left: auto; place-items: center; border-radius: 14px; background: linear-gradient(var(--primary-top), var(--primary)); color: #fff }
+/* The app's mark for a session that goes on by itself: a light goes from tile to tile (icons::works). */
+.works { width: 14px; height: 14px; flex: none; fill: currentColor; fill-rule: evenodd }
+.works .first { animation: tile 1.8s ease-in-out infinite alternate }
+.works .second { animation: tile 1.8s ease-in-out infinite alternate-reverse }
+@keyframes tile { to { opacity: .25 } }
 
 /* Sample session */
 .band { color-scheme: dark; background: var(--sidebar); color: var(--foreground) }
 .band .head h2 + p { color: var(--muted-foreground) }
 .demo { display: grid; grid-template-columns: 1fr 320px; gap: 36px; align-items: center; margin-top: 40px }
-.topo { color-scheme: light dark; display: grid; place-items: center; min-height: 530px; padding: 56px; border-radius: var(--radius-xl); background: var(--muted) repeating-radial-gradient(ellipse at 50% 115%, #0000 0 17px, var(--accent) 17px 18px) }
-.topo .term { width: 100%; max-width: 620px }
-.talk { min-height: 312px }
+.topo { display: grid; place-items: center; min-height: 560px; padding: 48px; border-radius: var(--radius-xl); background: var(--muted) repeating-radial-gradient(ellipse at 50% 115%, #0000 0 17px, var(--accent) 17px 18px) }
+.topo .window { width: 100%; max-width: 620px }
+.topo .talk { min-height: 340px }
 .talk [data-step]:not([data-step="1"]) { display: none }
-.demo:has([value="2"]:checked) [data-step="2"], .demo:has([value="3"]:checked) [data-step="3"] { display: block }
+.demo:has([value="2"]:checked) [data-step="2"], .demo:has([value="3"]:checked) [data-step="3"] { display: flex }
 .demo:has(:is([value="2"], [value="3"]):checked) [data-step="1"] { display: none }
+.talk [data-step] { display: flex; flex-direction: column; gap: 10px }
 /* A new step writes its lines in, one after another. */
 .talk [data-step] > * { animation: rise var(--open) var(--ease-out) both }
-.talk [data-step] > :nth-child(2) { animation-delay: 50ms }
-.talk [data-step] > :nth-child(3) { animation-delay: 100ms }
+.talk [data-step] > :nth-child(2) { animation-delay: 60ms }
+.talk [data-step] > :nth-child(3) { animation-delay: 120ms }
 /* Tabs (shadcn), standing upright. */
 .tabs { display: flex; flex-direction: column; gap: 2px; padding: 3px; border: 0; border-radius: var(--radius-lg); background: var(--muted); color: var(--muted-foreground) }
 .tabs label { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-md); font-size: 14px; cursor: pointer; transition: background-color var(--fast) ease-out, border-color var(--fast) ease-out, color var(--fast) ease-out }
@@ -225,36 +298,44 @@ kbd + kbd { margin-left: 2px }
 .tabs label:has(:focus-visible) { border-color: var(--ring); box-shadow: var(--focus) }
 .tabs input, .answer input { position: absolute; opacity: 0; pointer-events: none }
 
-/* What else */
+/* What else: each icon fans out and its corners step back while the pointer is on the row, and the title is lit. */
 .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 56px; margin-top: 48px; padding: 0; list-style: none }
-.tools li { display: grid; grid-template-columns: 40px 1fr; grid-template-rows: auto 1fr; gap: 0 16px }
-.tools .art { grid-row: span 2; height: 40px }
-.tools h3 { font-size: 14px; font-weight: 500; line-height: 20px }
+.tools li { display: grid; grid-template-columns: 52px 1fr; grid-template-rows: auto 1fr; gap: 2px 16px }
+.tools .icon { position: relative; display: grid; grid-row: span 2; width: 52px; height: 52px; place-items: center; border: 1px solid var(--border) }
+.tools .icon::before {
+  content: ''; position: absolute; inset: -1px; pointer-events: none; transition: inset 200ms var(--ease-out);
+  --c: linear-gradient(var(--muted-foreground), var(--muted-foreground));
+  background: var(--c) top left / 6px 1px, var(--c) top left / 1px 6px, var(--c) top right / 6px 1px, var(--c) top right / 1px 6px, var(--c) bottom left / 6px 1px, var(--c) bottom left / 1px 6px, var(--c) bottom right / 6px 1px, var(--c) bottom right / 1px 6px;
+  background-repeat: no-repeat;
+}
+.tools .art { width: 40px; height: 34px; transition: scale 240ms var(--ease-out) }
+.tools svg { overflow: visible }
+.tools .l1, .tools .l2 { transition: translate 240ms var(--ease-out) }
+.tools .l2 { transition-delay: 30ms }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .tools li:hover .icon::before { inset: -5px }
+  .tools li:hover .art { scale: 1.12 }
+  .tools li:hover .l1 { translate: 0 -5px }
+  .tools li:hover .l2 { translate: 0 -10px }
+}
+.tools h3 { align-self: end; font-size: 14px; font-weight: 500; line-height: 20px }
 .tools p { color: var(--muted-foreground); font-size: 14px }
 .small h2 { font-size: 20px; line-height: 1.4; letter-spacing: -.04em }
 .small h2 + p { margin-top: 4px; color: var(--muted-foreground); font-size: 14px }
 
-/* Control room */
-.split { display: grid; grid-template-columns: 1fr 1fr; min-height: 540px; margin-top: 48px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-sm) }
-.split .term { display: flex; flex-direction: column; border-radius: 0; box-shadow: none }
-.split .term .body { display: flex; flex: 1; flex-direction: column }
-.split .term .input { margin-top: auto }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px }
-.chips .badge { font-family: var(--mono); font-weight: 400 }
-.board { display: flex; flex-direction: column; background: var(--muted) radial-gradient(var(--accent) 1px, #0000 1px) 0 0 / 12px 12px }
-.board header { display: flex; justify-content: space-between; padding: 10px 20px; color: var(--muted-foreground); font-size: 13px; line-height: 24px }
-.board header b { color: var(--foreground); font-weight: 500 }
-.board ul { display: grid; gap: 8px; width: min(100% - 48px, 320px); margin: auto; padding: 0; list-style: none }
-.board li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-xs) }
-.board li b { font-size: 14px; font-weight: 500 }
-.board li small { grid-column: 1; color: var(--muted-foreground); font-size: 12px }
-.board li span { display: flex; grid-row: 1 / 3; grid-column: 2; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px }
-.board li .you::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ring) }
-/* The app's mark for a session that goes on by itself: a light goes from tile to tile (icons::works). */
-.works { width: 14px; height: 14px; fill: currentColor; fill-rule: evenodd }
-.works .first { animation: tile 1.8s ease-in-out infinite alternate }
-.works .second { animation: tile 1.8s ease-in-out infinite alternate-reverse }
-@keyframes tile { to { opacity: .25 } }
+/* Control room: the control room's page and its session panel */
+.split { display: grid; grid-template-columns: 1fr 320px; margin-top: 48px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-sm) }
+.split .window { border: 0; border-radius: 0; box-shadow: none }
+.panel { display: flex; flex-direction: column; gap: 2px; padding: 56px 8px 8px; border-left: 1px solid var(--border); background: var(--background); font-size: 13px }
+.panel h3 { padding: 8px; font-size: 13px; font-weight: 500 }
+.panel h3 ~ h3 { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border) }
+.tasks, .facts { padding: 0; list-style: none }
+.tasks li, .facts li { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 7px }
+.what { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px }
+.what b { overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap }
+.what .works { color: var(--muted-foreground) }
+.done { width: 7px; height: 7px; flex: none; margin-inline: 3px; border-radius: 50%; background: var(--done) }
+.state { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
 
 /* Worktrees and permissions */
 .pair { display: grid; grid-template-columns: 1fr 441px; gap: 80px; align-items: center }
@@ -274,21 +355,18 @@ kbd + kbd { margin-left: 2px }
 }
 @keyframes draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 .asks { grid-template-columns: 395px 1fr; gap: 64px }
-.asks .media { padding: 30px; border-radius: var(--radius-xl) }
-.asks .term .body { padding-bottom: 20px }
-/* Allow and Deny work, and say what came of the answer. */
-.answer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; padding: 0; border: 0; font-family: Geist, system-ui, sans-serif }
-.answer legend { float: left; width: 100%; margin-bottom: 8px; padding-left: 16px; font-family: var(--mono) }
-.answer .button { transition: background-color var(--fast) ease-out, opacity var(--fast) ease-out, box-shadow var(--fast) ease-out, scale 160ms var(--ease-out) }
+.asks .media { padding: 32px; border-radius: var(--radius-xl) }
+.asks .talk { padding-bottom: 8px }
+/* The question of the app above its prompt box. Allow and Deny work, and say what came of the answer. */
+.permission { display: flex; flex-direction: column; gap: 8px; margin: 0 16px 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--muted); font-size: 13px }
+.command { display: block; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background) !important; font-size: 12.5px }
+.rule { color: var(--muted-foreground); font-size: 12px }
+.answer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0; border: 0 }
+.answer .button { height: 28px; padding-inline: 10px; font-size: 13px }
 .answer:has(:checked) label:not(:has(:checked)) { opacity: .45 }
 [data-answer] { display: none }
-.allow:has([value=yes]:checked) [data-answer=yes], .allow:has([value=no]:checked) [data-answer=no] { display: block; animation: rise var(--open) var(--ease-out) both }
-
-/* Agents */
-.agents { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px 48px; margin-top: 48px; padding: 0; list-style: none }
-.agents li { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 500; letter-spacing: -.02em }
-.agents svg { width: 24px; height: 24px; flex: none; color: var(--muted-foreground) }
-.rule .badge { margin: 0 }
+.allow:has([value=yes]:checked) [data-answer=yes], .allow:has([value=session]:checked) [data-answer=session], .allow:has([value=no]:checked) [data-answer=no] { display: block; animation: rise var(--open) var(--ease-out) both }
+.result { color: var(--muted-foreground) }
 
 /* Accordion (shadcn): a chevron that turns, and an answer that opens to its height. */
 .faq { display: grid; grid-template-columns: 395px 1fr; gap: 64px; padding-block: 96px }
@@ -325,22 +403,30 @@ kbd + kbd { margin-left: 2px }
 
 @media (max-width: 1040px) {
   .top nav a:not(:last-child) { display: none }
-  .hero, .demo, .pair, .asks, .faq { grid-template-columns: 1fr }
+  .hero, .demo, .pair, .asks, .faq, .split { grid-template-columns: 1fr }
   .hero .picture { width: min(100%, 423px) }
   .pair .tree { order: 1 }
   .faq { gap: 32px }
   .faq h2 { white-space: normal }
+  .panel { padding-top: 8px; border-left: 0; border-top: 1px solid var(--border) }
 }
 @media (max-width: 760px) {
   .top .wrap, .bottom .wrap, .section, .hero, .end, .shot, .text main { padding-inline: 16px }
-  .top .wrap { gap: 8px }
+  .top .wrap { gap: 12px }
+  .top nav { display: none }
   .hero { padding-block: 56px 48px }
   .shot { padding-bottom: 64px }
-  .cards, .tools, .split, .agents { grid-template-columns: 1fr }
-  .split .board { min-height: 360px }
-  .agents { grid-template-columns: 1fr 1fr; gap: 28px }
-  .topo { min-height: 0; padding: 20px 12px }
-  .talk { min-height: 360px }
+  .cards, .tools { grid-template-columns: 1fr }
+  .desk { height: 200px; padding-bottom: 16px }
+  .dock { padding: 6px 2px }
+  .app { width: 21px; height: 21px; margin-inline: 2px; border-radius: 6px }
+  .app svg, .app.mind svg, .app.files svg { width: 12px; height: 12px }
+  .app.system { font-size: 8px }
+  @keyframes land { to { width: 21px; margin-inline: 2px; scale: 1; opacity: 1 } }
+  .topo { min-height: 0; padding: 16px 10px }
+  .topo .talk { min-height: 420px }
+  .window .talk { padding: 16px }
+  .who { display: none }
   .tabs { flex-direction: row }
   .tabs label { flex: 1; justify-items: center; padding: 6px 8px }
   .tabs span { display: none }
@@ -352,11 +438,12 @@ kbd + kbd { margin-left: 2px }
   .end { grid-template-columns: 1fr }
   .end .hatch { display: none }
   .section { padding-block: 64px }
+  .asks .media { padding: 12px }
 }
 /* Less motion: nothing moves, and what comes in fades. */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto }
-  *, ::details-content { transition-duration: 0s !important }
+  *, ::details-content, ::after { transition-duration: 0s !important }
   .talk [data-step] > *, .allow [data-answer] { animation-name: fade }
   .works path { animation: none }
 }

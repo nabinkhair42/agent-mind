@@ -2,13 +2,16 @@
 import Page from '../layouts/Page.astro';
 import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
+import { logo } from '../layouts/links.js';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
 const art = import.meta.glob('../art/*.svg', { eager: true, query: '?raw', import: 'default' });
 const draw = (name) => art[`../art/${name}.svg`];
-const agents = Object.entries({
-  claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
-  antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
-});
+const mark = (agent) => icons[`../agents/${agent}.svg`];
+// The nine agents in the Dock, each on a tile in about the colors of its own app icon.
+const dock = [
+  ['claude', '#d97757', '#fff'], ['codex', '#fff', '#111'], ['githubcopilot', '#0d1117', '#fff'], ['cursor', '#0b0b0b', '#fff'],
+  ['opencode', '#1c1c1c', '#fff'], ['antigravity', '#fff', '#1a73e8'], ['kiro', '#7b3ff2', '#fff'], ['grok', '#000', '#fff'], ['cline', '#fff', '#111'],
+];
 const cards = [
   ['task', 'Start a task', 'Pick a folder and an agent, on this computer or on another one of the team.'],
   ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
@@ -25,20 +28,28 @@ const tools = [
   ['usage', 'Usage', 'Tokens by agent, account and model, and what is left of each plan.'],
 ];
 const steps = [
-  ['Ask', 'The agent asks a session on another computer with agentmind ask.'],
-  ['Answer', 'That session answers from what it did, or else a copy of it or the shared memory does.'],
-  ['Go on', 'The agent goes on with what it learned. The tab Talks shows both sides.'],
+  ['Ask', 'Update payments asks the session that fixed the cart, with agentmind ask.'],
+  ['Answer', 'The answer comes back as a message. The tab Talks keeps both sides.'],
+  ['Go on', 'The agent goes on with what it learned, and says what it avoided.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, encrypted.'],
-  ['Does AgentMind run its own model?', 'No. It runs no model and no agent of its own. It brings together the sessions of the agents you already use.'],
-  ['Which agents does it read?', 'Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline.'],
+  ['Does AgentMind replace my agents?', 'No. It runs no model and no agent of its own. Your agents and accounts stay as they are; AgentMind brings their sessions together.'],
+  ['Which agents does it read?', 'Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline. What you can do with each is in the README.'],
   ['What does it cost?', 'Nothing. AgentMind is free and open source, under the MIT license, and has no account.'],
   ['Why does my Mac refuse to open it?', 'The app has no certificate from Apple. Open it once, then go to System Settings > Privacy & Security > Open Anyway.'],
 ];
+// Icons of the app's window, drawn as its kit draws them: 24 units, stroke 2.
+const line = (d, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const talk = line('M4 5h16v11H9l-5 4z', 14);
+const swap = line('M8 4 4 8l4 4M4 8h16M16 12l4 4-4 4M20 16H4', 14);
+const down = line('m6 9 6 6 6-6', 12);
+const right = line('m9 6 6 6-6 6', 13);
+const plus = line('M12 5v14M5 12h14');
+const up = line('M12 19V5M5 12l7-7 7 7');
+const chevron = line('m6 9 6 6 6-6');
 // The app's mark for a session that goes on by itself, in its three parts (crates/desktop/icons/works/).
 const working = '<svg class="works" viewBox="0 0 24 24" aria-hidden="true"><path class="first" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5H15.5V11.1a4.4 4.4 0 01-4.4 4.4H8.5V12.9a4.4 4.4 0 014.4-4.4z"/><path class="second" d="M12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5H15.5V11.1a4.4 4.4 0 01-4.4 4.4H8.5V12.9a4.4 4.4 0 014.4-4.4z"/><path d="M10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>';
-const chevron = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const board = (look, width) => `/pictures/board-${look}-${width}.webp`;
 const sizes = '(min-width: 1168px) 1062px, calc(100vw - 48px)';
 const description = 'See and lead the coding agents on all your computers. They ask each other, hand over work and share one memory.';
@@ -50,7 +61,7 @@ const description = 'See and lead the coding agents on all your computers. They 
       <h1><span>Every agent.<i class="hatch"></i></span><span>One team.<i class="hatch"></i></span></h1>
       <p class="lead">{description}</p>
       <Download>
-        <a class="button ghost lg" href="#how">How it works<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></a>
+        <a class="button ghost lg" href="#why">Why AgentMind<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></a>
       </Download>
     </div>
     <div class="picture card">
@@ -59,6 +70,23 @@ const description = 'See and lead the coding agents on all your computers. They 
         <div class="art" set:html={draw('hero')} />
       </div>
     </div>
+  </section>
+
+  <section class="section why" id="why">
+    <div class="head">
+      <p class="badge">Why AgentMind</p>
+      <h2 class="big">Nine agents.<span class="now"> One board.</span></h2>
+      <p>Each agent lives in its own app or terminal, with its own account, sometimes on another computer. You go looking for the one that waits for you, and carry what one learned to the next by hand.</p>
+    </div>
+    <div class="desk" aria-hidden="true">
+      <div class="dock">
+        <span class="app system"><b>&gt;_</b></span>
+        {dock.map(([agent, tile, ink], index) => <span class="app agent" style={`--i:${index}; --d:${Math.abs(index - 4)}; --tile:${tile}; --ink:${ink}`} set:html={mark(agent)} />)}
+        <span class="app mind"><svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d={logo} /></svg></span>
+        <span class="app system files" set:html={line('M3 7h6l2 2h10v10H3z', 26)} />
+      </div>
+    </div>
+    <p class="after">Claude Code, Codex, GitHub Copilot, Cursor, OpenCode, Antigravity, Kiro, Grok Build and Cline, on one board. Your agents and accounts stay yours.<button class="button ghost sm again" type="button">Play again</button></p>
   </section>
 
   <figure class="shot">
@@ -88,33 +116,32 @@ const description = 'See and lead the coding agents on all your computers. They 
     <div class="head">
       <p class="badge">Sample session</p>
       <h2>An agent asks another</h2>
-      <p>Ana’s agent is about to move the checkout. First it asks the session on Ben’s PC what it changed in the cart.</p>
+      <p>Update payments has to match what the cart sends. Instead of guessing, it asks the session that fixed the cart.</p>
     </div>
     <div class="demo">
       <div class="topo">
-        <div class="term">
-          <header><span><b>Ana’s Mac</b> ~/acme/shop</span><span>checkout</span></header>
-          <div class="body">
-            <div class="talk">
-              <p class="ask">Move the checkout to one page.</p>
-              <div data-step="1">
-                <p>Ben’s PC has a session on the cart. I’ll ask it first.</p>
-                <p class="tool"><b>agentmind ask</b> "Fix cart rounding" "What did you change in the totals?"</p>
-                <p class="said">Waiting for the answer…</p>
-              </div>
-              <div data-step="2">
-                <p class="tool"><b>agentmind ask</b> "Fix cart rounding" "What did you change in the totals?"</p>
-                <p class="said">Totals round on each line now, in cart/total.js. The tests are in cart/total.test.js.</p>
-                <p>I’ll keep that rounding and build the page around it.</p>
-              </div>
-              <div data-step="3">
-                <p class="tool"><b>Edit</b> checkout/page.js</p>
-                <p class="tool"><b>Edit</b> checkout/summary.js</p>
-                <p>The checkout is one page now, and the totals use the new rounding.</p>
-              </div>
+        <div class="window">
+          <header class="top-line"><span class="name">Update payments<Fragment set:html={down} /></span><span class="who"><Fragment set:html={mark('claude')} />Claude Code · Ana’s Mac</span></header>
+          <div class="talk">
+            <p class="bubble">The shop now sends exact cents. Update the payments to match.</p>
+            <div data-step="1">
+              <p class="worked">Thought for 5 s · Who knows the cart best<Fragment set:html={right} /></p>
+              <p>The session that fixed the cart knows what it sends. I ask it instead of guessing.</p>
+              <p class="step"><Fragment set:html={talk} /><span>Asking <b>Fix cart rounding</b></span><span class="talks"><Fragment set:html={swap} /></span><time>4 s</time></p>
             </div>
-            <p class="input"><span>Write the next step</span><kbd>↵</kbd></p>
+            <div data-step="2">
+              <p class="step"><Fragment set:html={talk} /><span>Asked <b>Fix cart rounding</b></span><span class="talks"><Fragment set:html={swap} /></span><time>2 s</time></p>
+              <div class="block"><p><b>Which field of the cart holds the amount, and is it in cents?</b></p><p><code>total</code> holds it, in whole cents. Each line has <code>cents</code> and <code>count</code>, and nothing is rounded before the sum. Do not multiply by 100 again.</p></div>
+              <p class="step"><Fragment set:html={talk} /><span>Message from <b>Fix cart rounding</b></span><span class="talks"><Fragment set:html={swap} /></span><time>00:27</time></p>
+            </div>
+            <div data-step="3">
+              <p class="worked">Worked for 1 min · 1 file<Fragment set:html={right} /></p>
+              <p>Payments now take <code>total</code> from the cart as whole cents.</p>
+              <p>The agent that fixed the cart warned me about one thing: the old code multiplied by 100. That would have charged customers a hundred times too much, so I removed it and added a test.</p>
+              <p class="meta">00:29 · 3 min</p>
+            </div>
           </div>
+          <div class="composer"><span class="placeholder">Write a follow-up</span><span class="bar"><span class="icon"><Fragment set:html={plus} /></span><span class="model"><Fragment set:html={mark('claude')} />Opus 5.5 · High<Fragment set:html={down} /></span><span class="send"><Fragment set:html={up} /></span></span></div>
         </div>
       </div>
       <fieldset class="tabs">
@@ -128,7 +155,7 @@ const description = 'See and lead the coding agents on all your computers. They 
     <h2>What else it does</h2>
     <p>Everything your agents need from you, in one window.</p>
     <ul class="tools">
-      {tools.map(([tile, title, text]) => <li><div class="art" set:html={draw(`tile-${tile}`)} /><h3>{title}</h3><p>{text}</p></li>)}
+      {tools.map(([tile, title, text]) => <li><span class="icon"><span class="art" set:html={draw(`tile-${tile}`)} /></span><h3><span class="wipe" data-text={title}>{title}</span></h3><p>{text}</p></li>)}
     </ul>
   </section>
 
@@ -139,27 +166,35 @@ const description = 'See and lead the coding agents on all your computers. They 
       <p>Give one session the control room with a click. It hands out work with <code>agentmind tell</code> and hears when each task is done.</p>
     </div>
     <div class="split">
-      <div class="term">
-        <header><span><b>Control room</b> ~/acme</span><span>main</span></header>
-        <div class="body">
-          <p class="ask">Split the checkout work, and tell me when it is done.</p>
-          <p class="tool"><b>agentmind tell</b> "Fix cart rounding" "Round each line, then run the cart tests."</p>
-          <p class="tool"><b>agentmind tell</b> "Move the checkout" "One page. Keep the new rounding."</p>
-          <p class="tool"><b>agentmind tasks</b></p>
-          <p class="said">Fix cart rounding: done. Move the checkout: working.</p>
-          <p>One is done. I’ll hear by myself when the other ends.</p>
-          <p class="input"><span>agentmind tasks</span></p>
-          <p class="chips">{['tell', 'tasks', 'start', 'wish', 'archive'].map((command) => <span class="badge outline">{command}</span>)}</p>
+      <div class="window flat">
+        <header class="top-line"><span class="name">Get the spring release ready<Fragment set:html={down} /></span><span class="who"><Fragment set:html={mark('claude')} />Claude Code · Ana’s Mac</span></header>
+        <div class="talk">
+          <p class="bubble">Get the spring release ready. Give the parts to other agents, check what they do, and tell me when I have to decide something.</p>
+          <p class="worked">Worked for 1 min<Fragment set:html={right} /></p>
+          <p>Two parts can go at the same time, because they touch different files. I give each to an agent of its own.</p>
+          <p class="step"><Fragment set:html={talk} /><span>Gave work to <b>Move the checkout to one page</b></span><span class="talks"><Fragment set:html={swap} /></span><time>3 s</time></p>
+          <p class="step"><Fragment set:html={talk} /><span>Gave work to <b>Speed up product search</b></span><span class="talks"><Fragment set:html={swap} /></span><time>2 s</time></p>
+          <p class="step"><Fragment set:html={talk} /><span>Message from <b>Speed up product search</b> The search answers in 40 ms…</span><span class="talks"><Fragment set:html={swap} /></span><time>00:30</time></p>
+          <p><b>Search is done.</b> Codex made it about 20 times faster: 40 ms instead of 900 ms with 50,000 products. I read the changes and ran its tests, and both are fine. The checkout is still in work.</p>
         </div>
+        <div class="composer"><span class="placeholder">Write a follow-up</span><span class="bar"><span class="icon"><Fragment set:html={plus} /></span><span class="model"><Fragment set:html={mark('claude')} />Opus 5.5 · High<Fragment set:html={down} /></span><span class="send"><Fragment set:html={up} /></span></span></div>
       </div>
-      <div class="board">
-        <header><b>Board</b><span>3 open</span></header>
-        <ul>
-          <li><b>Split the checkout work</b><small>acme · Ana’s Mac</small><span><Fragment set:html={working} />Working</span></li>
-          <li><b>Move the checkout</b><small>acme/shop · Ana’s Mac</small><span><Fragment set:html={working} />Working</span></li>
-          <li><b>Fix cart rounding</b><small>acme/shop · Ben’s PC</small><span class="you">Ready</span></li>
+      <aside class="panel">
+        <h3>Tasks</h3>
+        <ul class="tasks">
+          <li><Fragment set:html={swap} /><span class="what"><Fragment set:html={working} /><b>Move the checkout to one page</b></span><span class="state">Works</span></li>
+          <li><Fragment set:html={swap} /><span class="what"><i class="done"></i><b>Speed up product search</b></span><span class="state">Done</span></li>
         </ul>
-      </div>
+        <h3>Session</h3>
+        <ul class="facts">
+          <li><Fragment set:html={mark('claude')} />Claude Code · Opus 5.5 · High</li>
+          <li><Fragment set:html={line('M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', 14)} />Ana Lee</li>
+          <li><Fragment set:html={line('M4 6h16v10H4zM2 20h20', 14)} />Ana’s Mac</li>
+          <li><Fragment set:html={line('M3 7h6l2 2h10v10H3z', 14)} />acme/shop</li>
+        </ul>
+        <h3>Wishes and Talks</h3>
+        <ul class="facts"><li><Fragment set:html={swap} />Talks<span class="state">2</span></li></ul>
+      </aside>
     </div>
   </section>
 
@@ -187,30 +222,30 @@ const description = 'See and lead the coding agents on all your computers. They 
       <p>When an agent wants to run a command, its card moves to Needs you, on every computer of the team. Allow it, or deny it.</p>
     </div>
     <div class="media hatch">
-      <div class="term">
-        <header><span><b>Ben’s PC</b> ~/acme/shop</span><span>fix-cart</span></header>
-        <div class="body allow">
-          <p class="ask">Check that every currency rounds the same.</p>
-          <p>I’ll run the cart tests for each currency.</p>
-          <p class="tool"><b>Bash</b> npm test -- cart</p>
-          <fieldset class="answer">
-            <legend>Allow this command?</legend>
-            <label class="button sm"><input type="radio" name="allow" value="yes" />Allow</label>
-            <label class="button sm secondary"><input type="radio" name="allow" value="no" />Deny</label>
-          </fieldset>
-          <p class="said" data-answer="yes">14 tests passed. Every currency rounds the same.</p>
-          <p class="said" data-answer="no">Denied. The agent goes on without it.</p>
-          <p class="note">A made-up session. Nothing runs.</p>
+      <div class="window">
+        <header class="top-line"><span class="name">Fix cart rounding<Fragment set:html={down} /></span><span class="who"><Fragment set:html={mark('claude')} />Claude Code · Ana’s Mac</span></header>
+        <div class="talk">
+          <p>Shall I add a test with many lines?</p>
+          <p class="bubble">Yes, and run all tests.</p>
+          <p class="busy"><Fragment set:html={working} />Needs you</p>
         </div>
+        <div class="permission allow">
+          <p>Claude wants to run this</p>
+          <code class="command">npm test</code>
+          <p class="rule">For this session: Bash(npm test)</p>
+          <fieldset class="answer">
+            <legend class="sr">Your answer</legend>
+            <label class="button sm secondary"><input type="radio" name="allow" value="no" />Deny</label>
+            <label class="button sm secondary"><input type="radio" name="allow" value="session" />Allow for this session</label>
+            <label class="button sm"><input type="radio" name="allow" value="yes" />Allow</label>
+          </fieldset>
+          <p class="result" data-answer="yes">Ran npm test. Every test passes, also the new one with many lines.</p>
+          <p class="result" data-answer="session">Ran npm test. It may run it again in this session without asking.</p>
+          <p class="result" data-answer="no">Denied. Claude goes on without it.</p>
+        </div>
+        <div class="composer"><span class="placeholder">Write a follow-up</span><span class="bar"><span class="icon"><Fragment set:html={plus} /></span><span class="model"><Fragment set:html={mark('claude')} />Opus 5.5 · High<Fragment set:html={down} /></span><span class="send"><Fragment set:html={up} /></span></span></div>
       </div>
     </div>
-  </section>
-
-  <section class="section">
-    <div class="rule"><h2>Works with the agents you use</h2><i class="hatch"></i><p class="badge outline">Nine agents</p></div>
-    <ul class="agents">
-      {agents.map(([file, name]) => <li><Fragment set:html={icons[`../agents/${file}.svg`]} />{name}</li>)}
-    </ul>
   </section>
 
   <section class="section faq" id="faq">
@@ -226,3 +261,13 @@ const description = 'See and lead the coding agents on all your computers. They 
     <Download />
   </section>
 </Page>
+
+<script>
+  import { fields } from '../field.js';
+  fields(document.querySelectorAll('.noise'));
+  // The Dock plays once when it comes into view, and again on request.
+  const why = document.querySelector('.why');
+  const play = () => { why.classList.remove('play'); void why.offsetWidth; why.classList.add('play'); };
+  new IntersectionObserver(([seen], watcher) => { if (seen.isIntersecting) { play(); watcher.disconnect(); } }, { threshold: 0.5 }).observe(why.querySelector('.desk'));
+  why.querySelector('.again').addEventListener('click', play);
+</script>
