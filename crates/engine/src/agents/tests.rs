@@ -186,7 +186,7 @@ fn another_look_finds_what_is_new_and_stores_nothing_twice() {
         drop(wake);
         thread.join().unwrap();
     }
-    drop((store, theirs)); // Windows does not delete an open file.
+    drop((store, theirs, yes)); // Windows does not delete an open file.
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -414,7 +414,7 @@ fn only_the_agents_with_a_yes_are_read() {
     import::choose(&store.conn, Agent::Claude, true).unwrap();
     look();
     assert!(size() > before, "on again, the new row is read");
-    drop(store);
+    drop((store, reader));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -442,7 +442,7 @@ fn a_graph_from_before_is_read_until_the_answer() {
     std::fs::write(project.join("b.jsonl"), format!("{said}\n")).unwrap();
     look();
     assert_eq!((import::asks(&store.conn).unwrap(), claude()), (None, 1), "Keep with it off stops it");
-    drop(store);
+    drop((store, reader));
     std::fs::remove_dir_all(root).unwrap();
 }
 
