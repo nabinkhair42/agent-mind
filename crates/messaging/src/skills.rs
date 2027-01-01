@@ -181,10 +181,13 @@ fn in_folder(folder: &Path) -> Vec<(String, String, PathBuf)> {
             if file.file_name()? != "SKILL.md" || !meta.is_file() || meta.len() > LARGEST {
                 return None;
             }
-            let mut start = String::new();
-            std::fs::File::open(&file).ok()?.take(FRONT).read_to_string(&mut start).ok()?;
-            let (name, about) = front(&start);
+            // A cut can fall into a letter of several bytes.
+            let mut start = Vec::new();
+            std::fs::File::open(&file).ok()?.take(FRONT).read_to_end(&mut start).ok()?;
+            let (name, about) = front(&String::from_utf8_lossy(&start));
             let name = name.unwrap_or_else(|| dir.to_string_lossy().into_owned());
+            // Without the `\\?\` that Windows puts before a canonical path, which would stand in the note.
+            let file = PathBuf::from(agentmind::ingest::real_path(&file.to_string_lossy()));
             Some((name, about.unwrap_or_default(), file))
         })
         .collect()
@@ -192,7 +195,7 @@ fn in_folder(folder: &Path) -> Vec<(String, String, PathBuf)> {
 
 /// `name` and `description` of the front matter, also a description folded over several lines.
 fn front(text: &str) -> (Option<String>, Option<String>) {
-    let mut lines = text.lines();
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next().map(str::trim) != Some("---") {
         return (None, None);
     }
@@ -247,6 +250,10 @@ pub fn with_listed(listed: Vec<Command>, skills: &[Skill]) -> Vec<Command> {
 /// the start becomes `$`, so that no agent reads it as a command that it does not know. `listed` is asked only when the
 /// text names a skill, because it can take ten seconds. Only for the words of a person.
 pub fn told(text: &str, skills: &[Skill], listed: impl FnOnce() -> Vec<Command>) -> String {
+    // What another agent wrote, also one that waits for another device.
+    if text.starts_with(agentmind::team::NOT_TYPED) {
+        return text.into();
+    }
     let text = skill_note::cut(text);
     let words = agentmind::store::QUOTED;
     let end = text.find(&format!("\n{words}")).map_or(text.len(), |at| text[..at].rfind("\n\n").unwrap_or(at));
@@ -298,6 +305,7 @@ pub fn page(skills: &[Skill], name: &str) -> std::io::Result<Option<(PathBuf, St
 }
 
 fn without_front(text: &str) -> &str {
+    let text = text.trim_start_matches('\u{feff}');
     let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else { return text };
     let end =
         rest.match_indices("\n---").find(|(at, _)| rest[at + 4..].starts_with(['\n', '\r']) || rest.len() == at + 4);
@@ -406,6 +414,27 @@ mod tests {
         assert_eq!(agentmind::skill_note::cut(&text), "$tidy the cart, then $ship and /own");
         assert_eq!(told("/own it", &skills, listed), "/own it");
         assert_eq!(told("see a/tidy and `/tidy`", &skills, || panic!("not asked")), "see a/tidy and `/tidy`");
+    }
+
+    #[test]
+    fn what_another_agent_wrote_gets_no_note() {
+        let text = format!("{}Use /tidy", agentmind::team::NOT_TYPED);
+        assert_eq!(told(&text, &[skill("tidy", false)], || panic!("not asked")), text);
+    }
+
+    #[test]
+    fn a_cut_in_a_letter_or_a_mark_before_the_front_matter_hides_no_skill() {
+        let root = scratch("letters");
+        let dir = root.join(".claude/skills/long");
+        std::fs::create_dir_all(&dir).unwrap();
+        // The 16 KB end within the two bytes of an ä.
+        let text =
+            format!("\u{feff}---\nname: long\ndescription: Lang\n---\n{}ä rest", "x".repeat(FRONT as usize - 41));
+        std::fs::write(dir.join("SKILL.md"), text).unwrap();
+        let all = found(&places(&root), Agent::Claude, &root);
+        assert_eq!(all.iter().map(|s| (s.name.as_str(), s.about.as_str())).collect::<Vec<_>>(), [("long", "Lang")]);
+        assert!(!all[0].file.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(without_front("\u{feff}---\nname: a\n---\n# A\n"), "# A\n");
     }
 
     #[test]

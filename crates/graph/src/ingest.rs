@@ -18,6 +18,7 @@ pub(crate) use files::{open_alone, packed, parent_session, plain, read_json, ses
 pub(crate) use pass::{Pass, iso, said_in};
 pub(crate) use project::Project;
 pub use project::main_of_removed;
+pub use project::real as real_path;
 use read::Transcript;
 pub use rows::cut_by_person;
 pub(crate) use rows::{

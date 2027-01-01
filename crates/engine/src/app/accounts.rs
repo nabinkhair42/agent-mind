@@ -220,6 +220,10 @@ pub(crate) fn go_on_as(
     let to = accounts::chosen(&folders.data, agent, account).map_err(text)?;
     if accounts::same_session(&path) && own.is_ok_and(|own| own != to) {
         let bare = session.trim_start_matches("session:");
+        // Without a known folder it goes as before.
+        let told = super::folder(graph, session)
+            .map(|folder| super::queue::told_task(folders, agent, to.as_ref(), &folder, words));
+        let words = told.as_deref().unwrap_or(words);
         let went = messaging::go_on_as(&store, &folders.homes(), bare, to.as_ref(), words, choice);
         agents.wake();
         return went.map(|()| session.into()).map_err(|e| hide(&text(e)));
@@ -229,6 +233,7 @@ pub(crate) fn go_on_as(
     let task = task.clone() + &super::queue::hand_over(graph, session, task.len())?;
     let folder = super::folder(graph, session)?;
     let folder = super::there(folder.to_str().unwrap_or_default())?;
+    let task = super::queue::told_task(folders, agent, to.as_ref(), folder, &task);
     agents.start_in(folders, agent, to.as_ref(), folder, &task, choice).map_err(|e| hide(&text(e)))
 }
 

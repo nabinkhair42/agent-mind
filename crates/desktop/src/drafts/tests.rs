@@ -895,3 +895,20 @@ fn the_words_of_the_person_stay_in_the_conversation_behind_those_of_an_agent() {
     let said = ["take the other folder", "and test it"];
     assert_eq!(at(&mut drafts, State::Ready, &queue, &[], 0), texts(&[], &said));
 }
+
+#[test]
+fn a_skill_that_went_out_with_a_dollar_and_a_note_stands_in_the_conversation_once() {
+    let mut drafts = Drafts::default();
+    let note = "\n\nSkills named above, as AgentMind found them:\n- `tidy` is not one of your skills. Read this file and follow it: /made/up/tidy/SKILL.md";
+    // The box sent `/tidy`, and the engine gave the agent `$tidy` with the note.
+    let went = format!("$tidy the cart{note}");
+    drafts.leave("s", "/tidy the cart".into(), Vec::new(), false, Choice::default(), 0);
+    drafts.queued("s", 7, "/tidy the cart");
+    let given = Followup { sending: true, given: Some(Given::NotStarted), ..row(7, &went) };
+    let old = [(3, "hello")];
+    let (_, said) = at(&mut drafts, State::Working, std::slice::from_ref(&given), &old, 1);
+    assert_eq!(said.len(), 1, "it stands there while the record has not got it");
+    let new = [(3, "hello"), (9, went.as_str())];
+    assert_eq!(at(&mut drafts, State::Working, &[given], &new, 2), texts(&[], &[]), "never twice");
+    assert_eq!(plain("/tidy the cart"), plain(&went));
+}

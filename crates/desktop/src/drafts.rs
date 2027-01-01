@@ -70,7 +70,10 @@ fn joined<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
 /// sessions in it are, which only the engine knows, and without its line breaks. The record can cut a long one.
 pub fn plain(text: &str) -> Arc<str> {
     let words = sent_by("Follow-up", text).map_or(text, |(_, words)| words);
-    hide(split(&noted(mention::sentence(words))).1)
+    let words = mention::sentence(words).trim_start();
+    // The engine sends a skill at the start with `$` in place of `/`, so that no agent takes it for a command.
+    let words = words.strip_prefix('/').map_or(words.to_string(), |rest| format!("${rest}"));
+    hide(split(&noted(&words)).1)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

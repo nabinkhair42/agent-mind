@@ -233,7 +233,7 @@ pub(super) fn main_folder(root: &str) -> String {
 
 /// Git writes the real path of the main checkout into a worktree, and a session can have come through a link, or on Windows
 /// by a short name such as `RUNNER~1` or in other capitals.
-fn real(folder: &str) -> String {
+pub fn real(folder: &str) -> String {
     let Ok(real) = Path::new(folder).canonicalize() else { return folder.into() };
     let real = real.to_string_lossy();
     match (real.strip_prefix(r"\\?\UNC\"), real.strip_prefix(r"\\?\")) {
