@@ -64,15 +64,9 @@ cargo run -q --release --locked -p agentmind-release -- \
 # The website links to these two, so their names must never change.
 cp "$from/AgentMind-$version-arm64.dmg" "$list/AgentMind-mac-arm64.dmg"
 cp "$from/AgentMind-$version-x64-setup.exe" "$list/AgentMind-windows-x64-setup.exe"
-# The list has the same notes, without what only a first install needs.
 {
     tail -n +3 packaging/notes.md
-    cat <<'END'
-
-**Update:** AgentMind on a Mac or on Windows finds this version by itself. On Linux, and for a first install: [how, for each system](https://github.com/nabinkhair42/agent-mind#install). The Mac refuses the app the first time, because it has no certificate from Apple: System Settings > Privacy & Security > Open Anyway.
-
-Something wrong? [How to report it](https://github.com/nabinkhair42/agent-mind/blob/main/CONTRIBUTING.md#report-a-fault), never with a transcript.
-END
+    printf '\n[Install or update](%s#install)\n' "$repo"
 } > "$list/notes.md"
 # As a draft, because computers must not find the list before the packages are there.
 gh release create "$tag" --draft --target "$(git rev-parse HEAD)" --title "AgentMind $version" --notes-file "$list/notes.md" \
