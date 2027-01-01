@@ -686,7 +686,7 @@ impl Render for Terminal {
             .children(lines.map(|lines| Scrollbar::vertical(&lines)));
         let (this, screen) = (cx.entity(), self.shell().map(|shell| shell.screen.clone()));
         let keys = parts::keys(&Clear, cx);
-        let rows = move || {
+        let rows = move |_: &mut App| {
             let selected = screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
             Self::rows(&this, selected, keys.clone())
         };

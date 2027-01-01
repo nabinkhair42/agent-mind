@@ -56,7 +56,36 @@ pub fn show(folder: PathBuf, window: &Window, cx: &App) {
         .detach();
 }
 
+/// Marks a file in the file manager, and never opens it.
+pub fn reveal(file: PathBuf, window: &Window, cx: &App) {
+    with_system(file, false, window, cx);
+}
+
+/// Opens a file with the program that the system gives its kind. Only after a click of the person on a file below the
+/// folder of their session (ADR 0053): the system runs a program or a script that has such a name.
+pub fn open_usual(file: PathBuf, window: &Window, cx: &App) {
+    with_system(file, true, window, cx);
+}
+
+fn with_system(file: PathBuf, opens: bool, window: &Window, cx: &App) {
+    window
+        .spawn(cx, async move |cx| {
+            let asked = file.clone();
+            // The link itself, which may lead nowhere: the system says so then.
+            let there = cx.background_spawn(async move { asked.symlink_metadata().is_ok() }).await;
+            if !there {
+                let title = if opens { "The file cannot be opened" } else { "The file cannot be found" };
+                return failed(title, MOVED.into(), cx);
+            }
+            // Windows finds nothing by a path with `/` in it.
+            let file: PathBuf = file.components().collect();
+            let _ = cx.update(|_, cx| if opens { cx.open_with_system(&file) } else { cx.reveal_path(&file) });
+        })
+        .detach();
+}
+
 const GONE: &str = "The folder was moved or deleted.";
+const MOVED: &str = "It was moved or deleted.";
 
 fn failed(title: &'static str, why: String, cx: &mut AsyncWindowContext) {
     let _ = cx.update(|window, cx| Toast::new("folder", Tone::Bad, title).about(why).show(window, cx));

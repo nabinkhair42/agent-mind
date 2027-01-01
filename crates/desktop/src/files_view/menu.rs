@@ -1,0 +1,355 @@
+//! The menu of a file, of a folder and of the ground below the tree. Nothing here writes by itself: each row that writes
+//! stands for a click or a key of the person (ADR 0053).
+
+use super::FilesView;
+use super::name::What;
+use crate::ui::files;
+use crate::ui::folder as places;
+use crate::ui::parts::{self, Toast, Tone};
+use crate::ui::popup::{Item, Row};
+use crate::ui::{Delete, Rename};
+use agentmind_desktop::app::{Counted, MOST_COUNTED};
+use agentmind_desktop::files::{Root, TRASH};
+use agentmind_desktop::words;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::*;
+use std::path::PathBuf;
+
+/// What the menu was opened on.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Of {
+    File,
+    Folder,
+    /// The ground below the tree, for the folder of the session itself.
+    Ground,
+}
+
+/// A program of this device cannot reach what lies on another one.
+const AWAY: &str = "This session is on another device.";
+
+pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -> Vec<Row> {
+    let Some(entity) = view.upgrade() else { return Vec::new() };
+    let this = entity.read(cx);
+    let away = this.at.as_ref().and_then(Root::folder).is_none().then_some(AWAY);
+    let writes = this.refuses_writing(cx);
+    let at = path.to_string();
+    let line = Row::Rule;
+    let mut rows = Vec::new();
+    if of == Of::File {
+        let open = at.clone();
+        let item = does(view, "Open", Lucide::FileText, move |this, window, cx| {
+            this.open(open.clone(), None, window, cx);
+        });
+        rows.push(Row::Item(item));
+    } else {
+        for (name, folder, icon) in [("New file", false, Lucide::FilePlus), ("New folder", true, Lucide::FolderPlus)] {
+            let within = if of == Of::Ground { String::new() } else { at.clone() };
+            let item = does(view, name, icon, move |this, window, cx| {
+                this.begin(What::New { within: within.clone(), folder }, window, cx);
+            });
+            rows.push(Row::Item(off(item, writes.clone())));
+        }
+    }
+    let named = at.clone();
+    let add = does(view, "Add to message", Lucide::AtSign, move |this, _, cx| this.name_in_message(&named, cx));
+    // The folder of the session is what every path is already counted from, so naming it says nothing.
+    rows.push(Row::Item(off(add, (of == Of::Ground).then_some("Every file of this session lies in it."))));
+    if of == Of::File {
+        let opened = at.clone();
+        let usual = does(view, "Open in your usual app", Lucide::ArrowUpRight, move |this, window, cx| {
+            if let Some(file) = this.whole(&opened) {
+                places::open_usual(file, window, cx);
+            }
+        });
+        rows.push(Row::Item(off(usual, away)));
+    }
+    let shown = at.clone();
+    let reveal = does(view, format!("Reveal in {}", places::FILES), IconName::FolderOpen, move |this, window, cx| {
+        if let Some(place) = this.whole(&shown) {
+            places::reveal(place, window, cx);
+        }
+    });
+    rows.push(Row::Item(off(reveal, away)));
+    rows.push(line.clone());
+    let copied = at.clone();
+    let whole = does(view, "Copy path", IconName::Copy, move |this, _, cx| {
+        if let Some(place) = this.whole(&copied) {
+            cx.write_to_clipboard(ClipboardItem::new_string(place.to_string_lossy().into_owned()));
+        }
+    });
+    rows.push(Row::Item(off(whole, away)));
+    // The folder of the session is what every path below it is counted from, so it has none of its own.
+    if of != Of::Ground {
+        let copied = at.clone();
+        let item = does(view, "Copy relative path", IconName::Copy, move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        });
+        rows.push(Row::Item(item));
+    }
+    if of != Of::File {
+        rows.push(line.clone());
+        let below = at.clone();
+        let all = does(view, "Expand all below", Lucide::ChevronsUpDown, move |this, _, cx| {
+            this.open_below(&below, cx);
+        });
+        rows.push(Row::Item(all));
+        let item = does(view, "Collapse all", Lucide::ChevronsDownUp, move |this, _, cx| this.collapse_all(cx));
+        rows.push(Row::Item(item));
+    }
+    if of == Of::Ground {
+        return rows;
+    }
+    rows.push(line);
+    let named = at.clone();
+    let rename = does(view, "Rename", Lucide::PenLine, move |this, window, cx| {
+        this.begin(What::Rename { path: named.clone() }, window, cx);
+    });
+    let keys = Item { keys: parts::keys(&Rename, cx), ..off(rename, writes.clone()) };
+    rows.push(Row::Item(keys));
+    let trashed = at.clone();
+    let folder = of == Of::Folder;
+    let trash = does(view, format!("Move to {TRASH}"), Lucide::Trash, move |this, window, cx| {
+        this.trash(trashed.clone(), folder, window, cx);
+    });
+    let trash = Item { loses: true, keys: parts::keys(&Delete, cx), ..off(trash, writes) };
+    rows.push(Row::Item(trash));
+    rows
+}
+
+fn does(
+    view: &WeakEntity<FilesView>,
+    name: impl Into<SharedString>,
+    icon: impl Into<Icon>,
+    act: impl Fn(&mut FilesView, &mut Window, &mut Context<FilesView>) + 'static,
+) -> Item {
+    let view = view.clone();
+    Item::new(name, icon, move |window, cx| {
+        let _ = view.update(cx, |this, cx| act(this, window, cx));
+    })
+}
+
+/// A row that cannot be taken now is dimmed, and the line below its name says why.
+fn off(item: Item, why: Option<impl Into<SharedString>>) -> Item {
+    match why {
+        Some(why) => Item { off: true, about: Some(why.into()), ..item },
+        None => item,
+    }
+}
+
+impl FilesView {
+    /// The whole path of something in the tree, on this device. None for a session on another one.
+    pub(super) fn whole(&self, path: &str) -> Option<PathBuf> {
+        let folder = self.at.as_ref().and_then(Root::folder)?;
+        // The parts anew, because Windows has its own separator.
+        Some(folder.join(path).components().collect())
+    }
+
+    pub(super) fn trash(&mut self, path: String, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if folder {
+            return self.ask_to_trash(path, window, cx);
+        }
+        let (backend, session) = (self.shared.backend.clone(), self.session.clone());
+        let asked = path.clone();
+        let gone = cx.background_spawn(async move { backend.trash_file(&session, &asked) });
+        cx.spawn_in(window, async move |this, cx| {
+            let gone = gone.await;
+            let _ = this.update_in(cx, |this, window, cx| this.went(&path, gone, window, cx));
+        })
+        .detach();
+    }
+
+    /// A file goes at once, and the note says where it went.
+    pub(super) fn went(
+        &mut self,
+        path: &str,
+        gone: Result<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match gone {
+            Ok(trash) => {
+                let name = name_of(path);
+                Toast::new("trash", Tone::Good, format!("{name} is in the {trash}")).show(window, cx);
+                self.forget(path, cx);
+                self.refresh(window, cx);
+            }
+            Err(why) => {
+                Toast::new("trash", Tone::Bad, "It did not go to the trash").about(why).show(window, cx);
+            }
+        }
+    }
+}
+
+impl FilesView {
+    /// Why nothing of this session can be written. The last list asked for it.
+    pub(super) fn refuses_writing(&self, _: &App) -> Option<SharedString> {
+        self.refuses.clone()
+    }
+
+    /// A folder is asked for first, because it takes everything in it along.
+    fn ask_to_trash(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, session, asked) = (self.shared.backend.clone(), self.session.clone(), path.clone());
+        let counted = cx.background_spawn(async move { backend.count_files(&session, &asked) });
+        cx.spawn_in(window, async move |this, cx| {
+            let counted = counted.await;
+            let _ = this.update_in(cx, |this, window, cx| this.asks_to_trash(path, counted, window, cx));
+        })
+        .detach();
+    }
+
+    fn asks_to_trash(
+        &mut self,
+        path: String,
+        counted: Result<Counted, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let counted = match counted {
+            Ok(counted) => counted,
+            // Without the count nobody can say what would be lost, so nothing is asked and nothing goes.
+            Err(why) => {
+                return Toast::new("trash", Tone::Bad, "The folder cannot be read").about(why).show(window, cx);
+            }
+        };
+        let holds = match (counted.files, counted.more) {
+            (_, true) => format!("It holds more than {} files, which go along.", words::number(MOST_COUNTED)),
+            (0, _) => "It is empty.".into(),
+            (1, _) => "The 1 file in it goes along.".into(),
+            (files, _) => format!("The {files} files in it go along."),
+        };
+        let about = format!("{holds} You can put it back from the {TRASH}.");
+        let title = format!("Move “{}” to the {TRASH}?", name_of(&path));
+        let (this, gone) = (cx.weak_entity(), path.clone());
+        parts::asking_to_lose(title, about, format!("Move to {TRASH}")).open(window, cx, move |window, cx| {
+            let gone = gone.clone();
+            this.update(cx, |this, cx| {
+                let (backend, session, asked) = (this.shared.backend.clone(), this.session.clone(), gone.clone());
+                let trashed = cx.background_spawn(async move { backend.trash_file(&session, &asked) });
+                cx.spawn_in(window, async move |this, cx| {
+                    let trashed = trashed.await;
+                    let said = trashed.clone().map(drop);
+                    let _ = this.update_in(cx, |this, window, cx| this.went(&gone, trashed, window, cx));
+                    // The dialog stays open with the reason, which the toast then need not say.
+                    said
+                })
+            })
+            .unwrap_or_else(|_| Task::ready(Ok(())))
+        });
+    }
+
+    /// The person wants the path in the prompt box, as the chip after `@`. Nothing is sent.
+    pub(super) fn name_in_message(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.rich.files.update(cx, |_, cx| cx.emit(files::Name(path.into())));
+    }
+
+    /// A folder that the person made stays in the tree until the list names something in it.
+    pub(super) fn keep_made(&mut self, path: String) {
+        if !self.made.contains(&path) {
+            self.made.push(path);
+        }
+    }
+
+    /// It is gone or has another name now, so the tree need not keep it.
+    pub(super) fn forget(&mut self, path: &str, cx: &mut Context<Self>) {
+        let within = format!("{path}/");
+        self.made.retain(|made| made != path && !made.starts_with(&within));
+        cx.notify();
+    }
+}
+
+/// Whether the list already names something in this folder.
+pub(super) fn in_tree(paths: &[String], folder: &str) -> bool {
+    let within = format!("{folder}/");
+    paths.iter().any(|path| path.starts_with(&within))
+}
+
+fn name_of(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::Shared;
+    use crate::ui::links::Rich;
+    use crate::ui::transcript::Transcript;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+    use gpui_kit::{ListAlignment, TestAppContext};
+
+    /// Each row, and a dimmed one in brackets.
+    fn names(view: &Entity<FilesView>, of: Of, path: &str, cx: &mut TestAppContext) -> Vec<String> {
+        let asked = view.downgrade();
+        cx.update(|cx| {
+            rows(&asked, of, path, cx)
+                .iter()
+                .filter_map(|row| row.item())
+                .map(|item| match item.off {
+                    true => format!("({})", item.name),
+                    false => item.name.to_string(),
+                })
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_file_a_folder_and_the_ground_each_have_their_rows(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-menu-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        let folder = root.join("shop");
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::write(folder.join("src").join("cart.rs"), "fn main() {}\n").unwrap();
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.show(Some(Root::Here(folder.clone())), "made-up-session", window, cx);
+            // The made-up session is in no record, so nothing says that this device cannot write.
+            view.refuses = None;
+        });
+        let file = names(&view, Of::File, "src/cart.rs", cx);
+        assert_eq!(
+            file,
+            [
+                "Open",
+                "Add to message",
+                "Open in your usual app",
+                &format!("Reveal in {}", places::FILES),
+                "Copy path",
+                "Copy relative path",
+                "Rename",
+                &format!("Move to {TRASH}"),
+            ]
+        );
+        let within = names(&view, Of::Folder, "src", cx);
+        assert_eq!(&within[..2], ["New file", "New folder"]);
+        assert!(within.contains(&"Expand all below".to_string()) && within.contains(&"Collapse all".to_string()));
+        assert!(!within.contains(&"Open in your usual app".to_string()), "a folder is not opened with a program");
+        assert_eq!(within.last().unwrap(), &format!("Move to {TRASH}"));
+        let ground = names(&view, Of::Ground, "", cx);
+        assert_eq!(&ground[..2], ["New file", "New folder"]);
+        assert_eq!(ground.iter().find(|name| name.starts_with("(Add")).map(String::as_str), Some("(Add to message)"));
+        assert!(!ground.iter().any(|name| name.contains("Rename") || name.contains(TRASH)), "not the session's folder");
+        assert!(!ground.contains(&"Copy relative path".to_string()), "every path below it is counted from it");
+        // Nothing of another device can be reached by a program of this one.
+        view.update_in(cx, |view, _, _| view.at = Some(Root::There(view.shared.backend.clone(), "there".into())));
+        let away = names(&view, Of::File, "src/cart.rs", cx);
+        let dimmed: Vec<&String> = away.iter().filter(|name| name.starts_with('(')).collect();
+        assert_eq!(dimmed, ["(Open in your usual app)", &format!("(Reveal in {})", places::FILES), "(Copy path)"]);
+        assert!(away.contains(&"Copy relative path".to_string()), "that path is the same on every device");
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    #[test]
+    fn a_folder_that_was_made_stays_until_the_list_names_a_file_in_it() {
+        let paths = ["docs/a.md".to_string(), "src/ui/b.rs".to_string()];
+        assert!(in_tree(&paths, "docs"), "git names a folder that holds a file");
+        assert!(in_tree(&paths, "src/ui"));
+        assert!(!in_tree(&paths, "src/ui/deep"), "a folder that holds nothing is named by nobody");
+        assert!(!in_tree(&paths, "doc"), "not by the first letters of another one");
+    }
+}

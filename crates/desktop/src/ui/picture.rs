@@ -180,7 +180,7 @@ impl Shot {
     /// `at` is where it is drawn, and None for the place of the window.
     pub fn menu<E: InteractiveElement + ElementExt>(self, on: E, at: Option<Entity<At>>) -> E {
         let open = at.is_none();
-        with_menu(on, "Picture", at, move || self.rows(open))
+        with_menu(on, "Picture", at, move |_| self.rows(open))
     }
 }
 
@@ -188,12 +188,13 @@ pub fn with_menu<E: InteractiveElement + ElementExt>(
     on: E,
     name: &'static str,
     at: Option<Entity<At>>,
-    rows: impl Fn() -> Vec<Row> + 'static,
+    rows: impl Fn(&mut App) -> Vec<Row> + 'static,
 ) -> E {
     let show = Rc::new(move |place_of: Point<Pixels>, window: &mut Window, cx: &mut App| {
         let at = at.clone().unwrap_or_else(|| place(cx));
         let owner = cx.new(|_| ());
-        let rows = rows();
+        // Now, because what a row says and whether it can be taken belongs to this moment.
+        let rows = rows(cx);
         At::show(&at, place_of, name, &owner, move |_, _| rows.clone(), window, cx);
     });
     let (stands, keyed) = (Rc::new(Cell::new(Bounds::default())), show.clone());

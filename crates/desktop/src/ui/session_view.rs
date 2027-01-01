@@ -8,7 +8,7 @@ use super::aside::{Aside, Does};
 use super::background::Tasks;
 use super::commits::Commits;
 use super::composer::{Composer, Did};
-use super::files::{ShowChanged, ShowFile};
+use super::files::{Name, ShowChanged, ShowFile};
 use super::in_context::InContext;
 use super::links::Rich;
 use super::marks::Marks;
@@ -201,6 +201,8 @@ impl SessionView {
                 this.read_file(file, window, cx)
             }),
             cx.subscribe_in(&of_file, window, |this, _, file: &ShowFile, window, cx| this.read_file(file, window, cx)),
+            cx.subscribe_in(&rich.files, window, |this, _, Name(path), window, cx| this.name_file(path, window, cx)),
+            cx.subscribe_in(&of_file, window, |this, _, Name(path), window, cx| this.name_file(path, window, cx)),
             // Files can change without the session saying so, for example in the person's editor.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {

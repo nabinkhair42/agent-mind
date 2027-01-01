@@ -1,23 +1,36 @@
 use super::FilesView;
+use super::menu::{self, Of};
+use super::name::{FIELD, Naming, What};
 use crate::changes_view::{folder, leave_files, note};
 use crate::theme;
 use crate::ui::files;
-use crate::ui::parts;
+use crate::ui::parts::{Toast, Tone};
+use crate::ui::picture::{place, with_menu};
+use crate::ui::popup::At;
+use crate::ui::{Delete, Rename, parts};
 use agentmind_desktop::app::GONE;
 use agentmind_desktop::files::{Root, kind};
 use agentmind_desktop::tree::{Tree, above};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 impl FilesView {
     pub(super) fn new_list(window: &mut Window, cx: &mut Context<Self>) -> (Entity<ListState<Rows>>, Subscription) {
-        let list = cx.new(|cx| ListState::new(Rows::default(), window, cx).searchable(true));
+        let view = cx.weak_entity();
+        let list = cx.new(|cx| {
+            let rows = Rows { view: Some(view), ..Rows::default() };
+            ListState::new(rows, window, cx).searchable(true)
+        });
         let chosen = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
             ListEvent::Confirm(at) => {
                 let file = list.update(cx, |list, cx| {
@@ -65,6 +78,7 @@ impl FilesView {
             }
             Some(Ok(())) => {
                 let list = &self.list.0;
+                let view = cx.weak_entity();
                 let full = self.full.then(|| {
                     let words = format!(
                         "Only the first {} files",
@@ -80,9 +94,20 @@ impl FilesView {
                 });
                 let fades = parts::fades(list.read(cx).scroll_handle(), cx.theme().title_bar, px(0.));
                 let list = List::new(list).p(theme::ROW_SIDE).search_placeholder("Filter files");
+                // The ground below the rows stands for the folder of the session itself.
+                let ground = with_menu(
+                    leave_files(div().relative().flex_1().min_h_0()).id("ground"),
+                    "Files",
+                    None,
+                    move |cx| menu::rows(&view, Of::Ground, "", cx),
+                );
                 v_flex()
                     .size_full()
-                    .child(leave_files(div().relative().flex_1().min_h_0()).child(list).child(fades))
+                    .key_context("FileTree")
+                    .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_chosen(window, cx)))
+                    .on_action(cx.listener(|this, _: &Delete, window, cx| this.trash_chosen(window, cx)))
+                    .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.menu_of_chosen(window, cx)))
+                    .child(ground.child(list).child(fades))
                     .children(full)
                     .into_any_element()
             }
@@ -99,12 +124,18 @@ pub(super) struct Rows {
     query: String,
     marked: Option<String>,
     selected: Option<IndexPath>,
+    /// None only until the list was built.
+    pub(super) view: Option<WeakEntity<FilesView>>,
+    pub(super) naming: Option<Naming>,
+    /// Where the row that the keyboard is on was drawn, for a menu that a key opens.
+    chosen: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Rows {
     pub(super) fn fill(&mut self, cx: &mut Context<ListState<Self>>) -> Task<()> {
         if self.query.is_empty() {
             self.rows = self.tree.rows(&self.open);
+            self.put_field();
             return Task::ready(());
         }
         // The rows of the tree before this one mean nothing in it.
@@ -117,10 +148,26 @@ impl Rows {
                 let rows = list.delegate_mut();
                 if rows.query == query && Arc::ptr_eq(&rows.tree, &tree) {
                     rows.rows = found;
+                    rows.put_field();
                     cx.notify();
                 }
             });
         })
+    }
+
+    /// The field for a new name stands as the first row in the folder that the new file goes in, and while files are
+    /// filtered it stands above them all.
+    fn put_field(&mut self) {
+        let Some(What::New { within, .. }) = self.naming.as_ref().map(|naming| naming.what.clone()) else { return };
+        let is = |ix: &usize| self.tree.nodes.get(*ix).is_some_and(|node| node.path == within);
+        let at = match within.is_empty() {
+            true => Some(0),
+            false => self.rows.iter().position(is).map(|at| at + 1),
+        };
+        // The folder it goes in is not among the rows, so only the person's own field would stand anywhere.
+        if let Some(at) = at {
+            self.rows.insert(at, FIELD);
+        }
     }
 
     /// Opens or closes a folder. For a file it gives the path.
@@ -133,7 +180,70 @@ impl Rows {
             self.open.insert(node.path.clone());
         }
         self.rows = self.tree.rows(&self.open);
+        self.put_field();
         None
+    }
+
+    /// The row that a key works on: the one the keyboard is on, or else the file that is open.
+    pub(super) fn chosen(&self) -> Option<(Of, String, Point<Pixels>)> {
+        let ix = match self.selected.filter(|at| self.rows.get(at.row) != Some(&FIELD)) {
+            Some(at) => *self.rows.get(at.row)?,
+            None => {
+                let named = |ix: &&usize| self.tree.nodes.get(**ix).map(|node| &node.path) == self.marked.as_ref();
+                *self.rows.iter().find(named)?
+            }
+        };
+        let node = self.tree.nodes.get(ix)?;
+        let of = if node.folder() { Of::Folder } else { Of::File };
+        Some((of, node.path.clone(), self.chosen.get().bottom_left()))
+    }
+
+    /// Every folder below this one, and the one itself.
+    pub(super) fn open_below(&mut self, path: &str) {
+        let below = self
+            .tree
+            .nodes
+            .iter()
+            .filter(|node| node.folder())
+            .filter(|node| path.is_empty() || node.path == *path || node.path.starts_with(&format!("{path}/")));
+        let below: Vec<String> = below.map(|node| node.path.clone()).collect();
+        self.open.extend(below);
+        self.rows = self.tree.rows(&self.open);
+        self.put_field();
+    }
+
+    pub(super) fn collapse_all(&mut self) {
+        self.open.clear();
+        self.rows = self.tree.rows(&self.open);
+        self.put_field();
+    }
+
+    pub(super) fn open_row(&mut self, path: &str) {
+        self.open.insert(path.into());
+        self.open.extend(above(path).map(String::from));
+        self.rows = self.tree.rows(&self.open);
+        self.put_field();
+    }
+
+    fn folder_icon(&self, path: &str) -> Icon {
+        match self.open.contains(path) {
+            true => Icon::new(IconName::ChevronDown),
+            false => Icon::new(IconName::ChevronRight),
+        }
+    }
+
+    /// The icon of the row that is renamed, so that it looks as it did.
+    pub(super) fn icon_of(&self, path: &str) -> Icon {
+        let node = self.tree.nodes.iter().find(|node| node.path == *path);
+        match node.is_some_and(|node| node.folder()) {
+            true => self.folder_icon(path),
+            false => files::icon(kind(path.rsplit('/').next().unwrap_or(path))),
+        }
+    }
+
+    /// Where the field for a new name stands.
+    pub(super) fn field_at(&self) -> Option<IndexPath> {
+        self.rows.iter().position(|ix| *ix == FIELD).map(IndexPath::new)
     }
 
     /// What the next list has to say of the ignored folders.
@@ -169,18 +279,29 @@ impl ListDelegate for Rows {
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
+        let item = ListItem::new(at)
+            .h(theme::FILE_ROW)
+            .py_0()
+            .px(theme::CLOSE)
+            .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
+            .text_size(theme::BODY);
+        if self.rows.get(at.row) == Some(&FIELD) {
+            // All rows of the list are as high as the first one, so the reason stands over the next one.
+            return Some(item.px_0().child(self.field(cx)?));
+        }
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
         let ((within, name), theme) = (node.parts(), cx.theme());
         let label = SharedString::from(node.path.clone());
         let quiet = theme.muted_foreground;
         let flat = !self.query.is_empty();
-        let icon = if !node.folder() {
-            files::icon(kind(name))
-        } else if self.open.contains(&node.path) {
-            Icon::new(IconName::ChevronDown)
-        } else {
-            Icon::new(IconName::ChevronRight)
+        let (icon, of) = match node.folder() {
+            true => (self.folder_icon(&node.path), Of::Folder),
+            false => (files::icon(kind(name)), Of::File),
         };
+        let renaming = matches!(&self.naming, Some(Naming { what: What::Rename { path }, .. }) if *path == node.path);
+        if renaming {
+            return Some(item.px_0().child(self.field(cx)?));
+        }
         let content = h_flex()
             .id("file")
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
@@ -191,18 +312,25 @@ impl ListDelegate for Rows {
             .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
             .child(div().min_w_0().truncate().when(node.ignored, |d| d.text_color(quiet)).child(name.to_string()))
             .when(flat, |d| d.child(folder(within.into(), cx).flex_shrink(1000.)));
-        let item = ListItem::new(at)
-            .h(theme::FILE_ROW)
-            .py_0()
-            .px(theme::CLOSE)
-            .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
-            .text_size(theme::BODY);
-        let item = if self.marked.as_ref() == Some(&node.path) { item.bg(theme.sidebar_accent) } else { item };
+        let (view, path) = (self.view.clone(), node.path.clone());
+        let content = with_menu(content, if of == Of::Folder { "Folder" } else { "File" }, None, move |cx| {
+            view.as_ref().map_or_else(Vec::new, |view| menu::rows(view, of, &path, cx))
+        });
+        let marked = self.marked.as_ref() == Some(&node.path);
+        let item = if marked { item.bg(theme.sidebar_accent) } else { item };
         // What a click chose would look like a second marked file.
-        Some(item.selected(self.selected == Some(at) && window.last_input_was_keyboard()).child(content))
+        let chosen = self.selected == Some(at) && window.last_input_was_keyboard();
+        let place = self.chosen.clone();
+        let content = content.when(chosen || marked && self.selected.is_none(), |d| {
+            d.on_prepaint(move |bounds, _, _| place.set(bounds))
+        });
+        Some(item.selected(chosen).child(content))
     }
 
     fn item_accessibility_label(&self, at: IndexPath, _: &App) -> Option<SharedString> {
+        if self.rows.get(at.row) == Some(&FIELD) {
+            return Some("Name".into());
+        }
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
         let state = if !node.folder() {
             ""
@@ -223,5 +351,75 @@ impl ListDelegate for Rows {
     fn set_selected_index(&mut self, at: Option<IndexPath>, _: &mut Window, cx: &mut Context<ListState<Self>>) {
         self.selected = at;
         cx.notify();
+    }
+}
+
+impl FilesView {
+    /// The keys work on the row that the keyboard is on, or else on the file that is open.
+    fn chosen(&self, cx: &App) -> Option<(Of, String, Point<Pixels>)> {
+        self.list.0.read(cx).delegate().chosen()
+    }
+
+    pub(super) fn rename_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, path, _)) = self.chosen(cx) else { return cx.propagate() };
+        self.begin(What::Rename { path }, window, cx);
+    }
+
+    pub(super) fn trash_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((of, path, _)) = self.chosen(cx) else { return cx.propagate() };
+        if let Some(why) = self.refuses_writing(cx) {
+            return Toast::new("files", Tone::Bad, "This session cannot be changed").about(why).show(window, cx);
+        }
+        self.trash(path, of == Of::Folder, window, cx);
+    }
+
+    /// The menu key and Ctrl+Enter open the menu of that row where it stands.
+    pub(super) fn menu_of_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((of, path, place_of)) = self.chosen(cx) else { return cx.propagate() };
+        let rows = menu::rows(&cx.weak_entity(), of, &path, cx);
+        let (at, owner) = (place(cx), cx.new(|_| ()));
+        let name = if of == Of::Folder { "Folder" } else { "File" };
+        At::show(&at, place_of, name, &owner, move |_, _| rows.clone(), window, cx);
+    }
+
+    pub(super) fn open_row(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            list.delegate_mut().open_row(path);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn open_below(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            list.delegate_mut().open_below(path);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(super) fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            list.delegate_mut().collapse_all();
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(super) fn scroll_to_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            if let Some(at) = list.delegate().field_at() {
+                list.scroll_to_item(at, ScrollStrategy::Nearest, window, cx);
+            }
+        });
+    }
+
+    /// Marks a path in the tree and brings it into sight.
+    pub(super) fn mark(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            if let Some(at) = list.delegate_mut().mark(path, cx) {
+                list.scroll_to_item(at, ScrollStrategy::Nearest, window, cx);
+            }
+            cx.notify();
+        });
     }
 }

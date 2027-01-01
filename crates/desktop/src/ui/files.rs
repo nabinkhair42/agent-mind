@@ -66,6 +66,9 @@ impl Whose {
 /// A picture was read, so its text has another height: the text of an agent, or this message of a person.
 pub struct PictureRead(pub Option<i64>);
 
+/// The person wants this path in the prompt box, as the chip after `@`. Nothing is sent.
+pub struct Name(pub String);
+
 #[derive(Default)]
 pub struct Files {
     /// None for a session whose folder is not known.
@@ -112,6 +115,7 @@ impl Small {
 impl EventEmitter<ShowChanged> for Files {}
 impl EventEmitter<ShowFile> for Files {}
 impl EventEmitter<PictureRead> for Files {}
+impl EventEmitter<Name> for Files {}
 
 impl Files {
     pub fn open(&mut self, at: Option<Root>, computer: Option<String>, cx: &mut Context<Self>) {
@@ -485,7 +489,7 @@ pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Statefu
     let hovered = path.clone();
     let asked = path.clone();
     let copied = (files.clone(), path.clone());
-    let on = with_menu(parts::reached(on, cx), "File", None, move || {
+    let on = with_menu(parts::reached(on, cx), "File", None, move |_| {
         let (files, path) = copied.clone();
         vec![Row::Item(Item::new("Copy path", IconName::Copy, move |_, cx| {
             let whole = files.read(cx).whole(&path);

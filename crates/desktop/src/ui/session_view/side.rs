@@ -42,6 +42,12 @@ impl SessionView {
         self.see(window, cx);
     }
 
+    /// The path goes into the prompt box, as the chip after `@`, and nothing is sent.
+    pub fn name_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| composer.name_file(path, window, cx));
+        cx.notify();
+    }
+
     /// The keyboard goes there, because the list that had it is gone.
     pub fn open_found(&mut self, file: &ShowFile, window: &mut Window, cx: &mut Context<Self>) {
         self.read_file(file, window, cx);

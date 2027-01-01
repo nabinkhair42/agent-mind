@@ -27,9 +27,10 @@ use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
-use agentmind_desktop::drafts::{Known, Look, Mentioned, Pending};
+use agentmind_desktop::drafts::{Known, Look, Mentioned, Named, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
+use agentmind_desktop::mention;
 use agentmind_desktop::settings::change_add_on;
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -451,6 +452,18 @@ impl Composer {
                 input.set_selected_range(caret.start + more..caret.end + more, cx);
             }
         });
+    }
+
+    /// A path that the person chose in the window goes into the box as the chip after `@`. Nothing is sent.
+    pub fn name_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let name = mention::mention(path);
+        self.shared.drafts().named.insert(name.clone(), Named::File(path.into()));
+        self.shared.drafts().add_beside(&id, &name);
+        self.refill(window, cx);
+        self.shared.save_drafts(cx);
+        self.focus(window, cx);
+        cx.notify();
     }
 
     /// Whether the box takes text.
