@@ -41,7 +41,7 @@ pub struct FilesView {
     /// None until the first answer, and then why there is no list.
     listed: Option<Result<(), SharedString>>,
     /// Why nothing of this session can be written, from the last list. The rows that write are dimmed with it.
-    refuses: Option<SharedString>,
+    cannot_write: Option<SharedString>,
     /// Folders that the person made: git names no folder that holds no file, so the tree keeps them until a file is in
     /// one of them.
     made: Vec<String>,
@@ -101,7 +101,7 @@ impl FilesView {
             asked: None,
             list: Self::new_list(window, cx),
             listed: None,
-            refuses: None,
+            cannot_write: None,
             made: Vec::new(),
             list_task: Task::ready(()),
             listing: false,
@@ -130,7 +130,7 @@ impl FilesView {
         self.asked = None;
         self.list = Self::new_list(window, cx);
         self.listed = None;
-        (self.refuses, self.made) = (None, Vec::new());
+        (self.cannot_write, self.made) = (None, Vec::new());
         self.list_task = Task::ready(());
         self.listing = false;
         self.full = false;
@@ -200,7 +200,7 @@ impl FilesView {
             let list = async move {
                 // Here it touches nothing, and for a session elsewhere it reads the table of devices, so not on the
                 // window's thread.
-                let refuses = backend.writes_files(&session).err().map(SharedString::from);
+                let cannot = backend.writes_files(&session).err().map(SharedString::from);
                 let mut paths = at.list(&backend)?;
                 let ignored = at.ignored(&backend, &open).unwrap_or_else(|_| before.ignored.clone());
                 // A folder that the person made and that holds no file yet is named by nobody else.
@@ -208,16 +208,16 @@ impl FilesView {
                 paths.extend(empty.iter().map(|made| format!("{made}/")));
                 let same = (&paths, &ignored, &open) == (&before.paths, &before.ignored, &before.read);
                 let tree = (!same).then(|| (is_full(&paths), Arc::new(Tree::new(paths, ignored, open))));
-                Ok::<_, String>((tree, refuses, empty))
+                Ok::<_, String>((tree, cannot, empty))
             };
             let list = cx.background_spawn(list).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.listing = false;
                 let (first, worked) = (this.listed.is_none(), list.is_ok());
                 match list {
-                    Ok((tree, refuses, made)) => {
+                    Ok((tree, cannot, made)) => {
                         this.listed = Some(Ok(()));
-                        (this.refuses, this.made) = (refuses, made);
+                        (this.cannot_write, this.made) = (cannot, made);
                         if let Some((full, tree)) = tree {
                             this.full = full;
                             this.list.0.update(cx, |list, cx| {

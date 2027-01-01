@@ -32,7 +32,7 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
     let Some(entity) = view.upgrade() else { return Vec::new() };
     let this = entity.read(cx);
     let away = this.at.as_ref().and_then(Root::folder).is_none().then_some(AWAY);
-    let writes = this.refuses_writing(cx);
+    let writes = this.refuses_writing();
     let at = path.to_string();
     let line = Row::Rule;
     let mut rows = Vec::new();
@@ -183,8 +183,8 @@ impl FilesView {
 
 impl FilesView {
     /// Why nothing of this session can be written. The last list asked for it.
-    pub(super) fn refuses_writing(&self, _: &App) -> Option<SharedString> {
-        self.refuses.clone()
+    pub(super) fn refuses_writing(&self) -> Option<SharedString> {
+        self.cannot_write.clone()
     }
 
     /// A folder is asked for first, because it takes everything in it along.
@@ -342,7 +342,7 @@ mod tests {
         view.update_in(cx, |view, window, cx| {
             view.show(Some(Root::Here(folder.clone())), "made-up-session", window, cx);
             // The made-up session is in no record, so nothing says that this device cannot write.
-            view.refuses = None;
+            view.cannot_write = None;
         });
         let file = names(&view, Of::File, "src/cart.rs", cx);
         assert_eq!(

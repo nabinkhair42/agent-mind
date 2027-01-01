@@ -55,7 +55,7 @@ pub(super) struct Naming {
 impl FilesView {
     /// Opens the field in the tree. Nothing is written before Enter.
     pub(super) fn begin(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(why) = self.refuses_writing(cx) {
+        if let Some(why) = self.refuses_writing() {
             return Toast::new("files", Tone::Bad, "This session cannot be changed").about(why).show(window, cx);
         }
         let now = match &what {

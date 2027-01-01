@@ -366,7 +366,7 @@ impl FilesView {
 
     pub(super) fn trash_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((of, path, _)) = self.chosen(cx) else { return cx.propagate() };
-        if let Some(why) = self.refuses_writing(cx) {
+        if let Some(why) = self.refuses_writing() {
             return Toast::new("files", Tone::Bad, "This session cannot be changed").about(why).show(window, cx);
         }
         self.trash(path, of == Of::Folder, window, cx);
