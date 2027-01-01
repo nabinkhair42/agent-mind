@@ -14,6 +14,8 @@ use gpui_kit::*;
 pub enum Wants {
     /// In the prompt box, as the chip after `@`. Nothing is sent.
     Named(String),
+    /// In the editor of the right panel, which is where a file of the session is changed.
+    Edited(String),
     WholePath(String),
     Revealed(String),
     OpenedUsual(String),
@@ -25,6 +27,7 @@ impl Wants {
     pub fn path(&self) -> &str {
         match self {
             Self::Named(path)
+            | Self::Edited(path)
             | Self::WholePath(path)
             | Self::Revealed(path)
             | Self::OpenedUsual(path)
@@ -52,14 +55,19 @@ pub fn outside(
     let relative = Item::new("Copy relative path", IconName::Copy, move |_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
     });
-    let mut rows = vec![
+    let mut rows = Vec::new();
+    // Only a file below the folder of the session can be read and written from here.
+    if below {
+        rows.push(asks("Edit", Lucide::Pencil.into(), Wants::Edited, None));
+    }
+    rows.extend([
         asks("Add to message", Lucide::AtSign.into(), Wants::Named, None),
         asks("Open in your usual app", Lucide::ArrowUpRight.into(), Wants::OpenedUsual, away.clone()),
         asks(&format!("Reveal in {}", folder::FILES), IconName::FolderOpen.into(), Wants::Revealed, away.clone()),
         Row::Rule,
         asks("Copy path", IconName::Copy.into(), Wants::WholePath, away),
         Row::Item(relative),
-    ];
+    ]);
     if below {
         rows.push(Row::Rule);
         rows.push(asks("Rename", Lucide::PenLine.into(), Wants::Renamed, None));
@@ -96,7 +104,8 @@ mod tests {
             ["Add to message", "Open in your usual app", &reveal, "Copy path", "Copy relative path"]
         );
         let in_changes = names(true, true);
-        assert_eq!(&in_changes[5..], ["Rename", &format!("Move to {TRASH}")]);
+        assert_eq!(in_changes.first().map(String::as_str), Some("Edit"), "a file of the session is changed here");
+        assert_eq!(&in_changes[6..], ["Rename", &format!("Move to {TRASH}")]);
         // A program of this device cannot reach what lies on another one.
         let away = names(false, true);
         let dimmed: Vec<&String> = away.iter().filter(|name| name.starts_with('(')).collect();

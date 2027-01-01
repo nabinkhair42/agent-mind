@@ -54,8 +54,8 @@ impl SessionView {
         if let Wants::Named(path) = wants {
             return self.name_file(path, window, cx);
         }
-        // The new name is written in the row of the tree, so the person has to see it.
-        if matches!(wants, Wants::Renamed(_)) {
+        // The new name is written in the row of the tree, and the editor stands in this panel: both want to be seen.
+        if matches!(wants, Wants::Renamed(_) | Wants::Edited(_)) {
             self.front(Tab::Files, cx);
             self.see(window, cx);
         }

@@ -523,7 +523,6 @@ impl FilesView {
     }
 
     /// "Edit" in the menu of any file: it opens, and the editor begins once it is read.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the menu of the tree calls it, on the branch of part B"))]
     pub fn edit_path(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_next = Some(path.clone());
         self.open(path, None, window, cx);

@@ -42,6 +42,11 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
             this.open(open.clone(), None, window, cx);
         });
         rows.push(Row::Item(item));
+        let edited = at.clone();
+        let edit = does(view, "Edit", Lucide::Pencil, move |this, window, cx| {
+            this.edit_path(edited.clone(), window, cx);
+        });
+        rows.push(Row::Item(edit));
     } else {
         for (name, folder, icon) in [("New file", false, Lucide::FilePlus), ("New folder", true, Lucide::FolderPlus)] {
             let within = if of == Of::Ground { String::new() } else { at.clone() };
@@ -246,6 +251,7 @@ impl FilesView {
         match wants {
             // The prompt box takes it, not the tree.
             Wants::Named(_) => {}
+            Wants::Edited(_) => self.edit_path(path, window, cx),
             Wants::WholePath(_) => {
                 if let Some(place) = self.whole(&path) {
                     cx.write_to_clipboard(ClipboardItem::new_string(place.to_string_lossy().into_owned()));
@@ -366,6 +372,7 @@ mod tests {
             file,
             [
                 "Open",
+                "Edit",
                 "Add to message",
                 "Open in your usual app",
                 &format!("Reveal in {}", places::FILES),
