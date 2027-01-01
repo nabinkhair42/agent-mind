@@ -14,6 +14,8 @@ use super::links::Rich;
 use super::marks::Marks;
 use super::new_task::NewTask;
 use super::session_menu::{Asked, What};
+use super::settings::Page;
+use super::sidebar::Go;
 use super::talks::{ShowTalk, Talks};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
@@ -104,6 +106,7 @@ pub struct SessionView {
 
 impl EventEmitter<Asked> for SessionView {}
 impl EventEmitter<OpenSession> for SessionView {}
+impl EventEmitter<Go> for SessionView {}
 impl EventEmitter<OpenWish> for SessionView {}
 
 pub struct CloseTab;
@@ -150,6 +153,7 @@ impl SessionView {
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
                 Did::Aside(question, named) => this.ask_aside(question, named, window, cx),
+                Did::SignIn => cx.emit(Go::Settings(Page::Agents)),
                 Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
                 Did::OtherAccount(at) => {
                     cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })

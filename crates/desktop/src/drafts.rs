@@ -127,6 +127,9 @@ pub struct Drafts {
     /// after that.
     #[serde(skip)]
     turned: BTreeMap<String, (String, i64)>,
+    /// By session: who began it from this window, in place of another agent.
+    #[serde(skip)]
+    came: BTreeMap<String, Another>,
     /// By session: what was chosen here, or taken back (false), and the engine does not know yet.
     #[serde(skip)]
     pub picks: Vec<(String, Pick, bool)>,

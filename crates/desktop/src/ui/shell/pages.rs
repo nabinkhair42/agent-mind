@@ -112,6 +112,7 @@ impl Shell {
             this.begin_in(project, Some(id.clone()), window, cx)
         })
         .detach();
+        cx.subscribe_in(&view, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)).detach();
         cx.subscribe_in(&view, window, |this, _, _: &CloseTab, window, cx| this.close_tab(window, cx)).detach();
         if self.tabs.len() == TABS {
             self.tabs.remove(0);

@@ -213,6 +213,11 @@ impl Drafts {
         self.sent.get(key)?.iter().find(|s| s.starts())?.start.as_ref().map(|(another, _)| another)
     }
 
+    /// Who began this session in place of another agent, and with what.
+    pub fn came(&self, key: &str) -> Option<&Another> {
+        self.came.get(key)
+    }
+
     fn begun(&mut self, key: &str, id: i64) -> Option<&mut Start> {
         let sent = self.sent.get_mut(key)?.iter_mut().find(|s| s.nr == -id && s.starts())?;
         sent.start.as_mut().map(|(_, start)| start)
@@ -225,12 +230,15 @@ impl Drafts {
     /// The text stands on the tray with the reason, unless the agent has it. Those behind it come back into the box.
     pub fn did_not_start(&mut self, key: &str, id: i64, why: String) {
         // Without it the session is there already, and says itself what went wrong.
+        let Some(another) = self.starting(key).cloned() else { return };
         let Some(start) = self.begun(key, id) else { return };
         let runs = std::mem::replace(start, Start::Failed(why.clone())) == Start::Runs;
         if runs {
             self.take_failed(key, id);
             self.trouble(key, why);
         }
+        // Who was chosen still is, with the mode that the page showed, so that the next try is the same as this one.
+        self.others.insert(key.into(), another);
         self.back(key, |s| s.nr > -id);
     }
 
@@ -265,6 +273,9 @@ impl Drafts {
             && let Some(mode) = sent.start.as_ref().and_then(|(another, _)| another.mode.as_ref())
         {
             self.turned.insert(to.into(), (mode.id.clone(), sent.at));
+        }
+        if let Some((another, _)) = list.iter().find(|s| from != to && s.starts()).and_then(|s| s.start.as_ref()) {
+            self.came.insert(to.into(), another.clone());
         }
         let mut its = false;
         let moves = |s: &mut Sent| {

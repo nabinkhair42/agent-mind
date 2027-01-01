@@ -3,9 +3,11 @@ use crate::ui::popup::{Item, Row};
 use crate::ui::results::tests::session;
 use crate::ui::shortcuts;
 use agentmind::store::{Store, Wish};
-use agentmind_desktop::app::{Approval, Plan};
+use agentmind_desktop::app::{Approval, Model, Plan};
+use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::layout::{Front, LastTask, Layout, WhereLeft};
+use agentmind_desktop::task::Picked;
 use gpui_kit::component::{Root, WindowExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use std::rc::Rc;
@@ -213,6 +215,26 @@ fn the_session_panel_is_a_column_and_a_card_beside_the_right_panel(cx: &mut Test
     click("toggle-session-panel", cx);
     click("panel-happened", cx);
     assert!(shell.read_with(cx, |shell, _| shell.settings.is_some()));
+}
+
+#[gpui_kit::test]
+fn the_session_panel_is_that_of_the_next_agent_from_enter_on(cx: &mut TestAppContext) {
+    let (shell, cx) = window("session-panel-next", 800., cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    let rows = |cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| shell.session.as_ref().unwrap().update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        ["panel-agent", "panel-context"].map(|id| label(id, cx).unwrap_or_default())
+    };
+    let model = Model { id: "six".into(), name: "GPT 6".into(), ..Model::default() };
+    let picked = Picked { model: Some(model), effort: None };
+    let another = Another { agent: Agent::Codex, picked, account: None, mode: None };
+    shell.update(cx, |shell, _| shell.shared.drafts().others.insert("session:a".into(), another.clone()));
+    assert!(!rows(cx)[0].contains("Codex"), "only chosen");
+    shell.update(cx, |shell, _| {
+        shell.shared.drafts().leave_to("session:a", another, "Go on".into(), Vec::new(), now());
+    });
+    assert_eq!(rows(cx), ["Codex, GPT 6", "Context window, Empty"]);
 }
 
 #[gpui_kit::test]

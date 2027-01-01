@@ -10,10 +10,11 @@ use agentmind_desktop::app::{
     HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide, mode_for, unchecked,
 };
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
-use agentmind_desktop::graph::{Agent, Session};
+use agentmind_desktop::graph::{Agent, Session, State};
 use agentmind_desktop::mention;
+use agentmind_desktop::receiver::{self, Receiver, is_sure, mode_then};
 use agentmind_desktop::task::{self, Picked, works_with};
-use agentmind_desktop::words;
+use agentmind_desktop::words::{self, Notice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
@@ -84,21 +85,85 @@ impl Composer {
         self.others.iter().find(of).map(|(.., models)| models)
     }
 
-    /// What the box shows and what goes out: the one chosen for `other`, else the one chosen for the next text here,
-    /// else what the session has, as it is called there. Also without checks: the person said yes to it for this work.
-    pub(super) fn mode_of(&self, other: &Another) -> Option<Mode> {
-        other.mode.clone().or_else(|| mode_for(self.session.as_ref()?.agent, self.mode_next().as_ref(), other.agent))
+    /// Whether somebody else was chosen and has not begun.
+    pub fn is_chosen(&self) -> bool {
+        self.starting().is_none() && self.other().is_some()
+    }
+
+    pub fn starting(&self) -> Option<Another> {
+        self.shared.drafts().starting(&self.session.as_ref()?.id).cloned()
+    }
+
+    /// Who goes on with the session, from Enter until its own record says the same.
+    fn begun(&self) -> Option<Another> {
+        let came = || self.shared.drafts().came(&self.session.as_ref()?.id).cloned().filter(|_| self.came);
+        self.starting().or_else(came)
+    }
+
+    /// The session as its page shows it, see `receiver::begun`.
+    pub fn seen(&self) -> Option<Arc<Session>> {
+        let session = self.session.as_ref()?;
+        let Some(another) = self.begun() else { return Some(session.clone()) };
+        let mut all = self.shared.backend.accounts_for(&session.id, another.agent).into_iter();
+        let login = all.find(|login| login.id == another.account);
+        Some(Arc::new(receiver::begun(session, &another, login)))
+    }
+
+    /// Who gets the next message. Every part that speaks of it asks here.
+    pub fn receiver(&self) -> Option<Receiver> {
+        let (session, starting) = (self.session.as_ref()?, self.starting());
+        if let Some(another) = self.begun() {
+            let own = self.is_own(&another) && starting.is_some();
+            let mode = self.mode_next().filter(|_| starting.is_none()).or(another.mode);
+            let picked = self.picked().filter(|_| starting.is_none());
+            let fresh = !(own && self.whole) && (starting.is_some() || self.usage.is_none() && !self.ended);
+            return Some(Receiver { fresh, new: !own, ..Receiver::own(&*self.seen()?, picked, mode, true) });
+        }
+        let (picked, mode) = (self.picked(), self.mode_next());
+        Some(match self.other().filter(|_| self.edited().is_none()) {
+            Some(other) => Receiver::another(session, &other, picked, mode, self.whole),
+            None => Receiver::own(session, picked, mode, false),
+        })
+    }
+
+    /// Why the chosen one cannot go on with the session, and whether that is sure. What is not sure is only said: the person
+    /// can have signed in meanwhile, and the next try can work.
+    pub(super) fn cannot(&self) -> Option<(Notice, bool)> {
+        let (session, other) = (self.session.as_ref()?, self.other()?);
+        let (name, here) = (self.name_of(&other), session.computer.is_none());
+        if let Some(computer) = words::computer(session).filter(|_| session.state == State::Elsewhere) {
+            return Some((words::away(computer), true));
+        }
+        let models = self.models_of(&other);
+        let why = models.and_then(|models| models.as_ref().err());
+        // Of the others nobody knows whether they need a login.
+        let login = matches!(other.agent, Agent::Claude | Agent::Codex)
+            .then(|| self.shared.backend.accounts_for(&session.id, other.agent))
+            .and_then(|all| all.into_iter().find(|login| login.id == other.account));
+        if login.is_some_and(|login| login.whose == Whose::Nobody) {
+            return Some((words::signed_out(&name, here), true));
+        }
+        match why {
+            Some(why) => Some((words::cannot_start(&name, why, here), is_sure(why))),
+            None => Some((other.picked.unusable(models?)?, true)),
+        }
     }
 
     /// Asks for the models of the one that is chosen. Each of them starts a program, so not of all.
     pub(super) fn ask_other(&mut self, cx: &mut Context<Self>) {
         (self.lacks, self.whole) = (false, true);
         let Some((other, id)) = self.other().zip(self.id()) else { return };
-        let own = self.is_own(&other);
+        let (own, here) =
+            (self.is_own(&other), self.session.as_ref().is_some_and(|session| session.computer.is_none()));
+        self.looks = true;
         let Another { agent, account, .. } = other;
         let backend = self.shared.backend.clone();
         self.asking_other = cx.spawn(async move |this, cx| {
             let (first, session, to) = (backend.clone(), id.clone(), account.clone());
+            // A yes is good for some minutes, and a no is asked again each time.
+            let (who, whose) = (backend.clone(), account.clone());
+            let login =
+                cx.background_spawn(async move { here && who.signed_in(agent, whose.as_deref(), false).is_ok() });
             let ask = async move { first.moving(&session, agent, to.as_deref()).ok() };
             if let Some((whole, lacks)) = cx.background_spawn(ask).await {
                 let _ = this.update(cx, |this, cx| {
@@ -111,6 +176,11 @@ impl Composer {
             let _ = this.update(cx, |this, cx| {
                 this.others.retain(|(other, of, _)| (other, of) != (&agent, &account));
                 this.others.push((agent, account, models));
+                cx.notify();
+            });
+            login.await;
+            let _ = this.update(cx, |this, cx| {
+                this.looks = false;
                 cx.notify();
             });
         });
@@ -157,7 +227,12 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.session.clone() else { return };
-        let another = Another { mode: self.mode_of(&another), ..another };
+        let mut another = Another { mode: mode_then(&session, &another, self.mode_next()), ..another };
+        // A new session of the same agent begins with the same model, as `task::as_before` says, and its page with its name.
+        if self.is_own(&another) && !self.whole && another.picked.model.is_none() {
+            let models = self.models_of(&another).and_then(|models| models.as_deref().ok());
+            another.picked = models.map(|models| works_with(&session, models)).unwrap_or(another.picked);
+        }
         let name = self.name_of(&another);
         let going = go_on(&self.shared, session, another, (text, named), cx.weak_entity(), window, cx);
         self.fill(window, cx);
@@ -316,6 +391,10 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         row(chosen.is_some(), name, icons::agent(Some(agent)), Box::new(turn))
     });
     let mut rows: Vec<Row> = std::iter::once(own).chain(accounts).chain(agents).map(Row::Item).collect();
+    if let Some(other) = composer.starting() {
+        // What is chosen now would be for a session that is not there yet.
+        return rows_while(&composer.name_of(&other));
+    }
     if rows.len() == 1 {
         rows.clear()
     } else {
@@ -338,11 +417,15 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
                 }
                 _ => other.picked.clone(),
             };
+            let own = composer.is_own(&other);
             let pick = move |picked: Picked, cx: &mut App| {
                 let other = Another { picked, ..other.clone() };
                 this.update(cx, |this, cx| this.take_other(Some(other), cx))
             };
-            list(models, &now, Rc::new(pick))
+            let pick: model_menu::Pick = Rc::new(pick);
+            let usual = matches!(models, Some(Ok(all)) if !all.is_empty() && !own);
+            let usual = usual.then(|| model_menu::usual("Default model", &now, pick.clone()));
+            usual.into_iter().chain(list(models, &now, pick)).collect()
         }
         None => {
             let models = composer.models.as_ref();
@@ -365,11 +448,16 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     rows
 }
 
+/// The menus while another agent starts.
+pub fn rows_while(name: &str) -> Vec<Row> {
+    vec![Row::Line(format!("{name} starts. You can choose here when it has begun.").into())]
+}
+
 pub(super) fn modes(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
     let (Some(id), Some(other)) = (composer.id(), composer.other()) else { return Vec::new() };
     let modes = composer.shared.backend.next_modes(&id, other.agent);
-    let now = composer.mode_of(&other).map(|mode| mode.id);
+    let now = composer.receiver().and_then(|receiver| receiver.mode).map(|mode| mode.id);
     let had = composer.mode_now().is_some_and(|mode| unchecked(&mode));
     let lost = had && other.mode.is_none() && !now.as_deref().is_some_and(unchecked);
     let note =

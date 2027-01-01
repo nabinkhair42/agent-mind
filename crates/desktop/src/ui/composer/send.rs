@@ -177,7 +177,7 @@ impl Composer {
         let joins = other != self.shared.layout.get().enter_joins;
         if let Some(other) = self.other().filter(|_| !starts) {
             // The tray says why, in place of what went wrong before, and the text stays.
-            if self.unusable().is_some() {
+            if self.cannot().is_some_and(|(_, sure)| sure) {
                 self.shared.drafts().forgive(&id);
                 return self.ask_other(cx);
             }

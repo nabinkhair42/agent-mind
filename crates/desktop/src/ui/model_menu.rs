@@ -49,6 +49,12 @@ pub fn models(all: &[Model], now: &Picked, pick: Pick) -> Vec<Row> {
     main.into_iter().map(row).chain(last).collect()
 }
 
+/// The first row of an agent that can choose its model itself.
+pub fn usual(name: &'static str, now: &Picked, pick: Pick) -> Row {
+    let take = move |_: &mut Window, cx: &mut App| pick(Picked::default(), cx);
+    Row::Item(Item { name: name.into(), now: now.model.is_none(), take: Some(Rc::new(take)), ..Item::default() })
+}
+
 /// `free` is the line of a first row that leaves it to the agent. `risk` is what the question before the mode without
 /// checks says, and `note` why there are so few.
 pub fn modes(

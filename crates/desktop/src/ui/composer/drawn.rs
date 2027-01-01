@@ -1,6 +1,7 @@
 use super::choice::{mode_rows, model_rows};
-use super::other::modes;
-use super::pieces::{field, outside, quiet_line, refused, ring, send_button, small_button, tipped, writing};
+use super::pieces::{
+    field, fresh_ring, outside, quiet_line, refused, ring, send_button, small_button, tipped, writing,
+};
 use super::send::COMES;
 use super::{Composer, Did, chooser};
 use crate::theme;
@@ -9,11 +10,11 @@ use crate::ui::parts;
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
-use agentmind_desktop::app::{Blocked, Mode, Other};
+use agentmind_desktop::app::{Blocked, Other};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
-use agentmind_desktop::task::Picked;
+use agentmind_desktop::receiver::Receiver;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex,
@@ -76,6 +77,14 @@ impl Composer {
             Step::Restore => small_button("restore", "Restore worktree", cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Restore)))
                 .into_any_element(),
+            Step::Ask => {
+                parts::starts(small_button("ask-other", "Try again", cx), assets::IconName::RotateCw, self.looks)
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_other(cx)))
+                    .into_any_element()
+            }
+            Step::SignIn => small_button("sign-in", "Sign in", cx)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Did::SignIn)))
+                .into_any_element(),
             Step::OwnModel | Step::OwnMode => {
                 let name = if step == Step::OwnModel { "Keep its model" } else { "Keep its mode" };
                 small_button("keep-own", name, cx)
@@ -104,7 +113,7 @@ struct Now {
     waits: bool,
     /// The one that is about to go on with the session. What is written now is for that one.
     starting: Option<Another>,
-    mode: Option<Mode>,
+    receiver: Receiver,
     editing: bool,
     open: bool,
     empty: bool,
@@ -225,25 +234,13 @@ impl Composer {
             || !self.others().is_empty()
             || !self.shared.other_accounts(&now.session).is_empty();
         let some = some || self.can_come() && matches!(self.models, Some(Err(_)));
-        if some && !now.editing && now.starting.is_none() {
+        if (some || now.receiver.new) && !now.editing {
             return Some(self.model(now, cx));
         }
-        let session = &now.session;
-        let agent = now.starting.as_ref().map_or(session.agent, |another| Some(another.agent));
-        let shown = now.starting.as_ref().map(|another| another.picked.clone()).or_else(|| self.picked()).map_or_else(
-            || session.clone(),
-            |picked| {
-                Arc::new(Session {
-                    agent,
-                    model: picked.model.map(|model| model.name),
-                    effort: picked.effort,
-                    ..(**session).clone()
-                })
-            },
-        );
         // Nobody knows the agent of some sessions of a teammate.
-        let doer = Some(words::doer(&shown)).filter(|doer| !doer.is_empty())?;
-        let own = now.open && !now.editing && now.starting.is_none();
+        let (name, more) = words::receiver(&now.receiver)?;
+        let doer = std::iter::once(name).chain(more).collect::<Vec<_>>().join(" · ");
+        let own = now.open && !now.editing;
         let why = self.models.as_ref().filter(|_| own).and_then(|models| models.as_ref().err());
         // The name is said again only where the box cuts it.
         let cut = doer.chars().count() > 30;
@@ -257,7 +254,7 @@ impl Composer {
         Some(
             chip()
                 .flex_shrink(30.)
-                .child(icons::agent(agent).with_size(theme::SMALL_ICON).flex_none())
+                .child(icons::agent(now.receiver.agent).with_size(theme::SMALL_ICON).flex_none())
                 .child(doer)
                 .into_any_element(),
         )
@@ -269,22 +266,13 @@ impl Composer {
     }
 
     fn model(&self, now: &Now, cx: &Context<Self>) -> AnyElement {
-        let session = &now.session;
-        // Another account of the same agent begins with what the session has.
-        let agent = now.other.as_ref().filter(|other| !self.is_own(other)).map(|other| other.agent);
-        let own = || self.picked().unwrap_or_else(|| Picked { effort: session.effort.clone(), ..Picked::default() });
-        let chosen = now.other.as_ref().map(|other| other.picked.clone());
-        let shown = chosen.filter(|picked| agent.is_some() || picked.model.is_some()).unwrap_or_else(own);
-        let name = shown.model.map(|model| model.name).or_else(|| session.model.clone().filter(|_| agent.is_none()));
-        let name =
-            name.as_deref().map(words::model).or(words::agent(agent.or(session.agent))).unwrap_or("Model").to_string();
-        let effort = shown.effort.as_deref().map(words::effort);
-        let label =
-            format!("Model: {name}{}", effort.as_ref().map(|effort| format!(", effort: {effort}")).unwrap_or_default());
-        let words = model_menu::label(name, effort, cx);
+        let Receiver { agent, model, .. } = &now.receiver;
+        let (name, more) = words::receiver(&now.receiver).unwrap_or(("Model".into(), None));
+        let what = if model.is_some() { ", effort: " } else { ", " };
+        let label = format!("Model: {name}{}", more.as_ref().map(|more| format!("{what}{more}")).unwrap_or_default());
+        let words = model_menu::label(name, more, cx);
         let looks = Looks { small: true, open: self.opener.read(cx).is_open(), ..Looks::default() };
-        let button =
-            picker::button("Model", icons::agent(agent.or(session.agent)), words, looks, cx).accessibility_label(label);
+        let button = picker::button("Model", icons::agent(*agent), words, looks, cx).accessibility_label(label);
         let view = cx.entity();
         div()
             .min_w_0()
@@ -298,7 +286,12 @@ impl Composer {
                     .aside()
                     .on_open_change(move |open, _, cx| {
                         if open {
-                            view.update(cx, |this, cx| this.ask_whose(cx));
+                            view.update(cx, |this, cx| {
+                                this.ask_whose(cx);
+                                if this.cannot().is_some() {
+                                    this.ask_other(cx);
+                                }
+                            });
                         }
                     }),
             )
@@ -306,29 +299,24 @@ impl Composer {
     }
 
     fn rights(&self, now: &Now, cx: &Context<Self>) -> Option<AnyElement> {
-        if now.starting.is_some() || !now.open {
+        if !now.open {
             return None;
         }
-        if let Some(other) = &now.other {
-            if self.shared.backend.next_modes(&now.session.id, other.agent).is_empty() {
-                return None;
-            }
-            let mode = self.mode_of(other);
-            let id = mode.as_ref().map(|mode| mode.id.as_str());
-            let none = if self.is_own(other) { "Mode" } else { "Default mode" };
-            let name = mode.as_ref().map_or(none, |mode| &mode.name).to_string();
-            let shown = Shown { id, name, narrow: self.narrow, disabled: false, back: self.back(now, cx) };
-            let button = model_menu::mode_button(&self.mode_opener, &cx.entity(), modes, shown, cx);
-            return Some(button.into_any_element());
-        }
-        let can = !now.editing && self.modes.as_ref().is_some_and(|modes| !modes.all.is_empty());
+        let Receiver { agent, mode, new, .. } = &now.receiver;
+        // The session says which ones it has. For another agent, and until a new session has answered, those of its agent.
+        let all = if now.other.is_some() || now.starting.is_some() || *new && self.modes.is_none() {
+            agent.map(|agent| self.shared.backend.next_modes(&now.session.id, agent)).filter(|all| !all.is_empty())?
+        } else {
+            self.modes.as_ref().map(|modes| modes.all.clone()).unwrap_or_default()
+        };
+        let can = !now.editing && !all.is_empty();
         // One that goes on keeps what it was allowed.
         let may = now.session.rights.filter(|_| now.session.is_closed()).and_then(words::may);
-        let (id, name) = match (&now.mode, may) {
+        let (id, name) = match (mode, may) {
             (Some(mode), _) => (Some(mode.id.as_str()), mode.name.clone()),
-            (None, Some((id, name))) => (Some(id), name.to_string()),
-            (None, None) if can => (None, "Mode".to_string()),
-            (None, None) => return None,
+            (None, Some((id, name))) if !new => (Some(id), name.to_string()),
+            (None, _) if can => (None, if *new { "Default mode" } else { "Mode" }.to_string()),
+            _ => return None,
         };
         if can {
             return Some(
@@ -431,17 +419,22 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(session) = self.session.clone() else { return div().into_any_element() };
-        let mode = self.mode_next();
+        let Some(receiver) = self.receiver() else { return div().into_any_element() };
         // The mode says what the session may do, also when the person has just chosen another.
-        let session = if mode.is_some() && session.rights.is_some() {
+        let session = if receiver.mode.is_some() && session.rights.is_some() {
             Arc::new(Session { rights: None, ..(*session).clone() })
         } else {
             session
         };
         let (editing, open) = (self.edited().is_some(), self.open());
-        let starting = self.shared.drafts().starting(&session.id).cloned();
+        let starting = self.starting();
         let other = self.other().filter(|_| !editing && starting.is_none());
-        let unusable = self.unusable().filter(|_| !editing && starting.is_none());
+        let works = words::at_work(&session).is_some();
+        let (unusable, sure) = match &other {
+            // That the session still works comes first, as long as the other reason is a guess.
+            Some(_) => self.cannot().filter(|(_, sure)| *sure || !works).unzip(),
+            None => (self.unusable().filter(|_| !editing && starting.is_none()), None),
+        };
         let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
             _ if other.is_some() || starting.is_some() => (None, true),
@@ -454,7 +447,7 @@ impl Render for Composer {
             },
         };
         let held = words::held(&session, &self.queue, &self.today);
-        let waits = other.is_some() && (unusable.is_some() || words::at_work(&session).is_some());
+        let waits = other.is_some() && (sure == Some(true) || works);
         let notice = match &other {
             Some(other) => {
                 let account = self.login(other).filter(|_| self.is_own(other)).map(|login| login.name);
@@ -487,7 +480,7 @@ impl Render for Composer {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
         let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
-        let now = Now { session, other, waits, starting, mode, editing, open, empty, sentence, takes };
+        let now = Now { session, other, waits, starting, receiver, editing, open, empty, sentence, takes };
         let calm = trouble.is_none();
         let told = self.told(&now, notice, trouble, cx);
         let said = calm && told.is_some();
@@ -511,16 +504,14 @@ impl Render for Composer {
             .text_color(cx.theme().muted_foreground)
             .children(self.doer(&now, cx))
             .children(computer(&now.session));
-        let usage = self.usage.as_ref().map(|usage| {
-            ring(
-                usage,
-                &now.session,
-                self.inside.as_ref(),
-                self.left.as_ref(),
-                cx.listener(|_, _, _, cx| cx.emit(Did::Asked)),
-                cx,
-            )
-        });
+        let usage = if now.receiver.fresh && !editing {
+            Some(fresh_ring(words::starts_fresh(now.receiver.agent), cx))
+        } else {
+            self.usage.as_ref().map(|usage| {
+                let open = cx.listener(|_, _, _, cx| cx.emit(Did::Asked));
+                ring(usage, &now.session, self.inside.as_ref(), self.left.as_ref(), open, cx).into_any_element()
+            })
+        };
         let cancel = editing.then(|| {
             let cancel = small_button("stop-editing", "Cancel", cx)
                 .on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx)));

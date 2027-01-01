@@ -309,17 +309,8 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
         Some(Err(why)) => vec![Row::Line(format!("The models cannot be listed. {why}").into())],
         Some(Ok(all)) if all.is_empty() => Vec::new(),
         Some(Ok(all)) => {
-            let any = {
-                let pick = pick.clone();
-                move |_: &mut Window, cx: &mut App| pick(Picked::default(), cx)
-            };
-            let any = Item {
-                name: "Default".into(),
-                now: picked.model.is_none(),
-                take: Some(Rc::new(any)),
-                ..Item::default()
-            };
-            std::iter::once(Row::Item(any)).chain(model_menu::models(&all, &picked, pick)).collect()
+            let any = model_menu::usual("Default", &picked, pick.clone());
+            std::iter::once(any).chain(model_menu::models(&all, &picked, pick)).collect()
         }
     };
     let rule = (!below.is_empty()).then_some(Row::Rule);

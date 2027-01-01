@@ -1,5 +1,5 @@
 use super::Composer;
-use super::other::rows;
+use super::other::{modes, rows, rows_while};
 use crate::ui::model_menu;
 use crate::ui::popup::{Item, Row};
 use agentmind_desktop::app::{Followup, Mode, from_computer, known};
@@ -86,11 +86,9 @@ impl Composer {
         self.shared.drafts().chosen(&self.session.as_ref()?.id)
     }
 
-    /// Why the next message cannot go with what is chosen. While nobody can ask the session, it goes, and its agent says so.
+    /// Why the next message cannot go with what is chosen for the session itself, see `cannot` for another agent. While nobody
+    /// can ask the session, it goes, and its agent says so.
     pub(super) fn unusable(&self) -> Option<Notice> {
-        if let Some(other) = self.other() {
-            return other.picked.unusable(self.models_of(&other)?);
-        }
         // It waits with the message until the session is here.
         let id = self.chooses().filter(|_| self.session.as_ref().is_some_and(|session| !session.comes()))?;
         let notice = self.shared.drafts().unusable(&id, self.models.as_ref(), self.modes.as_ref())?;
@@ -116,6 +114,9 @@ impl Composer {
 pub(super) fn model_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let mut rows = rows(this, cx);
     let composer = this.read(cx);
+    if composer.starting().is_some() {
+        return rows;
+    }
     let listed = matches!(&composer.models, Some(Ok(models)) if !models.is_empty());
     if let Some(session) = composer.session.as_ref().filter(|_| listed && composer.other().is_none()) {
         let ours = composer.modes.as_ref().is_some_and(|modes| modes.at_once);
@@ -141,7 +142,14 @@ fn come_row(this: &Entity<Composer>, cx: &App) -> Vec<Row> {
 
 pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
-    let (Some(id), Some(modes)) = (composer.id(), composer.modes.clone()) else { return Vec::new() };
+    if let Some(other) = composer.starting() {
+        return rows_while(&composer.name_of(&other));
+    }
+    if composer.other().is_some() {
+        return modes(this, cx);
+    }
+    let Some(id) = composer.id() else { return Vec::new() };
+    let Some(modes) = composer.modes.clone() else { return vec![Row::Soon("Looking for modes".into())] };
     let now = composer.mode_next();
     let risk = words::without_checks(
         composer.session.as_ref().and_then(|session| session.agent),

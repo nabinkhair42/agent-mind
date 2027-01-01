@@ -6,6 +6,7 @@ use crate::app::{
 };
 use crate::graph::{Agent, Coming, Kind, Paused, Permission, Removed, Rights, Session, State};
 use crate::keeper::{self, Able, Can, Turn, takes_nothing};
+use crate::receiver::is_sure;
 use crate::task::joins;
 use agentmind_engine::models;
 
@@ -231,6 +232,9 @@ pub enum Step {
     OwnModel,
     OwnMode,
     Stop,
+    /// Asks the chosen agent again whether it can start.
+    Ask,
+    SignIn,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -285,6 +289,27 @@ pub fn notice(session: &Session) -> Option<Notice> {
 pub fn at_work(session: &Session) -> Option<&'static str> {
     let works = |session: &Session| (session.works() || session.agents_working > 0).then(|| who(session));
     works(session).or_else(|| works(&*session.earlier_one()?))
+}
+
+/// `name` is the agent that was chosen, or the account of it. `here` is that it is on this device, where the person can sign in.
+pub fn signed_out(name: &str, here: bool) -> Notice {
+    let short = format!("{name} is not signed in");
+    let more = if here { "Sign in, or choose another one. Your text stays here." } else { "Sign in at its device." };
+    Notice { whole: format!("{short}. {more}"), short, step: Some(if here { Step::SignIn } else { Step::Ask }) }
+}
+
+/// It goes on by itself once the device is back.
+pub fn away(computer: &str) -> Notice {
+    let short = format!("{computer} is offline");
+    Notice { whole: format!("{short}. Your text stays here until AgentMind is open there."), short, step: None }
+}
+
+pub fn cannot_start(name: &str, why: &str, here: bool) -> Notice {
+    if why.contains("not signed in") {
+        return Notice { whole: format!("{name} cannot start. {why}"), ..signed_out(name, here) };
+    }
+    let short = if is_sure(why) { format!("{name} cannot start") } else { format!("{name} may not be able to start") };
+    Notice { whole: format!("{short}. {}", plainly(why)), short, step: Some(Step::Ask) }
 }
 
 /// What the person has to know before `next` goes on with a session: when it can, what it gets, and what happens to the

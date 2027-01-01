@@ -50,6 +50,8 @@ pub enum Did {
     Asked,
     /// The person answers in a terminal, which this command opens there.
     Attached(String),
+    /// The person wants to sign in to an agent, which the page Providers of the settings does.
+    SignIn,
     /// The person wants the worktree of the session back.
     Restore,
     /// The id that `Login` has.
@@ -68,6 +70,10 @@ pub struct Composer {
     queue: Vec<Followup>,
     small: Entity<Small>,
     pub usage: Option<Usage>,
+    /// Another agent went on in this session a moment ago, and its record does not say yet with what.
+    came: bool,
+    /// The chosen agent is asked whether it can start.
+    looks: bool,
     /// What stands in its context window, for the card of that ring.
     pub inside: Option<Entity<InContext>>,
     pub left: Option<Allowance>,
@@ -132,7 +138,7 @@ pub struct Composer {
     adding: bool,
     /// When the program of a session was last asked to be ready.
     readied: Option<(String, Instant)>,
-    _watch: Subscription,
+    _watch: [Subscription; 2],
 }
 
 impl EventEmitter<Did> for Composer {}
@@ -175,6 +181,12 @@ impl Composer {
             InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
             _ => {}
         });
+        // The person may come back from a terminal, where they signed in or installed it.
+        let back = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.seen && this.cannot().is_some() {
+                this.ask_other(cx);
+            }
+        });
         let small = cx.new(|_| Small::new(shared.backend.clone()));
         cx.observe(&small, |_, _, cx| cx.notify()).detach();
         Self {
@@ -186,6 +198,8 @@ impl Composer {
             queue: Vec::new(),
             small,
             usage: None,
+            came: false,
+            looks: false,
             inside: None,
             left: None,
             today: String::new(),
@@ -231,7 +245,7 @@ impl Composer {
             narrow: false,
             adding: false,
             readied: None,
-            _watch: watch,
+            _watch: [watch, back],
         }
     }
 
@@ -266,6 +280,9 @@ impl Composer {
             self.unfolded = Vec::new();
             self.lift = None;
             (self.usage, self.left) = (None, None);
+            self.came = self.session.as_ref().is_some_and(|new| {
+                new.model.as_ref().is_none_or(String::is_empty) && self.shared.drafts().came(&new.id).is_some()
+            });
             self.scroll = ScrollHandle::new();
             // The person can be writing while another agent goes on with the session.
             self.refill(window, cx);
