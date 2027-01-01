@@ -25,7 +25,7 @@ pub fn show(open: impl Fn(&mut App) + 'static, cx: &mut App) {
     }));
     cx.spawn(async move |cx| {
         while let Ok(quit) = told.recv().await {
-            cx.update(|cx| if quit { cx.quit() } else { open(cx) });
+            cx.update(|cx| if quit { crate::files_view::edit::quit(cx) } else { open(cx) });
         }
     })
     .detach();

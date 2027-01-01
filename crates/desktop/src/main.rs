@@ -66,6 +66,7 @@ fn main() {
         theme::paint(layout.accent, cx);
         theme::show(layout.look, None, cx);
         changes_view::bind_keys(cx);
+        files_view::edit::bind_keys(cx);
         ui::bind_keys(Shortcuts::load(), cx);
         ui::menu::handle(cx);
         ui::menu::show(ui::menu::Now { window: true, ..Default::default() }, cx);
@@ -180,8 +181,14 @@ impl Main {
         let backend = shared.backend.clone();
         cx.background_spawn(async move { agentmind_desktop::settings::move_add_on(&backend) }).detach();
         let (backend, drafts) = (shared.backend.clone(), shared.drafts.clone());
+        if let Ok(folders) = Folders::find() {
+            files_view::edit::read_left(folders.data, cx);
+        }
         cx.on_app_quit(move |cx| {
             Drafts::save(&drafts);
+            if let Ok(folders) = Folders::find() {
+                files_view::edit::keep(&folders.data, cx);
+            }
             // Never while a follow-up is being sent.
             let stopped = backend.stop();
             updates.read(cx).install(stopped);
@@ -285,6 +292,7 @@ impl Main {
         *self.alone.borrow_mut() = Task::ready(());
         open(shared.layout.get().window, cx, move |window, cx| {
             let shell = cx.new(|cx| ui::Shell::new(shared, main.changes.clone(), window, cx));
+            files_view::edit::guard_window(window, cx);
             main.front.replace(Some((window.window_handle(), shell.downgrade())));
             if let Some(ask) = ask {
                 let shell = shell.clone();

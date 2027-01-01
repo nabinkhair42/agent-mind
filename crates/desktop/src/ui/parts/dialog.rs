@@ -145,6 +145,8 @@ pub struct Question {
     verb_by: Option<Verb>,
     /// After it closed, with a yes or without.
     then: Option<Then>,
+    /// A third button between the no and the yes, which loses something.
+    also: Option<(SharedString, Then)>,
 }
 
 #[derive(Default)]
@@ -172,6 +174,7 @@ pub fn asking(
         written: false,
         verb_by: None,
         then: None,
+        also: None,
     }
 }
 
@@ -226,6 +229,11 @@ impl Question {
     /// Runs once the dialog has gone, after a yes, a no or Escape.
     pub fn then(self, then: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self { then: Some(Rc::new(then)), ..self }
+    }
+
+    /// A third button, in red between the no and the yes, that closes the question and does `act`.
+    pub fn also(self, words: &'static str, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { also: Some((words.into(), Rc::new(act))), ..self }
     }
 
     /// The keys that the person presses at this moment are meant for something else.
@@ -305,7 +313,12 @@ impl Question {
             .child(head(self.title.clone(), self.about.clone(), cx))
             .children(body)
             .children(failed)
-            .child(row([no.into_any_element(), yes.into_any_element()], window));
+            .child(row(
+                [Some(no.into_any_element()), self.also_button(runs, cx), Some(yes.into_any_element())]
+                    .into_iter()
+                    .flatten(),
+                window,
+            ));
         let (written, asked) = (self.written, doing.clone());
         alert
             .centered()
@@ -338,6 +351,17 @@ impl Question {
             // Without buttons of the kit's own.
             .footer(div())
             .child(parts)
+    }
+}
+
+impl Question {
+    fn also_button(&self, runs: bool, cx: &App) -> Option<AnyElement> {
+        let (words, act) = self.also.clone()?;
+        let button = danger("also", words, cx).disabled(runs).on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            act(window, cx);
+        });
+        Some(button.into_any_element())
     }
 }
 

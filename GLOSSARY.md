@@ -120,6 +120,10 @@ _Avoid_: Approval, prompt, request
 The difference between a project's files now and at an earlier point, such as the last commit.
 _Avoid_: Patch, edits
 
+**Unsaved**:
+What the person typed into a file in the Files tab and has not saved. It stays until the window ends, also in another tab or session, and closing or quitting asks first. A blue dot after the title says so.
+_Avoid_: Draft (that is a follow-up being written), dirty
+
 **Account**:
 One login of an agent on this computer, with the folder that its settings and sessions are in.
 _Avoid_: Profile, instance, user

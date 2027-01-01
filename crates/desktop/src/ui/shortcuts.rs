@@ -191,7 +191,8 @@ fn reserved(keys: &Keystroke) -> Option<String> {
     None
 }
 
-/// What a text box offers only in an editor of code. AgentMind has none, so the keys reach the window.
+/// What a text box offers only in an editor of code. Only the editor of an open file has them, and elsewhere the keys
+/// reach the window.
 const FREE: [&str; 3] = ["input::Search", "input::Replace", "input::ToggleCodeActions"];
 
 fn refused(feature: &Feature, keys: &Keystroke, cx: &App) -> Option<String> {

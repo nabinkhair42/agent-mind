@@ -123,6 +123,9 @@ impl FilesView {
             }
         };
         let waits = matches!(body, Body::Lines(_));
+        if same {
+            self.changed_there(&path, window, cx);
+        }
         self.next = Some(Shown { path, stamp, uncovered: self.uncovered, body });
         if !waits {
             return self.arrive(window, cx);
@@ -140,6 +143,7 @@ impl FilesView {
         if focused {
             self.focus_handle(cx).focus(window, cx);
         }
+        self.edit_once_read(window, cx);
         cx.notify();
     }
 
@@ -151,6 +155,7 @@ impl FilesView {
         self.uncovered = uncovered;
         if !uncovered {
             self.put(None, cx);
+            self.cover_edit(cx);
         }
         self.read(window, cx);
         cx.notify();
