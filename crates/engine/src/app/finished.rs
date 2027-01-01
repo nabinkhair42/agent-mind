@@ -45,13 +45,15 @@ pub(crate) struct Facts {
     pub wrote: Option<bool>,
     /// It still hears of work that it gave, or of a question.
     pub awaits: bool,
+    /// Something waits in its queue, also words of an agent, which `Session::queued` does not count (issue 118).
+    pub queued: bool,
     pub pinned: bool,
 }
 
 /// None when it goes once this held long enough, else the first reason why it stays. Git is not asked here.
 pub(crate) fn stays(session: &Session, facts: &Facts) -> Option<&'static str> {
     let rests = busy(session).is_none() && matches!(session.state, State::Ready | State::Closed);
-    let goes_on = session.queued > 0 || !session.behind.is_empty() || session.waits.is_some() || session.lead.is_some();
+    let goes_on = facts.queued || !session.behind.is_empty() || session.waits.is_some() || session.lead.is_some();
     Some(match () {
         _ if session.computer.is_some() => "its own device decides",
         _ if session.started_by.is_none() => "no session began it",
@@ -79,6 +81,12 @@ fn held_long(store: &Store, id: &str, (now, last, wait): (i64, i64, i64)) -> Rep
     let first = kept.map_or(now, |(first, _)| first);
     store.set_meta(&key, &format!("{first} {now}")).map_err(text)?;
     Ok(now - first.max(last) >= wait)
+}
+
+/// `session` without `session:`.
+fn queued(store: &Store, session: &str) -> rusqlite::Result<bool> {
+    let sql = "SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'sending', 'given', 'there')";
+    store.conn.prepare_cached(sql)?.exists([session])
 }
 
 fn forget(store: &Store, id: &str) -> Reply<()> {
@@ -129,6 +137,7 @@ impl App {
                     given: store.work_given(bare).map_err(text)?,
                     wrote: store.person_wrote(&session.id).map_err(text)?,
                     awaits: store.awaits(bare).map_err(text)?,
+                    queued: queued(&store, bare).map_err(text)?,
                     pinned: pinned.contains(&session.id),
                 }
             };
@@ -144,10 +153,7 @@ impl App {
             let store = graph.store();
             // A tell that came meanwhile keeps it here: it waits, and nothing can be queued while this holds the lock.
             store.conn.execute_batch("BEGIN IMMEDIATE").map_err(text)?;
-            let queued =
-                "SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'sending', 'given', 'there')";
-            let waits = store.conn.prepare_cached(queued).and_then(|mut stmt| stmt.exists([bare]));
-            let put = match waits {
+            let put = match queued(&store, bare) {
                 Ok(false) => self.mark(&session.id, Marked::Archived(Some(now.max(session.at)))).map(|_| {
                     messaging::note(&store.conn, bare, What::PutAway, "");
                     let _ = forget(&store, &session.id);

@@ -25,7 +25,7 @@ fn a_finished_task_goes_and_every_reason_keeps_one() {
         ("it does not rest", |s, _| s.failed = Some("broke".into())),
         ("it does not rest", |s, _| s.agents_working = 1),
         ("it does not rest", |s, _| s.paused = Some(crate::graph::Paused::Stopped)),
-        ("something of it goes on", |s, _| s.queued = 1),
+        ("something of it goes on", |_, f| f.queued = true),
         ("something of it goes on", |s, _| s.behind = vec!["tests".into()]),
         ("something of it goes on", |s, _| s.waits = Some(Waits::For("session:other".into()))),
         ("something of it goes on", |_, f| f.awaits = true),
