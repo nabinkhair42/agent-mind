@@ -285,7 +285,7 @@ impl Composer {
     /// Stops the turn, and then the chosen account goes on with the session by itself, see `switched`. Only on a click: it
     /// stops work.
     pub(super) fn switch_now(&mut self, cx: &mut Context<Self>) {
-        self.switching = self.other().filter(|other| self.is_own(other));
+        self.goes_on_as = self.other().filter(|other| self.is_own(other));
         self.stop(cx);
     }
 
@@ -295,14 +295,14 @@ impl Composer {
         if self.session.as_ref().is_none_or(|session| words::at_work(session).is_some()) {
             return;
         }
-        let Some(next) = self.switching.take() else { return };
+        let Some(next) = self.goes_on_as.take() else { return };
         if self.other().as_ref() == Some(&next) && self.starting().is_none() {
             self.begin(next, CONTINUE.into(), Vec::new(), window, cx);
         }
     }
 
     pub(super) fn is_switching(&self) -> bool {
-        self.switching.is_some()
+        self.goes_on_as.is_some()
     }
 
     /// When that fails and nobody looks at the page, a toast says it.
