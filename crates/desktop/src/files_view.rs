@@ -47,6 +47,8 @@ pub struct FilesView {
     /// Folders that the person made: git names no folder that holds no file, so the tree keeps them until a file is in
     /// one of them.
     made: Vec<String>,
+    /// A path whose row is to be chosen and seen, until the tree has it.
+    coming: Option<String>,
     list_task: Task<()>,
     listing: bool,
     /// There are more files than the list can have.
@@ -127,6 +129,7 @@ impl FilesView {
             listed: None,
             cannot_write: None,
             made: Vec::new(),
+            coming: None,
             list_task: Task::ready(()),
             listing: false,
             full: false,
@@ -237,7 +240,7 @@ impl FilesView {
         self.asked = None;
         self.list = Self::new_list(window, cx);
         self.listed = None;
-        (self.cannot_write, self.made) = (None, Vec::new());
+        (self.cannot_write, self.made, self.coming) = (None, Vec::new(), None);
         self.list_task = Task::ready(());
         self.listing = false;
         self.full = false;
@@ -330,11 +333,11 @@ impl FilesView {
                         (this.cannot_write, this.made) = (cannot, made);
                         if let Some((full, tree)) = tree {
                             this.full = full;
-                            this.list.0.update(cx, |list, cx| {
-                                list.delegate_mut().tree = tree;
-                                list.delegate_mut().fill(cx).detach();
-                                cx.notify();
+                            this.change_rows(window, cx, |rows, cx| {
+                                rows.tree = tree;
+                                rows.fill(cx).detach();
                             });
+                            this.look_for_row(window, cx);
                         }
                         if first {
                             this.reveal(window, cx);
@@ -356,13 +359,9 @@ impl FilesView {
     }
 
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, _)) = &self.wanted else { return };
-        self.list.0.update(cx, |list, cx| {
-            if let Some(at) = list.delegate_mut().mark(path, cx) {
-                list.scroll_to_item(at, ScrollStrategy::Nearest, window, cx);
-            }
-            cx.notify();
-        });
+        let Some((path, _)) = self.wanted.clone() else { return };
+        self.list.0.update(cx, |list, _| list.delegate_mut().marked = Some(path.clone()));
+        self.point_at(&path, window, cx);
     }
 
     fn beside(&self) -> bool {

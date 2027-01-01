@@ -103,11 +103,13 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
             Of::Ground => "Expand all",
             _ => "Expand all below",
         };
-        let all = does(view, name, Lucide::ChevronsUpDown, move |this, _, cx| {
-            this.open_below(&below, cx);
+        let all = does(view, name, Lucide::ChevronsUpDown, move |this, window, cx| {
+            this.change_rows(window, cx, |rows, _| rows.open_below(&below));
         });
         rows.push(Row::Item(all));
-        let item = does(view, "Collapse all", Lucide::ChevronsDownUp, move |this, _, cx| this.collapse_all(cx));
+        let item = does(view, "Collapse all", Lucide::ChevronsDownUp, move |this, window, cx| {
+            this.change_rows(window, cx, |rows, _| rows.collapse_all());
+        });
         rows.push(Row::Item(item));
     }
     if of == Of::Ground {
@@ -307,7 +309,7 @@ impl FilesView {
 
     /// The new name is written in the row of the tree, so the row is brought into sight first.
     pub fn rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.mark(&path, window, cx);
+        self.point_at(&path, window, cx);
         self.begin(What::Rename { path }, window, cx);
     }
 

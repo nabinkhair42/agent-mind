@@ -451,7 +451,7 @@ fn done_with(left: &Left, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 impl FilesView {
     /// The file that is wanted may be changed already, here or in another tab or session.

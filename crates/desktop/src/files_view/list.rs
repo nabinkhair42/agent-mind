@@ -31,7 +31,9 @@ impl FilesView {
             ListState::new(rows, window, cx).searchable(true)
         });
         let chosen = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
+            ListEvent::Select(_) => this.coming = None,
             ListEvent::Confirm(at) => {
+                this.coming = None;
                 let file = list.update(cx, |list, cx| {
                     cx.notify();
                     list.delegate_mut().choose(*at)
@@ -139,8 +141,10 @@ pub(super) struct Rows {
     open: HashSet<String>,
     rows: Vec<usize>,
     query: String,
-    marked: Option<String>,
-    selected: Option<IndexPath>,
+    /// The file that is open.
+    pub(super) marked: Option<String>,
+    /// The row that was chosen, and its path, because rows come and go above it.
+    selected: Option<(IndexPath, String)>,
     /// None only until the list was built.
     pub(super) view: Option<WeakEntity<FilesView>>,
     pub(super) naming: Option<Naming>,
@@ -205,14 +209,9 @@ impl Rows {
 
     /// The row that a key works on: the one the keyboard is on, or else the file that is open.
     pub(super) fn chosen(&self) -> Option<(Of, String, Point<Pixels>)> {
-        let ix = match self.selected.filter(|at| self.rows.get(at.row) != Some(&FIELD)) {
-            Some(at) => *self.rows.get(at.row)?,
-            None => {
-                let named = |ix: &&usize| self.tree.nodes.get(**ix).map(|node| &node.path) == self.marked.as_ref();
-                *self.rows.iter().find(named)?
-            }
-        };
-        let node = self.tree.nodes.get(ix)?;
+        let selected = self.selected.as_ref().and_then(|(_, path)| self.place(path));
+        let at = selected.or_else(|| self.place(self.marked.as_ref()?))?;
+        let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
         let of = if node.folder() { Of::Folder } else { Of::File };
         Some((of, node.path.clone(), self.chosen.get().bottom_left()))
     }
@@ -270,15 +269,25 @@ impl Rows {
         self.tree.to_read(&self.open)
     }
 
-    pub(super) fn mark(&mut self, path: &str, cx: &mut Context<ListState<Self>>) -> Option<IndexPath> {
-        self.marked = Some(path.into());
+    fn open_above(&mut self, path: &str, cx: &mut Context<ListState<Self>>) {
         self.open.extend(above(path).map(String::from));
         if self.query.is_empty() {
             self.fill(cx).detach();
         }
+    }
+
+    /// None for a path whose row is not among them now.
+    fn place(&self, path: &str) -> Option<IndexPath> {
         // The row with the field of a name is no node.
         let is = |ix: &usize| self.tree.nodes.get(*ix).is_some_and(|node| node.path == path);
         self.rows.iter().position(is).map(IndexPath::new)
+    }
+
+    /// After rows came or went: the one that was chosen stays chosen where it stands now.
+    pub(super) fn choose_again(list: &mut ListState<Self>, window: &mut Window, cx: &mut Context<ListState<Self>>) {
+        let rows = list.delegate();
+        let at = rows.selected.as_ref().and_then(|(_, path)| rows.place(path));
+        list.set_selected_index(at, window, cx);
     }
 }
 
@@ -342,11 +351,11 @@ impl ListDelegate for Rows {
         let marked = self.marked.as_ref() == Some(&node.path);
         let item = if marked { item.bg(theme.sidebar_accent) } else { item };
         // What a click chose would look like a second marked file.
-        let chosen = self.selected == Some(at) && window.last_input_was_keyboard();
+        let on = self.selected.as_ref().is_some_and(|(row, _)| *row == at);
+        let chosen = on && window.last_input_was_keyboard();
         let place = self.chosen.clone();
-        let content = content.when(chosen || marked && self.selected.is_none(), |d| {
-            d.on_prepaint(move |bounds, _, _| place.set(bounds))
-        });
+        let content = content
+            .when(on || marked && self.selected.is_none(), |d| d.on_prepaint(move |bounds, _, _| place.set(bounds)));
         Some(item.selected(chosen).child(content))
     }
 
@@ -372,7 +381,8 @@ impl ListDelegate for Rows {
     }
 
     fn set_selected_index(&mut self, at: Option<IndexPath>, _: &mut Window, cx: &mut Context<ListState<Self>>) {
-        self.selected = at;
+        let path = |at: IndexPath| Some(self.tree.nodes.get(*self.rows.get(at.row)?)?.path.clone());
+        self.selected = at.and_then(|at| Some((at, path(at)?)));
         cx.notify();
     }
 }
@@ -405,24 +415,15 @@ impl FilesView {
         At::show(&at, place_of, name, &owner, move |_, _| rows.clone(), window, cx);
     }
 
-    pub(super) fn open_row(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn change_rows(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Rows, &mut Context<ListState<Rows>>),
+    ) {
         self.list.0.update(cx, |list, cx| {
-            list.delegate_mut().open_row(path);
-            cx.notify();
-        });
-    }
-
-    pub(super) fn open_below(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.list.0.update(cx, |list, cx| {
-            list.delegate_mut().open_below(path);
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    pub(super) fn collapse_all(&mut self, cx: &mut Context<Self>) {
-        self.list.0.update(cx, |list, cx| {
-            list.delegate_mut().collapse_all();
+            change(list.delegate_mut(), cx);
+            Rows::choose_again(list, window, cx);
             cx.notify();
         });
         cx.notify();
@@ -436,13 +437,27 @@ impl FilesView {
         });
     }
 
-    /// Marks a path in the tree and brings it into sight.
-    pub(super) fn mark(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.list.0.update(cx, |list, cx| {
-            if let Some(at) = list.delegate_mut().mark(path, cx) {
-                list.scroll_to_item(at, ScrollStrategy::Nearest, window, cx);
-            }
-            cx.notify();
+    /// The folders above this path open, and its row is chosen and comes into sight, now or once the tree has it. The
+    /// keyboard stays where it is.
+    pub(super) fn point_at(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_rows(window, cx, |rows, cx| rows.open_above(path, cx));
+        self.coming = Some(path.into());
+        self.look_for_row(window, cx);
+    }
+
+    pub(super) fn look_for_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = &self.coming else { return };
+        let there = self.list.0.update(cx, |list, cx| {
+            let Some(at) = list.delegate().place(path) else { return false };
+            list.set_selected_index(Some(at), window, cx);
+            list.scroll_to_item(at, ScrollStrategy::Nearest, window, cx);
+            true
         });
+        if there {
+            self.coming = None;
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

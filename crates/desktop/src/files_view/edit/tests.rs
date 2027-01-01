@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-fn folder(name: &str) -> PathBuf {
+pub(in crate::files_view) fn folder(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("agentmind-edit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("shop")).unwrap();
@@ -383,7 +383,7 @@ fn edit_in_the_menu_of_another_file_opens_it_and_begins(cx: &mut TestAppContext)
 }
 
 /// The page with the file open, in a window with the dialog layer and the keys of the app.
-fn page_in_a_window<'a>(
+pub(in crate::files_view) fn page_in_a_window<'a>(
     root: &std::path::Path,
     cx: &'a mut TestAppContext,
 ) -> (Entity<FilesView>, &'a mut VisualTestContext) {
@@ -412,7 +412,7 @@ fn page_in_a_window<'a>(
     (files, cx)
 }
 
-fn drawn(cx: &mut VisualTestContext) {
+pub(in crate::files_view) fn drawn(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(1));

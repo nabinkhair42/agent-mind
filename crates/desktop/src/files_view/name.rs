@@ -72,17 +72,15 @@ impl FilesView {
             _ => {}
         });
         let naming = Naming { what: what.clone(), input: input.clone(), why: None, saving: false, _watch: watch };
-        self.list.0.update(cx, |list, cx| {
-            let rows = list.delegate_mut();
+        self.change_rows(window, cx, |rows, cx| {
             rows.name(Some(naming));
+            if let What::New { within, .. } = &what
+                && !within.is_empty()
+            {
+                rows.open_row(within);
+            }
             rows.fill(cx).detach();
-            cx.notify();
         });
-        if let What::New { within, .. } = &what
-            && !within.is_empty()
-        {
-            self.open_row(within, cx);
-        }
         self.scroll_to_field(window, cx);
         input.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -192,7 +190,7 @@ impl FilesView {
         }
         self.leave_name(window, cx);
         self.refresh(window, cx);
-        self.mark(&path, window, cx);
+        self.point_at(&path, window, cx);
         // The person can write in a new file at once. A new folder has nothing to show.
         if matches!(what, What::New { folder: false, .. }) {
             self.edit_path(path, window, cx);
@@ -253,6 +251,7 @@ impl Rows {
         let rows = list.delegate_mut();
         rows.name(None);
         rows.fill(cx).detach();
+        Self::choose_again(list, window, cx);
         list.focus(window, cx);
         cx.notify();
         true
