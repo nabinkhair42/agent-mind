@@ -268,7 +268,7 @@ fn differs(editor: &Entity<EditorState>, base: &str, cx: &App) -> bool {
 }
 
 /// Asks before changes are left: with Escape, when the window closes, and before quitting. `done` runs after they were
-/// saved or the person let them go, and at once without any.
+/// saved or the person let them go, and without any after the caller's update: it often updates the caller again.
 pub fn ask(
     editing: Vec<Entity<Editing>>,
     window: &mut Window,
@@ -276,7 +276,7 @@ pub fn ask(
     done: impl Fn(&mut Window, &mut App) + 'static,
 ) {
     if editing.is_empty() {
-        return done(window, cx);
+        return window.defer(cx, done);
     }
     let names: Vec<String> = editing.iter().map(|one| one.read(cx).path.clone()).collect();
     let title = match &names[..] {
@@ -327,14 +327,15 @@ pub fn save_all(editing: Vec<Entity<Editing>>, cx: &mut App) -> Task<bool> {
 pub fn guard_window(window: &mut Window, cx: &mut App) {
     window.on_window_should_close(cx, |window, cx| {
         let unsaved = unsaved(cx);
-        let none = unsaved.is_empty();
-        ask(unsaved, window, cx, move |window, cx| {
+        if unsaved.is_empty() {
             cx.set_global(Edits::default());
-            if !none {
-                window.remove_window();
-            }
+            return true;
+        }
+        ask(unsaved, window, cx, |window, cx| {
+            cx.set_global(Edits::default());
+            window.remove_window();
         });
-        none
+        false
     });
 }
 

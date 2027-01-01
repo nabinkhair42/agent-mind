@@ -381,3 +381,83 @@ fn edit_in_the_menu_of_another_file_opens_it_and_begins(cx: &mut TestAppContext)
     });
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
+
+/// The page with the file open, in a window with the dialog layer and the keys of the app.
+fn page_in_a_window<'a>(
+    root: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<FilesView>, &'a mut VisualTestContext) {
+    let shared = made_up(root, cx);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        bind_keys(cx);
+        cx.bind_keys([KeyBinding::new("escape", StopEditing, Some("Editing"))]);
+    });
+    let files = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let put = files.clone();
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let rich = Rich::new(cx);
+        let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+        let page = cx.new(|cx| FilesView::new(shared, talk, window, cx));
+        *put.borrow_mut() = Some(page.clone());
+        gpui_kit::component::Root::new(page, window, cx)
+    });
+    let files = files.borrow_mut().take().unwrap();
+    files.update_in(cx, |files, window, cx| {
+        files.width = px(600.); // It is measured with the next frame, which never comes in a test.
+        files.show(Some(Root::Here(root.join("shop"))), "session:a", window, cx);
+        files.open("notes.txt".into(), None, window, cx);
+    });
+    drawn(cx);
+    (files, cx)
+}
+
+fn drawn(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+}
+
+fn press(key: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.press(key, cx));
+    drawn(cx);
+}
+
+fn begins_with_e(files: &Entity<FilesView>, cx: &mut VisualTestContext) -> Entity<Editing> {
+    files.update_in(cx, |files, window, cx| files.focus_handle(cx).focus(window, cx));
+    press("e", cx);
+    files.read_with(cx, |files, cx| files.editor(cx).cloned()).expect("E begins")
+}
+
+#[gpui_kit::test]
+fn escape_and_stop_editing_leave_without_a_question_when_nothing_waits(cx: &mut TestAppContext) {
+    let root = folder("leave");
+    let (files, cx) = page_in_a_window(&root, cx);
+    let gone = |cx: &mut VisualTestContext| {
+        assert!(files.read_with(cx, |files, cx| files.editor(cx).is_none()));
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    };
+    begins_with_e(&files, cx);
+    press("escape", cx);
+    gone(cx);
+    begins_with_e(&files, cx);
+    cx.update(|window, cx| window.click("stop-editing", cx));
+    drawn(cx);
+    gone(cx);
+
+    let editing = begins_with_e(&files, cx);
+    typed(&editing, "mine\n", cx);
+    press(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, cx);
+    assert_eq!(std::fs::read_to_string(root.join("shop/notes.txt")).unwrap(), "mine\n");
+    press("escape", cx);
+    gone(cx);
+    let editing = begins_with_e(&files, cx);
+    typed(&editing, "again\n", cx);
+    press(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, cx);
+    cx.update(|window, cx| window.click("stop-editing", cx));
+    drawn(cx);
+    gone(cx);
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
