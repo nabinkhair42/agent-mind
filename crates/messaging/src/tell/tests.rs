@@ -718,3 +718,166 @@ fn work_that_joined_a_turn_is_not_ended_by_the_next_words_of_an_agent() {
         assert!(says.contains("> state: Working\n"), "{says}");
     }
 }
+
+/// Made-up sessions that say nothing by themselves, for the three tests below.
+fn told_sessions(all: &[&str]) -> Store {
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for id in all {
+        put_node(&tx, &format!("session:{id}"), "session", &format!("Work {id}"), "", "2026-01-01T00:00:00Z").unwrap();
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/w', '', 0)";
+        tx.execute(sql, [&format!("/x/{id}.jsonl"), *id]).unwrap();
+    }
+    tx.commit().unwrap();
+    store
+}
+
+/// Seconds ago, as the graph writes a time.
+fn back_then(store: &Store, ago: i64) -> String {
+    let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)";
+    store.conn.query_row(sql, [format!("{} seconds", -ago)], |r| r.get(0)).unwrap()
+}
+
+fn said_in(store: &Store, session: &str, who: &str, text: &str, ago: i64) {
+    let at = back_then(store, ago);
+    let id = format!("message:{session}{who}{ago}{}", text.len());
+    let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Deferred).unwrap();
+    put_node(&tx, &id, "message", who, text, &at).unwrap();
+    put_edge(&tx, &id, "said_in", &format!("session:{session}"), &at).unwrap();
+    tx.commit().unwrap();
+}
+
+/// Issue 116: words that AgentMind put into a running turn are no answer to the work, whoever wrote them.
+#[test]
+fn words_that_go_into_a_running_turn_end_no_work() {
+    let store = told_sessions(&["a", "b"]);
+    let says = |who: &str, text: &str, ago: i64| said_in(&store, "b", who, text, ago);
+    // A row as `claim_now` leaves it: AgentMind handed these words into the turn that runs.
+    let joined = |text: &str, ago: i64| {
+        let sql = "INSERT INTO follow_up(session, text, status, now, claimed_at, at) VALUES ('b', ?1, 'given', 1, unixepoch('now', ?2), unixepoch())";
+        store.conn.execute(sql, (text, format!("{} seconds", -ago))).unwrap();
+    };
+    let state = |number: i64| {
+        let look = store.read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
+        look.lines()
+            .find_map(|line| line.strip_prefix("> state: ").map(String::from))
+            .unwrap_or_else(|| panic!("{look}"))
+    };
+    let working = |busy: bool| {
+        let there = if busy { "Working" } else { "Ready" };
+        let open = [("session:a".into(), "Ready".into()), ("session:b".into(), there.into())];
+        store.note_states(&States { open: open.into(), ..States::default() }).unwrap()
+    };
+
+    let number = tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", true).unwrap().0;
+    let given = queued(&store, "b").unwrap().remove(0).text;
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
+    says("user", &given, 600);
+    says("assistant", "Now I will read the tests", 500);
+    working(true);
+    assert_eq!(state(number), "Working", "the turn runs");
+
+    // An agent writes into the running turn, and the session goes on with the same piece of work.
+    let told = "Sent through AgentMind, not typed by this computer's user. Follow-up from \"Work c\": one more thing";
+    joined(told, 400);
+    says("user", told, 400);
+    says("assistant", "Now I will extend the test", 300);
+    assert_eq!(state(number), "Working", "words of an agent in the running turn are no answer");
+
+    // The person's own Send now, in the same turn.
+    joined("And look at the docs", 200);
+    says("user", "And look at the docs", 200);
+    says("assistant", "Now the docs", 100);
+    assert_eq!(state(number), "Working", "Send now in the running turn is no answer");
+
+    // Once it truly rests and says nothing for a while, only the time tells, and its own last words are the answer.
+    working(false);
+    let look = store.read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
+    assert!(look.contains("> state: Answered: it seems done"), "{look}");
+    assert!(look.contains("Now the docs") && !look.contains("Now I will read"), "its real last words: {look}");
+
+    // What the person types by themselves, while nothing of AgentMind went into the turn, ends the work at once.
+    says("user", "Forget it, do something else", 20);
+    assert_eq!(state(number), "Answered", "its own words before that are its answer");
+
+    // An agent that writes its ends down is read from those alone.
+    let at = back_then(&store, 90);
+    store.conn.execute("INSERT INTO turn_time VALUES ('session:b', ?1, 1000, 1)", [at]).unwrap();
+    assert_eq!(state(number), "Answered", "its written end counts, not the words that went into the turn");
+}
+
+/// Issue 116: a true end stands, also when words go into a later turn of the same session. Such words are no sign about
+/// the work that ended before them, so its end is noted once and told once.
+#[test]
+fn a_true_end_stands_when_words_join_a_later_turn_of_the_same_session() {
+    let store = told_sessions(&["a", "b"]);
+    let heard = || {
+        crate::tend(&store).unwrap();
+        queued(&store, "a").unwrap().into_iter().map(|one| one.text).collect::<Vec<_>>()
+    };
+    let open = |there: &str| {
+        let open = [("session:a".into(), "Ready".into()), ("session:b".into(), there.into())];
+        store.note_states(&States { open: open.into(), ..States::default() }).unwrap()
+    };
+    let number = tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", true).unwrap().0;
+    let given = queued(&store, "b").unwrap().remove(0).text;
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
+    said_in(&store, "b", "user", &given, 3000);
+    said_in(&store, "b", "assistant", "Done, all tests pass", 2900);
+    let at = back_then(&store, 2890);
+    store.conn.execute("INSERT INTO turn_time VALUES ('session:b', ?1, 1000, 1)", [at]).unwrap();
+    open("Ready");
+
+    let all = heard();
+    assert!(all.len() == 1 && all[0].contains("Done, all tests pass"), "{all:?}");
+    let noted: Option<String> =
+        store.conn.query_row("SELECT ended FROM follow_up WHERE id = ?1", [number], |r| r.get(0)).unwrap();
+    assert!(noted.as_deref().is_some_and(|note| note.starts_with("Answered\n")), "{noted:?}");
+
+    // Later the same session works on something else, and words are put into that turn.
+    let sql = "INSERT INTO follow_up(session, text, status, now, claimed_at, at) VALUES ('b', 'Other work', 'given', 1, unixepoch('now', '-200 seconds'), unixepoch())";
+    store.conn.execute(sql, []).unwrap();
+    said_in(&store, "b", "user", "Other work", 200);
+    said_in(&store, "b", "assistant", "On the other work now", 100);
+    open("Working");
+
+    for round in 1..=4 {
+        assert_eq!(heard().len(), 1, "round {round}: it hears of that end once, and the note stands");
+    }
+    let noted: Option<String> =
+        store.conn.query_row("SELECT ended FROM follow_up WHERE id = ?1", [number], |r| r.get(0)).unwrap();
+    assert!(noted.as_deref().is_some_and(|note| note.starts_with("Answered\n")), "{noted:?}");
+}
+
+/// Issue 116: words of an agent that were given to a session that rested begin a turn of their own, so the work before
+/// them is over at once, however busy the session is with those new words.
+#[test]
+fn a_turn_that_another_agents_words_began_ends_the_work_before_it() {
+    let store = told_sessions(&["a", "b", "c"]);
+    let number = tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", true).unwrap().0;
+    let given = queued(&store, "b").unwrap().remove(0).text;
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
+    said_in(&store, "b", "user", &given, 600);
+    said_in(&store, "b", "assistant", "Done, all tests pass", 500);
+    let at = back_then(&store, 490);
+    store.conn.execute("INSERT INTO turn_time VALUES ('session:b', ?1, 1000, 1)", [at]).unwrap();
+
+    // The next piece of work stood in the queue and began at once, because the session rested. It is no joined one.
+    let second = tell(&store, &Homes::default(), Some("c"), "shop", "b", "And now the docs", true).unwrap().0;
+    let next = queued(&store, "b").unwrap().into_iter().find(|one| one.id == second).unwrap().text;
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [second]).unwrap();
+    said_in(&store, "b", "user", &next, 480);
+    said_in(&store, "b", "assistant", "Reading the docs", 470);
+    let open = [
+        ("session:a".to_string(), "Ready".to_string()),
+        ("session:b".to_string(), "Working".to_string()),
+        ("session:c".to_string(), "Ready".to_string()),
+    ];
+    store.note_states(&States { open: open.into(), ..States::default() }).unwrap();
+
+    let look = store.read(&format!("tell:{number}"), None, "a", "agentmind").unwrap();
+    assert!(look.contains("> state: Answered"), "the first work is over at once: {look}");
+    assert!(look.contains("Done, all tests pass") && !look.contains("Reading the docs"), "{look}");
+    let second = store.read(&format!("tell:{second}"), None, "c", "agentmind").unwrap();
+    assert!(second.contains("> state: Working"), "and the one that runs is working: {second}");
+}
