@@ -9,7 +9,7 @@ use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
 use gpui_kit::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub struct AgentMenu {
@@ -25,6 +25,8 @@ pub struct AgentMenu {
     chosen: Option<(String, Agent, Mode)>,
     /// The box of the task, which gets the keyboard when a menu closes.
     back: FocusHandle,
+    /// Devices and agents, as in `account_key`, whose account the person chose for this task.
+    took: HashSet<String>,
 }
 
 type Key = (String, &'static str, Option<String>);
@@ -45,6 +47,7 @@ impl AgentMenu {
             modes: cx.new(Opener::new),
             chosen: None,
             back,
+            took: HashSet::new(),
         };
         this.read(cx);
         this
@@ -136,16 +139,36 @@ impl AgentMenu {
     }
 
     pub fn login(&self) -> Option<Login> {
-        self.shared.last_account(&self.computer, self.agent)
+        self.takes(self.agent).0
+    }
+
+    /// The one chosen last, or one with more left when that has less than a tenth and the person did not choose it for this
+    /// task, with why. Never by itself for a running session (`docs/adr/0029`): nothing starts before Enter.
+    fn takes(&self, agent: Agent) -> (Option<Login>, Option<String>) {
+        let last = self.shared.last_account(&self.computer, agent);
+        if self.took.contains(&account_key(&self.computer, agent)) || self.logins(agent).is_empty() {
+            return (last, None);
+        }
+        let id = last.as_ref().and_then(|login| login.id.as_deref());
+        match self.shared.backend.instead_on(&self.computer, agent, id) {
+            Some((why, login)) => (Some(login).filter(|login| login.id.is_some()), Some(why)),
+            None => (last, None),
+        }
+    }
+
+    /// For the quiet line below the box.
+    pub fn instead(&self) -> Option<String> {
+        self.takes(self.agent).1
     }
 
     fn pick_account(&mut self, account: Option<String>, cx: &mut Context<Self>) {
         {
             let (mut last, agent) = (self.shared.last.borrow_mut(), account_key(&self.computer, self.agent));
             match account {
-                Some(id) => last.accounts.insert(agent, id),
+                Some(id) => last.accounts.insert(agent.clone(), id),
                 None => last.accounts.remove(&agent),
             };
+            self.took.insert(agent);
         }
         self.read(cx);
         cx.emit(Chosen);
@@ -208,6 +231,7 @@ impl AgentMenu {
     /// The next task begins with the usual checks.
     pub fn started(&mut self, cx: &mut Context<Self>) {
         self.chosen = None;
+        self.took.clear();
         cx.notify();
     }
 
@@ -264,6 +288,10 @@ impl AgentMenu {
             .on_open_change(move |open, _, cx| {
                 if open {
                     view.update(cx, |this, cx| {
+                        // The account can have changed with what is known of its limits.
+                        if this.list().is_none() {
+                            this.read(cx);
+                        }
                         this.look(cx);
                         this.look_at_all(cx);
                     });
@@ -309,7 +337,7 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let about = cannot.or_else(|| menu.whose().map(|login| words::whose(&login).into()));
     let agents = menu.agents().into_iter().map(|each| {
         let logins = menu.logins(each);
-        let takes = menu.shared.last_account(&menu.computer, each).and_then(|login| login.id);
+        let takes = menu.takes(each).0.and_then(|login| login.id);
         let note = logins.iter().find(|other| other.login.id == takes).map(|other| other.login.name.clone().into());
         let beside = logins.into_iter().map(|Other { login, full }| {
             let (this, id) = (this.clone(), login.id.clone());

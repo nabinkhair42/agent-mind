@@ -71,6 +71,13 @@ impl App {
         self.by_room(computer, self.accounts_on(computer, agent), agent)
     }
 
+    /// What a new task on a device takes instead of the account chosen last, and why. Only looks at what is in memory.
+    pub fn instead_on(&self, computer: &str, agent: Agent, last: Option<&str>) -> Option<(String, Login)> {
+        let mut logins = self.accounts_on(computer, agent);
+        logins.retain(|login| !login.empty);
+        instead(logins, held(&self.left).get(computer).map_or(&[], |left| left), agent, last, live::now())
+    }
+
     fn by_room(&self, computer: &str, mut logins: Vec<Login>, agent: Agent) -> Vec<Other> {
         logins.retain(|login| !login.empty);
         by_room(logins, held(&self.left).get(computer).map_or(&[], |left| left), agent, live::now())
@@ -169,20 +176,45 @@ fn by_room(logins: Vec<Login>, left: &[Allowance], agent: Agent, now: i64) -> Ve
     let mut all: Vec<_> = logins
         .into_iter()
         .map(|login| {
-            let own = |left: &&Allowance| {
-                left.agent == agent && left.account.as_ref().is_some_and(|account| account.id == login.id)
-            };
-            let windows = left.iter().find(own).map(|left| &*left.windows);
-            let runs = |span: &&Span| span.minutes > 0 && span.until.as_ref().is_none_or(|(until, _)| *until > now);
-            let running = || windows.unwrap_or_default().iter().filter(runs);
-            let full = running().filter(|span| span.used >= Some(100)).filter_map(|span| span.until.clone()).max();
+            let room = room(left, agent, login.id.as_deref(), now);
+            let full = room.as_ref().and_then(|(full, _)| full.clone());
             // One that nobody knows anything about comes after those that surely have something left.
-            let used = windows.map_or(100, |_| running().filter_map(|span| span.used).max().unwrap_or(0));
+            let used = room.map_or(100, |(_, used)| used);
             (full.as_ref().map(|(until, _)| *until), used, Other { login, full: full.map(|(_, at)| at) })
         })
         .collect();
     all.sort_by_key(|(full, used, _)| (*full, *used));
     all.into_iter().map(|(.., other)| other).collect()
+}
+
+/// Of the account `id`, as in `Login::id`: until when it is full, and the most used in percent of its running limits. None
+/// where nothing is known.
+fn room(left: &[Allowance], agent: Agent, id: Option<&str>, now: i64) -> Option<(Option<(i64, String)>, i64)> {
+    let own = |left: &&Allowance| {
+        left.agent == agent && left.account.as_ref().is_some_and(|account| account.id.as_deref() == id)
+    };
+    let windows = &left.iter().find(own)?.windows;
+    let runs = |span: &&Span| span.minutes > 0 && span.until.as_ref().is_none_or(|(until, _)| *until > now);
+    let running = || windows.iter().filter(runs);
+    let full = running().filter(|span| span.used >= Some(100)).filter_map(|span| span.until.clone()).max();
+    Some((full, running().filter_map(|span| span.used).max().unwrap_or(0)))
+}
+
+/// The account that a new task takes instead of `last`, as in `Login::id`, when that has less than a tenth left and another
+/// has more, with the line that says why. Nothing where nothing is known.
+fn instead(
+    logins: Vec<Login>,
+    left: &[Allowance],
+    agent: Agent,
+    last: Option<&str>,
+    now: i64,
+) -> Option<(String, Login)> {
+    let left_of = |id: Option<&str>| room(left, agent, id, now).map(|(_, used)| 100 - used.min(100));
+    let had = left_of(last).filter(|had| *had < 10)?;
+    let was = logins.iter().find(|login| login.id.as_deref() == last)?.title().to_string();
+    let best = by_room(logins, left, agent, now).into_iter().next()?.login;
+    left_of(best.id.as_deref()).filter(|has| *has > had)?;
+    Some((format!("{was} has {had}% left, so {} is chosen", best.title()), best))
 }
 
 /// `limits` are sorted by agent and account, and `known` has the accounts of the same computer.
@@ -246,5 +278,26 @@ mod tests {
         let all: Vec<_> = all.iter().map(|other| (&*other.login.name, other.full.as_deref())).collect();
         let free = ["money", "anew", "half", "endless", "unknown"].map(|name| (name, None));
         assert_eq!(all, [&free[..], &[("soon", Some("1500")), ("later", Some("9000"))]].concat());
+    }
+
+    #[test]
+    fn a_new_task_leaves_an_account_with_less_than_a_tenth_left() {
+        let login =
+            |id: Option<&str>, name: &str| Login { id: id.map(Into::into), name: name.into(), ..Login::default() };
+        let has = |id: Option<&str>, name: &str, used: i64| Allowance {
+            agent: Agent::Codex,
+            account: Some(login(id, name)),
+            at: 0,
+            windows: vec![Span { minutes: 300, used: Some(used), until: Some((2000, "2000".into())) }],
+        };
+        let logins = vec![login(None, "Ana Lee"), login(Some("team"), "Acme team"), login(Some("spare"), "Spare")];
+        let left = [has(None, "Ana Lee", 96), has(Some("team"), "Acme team", 30), has(Some("spare"), "Spare", 91)];
+        let instead = |last, left: &[Allowance]| instead(logins.clone(), left, Agent::Codex, last, 1000);
+        let (why, login) = instead(None, &left).unwrap();
+        assert_eq!((&*why, login.id.as_deref()), ("Ana Lee has 4% left, so Acme team is chosen", Some("team")));
+        assert_eq!(instead(Some("team"), &left), None, "enough left");
+        assert_eq!(instead(Some("spare"), &left).unwrap().1.id.as_deref(), Some("team"));
+        assert_eq!(instead(None, &left[..1]), None, "nothing known of the others");
+        assert_eq!(instead(None, &[]), None, "nothing known");
     }
 }
