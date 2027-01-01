@@ -181,8 +181,14 @@ impl Main {
         let backend = shared.backend.clone();
         cx.background_spawn(async move { agentmind_desktop::settings::move_add_on(&backend) }).detach();
         let (backend, drafts) = (shared.backend.clone(), shared.drafts.clone());
+        if let Ok(folders) = Folders::find() {
+            files_view::edit::read_left(folders.data, cx);
+        }
         cx.on_app_quit(move |cx| {
             Drafts::save(&drafts);
+            if let Ok(folders) = Folders::find() {
+                files_view::edit::keep(&folders.data, cx);
+            }
             // Never while a follow-up is being sent.
             let stopped = backend.stop();
             updates.read(cx).install(stopped);

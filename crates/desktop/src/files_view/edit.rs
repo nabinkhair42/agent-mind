@@ -6,6 +6,7 @@ use super::read::{Body, Shown};
 use crate::theme;
 use crate::ui::StopEditing;
 use crate::ui::parts::{self, Tone, asking};
+use crate::ui::secret;
 use agentmind_desktop::app::{App as Backend, Edit, Saved, Stamp};
 use agentmind_desktop::files::Root;
 use gpui_kit::component::button::Button;
@@ -14,6 +15,7 @@ use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, R
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -336,6 +338,90 @@ pub fn quit(cx: &mut App) {
     let _ = window.update(cx, |_, window, cx| ask(unsaved, window, cx, |_, cx| cx.quit()));
 }
 
+/// What was typed and not saved when AgentMind ended without asking: from the Dock, with the system, or for a newer
+/// version. Only in its own folder and readable by the person alone, and never of a file with keys or covered values.
+const LEFT: &str = "unsaved-files.json";
+
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Left {
+    pub folder: PathBuf,
+    pub path: String,
+    pub text: String,
+}
+
+/// The texts that wait to be brought back, read once at the start, and the folder they are kept in.
+#[derive(Default)]
+struct Waiting(Vec<Left>, Option<PathBuf>);
+
+impl Global for Waiting {}
+
+/// At the end of AgentMind, which cannot wait for a question there. Only of this device: the text of another one would
+/// have to be written here.
+pub fn keep(data: &Path, cx: &App) {
+    let left: Vec<Left> = unsaved(cx)
+        .iter()
+        .map(|one| one.read(cx))
+        .filter(|one| !one.covered && !one.at.can_uncover(&one.path))
+        .filter_map(|one| {
+            let text = one.editor.read(cx).value().to_string();
+            if secret::any(&agentmind_desktop::app::hide(&text)) {
+                return None;
+            }
+            Some(Left { folder: one.at.folder()?.to_path_buf(), path: one.path.clone(), text })
+        })
+        .chain(cx.try_global::<Waiting>().map(|waiting| waiting.0.clone()).unwrap_or_default())
+        .collect();
+    write_left(data, &left);
+}
+
+fn write_left(data: &Path, left: &[Left]) {
+    let file = data.join(LEFT);
+    if left.is_empty() {
+        let _ = std::fs::remove_file(file);
+        return;
+    }
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let written = serde_json::to_vec(left).map_err(std::io::Error::other).and_then(|bytes| {
+        use std::io::Write as _;
+        open.open(&file)?.write_all(&bytes)
+    });
+    if let Err(e) = written {
+        eprintln!("agentmind: could not keep the unsaved text of files: {e}");
+    }
+}
+
+/// Once, at the start.
+pub fn read_left(data: PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let file = data.join(LEFT);
+        let read = cx.background_spawn(async move {
+            std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<Vec<Left>>(&bytes).ok())
+        });
+        let left = read.await.unwrap_or_default();
+        cx.update(|cx| cx.set_global(Waiting(left, Some(data))));
+    })
+    .detach();
+}
+
+fn waiting(at: &Root, path: &str, cx: &App) -> Option<Left> {
+    let folder = at.folder()?;
+    let waiting = cx.try_global::<Waiting>()?;
+    waiting.0.iter().find(|left| left.folder == folder && left.path == path).cloned()
+}
+
+/// Taken back or let go: it is no longer kept.
+fn done_with(left: &Left, cx: &mut App) {
+    let waiting = cx.default_global::<Waiting>();
+    waiting.0.retain(|one| one != left);
+    if let Some(data) = waiting.1.clone() {
+        let rest = waiting.0.clone();
+        cx.background_spawn(async move { write_left(&data, &rest) }).detach();
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -420,8 +506,13 @@ impl FilesView {
                 match begun {
                     Ok(_) => {
                         this.follow_edit(cx);
-                        if let Some(editing) = this.editor(cx) {
-                            editing.read(cx).editor.read(cx).focus_handle(cx).focus(window, cx);
+                        if let Some(editing) = this.editor(cx).cloned() {
+                            let editor = editing.read(cx).editor.clone();
+                            // Undo gives back what the file holds.
+                            if let Some(text) = this.bringing.take() {
+                                editor.update(cx, |editor, cx| editor.replace_all(text, window, cx));
+                            }
+                            editor.read(cx).focus_handle(cx).focus(window, cx);
                         }
                     }
                     Err(why) => this.refused = Some(why.into()),
@@ -460,6 +551,39 @@ impl FilesView {
         {
             editing.update(cx, |editing, cx| editing.look(window, cx));
         }
+    }
+
+    /// A line above a file whose unsaved text was kept when AgentMind ended without asking.
+    pub(super) fn left_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (Some(at), Some((path, _))) = (&self.at, &self.wanted) else { return None };
+        let left = waiting(at, path, cx).filter(|_| self.editing.is_none())?;
+        let back = left.clone();
+        let bring = parts::small(parts::quiet("bring-back", "Bring it back")).on_click(cx.listener(
+            move |this, _, window, cx| {
+                this.bringing = Some(back.text.clone());
+                done_with(&back, cx);
+                this.begin_edit(window, cx);
+            },
+        ));
+        let go = parts::small(parts::quiet("let-go", "Let it go")).on_click(cx.listener(move |_, _, _, cx| {
+            done_with(&left, cx);
+            cx.notify();
+        }));
+        let line = h_flex()
+            .id("left")
+            .role(Role::Status)
+            .flex_none()
+            .gap(theme::CLOSE)
+            .px(theme::NEAR)
+            .py(theme::TIGHT)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_size(theme::SMALL)
+            .text_color(cx.theme().muted_foreground)
+            .child(div().flex_1().min_w_0().child("What you typed here was not saved when AgentMind ended."))
+            .child(bring)
+            .child(go);
+        Some(line.into_any_element())
     }
 
     /// Beside the title: Edit, or while it is being changed Save and the way out.

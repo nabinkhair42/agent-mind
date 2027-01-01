@@ -324,3 +324,31 @@ fn what_was_typed_follows_a_rename_of_the_file_or_of_a_folder_above_it(cx: &mut 
     assert!(cx.update(|_, cx| find(&shop, "papers/notes.txt", cx)).is_some_and(|found| found == editing));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[gpui_kit::test]
+fn unsaved_text_is_kept_at_an_end_without_asking_but_never_one_with_a_key(cx: &mut TestAppContext) {
+    let root = folder("left");
+    let (editing, cx) = opened(&root, cx);
+    let data = root.join("data");
+    typed(&editing, "mine\n", cx);
+    cx.update(|_, cx| keep(&data, cx));
+    let left: Vec<Left> = serde_json::from_slice(&std::fs::read(data.join(LEFT)).unwrap()).unwrap();
+    assert_eq!(left, [Left { folder: root.join("shop"), path: "notes.txt".into(), text: "mine\n".into() }]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(data.join(LEFT)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    cx.update(|_, cx| read_left(data.clone(), cx));
+    cx.run_until_parked();
+    let shop = Root::Here(root.join("shop"));
+    let waits = cx.update(|_, cx| waiting(&shop, "notes.txt", cx)).unwrap();
+    cx.update(|_, cx| done_with(&waits, cx));
+    assert!(cx.update(|_, cx| waiting(&shop, "notes.txt", cx)).is_none());
+
+    // A made-up key of the shape that the filter knows.
+    typed(&editing, "AKIAABCDEFGHIJKLMNOP\n", cx);
+    cx.update(|_, cx| keep(&data, cx));
+    assert!(!data.join(LEFT).exists());
+    let _ = std::fs::remove_dir_all(root);
+}

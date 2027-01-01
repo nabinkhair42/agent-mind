@@ -76,6 +76,8 @@ pub struct FilesView {
     /// Why the file cannot be changed, after the person tried.
     refused: Option<SharedString>,
     beginning: Task<()>,
+    /// Kept text that comes into the editor once it is open.
+    bringing: Option<String>,
 }
 
 impl Focusable for FilesView {
@@ -132,6 +134,7 @@ impl FilesView {
             editing: None,
             refused: None,
             beginning: Task::ready(()),
+            bringing: None,
         }
     }
 
@@ -569,6 +572,7 @@ impl Render for FilesView {
             Some(shown) => file
                 .child(self.toolbar(shown, cx))
                 .children(refused)
+                .children(self.left_line(cx))
                 .child(div().flex_1().min_h_0().child(self.body(shown, player, window, cx))),
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),
             None => file,
