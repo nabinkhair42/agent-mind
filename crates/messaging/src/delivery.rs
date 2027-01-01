@@ -433,6 +433,9 @@ fn free(store: &Store, session: &LiveSession) -> Res<bool> {
 /// behind one that failed wait for the person, because the next one could fail the same way.
 pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
     change(store, session, |db| {
+        if status.ends_with(free::KEPT) && cut_off::asks_person(db, session, id)? {
+            return Ok(());
+        }
         let changed = db.execute(
             "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status IN ('sending', 'given') OR ?2 = 'sent')",
             params![id, status],

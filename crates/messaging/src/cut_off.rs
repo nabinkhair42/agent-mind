@@ -19,6 +19,10 @@ const TRIES: u32 = 3;
 const CUT: &str = "This was cut off when AgentMind ended.";
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";
 
+/// The person wrote into the turn in a mode without checks, and somebody else had begun it.
+const NOT_YOURS: &str = "You did not begin what was cut off here, and this session works without checks now, so only you can let it \
+go on. Send this again for that.";
+
 /// For an agent whose server is not ours.
 fn ended(agent: Agent) -> &'static str {
     match agent {
@@ -203,6 +207,18 @@ pub fn continues(db: &Connection, session: &str) -> rusqlite::Result<()> {
     db.execute(&sql, params![session, text, at]).map(drop)
 }
 
+/// For a "Continue" with the rights of another session, which one without checks does not take. Nobody would see it, so it
+/// becomes one of the person that failed. False for any other row.
+pub fn asks_person(db: &Connection, session: &str, id: i64) -> rusqlite::Result<bool> {
+    let sql = "UPDATE follow_up SET text = ?2, status = 'failed: ' || ?3, told = NULL, sender = NULL, led = NULL, named = NULL, mark = NULL, key = NULL
+               WHERE id = ?1 AND status = 'sending' AND mark LIKE '%continues'";
+    let asks = db.execute(sql, params![id, CONTINUE, NOT_YOURS])? > 0;
+    if asks {
+        turns::fails(db, session, NOT_YOURS)?;
+    }
+    Ok(asks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +280,18 @@ mod tests {
         let starts =
             format!("SELECT {} FROM follow_up WHERE session = 'heard' AND status = 'waiting'", crate::queue::STARTS);
         assert!(store.conn.query_row(&starts, [], |r| r.get::<_, bool>(0)).unwrap(), "and it starts again for it");
+
+        // Where the session works without checks by now, only the person can say that it goes on.
+        row("free", 200, tell);
+        says("free", &theirs, 201);
+        continues(&store.conn, "free").unwrap();
+        let next = claim(&store, "free").unwrap().unwrap();
+        set_status(&store, "free", next.id, &format!("failed: {}", crate::KEPT)).unwrap();
+        let shown = crate::queued(&store, "free").unwrap().pop().unwrap();
+        assert!(shown.text == CONTINUE && !shown.theirs, "it stands on the page: {}", shown.text);
+        assert_eq!(shown.status, format!("failed: {NOT_YOURS}"));
+        crate::send_again(&store, "free", shown.id).unwrap();
+        assert!(claim(&store, "free").unwrap().unwrap().by_person());
 
         // Words in a running turn begin none, whoever wrote them.
         says("mine", "Do it", 100);
