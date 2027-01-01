@@ -157,7 +157,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         });
         cx.run_until_parked();
         cx.update(|window, _| {
-            assert!(["send", "add", "mode"].into_iter().all(|control| window.find_all(control).is_empty()));
+            assert!(["send", "mode"].into_iter().all(|control| window.find_all(control).is_empty()));
             window.find_all("open-in").len()
         })
     };
@@ -633,5 +633,32 @@ fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut 
     let notice = composer.read_with(cx, |composer, _| composer.unusable().unwrap());
     assert_eq!(notice.short, "GPT 5 is not offered now");
     assert_eq!((other.agent, other.account), (Agent::Codex, Some(team)), "the account of the last new task");
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn the_model_keeps_its_place_when_another_agent_is_chosen(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-place-{}", std::process::id()));
+    let session = Session {
+        agent: Some(Agent::Codex),
+        folder: Some("/none/shop".into()),
+        blocked: Some(Blocked::UpdateCodex.to_string()),
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session, cx);
+    composer.update(cx, |composer, _| composer.shared.starters.borrow_mut().push(Agent::Claude));
+    let left = |cx: &mut VisualTestContext| {
+        composer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("Model")[0].bounds().left())
+    };
+    assert!(composer.read_with(cx, |composer, _| !composer.open()));
+    let before = left(cx);
+    composer.update(cx, |composer, cx| {
+        composer.switch_agent(Agent::Claude, cx);
+        composer.asking_other = Task::ready(());
+        assert!(composer.open());
+    });
+    assert_eq!(left(cx), before);
     let _ = std::fs::remove_dir_all(data);
 }

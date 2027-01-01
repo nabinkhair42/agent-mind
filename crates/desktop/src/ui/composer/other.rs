@@ -293,11 +293,8 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let several = session.agent.is_some_and(|agent| composer.shared.backend.accounts_for(&session.id, agent).len() > 1);
     let removed = several && session.account.is_none();
     let own = words::agent(session.agent).unwrap_or("Its own agent");
-    let own = Item {
-        // Of an account that was removed nobody knows whose it was.
-        about: session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
-        ..row(other.is_none(), own.into(), icons::agent(session.agent), Box::new(|this, cx| this.take_other(None, cx)))
-    };
+    let own =
+        row(other.is_none(), own.into(), icons::agent(session.agent), Box::new(|this, cx| this.take_other(None, cx)));
     let accounts = accounts.into_iter().map(|Other { login, full }| {
         let now = other.as_ref().is_some_and(|other| composer.is_own(other) && other.account == login.id);
         let (name, id) = (login.full().into(), login.id);
@@ -307,18 +304,24 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
             ..row(now, name, IconName::User.into(), Box::new(turn))
         }
     });
+    let login = match &other {
+        Some(other) => whose(other.agent, other.account.as_deref()),
+        // Of an account that was removed nobody knows whose it was.
+        None => session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
+    };
     let agents = others.iter().map(|agent| {
         let (agent, chosen) = (*agent, other.as_ref().filter(|other| other.agent == *agent));
         let name = words::agent(Some(agent)).unwrap_or_default().into();
         let turn = move |this: &mut Composer, cx: &mut Context<Composer>| this.switch_agent(agent, cx);
-        let about = chosen.and_then(|other| whose(agent, other.account.as_deref()));
-        Item { about, ..row(chosen.is_some(), name, icons::agent(Some(agent)), Box::new(turn)) }
+        row(chosen.is_some(), name, icons::agent(Some(agent)), Box::new(turn))
     });
     let mut rows: Vec<Row> = std::iter::once(own).chain(accounts).chain(agents).map(Row::Item).collect();
     if rows.len() == 1 {
         rows.clear()
     } else {
-        rows.push(Row::Rule)
+        rows.push(Row::Below);
+        // Not beside the name of the agent: it comes late, and would push the rows below it.
+        rows.extend(login.map(Row::Line));
     }
     let this = this.clone();
     let list = |list: Option<&Reply<Vec<Model>>>, picked: &Picked, pick: model_menu::Pick| match list {
@@ -358,7 +361,7 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         }
     });
     // An agent that chooses its model itself has none to list.
-    rows.pop_if(|last| matches!(last, Row::Rule));
+    rows.pop_if(|last| matches!(last, Row::Rule | Row::Below));
     rows
 }
 

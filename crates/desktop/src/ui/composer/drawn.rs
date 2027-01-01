@@ -490,13 +490,14 @@ impl Render for Composer {
         let held = held.map(|held| if credit { Notice { short: String::new(), ..held } } else { held });
         let question = question.or_else(|| self.blocked_card(&now.session, cx));
         let tray = self.tray(question, held, told, window, cx);
-        let add = open.then(|| chooser::add_button(&self.chooser, true, cx));
+        // Also where it adds nothing: whether the next agent takes text is known only later, and then the others would move.
+        let add = chooser::add_button(&self.chooser, open, cx);
         let receiver = h_flex()
             .flex_1()
             .min_w_0()
             .overflow_hidden()
             // The icon of the model's button stands where that of the words does, and its left edge is not cut off.
-            .when(open, |d| d.ml(-theme::CLOSE))
+            .ml(-theme::CLOSE)
             .pl(theme::CLOSE)
             .gap(theme::APART)
             .text_size(theme::SMALL)
@@ -524,7 +525,7 @@ impl Render for Composer {
             // The same height without its buttons.
             .min_h(theme::SEND + theme::ROW_SIDE)
             .gap(theme::CLOSE)
-            .children(add)
+            .child(add)
             .child(receiver)
             .children(usage)
             .children(cancel)

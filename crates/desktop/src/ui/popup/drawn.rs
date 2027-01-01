@@ -11,23 +11,34 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::ops::Range;
 
 #[derive(Clone, Copy)]
 struct List {
     level: usize,
+    /// The number of its first row: the rows of a menu can stand in two lists.
+    from: usize,
     /// The light is known to stand behind the lit one.
     lamp: bool,
 }
 
 impl Menu {
     /// Also says whether the lit row is known to stand there. The light is always the first child of the list.
-    fn lamp(&self, level: usize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> (Div, bool) {
+    fn lamp(
+        &self,
+        level: usize,
+        rows: Range<usize>,
+        scroll: &ScrollHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, bool) {
         let lamp = div().absolute();
-        let Some((ix, row)) = self.lit[level].and_then(|ix| Some((ix, scroll.bounds_for_item(ix + 1)?))) else {
+        let lit = self.lit[level].filter(|ix| rows.contains(ix));
+        let Some((ix, row)) = lit.and_then(|ix| Some((ix, scroll.bounds_for_item(ix - rows.start + 1)?))) else {
             return (lamp, false);
         };
         // Another list begins with a light of its own.
-        let id = format!("{}-{:?}", cx.entity_id(), &self.lit[..level]);
+        let id = format!("{}-{:?}-{}", cx.entity_id(), &self.lit[..level], rows.start);
         let slow = |what: &str, to: Pixels, window: &mut Window, cx: &mut App| {
             px(transition(
                 SharedString::from(format!("{what}-{id}")),
@@ -45,7 +56,7 @@ impl Menu {
 
     fn row(
         &self,
-        List { level, lamp }: List,
+        List { level, lamp, .. }: List,
         ix: usize,
         row: &Row,
         window: &mut Window,
@@ -55,7 +66,9 @@ impl Menu {
         let quiet = theme.muted_foreground;
         let item = match row {
             Row::Item(item) => item,
-            Row::Rule => return div().h(px(1.)).my(theme::TIGHT).flex_none().bg(theme.border).into_any_element(),
+            Row::Rule | Row::Below => {
+                return div().h(px(1.)).my(theme::TIGHT).flex_none().bg(theme.border).into_any_element();
+            }
             Row::Soon(words) => {
                 let words = div().text_size(theme::SMALL).text_color(quiet).child(words.clone());
                 return h_flex()
@@ -175,18 +188,30 @@ impl Menu {
     fn panel(&self, level: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.level(level).to_vec();
         let scroll = self.scrolls.get(level).cloned().unwrap_or_default();
-        let high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
-        let (lamp, known) = self.lamp(level, &scroll, window, cx);
-        let list = List { level, lamp: known };
+        let most_high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
+        let above = self.above(level);
         let found = self.found(level, cx);
         // A row that does not fit leaves an empty one, so that every other keeps its number.
-        let draw = |(ix, row)| match found.binary_search(&ix) {
-            Ok(_) => self.row(list, ix, row, window, cx),
-            Err(_) => div().into_any_element(),
+        let mut part = |within: Range<usize>, scroll: &ScrollHandle| {
+            let (lamp, known) = self.lamp(level, within.clone(), scroll, window, cx);
+            let list = List { level, from: within.start, lamp: known };
+            let draw = |(ix, row)| match found.binary_search(&(ix + list.from)) {
+                Ok(_) => self.row(list, ix + list.from, row, window, cx),
+                Err(_) => div().into_any_element(),
+            };
+            std::iter::once(lamp.into_any_element())
+                .chain(rows[within].iter().enumerate().map(draw))
+                .collect::<Vec<AnyElement>>()
         };
-        let drawn: Vec<AnyElement> = rows.iter().enumerate().map(draw).collect();
+        // Its rule is the last one, and stands outside of the list.
+        let still = (above > 0).then(|| {
+            let rows = part(0..above - 1, &self.still);
+            (v_flex().id("still").p(theme::TIGHT).track_scroll(&self.still).children(rows), above - 1)
+        });
+        let drawn = part(above..rows.len(), &scroll);
         let field = self.field.as_ref().filter(|field| field.path[..] == self.lit[..level]);
         let [least, most] = match (level, field) {
+            (0, _) if above > 0 => [theme::MENU; 2],
             (0, _) => self.wide,
             (_, Some(_)) => [theme::MENU; 2],
             _ => [theme::STRENGTHS_MENU, theme::MENU],
@@ -209,14 +234,21 @@ impl Menu {
         let list = v_flex()
             .id(("choices", level))
             .p(theme::TIGHT)
-            .max_h(high)
-            .min_h(least_high)
+            .map(|d| match &still {
+                Some((_, rows)) => {
+                    let line = theme::NAV_ROW + px(2.);
+                    let least = line * 4. + theme::TIGHT * 2.;
+                    let most = (most_high - line * *rows as f32).max(least);
+                    d.min_h(least).max_h(most).when(least_high > px(0.), |d| d.h(least_high))
+                }
+                None => d.max_h(most_high).min_h(least_high),
+            })
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .child(lamp)
             .children(drawn)
             .children(none);
-        let list = v_flex().children(field).child(
+        let still = still.map(|(list, _)| list.border_b_1().border_color(cx.theme().border));
+        let list = v_flex().children(still).children(field).child(
             div()
                 .relative()
                 .child(list)

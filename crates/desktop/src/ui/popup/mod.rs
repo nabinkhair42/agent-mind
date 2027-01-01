@@ -35,6 +35,9 @@ pub enum Row {
     /// Such words while something is looked for.
     Soon(SharedString),
     Rule,
+    /// A rule, and what stands below it in the first menu changes while that is open. So it keeps the height that it opened
+    /// with and scrolls by itself, and nothing above it moves.
+    Below,
 }
 
 #[derive(Clone, Default)]
@@ -107,6 +110,8 @@ pub struct Menu {
     lit: Vec<Option<usize>>,
     panels: Vec<Bounds<Pixels>>,
     scrolls: Vec<ScrollHandle>,
+    /// Where the rows before `Row::Below` stand. They never scroll.
+    still: ScrollHandle,
     /// The least height of the first one: while something is looked for, no row moves away from the pointer.
     high: Pixels,
     focus: FocusHandle,
@@ -145,6 +150,7 @@ impl Menu {
                 lit: vec![first],
                 panels: Vec::new(),
                 scrolls: Vec::new(),
+                still: ScrollHandle::new(),
                 high: px(0.),
                 focus: cx.focus_handle(),
                 trail: VecDeque::new(),
@@ -161,6 +167,12 @@ impl Menu {
         self.lit[..level]
             .iter()
             .fold(&self.rows, |rows, lit| lit.and_then(|ix| rows.get(ix)?.item()).map_or(rows, |item| &item.beside))
+    }
+
+    /// Which rows of a menu stand still above the others.
+    fn above(&self, level: usize) -> usize {
+        let below = self.rows.iter().position(|row| matches!(row, Row::Below));
+        below.filter(|_| level == 0).map_or(0, |ix| ix + 1)
     }
 
     fn item(&self, level: usize) -> Option<&Item> {
@@ -233,12 +245,14 @@ impl Menu {
         };
         let before = names(self);
         let soon = rows.iter().any(|row| matches!(row, Row::Soon(_)));
-        self.high = if soon {
-            self.scrolls.first().map_or(self.high, |list| self.high.max(list.bounds().size.height))
-        } else {
-            px(0.)
-        };
+        let drawn = self.scrolls.first().map_or(px(0.), |list| list.bounds().size.height);
         self.rows = rows;
+        self.high = match self.above(0) {
+            0 if soon => self.high.max(drawn),
+            0 => px(0.),
+            _ if self.high > px(0.) => self.high,
+            _ => drawn,
+        };
         if names(self) != before {
             (self.lit, self.later) = (vec![None], Task::ready(()));
         }
@@ -303,7 +317,7 @@ impl Menu {
         };
         if let Some(ix) = items.get(next) {
             self.light(level, Some(*ix), false, cx);
-            if let Some(scroll) = self.scrolls.get(level) {
+            if let Some((scroll, ix)) = self.scrolls.get(level).zip(ix.checked_sub(self.above(level))) {
                 scroll.scroll_to_item(ix + 1);
             }
         }
