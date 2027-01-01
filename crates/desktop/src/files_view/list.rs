@@ -309,6 +309,8 @@ impl ListDelegate for Rows {
             return Some(item.px_0().child(self.field(cx)?));
         }
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
+        // While a menu stands open, the name of the row below the pointer would lie over its rows.
+        let shut = place(cx).read(cx).is_open();
         let ((within, name), theme) = (node.parts(), cx.theme());
         let label = SharedString::from(node.path.clone());
         let quiet = theme.muted_foreground;
@@ -323,7 +325,7 @@ impl ListDelegate for Rows {
         }
         let content = h_flex()
             .id("file")
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .when(!shut, |d| d.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)))
             .w_full()
             .min_w_0()
             .gap(theme::CLOSE)
