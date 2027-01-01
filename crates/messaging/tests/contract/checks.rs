@@ -64,7 +64,7 @@ fn send_it_now(lab: &mut Lab) -> Is {
         return Err(Not::Able(facts::waits_for_turn(lab.agent).unwrap_or_default().into()));
     }
     let id = lab.asks("Also this", &plain())?;
-    send_now(&lab.store, &lab.session, id)?;
+    send_now(&lab.store, &lab.homes, &lab.session, id)?;
     lab.until("it waits for the turn", |lab, _| (lab.last() == "sent").then_some(()))?;
     right(lab.live().is_some_and(|live| live.busy == Some(true)), "the turn ended")
 }

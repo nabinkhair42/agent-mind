@@ -604,7 +604,9 @@ impl Handler for Here {
 
     fn send_now(&self, queued: &str, sender: &Peer) -> Reply<()> {
         let id = queued.parse().map_err(|_| "it does not know this follow-up")?;
-        messaging::send_now_from(&held(&self.store), id, &sender.id).map_err(text)?;
+        // Its own connection, because the agent can be asked for its mode.
+        let store = Store::open(&self.folders.graph()).map_err(app::text)?;
+        messaging::send_now_from(&store, &self.folders.homes(), id, &sender.id).map_err(text)?;
         self.agents.wake();
         Ok(())
     }

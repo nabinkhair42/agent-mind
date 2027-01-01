@@ -8,7 +8,6 @@ use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::app::{Blocked, Followup, is_elsewhere, no_answer};
 use agentmind_desktop::graph::{Session, State};
-use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{pictures, queue, words};
 use gpui_kit::base::motion::{Transition, transition};
@@ -28,6 +27,8 @@ struct Row<'a> {
     open: bool,
     can_move: bool,
     lifted: bool,
+    /// It changes something, so the running turn does not take it.
+    starts: Option<Notice>,
     waits: String,
     says: String,
     /// Why the person here cannot change it, and whether it can be removed all the same.
@@ -44,8 +45,10 @@ impl Composer {
     fn row(&self, ix: usize) -> Row<'_> {
         let followup = &self.queue[ix];
         let (id, edited) = (followup.id, self.edited() == Some(followup.id));
+        let starts = self.goes_now(followup).and_then(Result::err);
         let waits = match &self.session {
             _ if edited => "Not sent while you edit it".to_string(),
+            _ if let Some(starts) = &starts => starts.whole.clone(),
             Some(session) => words::waits(followup, session, &self.today),
             None => String::new(),
         };
@@ -63,6 +66,7 @@ impl Composer {
                 && self.queue.iter().filter(|f| queue::movable(f)).count() > 1
                 && !self.is_busy(),
             lifted: self.lift.as_ref().is_some_and(|lift| lift.id == id),
+            starts,
             waits,
             says,
             fixed: words::fixed(followup),
@@ -320,11 +324,9 @@ impl Composer {
     }
 
     fn join(&self, followup: &Followup, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.session.as_ref().is_some_and(|s| keeper::can(s, Turn::Open).now.yes()) || !queue::joins(followup) {
-            return None;
-        }
+        self.goes_now(followup)?.ok()?;
         let id = followup.id;
-        let first = self.queue.iter().find(|f| queue::joins(f)).is_some_and(|f| f.id == id);
+        let first = self.queue.iter().find(|f| self.goes_now(f) == Some(Ok(()))).is_some_and(|f| f.id == id);
         let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id))
             .disabled(self.is_busy() && !self.runs(id));
         let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
@@ -360,6 +362,11 @@ impl Composer {
         };
         let icon = self.mark(&row, cx);
         let words = self.words(&row, format!("{} of {count}", ix + 1), cx);
+        // What the person can do about it goes before.
+        let held = match &row.starts {
+            Some(starts) if held.as_ref().is_none_or(|held| held.step.is_none()) => Some(starts.clone()),
+            _ => held,
+        };
         let actions = self.actions(&row, held, cx);
         let theme = cx.theme();
         // Everything stands on the first line, also when the row has more.

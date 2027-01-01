@@ -2,10 +2,12 @@ use super::Composer;
 use super::other::rows;
 use crate::ui::model_menu;
 use crate::ui::popup::{Item, Row};
-use agentmind_desktop::app::{Mode, from_computer};
+use agentmind_desktop::app::{Followup, Mode, from_computer, known};
 use agentmind_desktop::drafts::Another;
+use agentmind_desktop::graph::Agent;
 use agentmind_desktop::keeper::{self, Turn};
-use agentmind_desktop::task::Picked;
+use agentmind_desktop::queue;
+use agentmind_desktop::task::{self, Picked};
 use agentmind_desktop::words::{self, Notice, Step};
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
@@ -36,12 +38,42 @@ impl Composer {
             // Without an answer nothing is known, and then nothing stands there.
             let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.ok();
             let _ = this.update(cx, |this, cx| {
-                this.shared.drafts().is_in(&id, modes.as_ref().and_then(|modes| modes.now.as_ref()));
+                if let Some(modes) = &modes {
+                    this.shared.drafts().is_in(&id, modes.now.as_ref(), modes.at_once);
+                }
                 this.shared.share_picks();
                 this.modes = modes;
                 cx.notify();
             });
         });
+    }
+
+    /// The mode of the running turn, as far as anybody knows.
+    pub(super) fn mode_now(&self) -> Option<String> {
+        let turned = self.shared.drafts().turned(&self.session.as_ref()?.id).map(String::from);
+        turned.or_else(|| Some(self.modes.as_ref()?.now.as_ref()?.id.clone()))
+    }
+
+    /// The mode in which the next message goes: the one that was chosen for it, else the one that the session is in by then.
+    pub(super) fn mode_next(&self) -> Option<Mode> {
+        let session = self.session.as_ref()?;
+        let drafts = self.shared.drafts();
+        let then = || Some((drafts.mode_then(&session.id)?.to_string(), session.agent?));
+        let named = |(id, agent): (String, Agent)| known(agent, &id);
+        drafts.mode(&session.id).or_else(|| then().and_then(named)).or_else(|| self.modes.as_ref()?.now.clone())
+    }
+
+    /// Whether the running turn takes this follow-up, or why it takes only others.
+    pub(super) fn goes_now(&self, followup: &Followup) -> Option<Result<(), Notice>> {
+        let session =
+            self.session.as_ref().filter(|s| keeper::can(s, Turn::Open).now.yes() && queue::joins(followup))?;
+        let mode = self.mode_now();
+        if task::joins(session, &followup.choice, mode.as_deref()) {
+            return Some(Ok(()));
+        }
+        let changes = task::changes(session, &followup.choice, mode.as_deref());
+        let modes = self.modes.as_ref().map(|modes| &*modes.all).unwrap_or_default();
+        Some(Err(words::starts_with(&changes, modes, session)))
     }
 
     /// The mode that the person chose and that the session is not in yet.
@@ -110,7 +142,7 @@ fn come_row(this: &Entity<Composer>, cx: &App) -> Vec<Row> {
 pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let composer = this.read(cx);
     let (Some(id), Some(modes)) = (composer.id(), composer.modes.clone()) else { return Vec::new() };
-    let now = composer.mode().or(modes.now.clone());
+    let now = composer.mode_next();
     let risk = words::without_checks(
         composer.session.as_ref().and_then(|session| session.agent),
         from_computer(&id).is_none(),
@@ -121,8 +153,9 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let pick = move |mode: Option<Mode>, cx: &mut App| {
         this.update(cx, |this, cx| {
             if let Some(mode) = mode {
-                this.shared.drafts().choose_mode(&id, mode, modes.now.as_ref());
+                this.shared.drafts().choose_mode(&id, mode);
                 this.shared.share_picks();
+                this.ask_modes(cx);
             }
             this.shared.save_drafts(cx);
             cx.notify();

@@ -225,10 +225,19 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
     enqueue(&lab.store, &id, "waits").unwrap();
     assert_eq!(lab.deliver(), 1);
     assert_eq!(lab.live(&id).unwrap().busy, Some(true));
-    enqueue(&lab.store, &id, "into it").unwrap();
+    // A mode that the turn has already changes nothing, so the words go into it all the same.
+    let now = session_modes(&lab.store, &lab.homes, &id).unwrap().now.unwrap().id;
+    let other = if now == "read-only" { "workspace" } else { "read-only" };
+    let in_mode = |text: &str, mode: &str| {
+        enqueue_with(&lab.store, &id, text, &Choice { mode: Some(mode.into()), ..Choice::default() }).unwrap()
+    };
+    let refused = in_mode("another mode", other);
+    assert!(send_now(&lab.store, &lab.homes, &id, refused).is_err());
+    remove(&lab.store, &id, refused).unwrap();
+    in_mode("into it", &now);
     enqueue(&lab.store, &id, "after it").unwrap();
     assert_eq!(lab.deliver(), 0);
-    send_now(&lab.store, &id, queued(&lab.store, &id).unwrap()[2].id).unwrap();
+    send_now(&lab.store, &lab.homes, &id, queued(&lab.store, &id).unwrap()[2].id).unwrap();
     assert_eq!(lab.deliver(), 1);
     lab.until(&id, |_| queued(&lab.store, &id).unwrap()[2].status == "sent");
     assert_eq!(

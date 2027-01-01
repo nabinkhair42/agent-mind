@@ -97,6 +97,8 @@ pub struct Composer {
     /// None until its agent has said it.
     modes: Option<Modes>,
     asking_modes: Task<()>,
+    /// How far the record was when the modes were asked for again: its time, and the person's last message.
+    record: (i64, Option<i64>),
     mode_opener: Entity<Opener>,
     lift: Option<Lift>,
     /// The sessions with a follow-up that is being changed, moved or removed.
@@ -203,6 +205,7 @@ impl Composer {
             seen: false,
             modes: None,
             asking_modes: Task::ready(()),
+            record: (0, None),
             mode_opener: cx.new(Opener::new),
             lift: None,
             busy: Vec::new(),
@@ -399,6 +402,12 @@ impl Composer {
         let (tray, mut pending) = self.shared.drafts().look(&look);
         pending.iter_mut().for_each(|p| p.local = self.shared.local(p.at));
         self.shared.share_picks();
+        // The mode is asked for when the session begins to work, and some agents write it down only seconds later.
+        let record = (session.at, asked.and_then(|asked| Some(asked.last()?.0)));
+        if self.shared.drafts().turned(&session.id).is_some() && self.record != record {
+            self.record = record;
+            self.ask_modes(cx);
+        }
         if self.shared.drafts().in_doubt(&session.id, &self.all) {
             cx.emit(Did::Sent);
         }

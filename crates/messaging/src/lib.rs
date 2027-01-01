@@ -209,6 +209,8 @@ pub struct Queued {
     pub until: Option<String>,
     /// The failed one that was sent again with it.
     pub again: Option<i64>,
+    /// What was chosen for it.
+    pub choice: Choice,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
