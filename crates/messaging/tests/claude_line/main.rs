@@ -642,6 +642,8 @@ fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {
     );
     assert!(!lab.read("started").contains("--model"));
     assert!(turn_model(&lab.store, &lab.homes, &id, &model("big")).unwrap());
+    assert!(turn_model(&lab.store, &lab.homes, &id, &Choice::new(None, Some("high"))).unwrap());
+    assert!(lab.read("got").contains(r#""effortLevel":"high""#));
     // Claude Code can take longer than ten seconds to check one.
     let next = enqueue_with(&lab.store, &id, "with another", &model("slow")).unwrap();
     send_now(&lab.store, &lab.homes, &id, next).unwrap();

@@ -273,7 +273,20 @@ fn switch(state: &Path, session: &str, choice: &Choice, start: Start) -> Res<()>
     if choice.model.is_none() && choice.effort.is_none() {
         return Ok(());
     }
-    change("model", json!({ "model": model(choice)? }))
+    // OpenCode needs the whole model even when only its variant changes.
+    let mut choice = choice.clone();
+    if let (None, Some(effort)) = (&choice.model, &choice.effort) {
+        let (found, listed) = offers(state, session, "model")?;
+        let current = &found["data"]["model"];
+        let provider = current["providerID"].as_str().unwrap_or_default();
+        let id = format!("{provider}/{}", current["id"].as_str().unwrap_or_default());
+        let offered = listed_models(&listed, provider)?;
+        if !offered.iter().any(|model| model.id == id && model.efforts.contains(effort)) {
+            return Err("OpenCode does not offer this effort for the current model.".into());
+        }
+        choice.model = Some(id);
+    }
+    change("model", json!({ "model": model(&choice)? }))
 }
 
 /// Its server uses it from the next step of the turn that runs. False when none does.

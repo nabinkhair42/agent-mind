@@ -33,7 +33,7 @@ pub struct Lead {
 pub enum Act {
     /// By its id or its name.
     Mode(String),
-    /// By its id or its name, and the effort.
+    /// By its id or its name, and the effort. An empty name keeps the model when only the effort changes.
     Model(String, Option<String>),
     Stop,
     /// The device of the control room marks it, also for a session of another device, which then hears it.

@@ -206,7 +206,7 @@ fn tools() -> Value {
     let session = json!({"type": "string", "description": "What the person called it, or its id."});
     let mode = json!({"type": "string", "description": "Only a control room. The mode it works in from then on, by its name, such as Auto."});
     let model = json!({"type": "string", "description": "Only a control room. The model, by its id."});
-    let effort = json!({"type": "string", "description": "Only a control room, with a model. How hard it thinks, such as high."});
+    let effort = json!({"type": "string", "description": "Only a control room. How hard it thinks, such as high. Leave out the model to keep it."});
     json!({"tools": [
         {
             "name": "recent_work",
@@ -258,7 +258,7 @@ fn tools() -> Value {
         },
         {
             "name": CHANGE,
-            "description": "Change the mode or the model of another session while it works. Only for a control room, a role that the person gives your session in AgentMind. No agent can give it. A session that takes a change only with a message says so: then give it with tell_session.",
+            "description": "Change the mode, model or effort of another session while it works. Only for a control room, a role that the person gives your session in AgentMind. No agent can give it. A session that takes a change only with a message says so: then give it with tell_session.",
             "inputSchema": {"type": "object", "properties": {
                 "session": session, "mode": mode, "model": model, "effort": effort}, "required": ["session"]},
             "annotations": writes

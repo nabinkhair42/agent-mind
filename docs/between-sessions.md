@@ -11,7 +11,8 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 | `read`, `sessions`, `tasks` | nobody: the graph says it | no |
 | `ask` | the session itself when it is open. A copy or the graph answers when that takes longer | yes |
 | `tell`, `reply` | the session, into its running turn or first in its queue | yes |
-| `start` | a new session, after the person said yes in the window | yes |
+| `start` | a new session. It asks first unless the person already allowed the start or the control room has permission for it | yes |
+| `mode`, `model`, `stop` | a session that the control room leads. `model <session> --effort high` keeps its model, as does `change_session` with only an effort | no |
 | Side chat, `/btw` | a copy. The session hears nothing, and the graph does not answer in its place | yes |
 | `archive` | this device, also for a session on another one, which keeps it then for every device ([decision 0046](adr/0046-what-belongs-to-a-session.md), [who may do it](adr/0038-the-control-room.md)). `agentmind run` does it too | no |
 | `wish` | the wish list of the session that calls. It starts only after the person allowed it | no |

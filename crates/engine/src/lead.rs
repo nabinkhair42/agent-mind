@@ -30,7 +30,7 @@ pub(crate) fn act(
     let same = |wanted: &str, id: &str, name: &str| id == wanted || name.eq_ignore_ascii_case(wanted.trim());
     let with_work = |what: &str| {
         format!(
-            "It takes another {what} only with a message. Give it with the work: `agentmind tell --{what} <{what}> <session> \"<work>\"`."
+            "It takes another {what} only with a message. Set {what} in tell_session or use `agentmind tell --{what} <{what}> <session> \"<work>\"`."
         )
     };
     let done = match act {
@@ -38,8 +38,14 @@ pub(crate) fn act(
             let modes = session_modes(folders, session)?;
             let Some(mode) = modes.all.iter().find(|mode| same(wanted, &mode.id, &mode.name)) else {
                 let names: Vec<_> = modes.all.iter().map(|mode| mode.name.as_str()).collect();
-                let has = if names.is_empty() { String::new() } else { format!(" It can take: {}.", names.join(", ")) };
-                return Err(format!("It cannot take this mode. {}{has} Work arrives all the same.", modes.note));
+                let mut why = "It cannot take this mode.".to_string();
+                if !modes.note.is_empty() {
+                    why.push_str(&format!(" {}", modes.note));
+                }
+                if !names.is_empty() {
+                    why.push_str(&format!(" It can take {}.", names.join(", ")));
+                }
+                return Err(why);
             };
             if mode.is_unchecked() && !lead.frees && !modes.now.as_ref().is_some_and(|now| now.id == mode.id) {
                 return Err(messaging::NOT_FREED.into());
@@ -50,6 +56,14 @@ pub(crate) fn act(
             }
             messaging::note_mode(&held(store), session, by, &mode.id, at).map_err(text)?;
             format!("Its mode is {} now.", mode.name)
+        }
+        Act::Model(wanted, Some(effort)) if wanted.is_empty() => {
+            let choice = Choice { effort: Some(effort.clone()), ..Choice::default() };
+            let own = Store::open(&folders.graph()).map_err(text)?;
+            if !messaging::turn_model(&own, &folders.homes(), session, &choice).map_err(text)? {
+                return Err(with_work("effort"));
+            }
+            "The new effort applies from its next step.".into()
         }
         Act::Model(wanted, effort) => {
             let models = session_models(folders, session)?;

@@ -337,16 +337,33 @@ fn a_running_turn_takes_another_model_and_a_free_session_waits_for_the_message()
         if line.starts_with("GET /api/session/active ") {
             return Some((200, json!({ "data": { "ses_busy": {} } })));
         }
+        if line.starts_with("GET /api/session/ses_busy ") {
+            return Some((
+                200,
+                json!({"data":{"location":{"directory":"/w"},"model":{"providerID":"far","id":"glm-6"}}}),
+            ));
+        }
+        if line.starts_with("GET /api/model?") {
+            return Some((200, json!({"data":[{"providerID":"far","id":"glm-6","variants":[{"id":"high"}]}]})));
+        }
         log.lock().unwrap().push(format!("{line} {body}"));
         Some((204, Value::Null))
     });
     let choice = Choice::new(Some("far/glm-6"), None);
     assert!(turn_model(&dir, "ses_busy", &choice).unwrap());
     assert!(!turn_model(&dir, "ses_free", &choice).unwrap());
+    assert!(turn_model(&dir, "ses_busy", &Choice::new(None, Some("high"))).unwrap());
+    assert!(turn_model(&dir, "ses_busy", &Choice::new(None, Some("missing"))).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(!turn_model(&dir, "ses_busy", &choice).unwrap(), "no server is started for it");
     let requests = requests.lock().unwrap();
-    assert!(requests.len() == 1 && requests[0].starts_with("POST /api/session/ses_busy/model "), "{requests:?}");
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("POST /api/session/ses_busy/model "));
+    let model = requests[1].strip_prefix("POST /api/session/ses_busy/model HTTP/1.1 ").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(model).unwrap(),
+        json!({ "model": { "providerID": "far", "id": "glm-6", "variant": "high" } })
+    );
 }
 
 #[test]

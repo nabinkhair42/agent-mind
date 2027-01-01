@@ -38,11 +38,13 @@ const HELP: &str = "agentmind: a shared knowledge graph for your coding agents
   agentmind tasks                     all work that your session gave, with its state and last words: free
   agentmind reply <ask:57> <text>     write in an exchange of your session: an answer, a question back, how far it is
   agentmind read <ask:57>             how far a question or work is, and what both said
-  agentmind start [options] <task>    begin a new session, after your person said yes. What is left out is what they chose
-                                      last: --provider, --account, --model, --effort, --mode, --folder or --project,
+  agentmind start [options] <task>    begin a new session. It asks first unless your person already allowed that start
+                                      or your control room can start it. Options use the last choice when left out
+                                      --provider, --account, --model, --effort, --mode, --folder or --project,
                                       --worktree <name>, --device
-  agentmind mode <session> <mode>     the next three are for a control room, a role that only the person gives
+  agentmind mode <session> <mode>     only a control room can change a mode, model or effort, or stop a turn
   agentmind model <session> <model> [effort]
+  agentmind model <session> --effort <effort>   keep the current model
   agentmind stop <session>            stop the turn that it works on
   agentmind archive <session>         put away a finished session that yours began or leads: nothing is deleted
   agentmind wish <words>              put an idea on the wish list of your session: it starts after your person allowed it
@@ -194,7 +196,7 @@ fn run() -> Res<()> {
                     return Err(format!("name the {command}, as in: agentmind {command} <session> <{command}>").into());
                 }
                 "mode" => Act::Mode(args[2..].join(" ")),
-                _ => Act::Model(arg(2).into(), effort),
+                _ => model_change(arg(2), effort).ok_or("Give an effort after --effort.")?,
             };
             println!("{}", messaging::direct(&store, &caller, arg(1), &act, LIMIT)?)
         }
@@ -376,13 +378,14 @@ fn act(folders: &Folders, name: &str, args: &mcp::Value, caller: &Caller) -> Res
         mcp::ARCHIVE => messaging::archive(&store, caller, text("session")?, LIMIT)?,
         mcp::CHANGE => {
             let Choice { mode, model, effort } = chosen(args)?;
-            let acts = mode.map(Act::Mode).into_iter().chain(model.map(|model| Act::Model(model, effort)));
+            let change = model_change(model.as_deref().unwrap_or_default(), effort);
+            let acts = mode.map(Act::Mode).into_iter().chain(change);
             let to = text("session")?;
             let done: Vec<_> = acts
                 .map(|act| messaging::direct(&store, caller, to, &act, LIMIT / 2).unwrap_or_else(|e| e.to_string()))
                 .collect();
             if done.is_empty() {
-                return Err("Name a mode or a model.".into());
+                return Err("Name a mode, a model or an effort.".into());
             }
             done.join("\n")
         }
@@ -406,6 +409,21 @@ fn wants<'a>(wanted: &'a mut Wanted, option: &str) -> Option<&'a mut Option<Stri
         "device" => &mut wanted.device,
         _ => return None,
     })
+}
+
+fn model_change(model: &str, effort: Option<String>) -> Option<Act> {
+    let model = if model == "--effort" { "" } else { model };
+    (!model.is_empty() || effort.is_some()).then(|| Act::Model(model.into(), effort))
+}
+
+#[test]
+fn an_effort_alone_keeps_the_model_in_the_command_and_the_tool() {
+    let high = Some("high".to_string());
+    for model in ["--effort", ""] {
+        assert_eq!(model_change(model, high.clone()), Some(Act::Model(String::new(), high.clone())));
+        assert_eq!(model_change(model, None), None);
+    }
+    assert_eq!(model_change("small", high.clone()), Some(Act::Model("small".into(), high)));
 }
 
 fn chosen(args: &mcp::Value) -> Res<Choice> {
