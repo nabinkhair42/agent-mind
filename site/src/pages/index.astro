@@ -81,7 +81,7 @@ const description = 'See and lead your coding agents on all your computers. They
     <ul class="small-points">
       <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="8" cy="12" r="2"/><path d="M5.5 5.5 7 10.5M10.5 5.5 9 10.5M6 4h4"/></svg><h3>One memory</h3><p>Sessions, commits and files in one graph, for you and your agents.</p></li>
       <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><h3>Secrets filtered</h3><p>Keys it recognizes are removed before text is stored or shared.</p></li>
-      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></svg><h3>Mac, Windows, Linux</h3><p>One app, the same on each of them.</p></li>
+      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></svg><h3>Mac, Windows, Linux</h3><p>One app for all three.</p></li>
     </ul>
   </section>
 
@@ -173,7 +173,7 @@ const description = 'See and lead your coding agents on all your computers. They
   .frame > i { position: absolute; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); background: var(--ground) }
   .frame > i:nth-child(1) { top: 10px; left: 10px } .frame > i:nth-child(2) { top: 10px; right: 10px }
   .frame > i:nth-child(3) { bottom: 10px; left: 10px } .frame > i:nth-child(4) { bottom: 10px; right: 10px }
-  .inner { padding: 20px; border-radius: 16px; background: light-dark(#fafafa, #121212); box-shadow: 0 0 0 1px var(--line) }
+  .inner { container-type: inline-size; padding: 20px; border-radius: 16px; background: light-dark(#fafafa, #121212); box-shadow: 0 0 0 1px var(--line) }
 
   .agents { display: grid; grid-template-columns: repeat(5, 1fr); gap: 32px 16px; padding: 64px 0 0; list-style: none; color: var(--quiet); font-size: 17px; font-weight: 500 }
   .agents li { display: flex; justify-content: center; align-items: center; gap: 8px; white-space: nowrap }
