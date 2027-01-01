@@ -318,6 +318,14 @@ pub trait Handler: Send + Sync + 'static {
     fn commands(&self, _agent: Option<&str>, _at: &str) -> Result<Vec<(String, String)>, String> {
         Err(NOT_ACCEPTED.into())
     }
+    /// See `Ask::SkillFiles`.
+    fn skill_files(&self, _agent: Option<&str>, _at: &str) -> Result<Vec<String>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// See `Ask::Skill`: its path and its Markdown, with secrets covered.
+    fn skill(&self, _agent: Option<&str>, _at: &str, _name: &str) -> Result<Option<(String, String)>, String> {
+        Err(NOT_ACCEPTED.into())
+    }
     /// The events of its log, which only the app can read.
     fn happened(&self, _session: &str) -> Result<Vec<Value>, String> {
         Err(NOT_ACCEPTED.into())

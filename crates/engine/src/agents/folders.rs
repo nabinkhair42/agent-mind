@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Default)]
 pub struct Folders {
     pub data: PathBuf,
+    /// Where skills of every agent can be, in `.agents/skills` and others.
+    pub home: PathBuf,
     pub claude: PathBuf,
     pub codex: PathBuf,
     /// The data folder, with its database.
@@ -68,6 +70,7 @@ impl Folders {
             (None, None) => folder("CLINE_DIR", ".cline")?.join("data").join("sessions"),
         };
         let found = Self {
+            home: home.clone(),
             data: folder("AGENTMIND_HOME", ".agentmind")?,
             claude: folder("CLAUDE_CONFIG_DIR", ".claude")?,
             codex: folder("CODEX_HOME", ".codex")?,
@@ -133,6 +136,17 @@ impl Folders {
             codex: self.codex.clone(),
             opencode: self.opencode_state.clone(),
             vscode: self.vscode.clone(),
+        }
+    }
+
+    pub fn places(&self) -> messaging::skills::Places {
+        messaging::skills::Places {
+            home: self.home.clone(),
+            claude: self.claude.clone(),
+            codex: self.codex.clone(),
+            copilot: self.copilot.clone(),
+            kiro: self.kiro.clone(),
+            grok: self.grok.clone(),
         }
     }
 

@@ -148,6 +148,7 @@ impl App {
         }
         // Any folder, because the person at this computer chose it.
         let (folder, account) = (there(folder)?, self.account(agent, account)?);
+        let task = &super::queue::told_task(&self.folders, agent, account.as_ref(), folder, task);
         // The reason can repeat what the agent printed.
         self.agents.start_in(&self.folders, agent, account.as_ref(), folder, task, choice).map_err(|e| hide(&text(e)))
     }
@@ -201,7 +202,9 @@ impl App {
             let how = How::Fork { agent: agent.name().into(), at: at.map(String::from) };
             return self.begin_there(&computer, &there, task, how);
         }
-        fork(&self.folders, &self.agents, agent, bare(session), at, task)
+        let told = super::folder(&self.graph()?.main, session)
+            .map(|folder| super::queue::told_task(&self.folders, agent, None, &folder, task));
+        fork(&self.folders, &self.agents, agent, bare(session), at, told.as_deref().unwrap_or(task))
     }
 
     pub(super) fn begin_there(&self, computer: &str, session: &str, words: &str, how: How) -> Reply<String> {

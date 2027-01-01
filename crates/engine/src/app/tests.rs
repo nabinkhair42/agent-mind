@@ -454,3 +454,35 @@ fn a_row_that_an_agent_wrote_still_tells_the_page_that_the_queue_changed() {
     assert_ne!(waits, shown(&[told(7, None), told(8, None)]), "another one came");
     assert_eq!(waits, shown(&[told(7, None)]), "and nothing else moves the page");
 }
+
+#[test]
+fn a_skill_of_another_agent_goes_to_a_task_with_its_path_and_opens_from_our_list_only() {
+    let root = std::env::temp_dir().join(format!("agentmind-task-skills-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, shop) = (root.join("home"), root.join("shop"));
+    let skill = shop.join(".claude").join("skills").join("tidy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(shop.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: tidy\ndescription: Tidies\n---\n# Tidy\nSort it.\n").unwrap();
+    let folders =
+        Folders { data: root.join("data"), home: home.clone(), claude: home.join(".claude"), ..Folders::default() };
+    let app = App::open(folders.clone()).unwrap();
+
+    let listed = app.task_commands(HERE, Agent::Cursor, None, shop.to_str().unwrap()).unwrap();
+    assert!(listed.iter().any(|command| command.name == "tidy" && command.about == "Tidies"));
+    assert!(app.skill_files().contains("tidy") && app.skills().contains("tidy"));
+
+    let task = super::queue::told_task(&folders, Agent::Kiro, None, &shop, "/tidy the cart");
+    assert!(task.starts_with("$tidy the cart\n\n"), "no unknown command: {task}");
+    assert!(task.contains("`tidy` is not one of your skills") && task.contains("SKILL.md"));
+    assert_eq!(cut_skill_note(&task), "$tidy the cart");
+    let own = super::queue::told_task(&folders, Agent::Cursor, None, &shop, "Use /tidy");
+    assert!(own.contains("`tidy` is one of your skills"));
+
+    let (file, words) = super::queue::task_skill(&folders, Agent::Kiro, &shop, "tidy").unwrap().unwrap();
+    assert!(file.ends_with("SKILL.md") && words == "# Tidy\nSort it.\n", "without its front matter");
+    assert_eq!(super::queue::task_skill(&folders, Agent::Kiro, &shop, "../tidy").unwrap(), None);
+    drop(app); // Windows does not delete an open file.
+    let _ = std::fs::remove_dir_all(root);
+}

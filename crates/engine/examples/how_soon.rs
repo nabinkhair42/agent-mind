@@ -116,6 +116,7 @@ fn measure(name: &str) {
     let home = root.join("home");
     let folders = Folders {
         data: root.join("data"),
+        home: home.clone(),
         claude: home.clone(),
         codex: home.join(".codex"),
         opencode: root.clone(),

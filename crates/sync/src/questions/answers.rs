@@ -297,6 +297,13 @@ fn look_up(
             return Err("that project folder is not available there".into());
         }
         Ask::Commands { agent, at } => serde_json::to_value(handler.commands(agent.as_deref(), &at)?),
+        Ask::SkillFiles { agent: Some(_), at } | Ask::Skill { agent: Some(_), at, .. }
+            if !handler.live().folders.contains(&at) =>
+        {
+            return Err("that project folder is not available there".into());
+        }
+        Ask::SkillFiles { agent, at } => serde_json::to_value(handler.skill_files(agent.as_deref(), &at)?),
+        Ask::Skill { agent, at, name } => serde_json::to_value(handler.skill(agent.as_deref(), &at, &name)?),
         Ask::Happened { session } => serde_json::to_value(handler.happened(&session)?),
         Ask::Question { session, text, aside } => serde_json::to_value(handler.answer(&session, &text, aside, peer)?),
         _ => return Err(NOT_ACCEPTED.into()),

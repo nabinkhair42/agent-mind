@@ -129,6 +129,21 @@ impl Team {
         self.ask(computer, &Ask::Commands { agent: agent.map(String::from), at: at.into() }).await
     }
 
+    /// See `Ask::SkillFiles`. An older AgentMind does not know the question, and then the error says so.
+    pub async fn skill_files(&self, computer: &str, agent: Option<&str>, at: &str) -> Res<Vec<String>> {
+        self.ask(computer, &Ask::SkillFiles { agent: agent.map(String::from), at: at.into() }).await
+    }
+
+    pub async fn skill(
+        &self,
+        computer: &str,
+        agent: Option<&str>,
+        at: &str,
+        name: &str,
+    ) -> Res<Option<(String, String)>> {
+        self.ask(computer, &Ask::Skill { agent: agent.map(String::from), at: at.into(), name: name.into() }).await
+    }
+
     pub async fn happened(&self, computer: &str, session: &str) -> Res<Vec<Value>> {
         self.does_all(computer).await?;
         self.ask(computer, &Ask::Happened { session: session.into() }).await

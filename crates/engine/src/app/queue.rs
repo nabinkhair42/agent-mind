@@ -73,6 +73,7 @@ impl App {
             return Ok(id);
         }
         let names: Vec<String> = names.iter().map(|name| bare(name).to_string()).collect();
+        let message = &told(&self.folders, &self.agents, session, message)?;
         let command = self.is_command(session, message)?;
         let store = self.graph()?.store();
         let id = if command {
@@ -140,9 +141,14 @@ impl App {
 
     /// `names` as in `send_named`.
     pub fn reword_named(&self, session: &str, id: i64, was: &str, message: &str, names: &[String]) -> Reply<()> {
-        if let Some((computer, _)) = self.elsewhere(session)? {
-            self.can_go(&computer, message)?;
-        }
+        let told = match self.elsewhere(session)? {
+            Some((computer, _)) => {
+                self.can_go(&computer, message)?;
+                message.to_string()
+            }
+            None => told(&self.folders, &self.agents, session, message)?,
+        };
+        let message = &told;
         let command = self.is_command(session, message)?;
         let names: Vec<String> = names.iter().map(|name| bare(name).to_string()).collect();
         messaging::reword_named(&self.graph()?.store(), bare(session), id, was, (message, &names), command)
@@ -217,9 +223,60 @@ impl App {
     /// seconds.
     pub fn commands(&self, session: &str) -> Reply<Vec<Command>> {
         match self.elsewhere(session)? {
-            Some((computer, there)) => self.commands_there(&computer, None, &there),
-            None => Ok(self.know(commands(&self.folders, &self.agents, session)?)),
+            Some((computer, there)) => {
+                self.files_there(&computer, None, &there);
+                self.commands_there(&computer, None, &there)
+            }
+            None => {
+                let skills = session_skills(&self.folders, &self.agents, session)?;
+                self.with_files(skills.iter().map(|skill| skill.name.clone()));
+                Ok(self.know(commands(&self.folders, &self.agents, session)?))
+            }
         }
+    }
+
+    /// The names of skills that have a `SKILL.md` which a click can open. Only from memory, so the window's thread can ask.
+    pub fn skill_files(&self) -> Arc<HashSet<String>> {
+        held(&self.skill_files).clone()
+    }
+
+    fn with_files(&self, names: impl Iterator<Item = String>) {
+        let mut known = held(&self.skill_files);
+        let new: Vec<String> = names.filter(|name| !known.contains(name)).collect();
+        if !new.is_empty() && known.len() < MOST_SKILLS {
+            *known = Arc::new(known.iter().cloned().chain(new).collect());
+        }
+    }
+
+    /// An older AgentMind there does not know the question: then its skills have no file to open.
+    fn files_there(&self, computer: &str, agent: Option<&str>, at: &str) {
+        if let Ok(names) = self.team.ask(computer, async |team| team.skill_files(computer, agent, at).await) {
+            self.with_files(names.into_iter().take(MOST_SKILLS));
+        }
+    }
+
+    /// The path and the Markdown of the `SKILL.md` that the list of this session found for `name`, from its device.
+    pub fn skill(&self, session: &str, name: &str) -> Reply<Option<(String, String)>> {
+        match self.elsewhere(session)? {
+            Some((computer, there)) => {
+                self.team.ask(&computer, async |team| team.skill(&computer, None, &there, name).await)
+            }
+            None => session_skill(&self.folders, &self.agents, session, name),
+        }
+    }
+
+    /// The same for a new task in `folder` of `computer`.
+    pub fn task_skill(
+        &self,
+        computer: &str,
+        agent: Agent,
+        folder: &str,
+        name: &str,
+    ) -> Reply<Option<(String, String)>> {
+        if computer != HERE {
+            return self.team.ask(computer, async |team| team.skill(computer, Some(agent.name()), folder, name).await);
+        }
+        task_skill(&self.folders, agent, Path::new(folder), name)
     }
 
     /// `folder` is one of `computer`. Can take ten seconds.
@@ -232,12 +289,13 @@ impl App {
         folder: &str,
     ) -> Reply<Vec<Command>> {
         if computer != HERE {
+            self.files_there(computer, Some(agent.name()), folder);
             return self.commands_there(computer, Some(agent.name()), folder);
         }
-        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        let found = messaging::skills::found(&self.folders.places(), agent, Path::new(folder));
+        self.with_files(found.into_iter().map(|skill| skill.name));
         let account = messaging::accounts::chosen(&self.folders.data, agent, account).map_err(text)?;
-        let all = messaging::task_commands(&store, &self.folders.homes(), agent, account.as_ref(), Path::new(folder));
-        Ok(self.know(all.map_err(text)?))
+        Ok(self.know(task_commands(&self.folders, agent, account.as_ref(), Path::new(folder))?))
     }
 
     fn commands_there(&self, computer: &str, agent: Option<&str>, at: &str) -> Reply<Vec<Command>> {
@@ -415,7 +473,88 @@ pub(crate) fn goes_on(agents: &Agents, store: &Store, session: &str) -> Reply<()
     Ok(())
 }
 
+/// What the agent lists, then the skills that AgentMind found. None where the session takes nothing.
 pub(crate) fn commands(folders: &Folders, agents: &Agents, session: &str) -> Reply<Vec<Command>> {
+    let listed = listed(folders, agents, session)?;
+    Ok(messaging::skills::with_listed(listed, &session_skills(folders, agents, session)?))
+}
+
+pub(crate) fn task_commands(
+    folders: &Folders,
+    agent: Agent,
+    account: Option<&messaging::Account>,
+    folder: &Path,
+) -> Reply<Vec<Command>> {
+    let store = Store::open(&folders.graph()).map_err(text)?;
+    let listed = messaging::task_commands(&store, &folders.homes(), agent, account, folder).map_err(text)?;
+    Ok(messaging::skills::with_listed(listed, &messaging::skills::found(&folders.places(), agent, folder)))
+}
+
+pub(crate) fn session_skills(
+    folders: &Folders,
+    agents: &Agents,
+    session: &str,
+) -> Reply<Vec<messaging::skills::Skill>> {
+    match agents.keeper.live().get(session) {
+        Some(open) if !open.can_send => Ok(Vec::new()),
+        _ => {
+            let store = Store::open(&folders.graph()).map_err(text)?;
+            messaging::skills::of_session(&store, &folders.places(), bare(session)).map_err(text)
+        }
+    }
+}
+
+/// A person's words as the agent of the session gets them, with the note about the skills that they name.
+pub(crate) fn told(folders: &Folders, agents: &Agents, session: &str, message: &str) -> Reply<String> {
+    let skills = session_skills(folders, agents, session)?;
+    Ok(messaging::skills::told(message, &skills, || listed(folders, agents, session).unwrap_or_default()))
+}
+
+/// The same for a new task, or another agent that goes on in `folder`.
+pub(crate) fn told_task(
+    folders: &Folders,
+    agent: Agent,
+    account: Option<&messaging::Account>,
+    folder: &Path,
+    task: &str,
+) -> String {
+    let skills = messaging::skills::found(&folders.places(), agent, folder);
+    let listed = || {
+        let store = Store::open(&folders.graph()).ok();
+        store
+            .and_then(|store| messaging::task_commands(&store, &folders.homes(), agent, account, folder).ok())
+            .unwrap_or_default()
+    };
+    messaging::skills::told(task, &skills, listed)
+}
+
+/// The `SKILL.md` that the list of the session or the task found for this name, as Markdown without its front
+/// matter and with secrets covered. None when no folder has it.
+pub(crate) fn skill_page(skills: &[messaging::skills::Skill], name: &str) -> Reply<Option<(String, String)>> {
+    let page = messaging::skills::page(skills, name).map_err(text)?;
+    Ok(page.map(|(file, words)| (hide(&file.to_string_lossy()), hide(&words))))
+}
+
+pub(crate) fn session_skill(
+    folders: &Folders,
+    agents: &Agents,
+    session: &str,
+    name: &str,
+) -> Reply<Option<(String, String)>> {
+    skill_page(&session_skills(folders, agents, session)?, name)
+}
+
+pub(crate) fn task_skill(
+    folders: &Folders,
+    agent: Agent,
+    folder: &Path,
+    name: &str,
+) -> Reply<Option<(String, String)>> {
+    skill_page(&messaging::skills::found(&folders.places(), agent, folder), name)
+}
+
+/// Only what the agent lists itself.
+fn listed(folders: &Folders, agents: &Agents, session: &str) -> Reply<Vec<Command>> {
     let (live, homes) = (agents.keeper.live(), folders.homes());
     match live.get(session) {
         Some(open) => Ok(match Agent::named(&open.agent).filter(|_| open.can_send) {
@@ -438,7 +577,7 @@ pub(crate) fn is_command(folders: &Folders, agents: &Agents, session: &str, mess
         return Ok(true);
     }
     // One whose name cannot be shown was never offered.
-    let all = commands(folders, agents, session)?.into_iter().filter_map(offered);
+    let all = listed(folders, agents, session)?.into_iter().filter_map(offered);
     Ok(all.into_iter().any(|command| command.name == name))
 }
 

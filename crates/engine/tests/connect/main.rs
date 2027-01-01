@@ -86,6 +86,7 @@ fn open(root: &Path, name: &str, network: &Network) -> Computer {
     let folder = |part: &str| root.join(name).join(part);
     let folders = Folders {
         data: folder("data"),
+        home: folder("home"),
         claude: folder("claude"),
         codex: folder("codex"),
         opencode: folder("opencode"),

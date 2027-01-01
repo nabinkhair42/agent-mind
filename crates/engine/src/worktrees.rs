@@ -166,6 +166,8 @@ pub(crate) fn start(
         let _ = empty();
         text(e)
     })?;
+    // The worktree has what git tracks, and the main checkout the skills that git ignores.
+    let task = &crate::app::told_task(folders, agent, account, &place, task);
     let started = agents.start_in(folders, agent, account, &place, task, choice).map_err(|e| clean(&text(e)));
     if started.as_ref().is_err_and(|why| !why.contains(RUNNING)) {
         // When somebody has worked there after all, it stays.

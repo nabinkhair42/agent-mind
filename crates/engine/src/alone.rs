@@ -18,6 +18,7 @@ impl App {
         // Codex only reads in a folder that nobody trusts yet. This is what it may do in one that somebody does.
         let own = Choice { mode: Some("workspace".into()), ..choice.clone() };
         let choice = if agent == Agent::Codex && choice.mode.is_none() { &own } else { choice };
+        let task = &crate::app::told_task(&self.folders, agent, account.as_ref(), &folder, task);
         let started = note_made(&self.folders.data, &folder)
             .map_err(text)
             .and_then(|()| {

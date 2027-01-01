@@ -36,7 +36,9 @@ pub(crate) use log::happened;
 pub use overview::Overview;
 use overview::{apart, own_id};
 pub use pictured::Pictured;
-pub(crate) use queue::{commands, goes_on, is_command};
+pub(crate) use queue::{
+    commands, goes_on, is_command, session_skill, session_skills, task_commands, task_skill, told, told_task,
+};
 pub use subscriptions::{Allowance, Other, Span};
 pub use suggested::{InConversation, Suggested};
 pub use talk::Talk;
@@ -66,6 +68,7 @@ pub fn mode_for(from: Option<Agent>, has: Option<&Mode>, to: Agent) -> Option<Mo
 pub use crate::files::change::{LARGEST_EDIT, TRASH};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::{clean as hide, outside};
+pub use agentmind::skill_note::cut as cut_skill_note;
 pub use agentmind::steps::Output;
 use agentmind::store::Store;
 pub use agentmind::store::{Done, Exchange, Lead, Marked, Party, Said};
@@ -120,6 +123,7 @@ pub struct App {
     choices: Arc<Choices>,
     /// Also those from before the last start.
     skills: Mutex<Arc<HashSet<String>>>,
+    skill_files: Mutex<Arc<HashSet<String>>>,
     numbers: Mutex<HashMap<i64, String>>,
     /// Only this engine changes them.
     accounts: Mutex<Accounts>,
@@ -311,6 +315,7 @@ impl App {
             background: Mutex::default(),
             task_modes: Mutex::default(),
             skills: Mutex::default(),
+            skill_files: Mutex::default(),
             _lock: lock,
         }
     }

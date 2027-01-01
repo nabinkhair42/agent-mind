@@ -173,6 +173,17 @@ pub(crate) enum Ask {
         agent: Option<String>,
         at: String,
     },
+    /// The names of the skills that have a `SKILL.md` there. `at` as in `Commands`.
+    SkillFiles {
+        agent: Option<String>,
+        at: String,
+    },
+    /// The path and the text of one of them, without its front matter. Only one that the list there found.
+    Skill {
+        agent: Option<String>,
+        at: String,
+        name: String,
+    },
     /// Its part of the activity log.
     Happened {
         session: String,
@@ -460,9 +471,11 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::Models { .. }
         | Ask::Moving { .. }
         | Ask::Commands { .. }
+        | Ask::SkillFiles { .. }
         | Ask::SessionModels { .. }
         | Ask::SessionModes { .. }
         | Ask::TaskModes { .. } => true,
+        Ask::Skill { name, .. } => fits(&[name]),
         Ask::Follow { id }
         | Ask::Steps { message: id }
         | Ask::Pictures { message: id }

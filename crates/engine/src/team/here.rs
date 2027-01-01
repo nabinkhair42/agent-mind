@@ -28,6 +28,7 @@ use agentmind_sync::{
     Saved, Stamp, Work,
 };
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -91,6 +92,8 @@ pub(super) fn began(store: &Store) -> BTreeMap<String, sync::Began> {
 
 impl Handler for Here {
     fn follow_up(&self, session: &str, text: &str, choice: &Choice, sender: &Peer) -> Reply<String> {
+        // The list and the files of the skills are those of this computer.
+        let text = &app::told(&self.folders, &self.agents, &own(session), text)?;
         // First, because an agent can take ten seconds to list its commands.
         if messaging::command(text).is_some() && !app::is_command(&self.folders, &self.agents, &own(session), text)? {
             return Err("the agent of that session does not offer this command".into());
@@ -121,6 +124,7 @@ impl Handler for Here {
         let agent = known(agent)?;
         let account = self.account(agent, account)?;
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        let text = app::told_task(&self.folders, agent, account.as_ref(), Path::new(folder), &text);
         // Its own connection, because the agent can take half a minute.
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
         let with = (agent, account.as_ref());
@@ -148,6 +152,7 @@ impl Handler for Here {
             return Err(app::STILL_WORKS.into());
         }
         let text = attached::unpack(&self.folders.data, &sender.id, text).map_err(app::text)?;
+        let text = app::told_task(&self.folders, agent, account.as_ref(), &folder, &text);
         let store = Store::open(&self.folders.graph()).map_err(app::text)?;
         let homes = self.folders.homes();
         let id = messaging::start_in(&store, &homes, agent, &folder, account.as_ref(), &text, choice)
@@ -201,14 +206,25 @@ impl Handler for Here {
 
     fn commands(&self, agent: Option<&str>, at: &str) -> Reply<Vec<(String, String)>> {
         let all = match agent {
-            Some(agent) => {
-                let store = Store::open(&self.folders.graph()).map_err(text)?;
-                messaging::task_commands(&store, &self.folders.homes(), known(agent)?, None, at.as_ref())
-                    .map_err(text)?
-            }
+            Some(agent) => app::task_commands(&self.folders, known(agent)?, None, Path::new(at))?,
             None => app::commands(&self.folders, &self.agents, &own(at))?,
         };
         Ok(all.into_iter().map(|command| (command.name, command.about)).collect())
+    }
+
+    fn skill_files(&self, agent: Option<&str>, at: &str) -> Reply<Vec<String>> {
+        let skills = match agent {
+            Some(agent) => messaging::skills::found(&self.folders.places(), known(agent)?, Path::new(at)),
+            None => app::session_skills(&self.folders, &self.agents, &own(at))?,
+        };
+        Ok(skills.into_iter().map(|skill| skill.name).collect())
+    }
+
+    fn skill(&self, agent: Option<&str>, at: &str, name: &str) -> Reply<Option<(String, String)>> {
+        match agent {
+            Some(agent) => app::task_skill(&self.folders, known(agent)?, Path::new(at), name),
+            None => app::session_skill(&self.folders, &self.agents, &own(at), name),
+        }
     }
 
     fn happened(&self, session: &str) -> Reply<Vec<serde_json::Value>> {

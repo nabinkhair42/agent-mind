@@ -89,6 +89,7 @@ fn folders(root: &Path) -> Folders {
     let at = |name: &str| root.join(name);
     Folders {
         data: at("data"),
+        home: at("home"),
         claude: at("claude"),
         codex: at("codex"),
         opencode: at("share/opencode"),
