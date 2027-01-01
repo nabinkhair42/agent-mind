@@ -488,7 +488,7 @@ pub(super) fn modes(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let (Some(id), Some(other)) = (composer.id(), composer.other()) else { return Vec::new() };
     let modes = composer.shared.backend.next_modes(&id, other.agent);
     let now = composer.receiver().and_then(|receiver| receiver.mode).map(|mode| mode.id);
-    let note = composer.fewer().unwrap_or_default();
+    let note = composer.fewer().unwrap_or_else(|| words::checks(Some(other.agent)));
     // Another account begins as the session is.
     let free = (!composer.is_own(&other)).then(|| format!("{} decides", words::speaker(Some(other.agent))));
     let risk = words::without_checks(Some(other.agent), from_computer(&id).is_none());

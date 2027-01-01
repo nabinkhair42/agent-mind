@@ -17,7 +17,8 @@ pub use time::{ago, clock, ended, lasts, local, moment, thinking, time, time_sho
 pub use usage::{as_of, left, money, money_short, no_tokens, nothing_left, span, told, used};
 
 use crate::app::{
-    Login, Mode, OUT, Part, Plan, Tokens, Who, Whose, Window, hide, is_less, no_answer, shown_path, unsure,
+    Login, Mode, OUT, Part, Plan, Tokens, Who, Whose, Window, always_checks, hide, is_less, no_answer, shown_path,
+    unsure,
 };
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
@@ -131,6 +132,12 @@ pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
         speaker(agent),
         if here { "this" } else { "that" }
     )
+}
+
+/// The last line of its modes, where it has none without checks. Else empty.
+pub fn checks(agent: Option<Agent>) -> String {
+    let who = agent.filter(|agent| always_checks(*agent));
+    who.map_or(String::new(), |_| format!("{} has no mode without checks", speaker(agent)))
 }
 
 /// When `agent` gets a mode with fewer rights than `had`, because it has none like that.

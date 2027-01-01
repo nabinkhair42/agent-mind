@@ -188,6 +188,11 @@ pub fn offered(agent: Agent) -> Vec<Mode> {
     all().filter(|row| row.agent == agent).map(mode).collect()
 }
 
+/// Whether it has none without checks.
+pub fn always_checks(agent: Agent) -> bool {
+    !UNCHECKED.iter().any(|row| row.agent == agent)
+}
+
 pub fn unchecked(id: &str) -> bool {
     UNCHECKED.iter().any(|row| row.id == id)
 }

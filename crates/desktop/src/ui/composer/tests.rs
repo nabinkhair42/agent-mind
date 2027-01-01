@@ -645,6 +645,41 @@ fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut 
     let _ = std::fs::remove_dir_all(data);
 }
 
+/// Issue 125: nothing said why the last row of the others is not there.
+#[gpui_kit::test]
+fn the_modes_say_once_that_there_is_none_without_checks(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-checks-{}", std::process::id()));
+    let session = Session { agent: Some(Agent::Cursor), folder: Some("/none/shop".into()), ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    let lines = |cx: &mut VisualTestContext| {
+        let rows = cx.update(|_, cx| choice::mode_rows(&composer, cx));
+        let line = |row: &crate::ui::popup::Row| match row {
+            crate::ui::popup::Row::Line(line) => Some(line.to_string()),
+            _ => None,
+        };
+        rows.iter().filter_map(line).collect::<Vec<_>>()
+    };
+    let none = ["Cursor has no mode without checks"];
+    composer.update(cx, |composer, _| {
+        let all = vec![known(Agent::Cursor, "agent").unwrap()];
+        composer.modes = Some(Modes { all, ..Modes::default() });
+    });
+    assert_eq!(lines(cx), none);
+    let choose = |agent, session: Agent, cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, cx| {
+            composer.session =
+                Some(Arc::new(Session { agent: Some(session), ..Session::clone(composer.session.as_ref().unwrap()) }));
+            composer.modes = Some(Modes { now: known(session, "plan"), ..Modes::default() });
+            composer.switch_agent(agent, cx);
+            composer.asking_other = Task::ready(());
+        });
+        lines(cx)
+    };
+    assert_eq!(choose(Agent::Cursor, Agent::Claude, cx), none, "also before a switch");
+    assert!(choose(Agent::Codex, Agent::Claude, cx).is_empty(), "Codex has one");
+    let _ = std::fs::remove_dir_all(data);
+}
+
 #[gpui_kit::test]
 fn the_model_keeps_its_place_when_another_agent_is_chosen(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-place-{}", std::process::id()));

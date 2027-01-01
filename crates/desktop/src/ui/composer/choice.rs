@@ -153,10 +153,8 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let Some(id) = composer.id() else { return Vec::new() };
     let Some(modes) = composer.modes.clone() else { return vec![Row::Soon("Looking for modes".into())] };
     let now = composer.mode_next();
-    let risk = words::without_checks(
-        composer.session.as_ref().and_then(|session| session.agent),
-        from_computer(&id).is_none(),
-    );
+    let agent = composer.session.as_ref().and_then(|session| session.agent);
+    let risk = words::without_checks(agent, from_computer(&id).is_none());
     let holds = composer.session.as_ref().and_then(|session| words::mode_holds(session, modes.at_once));
     let come = come_row(this, cx);
     let this = this.clone();
@@ -172,9 +170,10 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         });
     };
     let now = now.as_ref().map(|mode| mode.id.as_str());
-    let mut rows = model_menu::modes(&modes.all, now, None, &risk, &modes.note, Rc::new(pick));
+    let note = if modes.note.is_empty() && !modes.all.is_empty() { words::checks(agent) } else { modes.note };
+    let mut rows = model_menu::modes(&modes.all, now, None, &risk, &note, Rc::new(pick));
     // The note stands behind a rule of its own.
-    rows.extend(last_line(holds).skip(usize::from(!modes.note.is_empty())));
+    rows.extend(last_line(holds).skip(usize::from(!note.is_empty())));
     rows.extend(come);
     rows
 }

@@ -322,7 +322,7 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let pick: PickMode = Rc::new(move |mode, cx| view.update(cx, |this, cx| this.pick_mode(mode, cx)));
     let free = format!("{} decides", words::speaker(Some(menu.agent)));
     let risk = words::without_checks(Some(menu.agent), menu.computer == HERE);
-    let note = menu.fewer().unwrap_or_default();
+    let note = menu.fewer().unwrap_or_else(|| words::checks(Some(menu.agent)));
     model_menu::modes(&menu.modes(), menu.mode().as_ref().map(|mode| mode.id.as_str()), Some(free), &risk, &note, pick)
 }
 
