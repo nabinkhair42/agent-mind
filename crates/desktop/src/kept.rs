@@ -10,7 +10,7 @@ use agentmind_engine::{Folders, NO_PROJECT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
@@ -170,10 +170,18 @@ impl Kept {
         }
         let (were, are) = (names(before), names(now));
         let mut some = false;
+        // Where the first session of each project that still is there stands now, in one go: a device that goes away takes
+        // many projects and their sessions (issue 130).
+        let ids: HashMap<_, _> = now.iter().rev().map(|s| (s.id.as_str(), &s.project)).collect();
+        let mut moves = HashMap::new();
+        for s in before {
+            if let Some(new) = ids.get(s.id.as_str()) {
+                moves.entry(s.project.as_str()).or_insert(*new);
+            }
+        }
         // Tasks without a project are no folder that moves.
         for old in were.difference(&are).filter(|old| **old != NO_PROJECT) {
-            let new = before.iter().filter(|s| s.project == *old).find_map(|s| now.iter().find(|n| n.id == s.id));
-            let Some(new) = new.map(|s| &s.project) else { continue };
+            let Some(new) = moves.get(old).copied() else { continue };
             if let Some(at) = self.pinned.iter().position(|pin| *pin == project_pin(old)) {
                 let pin = project_pin(new);
                 if self.pinned.contains(&pin) {

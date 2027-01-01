@@ -324,12 +324,16 @@ fn hold_with(
     let mut held: Vec<Line> = old.iter().map(now).collect();
     let mut there = HashSet::new();
     held.retain(|line| there.insert((line.key().0, line.key().1.to_string())));
-    for (ix, line) in new.iter().enumerate() {
-        if there.contains(&(line.key().0, line.key().1.to_string())) {
+    // The last row that stands there, and its place when it just came in: one search at most for each row that comes, as
+    // many projects can come at once (issue 130).
+    let mut last: Option<(&Line, Option<usize>)> = None;
+    for line in &new {
+        let key = (line.key().0, line.key().1.to_string());
+        if there.contains(&key) {
+            last = Some((line, None));
             continue;
         }
-        let before = new[..ix].iter().rev();
-        let after = before.filter_map(|line| held.iter().position(|held| held.key() == line.key())).next();
+        let after = last.and_then(|(last, at)| at.or_else(|| held.iter().position(|held| held.key() == last.key())));
         let mut at = after.map_or(0, |at| at + 1);
         // Never between a session and those that it began.
         if !line.is_child() {
@@ -338,6 +342,8 @@ fn hold_with(
         let end = held.len() - held.last().is_some_and(|line| matches!(line, Line::More { .. })) as usize;
         let Some(at) = place(line, at, end) else { continue };
         held.insert(at, line.clone());
+        there.insert(key);
+        last = Some((line, Some(at)));
     }
     held
 }
