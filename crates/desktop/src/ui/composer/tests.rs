@@ -662,3 +662,24 @@ fn the_model_keeps_its_place_when_another_agent_is_chosen(cx: &mut TestAppContex
     assert_eq!(left(cx), before);
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn the_program_of_the_session_starts_only_for_a_message_to_it(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-readied-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session { agent: Some(Agent::Claude), ..Session::default() }, cx);
+    let codex = || Another { agent: Agent::Codex, picked: Picked::default(), account: None, mode: None };
+    let readied = |text: &str, other: Option<Another>, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |composer, window, cx| {
+            composer.take_other(other, cx);
+            composer.input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.insert(text.to_string(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        composer.read_with(cx, |composer, _| composer.readied.is_some())
+    };
+    assert!(!readied("And the coupon?", Some(codex()), cx));
+    assert!(readied("And the coupon?", None, cx));
+    let _ = std::fs::remove_dir_all(data);
+}

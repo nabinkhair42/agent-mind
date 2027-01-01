@@ -149,6 +149,8 @@ impl Composer {
                     this.shared.drafts().reworded(&session.id, &this.chooser.read(cx).whole(cx));
                 }
                 let typed = this.chooser.update(cx, |chooser, cx| chooser.typed(cx));
+                // The program of the session is of no use to another agent that gets the next message.
+                let own = this.other().is_none();
                 if let Some((session, text)) = this.session.as_ref().zip(typed) {
                     let mut drafts = this.shared.drafts();
                     match drafts.edits.get_mut(&session.id) {
@@ -158,7 +160,7 @@ impl Composer {
                             let due = this.readied.as_ref().is_none_or(|(id, at)| {
                                 *id != session.id || at.elapsed() > std::time::Duration::from_secs(60)
                             });
-                            if due && !text.is_empty() {
+                            if due && own && !text.is_empty() && drafts.starting(&session.id).is_none() {
                                 this.readied = Some((session.id.clone(), Instant::now()));
                                 let (backend, id) = (this.shared.backend.clone(), session.id.clone());
                                 cx.background_spawn(async move { backend.ready(&id) }).detach();
