@@ -7,6 +7,7 @@ use crate::theme;
 use crate::ui::StopEditing;
 use crate::ui::parts::{Toast, Tone};
 use agentmind_desktop::tree::Tree;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListState;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
@@ -256,6 +257,13 @@ impl Rows {
         why_not(&self.tree, &self.naming.as_ref()?.what, name)
     }
 
+    /// What stands against the name now, and where the field was drawn in the window.
+    pub(super) fn said(&self) -> Option<(SharedString, Bounds<Pixels>)> {
+        let why = self.naming.as_ref()?.why.clone()?;
+        let spot = self.spot.get();
+        (spot.size.height > px(0.)).then_some((why, spot))
+    }
+
     /// The field in the row of the tree, with the reason below it.
     pub(super) fn field(&self, cx: &mut Context<ListState<Self>>) -> Option<Div> {
         let naming = self.naming.as_ref()?;
@@ -275,29 +283,17 @@ impl Rows {
             .text_size(theme::BODY)
             .aria_label("Name")
             .disabled(naming.saving);
+        let spot = self.spot.clone();
         let row = h_flex()
             .w_full()
             .min_w_0()
             .h(theme::FILE_ROW)
             .gap(theme::CLOSE)
             .pl(theme::APART * depth as f32)
+            // A row of the list is cut off at its own edges, so the list draws the reason where this one stood.
+            .on_prepaint(move |bounds, _, _| spot.set(bounds))
             .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
             .child(div().flex_1().min_w_0().child(field));
-        // Every row of the list is as high as the first one, so the reason stands over the row below.
-        let why = naming.why.clone().map(|why| {
-            div()
-                .absolute()
-                .top_full()
-                .left(theme::APART * depth as f32 + theme::SMALL_ICON + theme::CLOSE)
-                .right_0()
-                .px(theme::CLOSE)
-                .py(theme::TIGHT)
-                .rounded(theme::SURFACE_RADIUS)
-                .bg(cx.theme().popover)
-                .text_size(theme::SMALL)
-                .text_color(theme::danger(cx.theme()))
-                .child(why)
-        });
         let whole = div()
             .relative()
             .w_full()
@@ -308,8 +304,7 @@ impl Rows {
                     cx.propagate();
                 }
             }))
-            .child(row)
-            .children(why);
+            .child(row);
         Some(whole)
     }
 }
@@ -351,12 +346,13 @@ mod tests {
 
     /// The field hears Escape inside the list's own update, where reading the list from the view ended the program.
     #[gpui_kit::test]
-    fn escape_leaves_the_field_and_writes_nothing(cx: &mut TestAppContext) {
+    fn the_field_says_why_a_name_fails_and_escape_leaves_it(cx: &mut TestAppContext) {
         let root = std::env::temp_dir().join(format!("agentmind-escape-{}", std::process::id()));
         let shared = Shared::made_up(root.join("data"), cx);
         let folder = root.join("shop");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("notes.txt"), "made up\n").unwrap();
+        std::fs::write(folder.join("plan.txt"), "made up\n").unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::apply(cx);
@@ -383,6 +379,18 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(named(cx), "the name stands in the row of the tree");
+        let said = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.list.0.read(cx).delegate().said());
+        assert!(said(cx).is_none(), "its own name is no name that is taken");
+        view.update(cx, |view, cx| {
+            let input = view.list.0.read(cx).delegate().naming.as_ref().map(|naming| naming.input.clone());
+            // The whole name, so that what is typed stands there alone.
+            input.unwrap().update(cx, |input, cx| input.set_selected_range(0.."notes.txt".len(), cx));
+        });
+        cx.simulate_input("plan.txt");
+        cx.run_until_parked();
+        let (why, spot) = said(cx).expect("the reason and where the field stood");
+        assert_eq!(why.to_string(), "There is already something with that name.");
+        assert!(spot.size.width > px(0.), "the list draws it over the rows from there");
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(!named(cx), "Escape leaves the field");

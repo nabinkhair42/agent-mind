@@ -92,6 +92,24 @@ impl FilesView {
                         .child(words)
                 });
                 let fades = parts::fades(list.read(cx).scroll_handle(), cx.theme().title_bar, px(0.));
+                // A row of the list is cut off at its own edges, so the reason is drawn over the rows from here.
+                let why = list.read(cx).delegate().said().map(|(why, at)| {
+                    let said = div()
+                        .max_w(theme::FILE_LIST)
+                        .px(theme::CLOSE)
+                        .py(theme::TIGHT)
+                        .rounded(theme::SURFACE_RADIUS)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .text_size(theme::SMALL)
+                        .text_color(theme::danger(cx.theme()))
+                        .child(why);
+                    let place = anchored()
+                        .position(point(at.left(), at.bottom() + theme::TIGHT))
+                        .snap_to_window_with_margin(theme::CLOSE);
+                    div().absolute().child(deferred(place.child(said)))
+                });
                 let list = List::new(list).p(theme::ROW_SIDE).search_placeholder("Filter files");
                 // The ground below the rows stands for the folder of the session itself.
                 let ground = with_menu(
@@ -106,7 +124,7 @@ impl FilesView {
                     .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_chosen(window, cx)))
                     .on_action(cx.listener(|this, _: &Delete, window, cx| this.trash_chosen(window, cx)))
                     .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.menu_of_chosen(window, cx)))
-                    .child(ground.child(list).child(fades))
+                    .child(ground.child(list).child(fades).children(why))
                     .children(full)
                     .into_any_element()
             }
@@ -128,6 +146,8 @@ pub(super) struct Rows {
     pub(super) naming: Option<Naming>,
     /// Where the row that the keyboard is on was drawn, for a menu that a key opens.
     chosen: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the field of a name was drawn, for the reason below it.
+    pub(super) spot: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Rows {
