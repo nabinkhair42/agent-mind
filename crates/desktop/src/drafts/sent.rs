@@ -178,6 +178,12 @@ pub struct Waiting {
 }
 
 impl Pending {
+    /// Whether it can still change by itself, so the page looks again in a second. One that another agent sent and that
+    /// already says why it waits changes only when the queue does, and then the page hears it (issue 118).
+    pub fn stirs(&self) -> bool {
+        self.by.is_none() || self.waits.is_none()
+    }
+
     /// `since` is when the turn began. The agent often starts on a message before it says that it has it.
     pub fn is_of(&self, since: Option<i64>) -> bool {
         self.taken || self.begins || since.is_some_and(|since| since >= self.at)

@@ -194,10 +194,12 @@ struct Entered {
     turn: Option<String>,
 }
 
-/// When the first one on its way left the box. None when something keeps one of them.
+/// When the first one on its way left the box. None when something keeps one of them. What another agent sent left no
+/// box here and begins no turn of the person, so it is none of them (issue 118).
 fn left_at(pending: &[Pending]) -> Option<i64> {
-    let free = |p: &Pending| p.says.is_empty() || p.says == LONGER;
-    pending.iter().map(|p| p.at).min().filter(|_| pending.iter().all(free))
+    let free = |p: &&Pending| p.says.is_empty() || p.says == LONGER;
+    let own = || pending.iter().filter(|p| p.by.is_none());
+    own().map(|p| p.at).min().filter(|_| own().all(|p| free(&p)))
 }
 
 impl Transcript {

@@ -1001,6 +1001,44 @@ fn words_of_another_agent_are_a_quiet_line_before_the_record_has_them(cx: &mut T
     assert_eq!(said(cx), "You, 14:05", "what the person writes stays their own bubble");
 }
 
+/// Issue 118: a message that another agent sent is no message of the person leaving the box, so no turn counts from it
+/// and nothing says "Working" because of it.
+#[gpui_kit::test]
+fn no_turn_counts_from_a_message_that_another_agent_sent(cx: &mut TestAppContext) {
+    let (view, cx) = window("no-turn", Live::default(), cx);
+    let sent = |by: Option<&str>, waits: Option<Waiting>| Pending {
+        key: -1,
+        text: "Take the other folder.".into(),
+        by: by.map(String::from),
+        waits,
+        at: crate::ui::now(),
+        local: "2026-01-31 14:05".into(),
+        ..Pending::default()
+    };
+    let working = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_all("doing").iter().any(|line| line.label().is_some_and(|label| label == "Working"))
+        })
+    };
+    let follow = |pending: Vec<Pending>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.follow(pending, (None, None), cx));
+        cx.run_until_parked();
+    };
+    let told = "Fix the cart (session:c-1) in shop";
+    let closed = Waiting { id: 3, says: "The session is closed.".into(), failed: true, removable: true };
+    // Its session rests: what the agent sent says nothing about a turn, whether it waits, failed, or is on its way.
+    follow(vec![sent(Some(told), Some(closed.clone()))], cx);
+    assert!(!working(cx), "one that failed");
+    follow(vec![sent(Some(told), Some(Waiting { failed: false, ..closed }))], cx);
+    assert!(!working(cx), "one that waits");
+    follow(vec![sent(Some(told), None)], cx);
+    assert!(!working(cx), "one on its way");
+    // What the person sent begins a turn from Enter on, as before.
+    follow(vec![sent(None, None)], cx);
+    assert!(working(cx), "the person's own message");
+}
+
 /// Issue 118: the person never loses the way out. While such a message really waits or failed, its own line says why
 /// and has the buttons that its row on the tray would have had.
 #[gpui_kit::test]

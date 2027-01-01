@@ -858,6 +858,8 @@ fn a_message_of_an_agent_that_waits_offers_the_way_out_in_its_line() {
         let look = Look { session: &session, sent: &SENT, queue, known, asked: Some(&none), today: "", now };
         let (tray, pending) = drafts.look(&look);
         assert!(tray.is_empty(), "{tray:?}");
+        // One that says why it waits stands still: the page looks again only when the queue changes.
+        assert!(pending.iter().all(|p| p.stirs() == p.waits.is_none()), "{pending:?}");
         pending.into_iter().map(|p| p.waits).collect::<Vec<_>>()
     };
     let waits = |id: i64, failed, removable| Some(Waiting { id, failed, removable, ..Waiting::default() });

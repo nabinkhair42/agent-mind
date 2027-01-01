@@ -26,6 +26,7 @@ use crate::changes_view::{Arranged, Changes, Unchanged};
 use crate::files_view::FilesView;
 use crate::theme;
 use agentmind_desktop::app::{Allowance, Detail};
+use agentmind_desktop::drafts::Pending;
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Hit, Session, State};
 use agentmind_desktop::layout::TABS;
@@ -435,7 +436,8 @@ impl SessionView {
         let working = self.shared.busy.borrow().line(&self.session, ended, now());
         // The agent has it, so its record shows it soon.
         let taken = pending.iter().any(|p| p.taken || p.goes_on.is_some());
-        let lively = !pending.is_empty() || working.is_some();
+        // One of another agent that says why it waits stands still until the queue changes, and then the page hears it.
+        let lively = pending.iter().any(Pending::stirs) || working.is_some();
         let behind = words::meanwhile(&self.session);
         // Without a tab for it, it is a line and no button.
         let opens = self.session.agents_working > 0 || self.has_tab(Tab::Background, cx);
