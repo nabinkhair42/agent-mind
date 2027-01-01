@@ -32,6 +32,8 @@ pub struct FilesView {
     shared: Shared,
     /// None while no session is open, and for one whose folder is not known.
     pub at: Option<Root>,
+    /// The engine writes a file by the session, here and on another device.
+    session: String,
     asked: Option<Instant>,
     list: (Entity<ListState<Rows>>, Subscription),
     /// None until the first answer, and then why there is no list.
@@ -88,6 +90,7 @@ impl FilesView {
         Self {
             shared,
             at: None,
+            session: String::new(),
             asked: None,
             list: Self::new_list(window, cx),
             listed: None,
@@ -112,9 +115,9 @@ impl FilesView {
         }
     }
 
-    pub fn show(&mut self, at: Option<Root>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, at: Option<Root>, session: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.put(None, cx);
-        self.at = at;
+        (self.at, self.session) = (at, session.into());
         self.asked = None;
         self.list = Self::new_list(window, cx);
         self.listed = None;
@@ -524,7 +527,7 @@ mod tests {
         });
         view.update_in(cx, |view, window, cx| {
             view.full = true;
-            view.show(Some(Root::Here(empty)), window, cx);
+            view.show(Some(Root::Here(empty)), "session:a", window, cx);
             view.refresh(window, cx);
         });
         cx.run_until_parked();
@@ -612,7 +615,7 @@ mod tests {
         };
         files.update_in(cx, |files, window, cx| {
             files.width = px(900.); // It is measured with the next frame, which never comes in a test.
-            files.show(Some(Root::Here(folder)), window, cx);
+            files.show(Some(Root::Here(folder)), "session:a", window, cx);
             files.refresh(window, cx);
             files.open(".env".into(), None, window, cx);
         });

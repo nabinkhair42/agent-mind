@@ -495,7 +495,7 @@ impl SessionView {
             Some(_) => Some(Root::There(self.shared.backend.clone(), id.clone())),
             None => folder.clone().map(Root::Here),
         };
-        self.files.update(cx, |files, cx| files.show(at.clone(), window, cx));
+        self.files.update(cx, |files, cx| files.show(at.clone(), id, window, cx));
         self.rich.files.update(cx, |files, cx| files.open(at, computer.clone(), cx));
     }
 
