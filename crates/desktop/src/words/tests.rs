@@ -438,7 +438,7 @@ fn a_stop_that_changed_nothing_says_what_else_can_be_done() {
         still(&session("VS Code did not answer.")).unwrap(),
         "It is still working. VS Code did not answer. Stop it in VS Code."
     );
-    let away = Session { computer: Some("Studio".into()), agent: Some(Agent::Claude), ..session("") };
+    let away = Session { computer: Some("Studio".into()), agent: Some(Agent::Claude), in_vscode: false, ..session("") };
     assert_eq!(stop_there(&away), "Stop it in Claude Code on Studio");
 }
 

@@ -222,7 +222,11 @@ impl SessionView {
             });
             let all = self.shared.backend.accounts_for(&session.id, agent);
             let usual = all.iter().find(|login| login.id.is_none());
-            let (name, why) = words::account(session, usual, all.len() > 1);
+            let (name, why) = match self.shared.in_vscode(session, cx) {
+                Ok(true) => (words::IN_VSCODE.into(), None),
+                Err(why) => (why.into(), None),
+                Ok(false) => words::account(session, usual, all.len() > 1),
+            };
             let gone = |folder| self.shared.gone.borrow().contains(folder);
             let there = session.computer.is_some() || session.folder.as_ref().is_some_and(|folder| !gone(folder));
             let switch = (there && !self.shared.other_accounts(session).is_empty()).then(|| {

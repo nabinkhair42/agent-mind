@@ -195,7 +195,53 @@ pub struct Shared {
     pub clock: Rc<RefCell<(String, i64)>>,
 }
 
+enum Copilot {
+    Checking,
+    Failed(i64),
+    InEditor(bool),
+}
+
+#[derive(Default)]
+struct Copilots(HashMap<String, Copilot>);
+
+impl Global for Copilots {}
+
 impl Shared {
+    /// The device of a finished session sends no editor name. Only terminal Copilot can keep the
+    /// session under another account. Asking that question reads the source without starting Copilot.
+    fn in_vscode(&self, session: &Session, cx: &mut App) -> Result<bool, &'static str> {
+        if session.agent != Some(Agent::Copilot) || session.computer.is_none() || session.is_open() {
+            return Ok(session.in_vscode);
+        }
+        let known = &mut cx.default_global::<Copilots>().0;
+        const CHECKING: &str = "Checking which Copilot";
+        match known.get(&session.id) {
+            Some(Copilot::InEditor(editor)) => return Ok(*editor),
+            Some(Copilot::Checking) => return Err(CHECKING),
+            Some(Copilot::Failed(at)) if now() - at < 30 => return Err("Could not check which Copilot"),
+            _ => {}
+        }
+        if session.state == agentmind_desktop::graph::State::Elsewhere {
+            return Err("Device offline");
+        }
+        known.insert(session.id.clone(), Copilot::Checking);
+        let (backend, id) = (self.backend.clone(), session.id.clone());
+        cx.spawn(async move |cx| {
+            let asked = id.clone();
+            let result = cx.background_spawn(async move { backend.moving(&asked, Agent::Copilot, None) }).await;
+            let editor = match result {
+                Ok((whole, _)) => Copilot::InEditor(!whole),
+                Err(_) => Copilot::Failed(now()),
+            };
+            cx.update(|cx| {
+                cx.default_global::<Copilots>().0.insert(id, editor);
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+        Err(CHECKING)
+    }
+
     /// `at` in local time as a message of the record has it: `2026-01-31 14:05`. Empty while that is not known.
     pub fn local(&self, at: i64) -> String {
         let (today, offset) = &*self.clock.borrow();

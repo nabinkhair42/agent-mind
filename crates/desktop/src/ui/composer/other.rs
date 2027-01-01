@@ -359,8 +359,9 @@ pub fn go_on(
 }
 
 pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
+    let Some(session) = this.read(cx).session.clone() else { return Vec::new() };
+    let editor = this.read(cx).shared.clone().in_vscode(&session, cx);
     let composer = this.read(cx);
-    let Some(session) = composer.session.clone() else { return Vec::new() };
     let (other, others) = (composer.other(), composer.others());
     let accounts = composer.shared.other_accounts(&session);
     let row = |now: bool, name: SharedString, icon: Icon, turn: Turn| {
@@ -392,11 +393,12 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
             ..row(now, name, IconName::User.into(), Box::new(turn))
         }
     });
-    let login = match &other {
-        Some(other) => whose(other.agent, other.account.as_deref()),
-        None if session.in_vscode => Some(words::IN_VSCODE.into()),
+    let login = match (&other, editor) {
+        (Some(other), _) => whose(other.agent, other.account.as_deref()),
+        (None, Ok(true)) => Some(words::IN_VSCODE.into()),
+        (None, Err(why)) => Some(why.into()),
         // Of an account that was removed nobody knows whose it was.
-        None => session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
+        (None, Ok(false)) => session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
     };
     let agents = others.iter().map(|agent| {
         let (agent, chosen) = (*agent, other.as_ref().filter(|other| other.agent == *agent));

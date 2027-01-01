@@ -197,7 +197,12 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     }
     // Cline runs none of our commands and takes no messages.
     if session.agent.is_some_and(|agent| agent != Agent::Cline) {
-        let why = (session.in_vscode && session.lead.is_none()).then_some("VS Code does not say which session calls");
+        let why = match shared.in_vscode(session, cx) {
+            _ if session.lead.is_some() => None,
+            Ok(true) => Some("VS Code does not say which session calls"),
+            Err(why) => Some(why),
+            Ok(false) => None,
+        };
         rows.push(match item(What::Lead, None, why) {
             Row::Item(item) if session.lead.is_some() => Row::Item(Item { name: words::LEADS_NO_MORE.into(), ..item }),
             row => row,
@@ -393,6 +398,7 @@ fn show<T: EventEmitter<Asked>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::{Copilot, Copilots};
     use agentmind_desktop::graph::Worktree;
     use core::prelude::v1::test;
 
@@ -430,6 +436,13 @@ mod tests {
         };
         assert_eq!(names(&here, cx), menu(open));
         assert_eq!(names(&there, cx), menu("(Open in)"));
+        let editor = Session { agent: Some(Agent::Copilot), in_vscode: true, ..here };
+        assert!(names(&editor, cx).contains(&format!("({lead})")));
+        let remote = Session { agent: Some(Agent::Copilot), ..there };
+        for editor in [false, true] {
+            cx.update(|cx| cx.default_global::<Copilots>().0.insert(remote.id.clone(), Copilot::InEditor(editor)));
+            assert_eq!(names(&remote, cx).contains(&format!("({lead})")), editor);
+        }
         cx.run_until_parked();
         let _ = std::fs::remove_dir_all(data);
     }
