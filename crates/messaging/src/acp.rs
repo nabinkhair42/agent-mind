@@ -99,7 +99,7 @@ fn begin(data: &Path, session: &Arc<Session>) -> Res<()> {
         session.write_down(data)?;
     }
     provider::note_ours(data, session.provider.agent, &session.id())?;
-    note_copies(data, session);
+    note_options(data, session);
     session.noted_in(data);
     line::keep(session.clone());
     Ok(())
@@ -110,13 +110,24 @@ fn copying(data: &Path, agent: Agent) -> PathBuf {
     provider::notes(data).join(format!("{}.copies", agent.name()))
 }
 
-fn note_copies(data: &Path, session: &Session) {
-    let note = copying(data, session.provider.agent);
-    let _ = if session.copies() {
-        std::fs::create_dir_all(provider::notes(data)).and_then(|()| std::fs::write(note, ""))
-    } else {
-        std::fs::remove_file(note)
+fn note_options(data: &Path, session: &Session) {
+    let note = |file: PathBuf, has: bool| {
+        let _ = if has {
+            std::fs::create_dir_all(provider::notes(data)).and_then(|()| std::fs::write(file, ""))
+        } else {
+            std::fs::remove_file(file)
+        };
     };
+    let agent = session.provider.agent;
+    note(copying(data, agent), session.copies());
+    if agent == Agent::Grok {
+        note(provider::notes(data).join("grok.modes"), !session.modes().all.is_empty());
+    }
+}
+
+/// Its version command can fail even when the server offers modes.
+pub fn grok_modes(data: &Path) -> bool {
+    provider::notes(data).join("grok.modes").exists()
 }
 
 /// As the server said when it ran last.
@@ -305,7 +316,7 @@ pub fn models(data: &Path, agent: Agent, own: Own) -> Res<Vec<Model>> {
     }
     std::fs::create_dir_all(provider::notes(data))?;
     let session = Session::open(data, provider, &provider::notes(data), Whose::new(own), Opens::New, false)?;
-    note_copies(data, &session);
+    note_options(data, &session);
     let models = session.models();
     session.forget();
     remember(data, agent, own, &models);

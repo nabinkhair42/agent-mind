@@ -202,12 +202,13 @@ pub fn task_models(homes: &Homes, agent: Agent, account: Option<&Account>) -> Re
 pub fn task_modes(homes: &Homes, agent: Agent) -> Res<Vec<Mode>> {
     match agent {
         Agent::OpenCode => opencode::modes_here(&homes.opencode),
-        Agent::Grok => match agents::agent(agent, false) {
-            AgentState::Found { version, .. } if !version.is_empty() && !agents::older(&version, "2") => {
-                Ok(acp::modes(agent))
-            }
-            _ => Ok(Vec::new()),
-        },
+        Agent::Grok => {
+            let offers = match agents::agent(agent, false) {
+                AgentState::Found { version, .. } if !version.is_empty() => !agents::older(&version, "2"),
+                _ => acp::grok_modes(&homes.data),
+            };
+            Ok(if offers { acp::modes(agent) } else { Vec::new() })
+        }
         _ if in_vscode(homes, agent) => Ok(modes::offered(agent)),
         _ => Ok(start_modes(agent)),
     }
