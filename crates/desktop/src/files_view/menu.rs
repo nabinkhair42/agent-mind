@@ -198,9 +198,11 @@ impl FilesView {
             Ok(trash) => {
                 let name = name_of(path);
                 Toast::new("trash", Tone::Good, format!("{name} is in the {trash}")).show(window, cx);
-                // Nothing can be typed into a file that is gone, and nothing of it may be written back.
+                // Nothing can be typed into a file that is gone, and nothing of it may be written back. The page holds
+                // the one it shows itself, so it looks for it again once the drafts are gone.
                 if let Some(at) = self.at.clone() {
                     edit::under(&at, path, cx).iter().for_each(|(one, _)| edit::forget(one, cx));
+                    self.follow_edit(cx);
                 }
                 self.forget(path, cx);
                 self.refresh(window, cx);
