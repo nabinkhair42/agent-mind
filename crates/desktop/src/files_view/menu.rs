@@ -154,16 +154,17 @@ impl FilesView {
         let gone = cx.background_spawn(async move { backend.trash_file(&session, &asked) });
         cx.spawn_in(window, async move |this, cx| {
             let gone = gone.await;
-            let _ = this.update_in(cx, |this, window, cx| this.went(&path, gone, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.went(&path, gone, true, window, cx));
         })
         .detach();
     }
 
-    /// A file goes at once, and the note says where it went.
+    /// The note says where it went. `tells` is false while a dialog is open, which says itself why it did not work.
     pub(super) fn went(
         &mut self,
         path: &str,
         gone: Result<String, String>,
+        tells: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -174,9 +175,10 @@ impl FilesView {
                 self.forget(path, cx);
                 self.refresh(window, cx);
             }
-            Err(why) => {
+            Err(why) if tells => {
                 Toast::new("trash", Tone::Bad, "It did not go to the trash").about(why).show(window, cx);
             }
+            Err(_) => {}
         }
     }
 }
@@ -212,14 +214,7 @@ impl FilesView {
                 return Toast::new("trash", Tone::Bad, "The folder cannot be read").about(why).show(window, cx);
             }
         };
-        let holds = match (counted.files, counted.more) {
-            (_, true) => format!("It holds more than {} files, which go along.", words::number(MOST_COUNTED)),
-            (0, _) => "It is empty.".into(),
-            (1, _) => "The 1 file in it goes along.".into(),
-            (files, _) => format!("The {files} files in it go along."),
-        };
-        let about = format!("{holds} You can put it back from the {TRASH}.");
-        let title = format!("Move “{}” to the {TRASH}?", name_of(&path));
+        let (about, title) = (holds(&name_of(&path), counted), format!("Move this folder to the {TRASH}?"));
         let (this, gone) = (cx.weak_entity(), path.clone());
         parts::asking_to_lose(title, about, format!("Move to {TRASH}")).open(window, cx, move |window, cx| {
             let gone = gone.clone();
@@ -229,8 +224,8 @@ impl FilesView {
                 cx.spawn_in(window, async move |this, cx| {
                     let trashed = trashed.await;
                     let said = trashed.clone().map(drop);
-                    let _ = this.update_in(cx, |this, window, cx| this.went(&gone, trashed, window, cx));
-                    // The dialog stays open with the reason, which the toast then need not say.
+                    // The dialog stays open with the reason, so no toast says it a second time.
+                    let _ = this.update_in(cx, |this, window, cx| this.went(&gone, trashed, false, window, cx));
                     said
                 })
             })
@@ -295,6 +290,21 @@ impl FilesView {
 pub(super) fn in_tree(paths: &[String], folder: &str) -> bool {
     let within = format!("{folder}/");
     paths.iter().any(|path| path.starts_with(&within))
+}
+
+/// What goes to the trash with a folder, and that it can come back.
+fn holds(name: &str, counted: Counted) -> String {
+    match (counted.files, counted.more) {
+        (_, true) => {
+            let most = words::number(MOST_COUNTED);
+            format!("“{name}” goes to the {TRASH} with more than {most} files. You can put them back from there.")
+        }
+        (0, _) => format!("“{name}” is empty. You can put it back from the {TRASH}."),
+        (1, _) => format!("“{name}” and the 1 file in it go to the {TRASH}. You can put them back from there."),
+        (files, _) => {
+            format!("“{name}” and the {files} files in it go to the {TRASH}. You can put them back from there.")
+        }
+    }
 }
 
 fn name_of(path: &str) -> String {
@@ -375,6 +385,15 @@ mod tests {
         assert_eq!(dimmed, ["(Open in your usual app)", &format!("(Reveal in {})", places::FILES), "(Copy path)"]);
         assert!(away.contains(&"Copy relative path".to_string()), "that path is the same on every device");
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    #[test]
+    fn what_goes_to_the_trash_with_a_folder_is_counted_in_its_own_words() {
+        let says = |files, more| holds("docs", Counted { files, more });
+        assert_eq!(says(0, false), format!("“docs” is empty. You can put it back from the {TRASH}."));
+        assert!(says(1, false).contains("the 1 file in it go"), "{}", says(1, false));
+        assert!(says(3, false).contains("the 3 files in it go"), "{}", says(3, false));
+        assert!(says(MOST_COUNTED, true).contains("more than 10,000 files"), "{}", says(MOST_COUNTED, true));
     }
 
     #[test]
