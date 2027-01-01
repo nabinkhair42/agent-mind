@@ -87,11 +87,7 @@ impl Composer {
     /// What the box shows and what goes out: the one chosen for `other`, else the one chosen for the next text here,
     /// else what the session has, as it is called there. Also without checks: the person said yes to it for this work.
     pub(super) fn mode_of(&self, other: &Another) -> Option<Mode> {
-        other.mode.clone().or_else(|| {
-            let (session, modes) = (self.session.as_ref()?, self.modes.as_ref());
-            let waits = self.shared.drafts().mode(&session.id);
-            mode_for(session.agent, waits.or_else(|| modes?.now.clone()).as_ref(), other.agent)
-        })
+        other.mode.clone().or_else(|| mode_for(self.session.as_ref()?.agent, self.mode_next().as_ref(), other.agent))
     }
 
     /// Asks for the models of the one that is chosen. Each of them starts a program, so not of all.
@@ -371,7 +367,7 @@ pub(super) fn modes(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let (Some(id), Some(other)) = (composer.id(), composer.other()) else { return Vec::new() };
     let modes = composer.shared.backend.next_modes(&id, other.agent);
     let now = composer.mode_of(&other).map(|mode| mode.id);
-    let had = composer.modes.as_ref().and_then(|modes| modes.now.as_ref()).is_some_and(Mode::is_unchecked);
+    let had = composer.mode_now().is_some_and(|mode| unchecked(&mode));
     let lost = had && other.mode.is_none() && !now.as_deref().is_some_and(unchecked);
     let note =
         if lost { format!("{} has no mode without checks", words::speaker(Some(other.agent))) } else { String::new() };

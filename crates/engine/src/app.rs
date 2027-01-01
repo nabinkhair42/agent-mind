@@ -55,7 +55,7 @@ use crate::team::Others;
 use agentmind::background::Tasks;
 pub use agentmind::mcp::QUOTES;
 pub use agentmind::models::{Choice, Model, Pick, is_surely, is_used, same};
-pub use agentmind::modes::{Mode, Modes, unchecked};
+pub use agentmind::modes::{Mode, Modes, known, unchecked};
 
 /// The mode that goes along when a session goes on with `to`: what it has, as it is called there (issue 100). None
 /// where nobody knows, and then the agent decides.

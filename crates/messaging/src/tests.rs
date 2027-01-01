@@ -48,35 +48,43 @@ fn what_the_turn_has_already_is_no_change_and_goes_into_it() {
     let sessions = homes.codex.join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let file = sessions.join("rollout-a.jsonl");
-    let turn = serde_json::json!({ "type": "turn_context", "payload": { "sandbox_policy": { "type": "danger-full-access" }, "approval_policy": "never" } });
-    std::fs::write(&file, format!("{turn}\n")).unwrap();
+    let writes = |sandbox: &str, at: &str| {
+        let about = serde_json::json!({ "sandbox_policy": { "type": sandbox }, "approval_policy": "never" });
+        let turn = serde_json::json!({ "type": "turn_context", "timestamp": at, "payload": about });
+        let before = std::fs::read_to_string(&file).unwrap_or_default();
+        std::fs::write(&file, format!("{before}{turn}\n")).unwrap();
+    };
+    writes("danger-full-access", "2026-01-01T00:00:00.000Z");
     let store = memory();
     let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title, used) VALUES (?1, 0, 'a', '/w', '', 0, ?2)";
     let used = Choice::new(Some("gpt-6-sol"), Some("high"));
     store.conn.execute(sql, [file.to_str().unwrap(), &used.body()]).unwrap();
     let mode = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
-    // Whether it goes now, and what is left of its choice.
     let goes = |choice: &Choice| {
         let id = enqueue_with(&store, "a", "hi", choice).unwrap();
         let goes = send_now(&store, &homes, "a", id).is_ok();
-        let left = queued(&store, "a").unwrap().pop().unwrap().choice;
+        let kept = queued(&store, "a").unwrap().pop().unwrap().choice;
+        assert_eq!(kept, *choice, "when the turn ends before, it starts with what was chosen for it");
         remove(&store, "a", id).unwrap();
-        (goes, left)
+        goes
     };
-    assert_eq!(goes(&mode("full-access")), (true, Choice::default()), "its record says so");
-    assert_eq!(goes(&Choice { mode: Some("full-access".into()), ..used.clone() }), (true, Choice::default()));
+    assert!(goes(&mode("full-access")), "its record says so");
+    assert!(goes(&Choice { mode: Some("full-access".into()), ..used.clone() }));
     for other in [mode("read-only"), Choice::new(Some("gpt-6-luna"), None), Choice::new(None, Some("low"))] {
-        assert_eq!(goes(&other), (false, other.clone()), "it stays as it was");
+        assert!(!goes(&other), "{other:?}");
     }
 
     // The turn began with another mode a moment ago, and the record does not say that yet.
     let began = enqueue_with(&store, "a", "begin", &mode("read-only")).unwrap();
     claim(&store, "a").unwrap();
-    set_status(&store, "a", began, "sent").unwrap();
-    enqueue(&store, "a", "into it").unwrap();
-    assert_eq!([goes(&mode("read-only")).0, goes(&mode("full-access")).0], [true, false]);
-    store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 61 WHERE id = ?1", [began]).unwrap();
-    assert_eq!([goes(&mode("read-only")).0, goes(&mode("full-access")).0], [false, true], "by now it would");
+    let now = || session_modes(&store, &homes, "a").unwrap().now.unwrap().id;
+    for status in ["given", "sent"] {
+        set_status(&store, "a", began, status).unwrap();
+        assert_eq!((now().as_str(), goes(&mode("read-only")), goes(&mode("full-access"))), ("read-only", true, false));
+    }
+    // A later turn in the record counts, also one that somebody began in another program.
+    writes("danger-full-access", "2099-01-01T00:00:00.000Z");
+    assert_eq!((now().as_str(), goes(&mode("read-only")), goes(&mode("full-access"))), ("full-access", false, true));
     let _ = std::fs::remove_dir_all(dir);
 }
 

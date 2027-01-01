@@ -417,7 +417,7 @@ fn the_mode_is_asked_for_again_with_each_read_of_the_record_until_that_shows_it(
             composer.arrange(Some(&record(last)), cx);
             composer.record.1
         };
-        composer.shared.drafts().choose_mode("session:a", full.clone(), None);
+        composer.shared.drafts().choose_mode("session:a", full.clone());
         assert_eq!(asked(composer, 4, cx), None, "nothing went out with it");
         composer.shared.drafts().leave("session:a", "go".into(), Vec::new(), false, choice, now());
         composer.shared.drafts().queued("session:a", 7, "go");
@@ -426,7 +426,7 @@ fn the_mode_is_asked_for_again_with_each_read_of_the_record_until_that_shows_it(
         composer.show_queue((vec![sending], Vec::new()), known, "", window, cx);
         assert_eq!([asked(composer, 4, cx), asked(composer, 5, cx)], [Some(4), Some(5)]);
         assert_eq!(composer.mode_now().as_deref(), Some("full-access"), "the turn began with it");
-        composer.shared.drafts().is_in("session:a", Some(&full));
+        composer.shared.drafts().is_in("session:a", Some(&full), false);
         assert_eq!(asked(composer, 6, cx), Some(5), "the record shows it");
     });
     let _ = std::fs::remove_dir_all(data);

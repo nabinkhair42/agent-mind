@@ -111,7 +111,7 @@ Who may answer is in [decision 0019](adr/0019-answer-a-question.md), and what ca
 - The list comes from the agent's own program on the computer where the task will run, so it fits that version and account. It is kept for ten minutes.
 - Efforts are the agent's own words, and new ones appear.
 - A choice goes with the next follow-up. The running turn takes one only in OpenCode and in a Claude Code that AgentMind runs.
-- **What the running turn has already is no change**, so a text with the same model and mode goes into it everywhere. The turn has what the last text went out with in the last minute, else what the record says: Codex writes its mode down about five seconds after a turn began. While a chosen mode went out and the record does not show it, the window asks again with each read of the record (issue 113).
+- **What the running turn has already is no change**, so a text with the same model and mode goes into it everywhere. For the model that is what the last text of the last minute went out with, else what the record says. For the mode see below.
 - **A choice that cannot be used any more holds the message back**, and the box says why. That also holds when the list of models cannot be read.
 - OpenCode and VS Code accept a model that they do not have, without a word. So AgentMind looks into their list first.
 
@@ -123,6 +123,7 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 - A mode that asks nothing is never offered as an ordinary one, such as Autopilot in Copilot's terminal and Autonomous in Kiro. A session that comes back in one is set to the mode that asks.
 - A session can offer fewer modes than its provider. The menu then says why, and offers [Continue here](#a-session-that-is-open-elsewhere).
 - **After a switch of account or provider the mode stays** (issue 100): first one chosen for the next text, else what the session has. Another provider gets its mode of the same kind: without checks, only reads, edits without asking, Auto, or asks first. Where it has none, the one that asks, and one that only reads gets one that only reads. Never one with more rights. Cursor and OpenCode have no mode without checks, and the menu says so. Read only is the one of Codex that asks before each change, so it comes back to Claude Code and Antigravity as their mode that asks before each change, and to the others as one that only reads. Kiro has no counterpart for some modes, so there and back can end in a stricter one.
+- **No text gets more rights than the person sees** (issue 113). Codex writes the mode of a turn down about five seconds after it began. So the mode of a session is that of the last text that went out after the last turn of its record, else that of the record. The window keeps what the turn began with apart from what the person chose after that, and asks again with each read of the record until that shows it. Every mode that the person picks goes with the next text, also one that the session seems to be in already: only a new answer of the session takes it away.
 - A mode that the person chooses counts at once in a Claude Code session that AgentMind runs, and in one over the protocol where the mode has checks. Else it comes with the next message.
 
 ## Another agent, or another account

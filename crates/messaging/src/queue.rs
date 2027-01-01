@@ -276,12 +276,19 @@ pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
 
 const TOO_LATE: &str = "It is being sent or was sent already.";
 
-/// In seconds. So long the record of an agent can lack what its turn began with: Codex writes that down some seconds later.
+/// In seconds. So long the record of an agent can lack the model that its turn began with.
 const RECORD_LACKS: i64 = 60;
 
-/// What of the `choice` would change something for the turn that runs. What nobody knows counts as a change. Can take ten
-/// seconds.
-fn changes(store: &Store, homes: &Homes, session: &str, choice: Choice) -> Res<Choice> {
+/// What of the `choice` cannot go into the turn that runs. What nobody knows counts as a change. Can take ten seconds.
+fn changes(store: &Store, homes: &Homes, session: &str, choice: &Choice) -> Res<Choice> {
+    let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
+    // Nothing but the program itself and its record says the mode: a person can change it at once, and never must a text get
+    // more rights than were chosen for it.
+    let mode = choice.mode.as_ref().and_then(|_| modes::session_modes(store, homes, session).ok()?.now);
+    let mode = choice.mode.clone().filter(|id| mode.is_none_or(|mode| mode.id != *id));
+    if matches!(agent, Some(Agent::Claude | Agent::OpenCode)) {
+        return Ok(Choice { mode, ..Choice::default() }); // They take another model in the middle of a turn.
+    }
     let sql = "SELECT choice FROM follow_up WHERE session = ?1 AND computer IS NULL AND choice IS NOT NULL AND status IN ('given', 'sent')
                  AND claimed_at > unixepoch() - ?2 ORDER BY claimed_at DESC, id DESC";
     let mut stmt = store.conn.prepare_cached(sql)?;
@@ -289,15 +296,9 @@ fn changes(store: &Store, homes: &Homes, session: &str, choice: Choice) -> Res<C
     let went = went.collect::<Result<Vec<_>, _>>()?;
     let last = |part: fn(&Choice) -> &Option<String>| went.iter().find_map(|one| part(one).clone());
     let used = last_used(store, session)?;
-    let mode = last(|one| &one.mode).or_else(|| {
-        let mode = choice.mode.as_ref().and_then(|_| modes::modes_now(store, homes, session).ok()?.now);
-        mode.map(|mode| mode.id)
-    });
-    Ok(Choice {
-        model: choice.model.filter(|id| last(|one| &one.model).or(used.model) != Some(id.clone())),
-        effort: choice.effort.filter(|id| last(|one| &one.effort).or(used.effort) != Some(id.clone())),
-        mode: choice.mode.filter(|id| mode != Some(id.clone())),
-    })
+    let new = |chosen: &Option<String>, now: Option<String>| chosen.clone().filter(|id| now.as_ref() != Some(id));
+    let (model, effort) = (last(|one| &one.model).or(used.model), last(|one| &one.effort).or(used.effort));
+    Ok(Choice { model: new(&choice.model, model), effort: new(&choice.effort, effort), mode })
 }
 
 /// When the turn has ended by then, it goes as a normal one. One that has left already is fine too: it never goes
@@ -322,18 +323,14 @@ pub fn send_now(store: &Store, homes: &Homes, session: &str, id: i64) -> Res<()>
     if command(&text).is_some() {
         return Err("A command is a turn of its own, so it cannot go into the running one.".into());
     }
-    let mut choice = self::chosen(chosen);
+    let choice = self::chosen(chosen);
     // Another computer knows its agent itself.
-    if here && status == "waiting" && choice != Choice::default() {
-        choice = changes(store, homes, session, choice)?;
-        let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
-        let turns = choice.mode.is_none() && matches!(agent, Some(Agent::Claude | Agent::OpenCode));
-        if choice != Choice::default() && !turns {
-            return Err("The running turn keeps its model and its mode.".into());
-        }
-        // Without what the turn has already, so that no agent is asked for a change.
-        let sql = "UPDATE follow_up SET choice = ?2 WHERE id = ?1 AND status = 'waiting'";
-        store.conn.execute(sql, params![id, kept(&choice)?])?;
+    if here
+        && status == "waiting"
+        && choice != Choice::default()
+        && changes(store, homes, session, &choice)? != Choice::default()
+    {
+        return Err("The running turn keeps its model and its mode.".into());
     }
     change(store, session, |db| {
         let sql = "UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND (status = 'waiting' OR computer IS NOT NULL AND status IN ('sending', 'there'))";

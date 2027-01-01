@@ -18,9 +18,6 @@ pub(super) struct ChosenMode {
     pub(super) mode: Mode,
     /// Once a text left with it: when one still waited.
     pub(super) left: Option<i64>,
-    /// An agent took one with it, so the session is in it from that turn on, whatever its record says yet.
-    #[serde(skip)]
-    pub(super) went: bool,
 }
 
 impl Drafts {
@@ -56,19 +53,23 @@ impl Drafts {
         })
     }
 
-    /// `now` is the mode that the session is in.
-    pub fn choose_mode(&mut self, key: &str, mode: Mode, now: Option<&Mode>) {
-        if now.is_some_and(|now| now.id == mode.id) && self.sent.get(key).is_none_or(Vec::is_empty) {
-            self.drop_mode(key);
-        } else {
-            self.picks.push((key.into(), Pick::Mode(mode.clone()), true));
-            self.modes.insert(key.into(), ChosenMode { mode, left: None, went: false });
-        }
+    /// Also the mode that the session seems to be in: only a new answer of it takes that away, see `is_in`. One choice too many
+    /// changes nothing, and without one the next text could get more rights than the person sees.
+    pub fn choose_mode(&mut self, key: &str, mode: Mode) {
+        self.picks.push((key.into(), Pick::Mode(mode.clone()), true));
+        self.modes.insert(key.into(), ChosenMode { mode, left: None });
     }
 
-    /// The mode that a turn began with and that nobody saw in the record yet.
-    pub fn mode_went(&self, key: &str) -> Option<String> {
-        self.modes.get(key).filter(|chosen| chosen.went).map(|chosen| chosen.mode.id.clone())
+    /// The mode that the turn began with and that nobody saw in the record yet.
+    pub fn turned(&self, key: &str) -> Option<&str> {
+        self.turned.get(key).map(|(mode, _)| mode.as_str())
+    }
+
+    /// The mode that a text without a choice gets: that of the last one before it, as far as this window knows it better
+    /// than the record.
+    pub fn mode_then(&self, key: &str) -> Option<&str> {
+        let waits = self.sent.get(key).into_iter().flatten().rev().find_map(|s| s.choice.mode.as_deref());
+        waits.or_else(|| self.turned(key))
     }
 
     /// The mode that the next text of a session goes with, while the session is not in it.
@@ -105,27 +106,34 @@ impl Drafts {
         }
         match (mode, &before.1) {
             (Some(mode), Some(old)) if old.mode.id == mode.id => {}
-            (Some(mode), _) => drop(self.modes.insert(key.into(), ChosenMode { mode, left: None, went: false })),
+            (Some(mode), _) => drop(self.modes.insert(key.into(), ChosenMode { mode, left: None })),
             (None, Some(old)) if old.left.is_none() => drop(self.modes.remove(key)),
             (None, _) => {}
         }
         before != (self.chosen.get(key).cloned(), self.modes.get(key).cloned())
     }
 
-    pub fn is_in(&mut self, key: &str, now: Option<&Mode>) {
-        if self.modes.get(key).is_some_and(|chosen| now.is_some_and(|now| now.id == chosen.mode.id)) {
+    /// The session says `now`. Before its record shows what the turn began with, or while a text with another mode is on its way,
+    /// that is from before and takes no choice away. `at_once`: its program says it, and not the record.
+    pub fn is_in(&mut self, key: &str, now: Option<&Mode>, at_once: bool) {
+        let Some(now) = now else { return };
+        self.turned.retain(|of, (mode, _)| of != key || *mode != now.id && !at_once);
+        let chosen = self.modes.get(key).is_some_and(|chosen| chosen.mode.id == now.id);
+        if chosen && self.mode_then(key).is_none_or(|then| then == now.id) {
             self.drop_mode(key);
         }
     }
 
     pub(super) fn settle_mode(&mut self, session: &Session, failed: bool, now: i64) {
+        // Nothing says it any more.
+        self.turned.retain(|key, (_, at)| *key != session.id || session.works() || now - *at <= SHOWS);
         let Some(chosen) = self.modes.get_mut(&session.id) else { return };
         let list = self.sent.get(&session.id).map(Vec::as_slice).unwrap_or_default();
         if list.iter().any(|s| s.choice.mode.as_ref() == Some(&chosen.mode.id)) {
             chosen.left = Some(now);
         } else if let Some(at) = chosen.left.filter(|_| list.is_empty()) {
             if failed {
-                (chosen.left, chosen.went) = (None, false);
+                chosen.left = None;
             } else if !session.works() && now - at > SHOWS {
                 self.drop_mode(&session.id);
             }

@@ -1,6 +1,7 @@
 //! Which mode a session of this computer is in, and which ones a follow-up can choose for it.
 
-use crate::{Agent, Homes, Res, acp, claude, codex, here, line, opencode, source, vscode};
+use crate::queue::chosen;
+use crate::{Agent, Homes, Res, SCHEMA, acp, claude, codex, here, line, opencode, source, vscode};
 use agentmind::ingest;
 use agentmind::modes::{self, Modes};
 use agentmind::store::Store;
@@ -25,7 +26,7 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
     Ok(Modes { all: if found.note.is_empty() { found.all } else { all }, note: String::new(), ..found })
 }
 
-pub(crate) fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
+fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     let (agent, path) = (Agent::of_source(&path), Path::new(&path));
     let modes = |now: Option<&str>, can: bool| Modes {
@@ -41,7 +42,9 @@ pub(crate) fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Mode
         Agent::Codex => {
             let place = homes.codex_of(&path.to_string_lossy())?;
             let can = codex::can_choose(&place, session).map_err(|why| why.to_string());
-            let found = modes(codex::present(path), can.is_ok());
+            let turn = last(path, "turn_context").unwrap_or_default();
+            let began = went_with(store, session, turn["timestamp"].as_str())?;
+            let found = modes(began.as_deref().or(codex::mode_of(&turn)), can.is_ok());
             let open = can.is_err_and(|why| why == codex::ELSEWHERE);
             Ok(if open {
                 Modes { all: found.now.iter().cloned().collect(), note: ELSEWHERE.into(), ..found }
@@ -72,6 +75,17 @@ pub(crate) fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Mode
             Ok(Modes { note: "The mode of this session can only be changed where it runs.".into(), ..Modes::default() })
         }
     }
+}
+
+/// The mode of the last text that went out after the last turn of the record, which began at `turn`. Codex writes down a turn,
+/// and the mode of it, only seconds after it began.
+fn went_with(store: &Store, session: &str, turn: Option<&str>) -> Res<Option<String>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let sql = "SELECT choice FROM follow_up WHERE session = ?1 AND computer IS NULL AND choice IS NOT NULL
+                 AND status IN ('sending', 'given', 'sent') AND claimed_at >= coalesce(unixepoch(?2), 0) ORDER BY claimed_at DESC, id DESC";
+    let mut stmt = store.conn.prepare_cached(sql)?;
+    let all = stmt.query_map([Some(session), turn], |r| Ok(chosen(r.get(0)?).mode))?;
+    Ok(all.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().next())
 }
 
 pub(crate) fn last(transcript: &Path, kind: &str) -> Option<Value> {

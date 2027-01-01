@@ -123,6 +123,10 @@ pub struct Drafts {
     pub named: BTreeMap<String, Named>,
     chosen: BTreeMap<String, Chosen>,
     modes: BTreeMap<String, ChosenMode>,
+    /// By session: the mode that its turn began with and since when, until the record shows it. Apart from what was chosen
+    /// after that.
+    #[serde(skip)]
+    turned: BTreeMap<String, (String, i64)>,
     /// By session: what was chosen here, or taken back (false), and the engine does not know yet.
     #[serde(skip)]
     pub picks: Vec<(String, Pick, bool)>,
@@ -234,6 +238,7 @@ impl Drafts {
             self.aside.remove(id);
             self.chosen.remove(id);
             self.modes.remove(id);
+            self.turned.remove(id);
             self.others.remove(id);
             self.edits.remove(id);
             self.sent.remove(id);

@@ -42,6 +42,8 @@ pub(super) struct Sent {
     pub(super) seen: Option<(u64, i64)>,
     /// Its place in the conversation, from the moment on that it stands there. The queue can have another order.
     place: Option<usize>,
+    /// An agent took it, so its mode is that of the session from then on.
+    turned: bool,
     /// It left the box before the end of the conversation was loaded, so that can have it already.
     blind: bool,
     /// Since when the queue no longer has it.
@@ -259,6 +261,11 @@ impl Drafts {
             self.aside.entry(to.into()).or_default().extend(aside);
         }
         let Some(list) = self.sent.get_mut(from) else { return };
+        if let Some(sent) = list.iter().find(|s| from == to && s.starts())
+            && let Some(mode) = sent.start.as_ref().and_then(|(another, _)| another.mode.as_ref())
+        {
+            self.turned.insert(to.into(), (mode.id.clone(), sent.at));
+        }
         let mut its = false;
         let moves = |s: &mut Sent| {
             if s.starts() {
@@ -380,12 +387,22 @@ impl Drafts {
                 text: q.text.clone(),
                 shown: q.text.clone(),
                 plain: words,
+                choice: q.choice.clone(),
                 at,
                 ..Sent::default()
             });
         }
         // What failed needs the person, and stands on the tray.
-        list.retain(|s| row(s.id).is_none_or(|q| q.failed.is_none()));
+        list.retain(|s| {
+            let failed = row(s.id).is_some_and(|q| q.failed.is_some());
+            if failed
+                && s.turned
+                && self.turned.get(&session.id).is_some_and(|(mode, _)| s.choice.mode.as_ref() == Some(mode))
+            {
+                self.turned.remove(&session.id);
+            }
+            !failed
+        });
         let left = |id: Option<i64>| row(id).is_none() && id.is_some_and(|id| id <= known.newest);
         list.retain(|s| !left(s.id) || s.id.is_some_and(|id| id < 0 || look.sent.contains(&id)));
 
@@ -430,9 +447,11 @@ impl Drafts {
                 ours.extend(sent.seen.map(|(_, key)| key));
             }
         }
-        if let Some(chosen) = self.modes.get_mut(&session.id) {
-            let took = |s: &Sent| s.gone.is_some() || row(s.id).is_some_and(|q| q.sending);
-            chosen.went |= list.iter().any(|s| s.choice.mode.as_ref() == Some(&chosen.mode.id) && took(s));
+        for sent in list.iter_mut().filter(|s| !s.turned) {
+            sent.turned = sent.gone.is_some() || row(sent.id).is_some_and(|q| q.sending);
+            if let Some(mode) = sent.choice.mode.clone().filter(|_| sent.turned) {
+                self.turned.insert(session.id.clone(), (mode, now));
+            }
         }
         // No record has to show a command.
         let long = |s: &Sent| if s.is_command() { SOON } else { SHOWS };

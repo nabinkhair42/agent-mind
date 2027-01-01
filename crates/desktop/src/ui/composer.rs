@@ -404,7 +404,7 @@ impl Composer {
         self.shared.share_picks();
         // The mode is asked for when the session begins to work, and some agents write it down only seconds later.
         let record = (session.at, asked.and_then(|asked| Some(asked.last()?.0)));
-        if self.shared.drafts().mode_went(&session.id).is_some() && self.record != record {
+        if self.shared.drafts().turned(&session.id).is_some() && self.record != record {
             self.record = record;
             self.ask_modes(cx);
         }

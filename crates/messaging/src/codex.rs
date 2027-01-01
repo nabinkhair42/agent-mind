@@ -241,9 +241,13 @@ pub(crate) fn settings(mode: &str) -> Result<[&'static str; 4], &'static str> {
     }
 }
 
-/// From the last turn in its transcript. None for rights that the person put together themselves.
+/// From the last turn in its transcript.
 pub(crate) fn present(transcript: &Path) -> Option<&'static str> {
-    let turn = crate::modes::last(transcript, "turn_context")?;
+    mode_of(&crate::modes::last(transcript, "turn_context")?)
+}
+
+/// None for rights that the person put together themselves.
+pub(crate) fn mode_of(turn: &Value) -> Option<&'static str> {
     let turn = &turn["payload"];
     let own = turn["active_permission_profile"]["id"].as_str().is_some_and(|id| !id.starts_with(':'));
     match (turn["sandbox_policy"]["type"].as_str()?, turn["approvals_reviewer"] == "auto_review") {
