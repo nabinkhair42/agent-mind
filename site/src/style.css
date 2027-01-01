@@ -293,22 +293,15 @@ kbd + kbd { margin-left: 2px }
 .points h3 { font-size: 17px; font-weight: 500; letter-spacing: -.02em }
 .points p { margin-top: 6px; color: var(--muted-foreground); font-size: 15px }
 
-/* A story: its pictures stay in view while the page scrolls past its three marks, and the moment whose mark crosses the
-   middle of the screen shows its picture and has its title underlined in the accent. */
-:root.js .pin { height: 230vh }
-.pin { position: relative }
-.mark { position: absolute; left: 0; width: 1px; height: 1px }
-.mark:nth-child(1) { top: 8% }
-.mark:nth-child(2) { top: 38% }
-.mark:nth-child(3) { top: 68% }
-:root.js .pin .feature { position: sticky; top: max(88px, calc(50vh - 280px)) }
+/* A story: a click on the title of a point shows its picture, and that title is underlined in the accent. Nothing moves. */
 .story .scene { aspect-ratio: 16 / 11 }
 .story .scene .rim, .story .feature.flip .rim { left: 40px; right: auto; width: calc(100% - 80px) }
-.step { display: block; opacity: 0; transition: opacity 450ms var(--ease-out) }
-.step + .step { position: absolute; inset: 4px }
-.story[data-step="1"] .step[data-n="1"], .story[data-step="2"] .step[data-n="2"], .story[data-step="3"] .step[data-n="3"] { opacity: 1 }
-.story .points h3 { width: fit-content; text-decoration: underline 2px transparent; text-underline-offset: 6px; transition: text-decoration-color 300ms var(--ease-out) }
-.story[data-step="1"] li[data-n="1"] h3, .story[data-step="2"] li[data-n="2"] h3, .story[data-step="3"] li[data-n="3"] h3 { text-decoration-color: var(--ring) }
+.step { display: block }
+.step[hidden] { display: none }
+.pick { padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; text-decoration: underline 2px transparent; text-underline-offset: 6px; cursor: pointer }
+@media (hover: hover) { .pick:hover { text-decoration-color: var(--input) } }
+.pick[aria-pressed=true] { text-decoration-color: var(--ring) }
+.pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px }
 
 /* What else: cards that go by sideways, from rail to rail, without gaps; the one in the middle is lit. */
 .carousel { padding-block: 80px 0 }

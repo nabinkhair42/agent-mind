@@ -17,16 +17,16 @@ const cards = [
   ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
   ['search', 'Find anything', 'Search sessions, messages, commits and files from one box.'],
 ];
-// A story shows one picture of the app for each of its moments, with the part that the moment is about ringed.
+// Each point of a story has one picture of the app, cut at an edge of the window with its part ringed (width and height at 1x).
 const talk = [
-  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question and why it asks, ringed.'],
-  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', 'Update payments in AgentMind: the message from Fix cart rounding, ringed.'],
-  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'Update payments in AgentMind: the tab Talks with the question and the answer, ringed.'],
+  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question and why it asks, ringed.', 704, 740],
+  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', 'Update payments in AgentMind: the message from Fix cart rounding, ringed.', 704, 740],
+  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: the question and the answer of Fix cart rounding, ringed.', 483, 900],
 ];
 const lead = [
-  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: how it splits the work, ringed.'],
-  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, ringed.'],
-  ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The control room in AgentMind: its Tasks, one working and one done, ringed.'],
+  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: how it splits the work, ringed.', 864, 750],
+  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, ringed.', 864, 750],
+  ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done, ringed.', 323, 900],
 ];
 // The cards of what else it does: a color of the app, the height of its piece of a picture (680 wide), what it does in one sentence.
 const slides = [
@@ -111,28 +111,25 @@ const description = 'See and lead the coding agents on all your computers. They 
     </div>
   </section>
 
-  <section class="section story" id="sample" data-step="1">
+  <section class="section story" id="sample">
     <div class="head">
       <h2>An agent asks another</h2>
       <p>Update payments has to match what the cart sends. Instead of guessing, it asks the session that fixed the cart.</p>
     </div>
-    <div class="pin">
-      <i class="mark"></i><i class="mark"></i><i class="mark"></i>
-      <div class="feature">
-        <figure class="scene blue">
-          <div class="rim">
-            {talk.map(([title, text, alt], index) => (
-              <picture class="step" data-n={index + 1}>
-                <source media="(prefers-color-scheme: dark)" srcset={`/pictures/ask-${index + 1}-dark.webp 1040w, /pictures/ask-${index + 1}-dark-2x.webp 2080w`} sizes="(min-width: 1168px) 640px, 90vw" />
-                <img src={`/pictures/ask-${index + 1}-light.webp`} srcset={`/pictures/ask-${index + 1}-light.webp 1040w, /pictures/ask-${index + 1}-light-2x.webp 2080w`} sizes="(min-width: 1168px) 640px, 90vw" width="1040" height="780" loading="lazy" decoding="async" alt={alt} />
-              </picture>
-            ))}
-          </div>
-        </figure>
-        <ul class="points">
-          {talk.map(([title, text], index) => <li data-n={index + 1}><h3>{title}</h3><p>{text}</p></li>)}
-        </ul>
-      </div>
+    <div class="feature">
+      <figure class="scene blue">
+        <div class="rim">
+          {talk.map(([title, text, alt, width, height], index) => (
+            <picture class="step" data-n={index + 1} hidden={index > 0}>
+              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/ask-${index + 1}-dark.webp ${width}w, /pictures/ask-${index + 1}-dark-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" />
+              <img src={`/pictures/ask-${index + 1}-light.webp`} srcset={`/pictures/ask-${index + 1}-light.webp ${width}w, /pictures/ask-${index + 1}-light-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
+            </picture>
+          ))}
+        </div>
+      </figure>
+      <ul class="points">
+        {talk.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}>{title}</button></h3><p>{text}</p></li>)}
+      </ul>
     </div>
   </section>
 
@@ -163,28 +160,25 @@ const description = 'See and lead the coding agents on all your computers. They 
     </div>
   </section>
 
-  <section class="section story" id="control" data-step="1">
+  <section class="section story" id="control">
     <div class="head">
       <h2>One session leads the others</h2>
       <p>Get the spring release ready gives the checkout to Claude Code and the search to Codex, checks their work, and tells you when to decide.</p>
     </div>
-    <div class="pin">
-      <i class="mark"></i><i class="mark"></i><i class="mark"></i>
-      <div class="feature flip">
-        <figure class="scene violet">
-          <div class="rim">
-            {lead.map(([title, text, alt], index) => (
-              <picture class="step" data-n={index + 1}>
-                <source media="(prefers-color-scheme: dark)" srcset={`/pictures/lead-${index + 1}-dark.webp 1040w, /pictures/lead-${index + 1}-dark-2x.webp 2080w`} sizes="(min-width: 1168px) 640px, 90vw" />
-                <img src={`/pictures/lead-${index + 1}-light.webp`} srcset={`/pictures/lead-${index + 1}-light.webp 1040w, /pictures/lead-${index + 1}-light-2x.webp 2080w`} sizes="(min-width: 1168px) 640px, 90vw" width="1040" height="780" loading="lazy" decoding="async" alt={alt} />
-              </picture>
-            ))}
-          </div>
-        </figure>
-        <ul class="points">
-          {lead.map(([title, text], index) => <li data-n={index + 1}><h3>{title}</h3><p>{text}</p></li>)}
-        </ul>
-      </div>
+    <div class="feature flip">
+      <figure class="scene violet">
+        <div class="rim">
+          {lead.map(([title, text, alt, width, height], index) => (
+            <picture class="step" data-n={index + 1} hidden={index > 0}>
+              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/lead-${index + 1}-dark.webp ${width}w, /pictures/lead-${index + 1}-dark-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" />
+              <img src={`/pictures/lead-${index + 1}-light.webp`} srcset={`/pictures/lead-${index + 1}-light.webp ${width}w, /pictures/lead-${index + 1}-light-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
+            </picture>
+          ))}
+        </div>
+      </figure>
+      <ul class="points">
+        {lead.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}>{title}</button></h3><p>{text}</p></li>)}
+      </ul>
     </div>
   </section>
 
@@ -215,18 +209,14 @@ const description = 'See and lead the coding agents on all your computers. They 
 <script>
   import { fields } from '../field.js';
   fields(document.querySelectorAll('.noise'));
-  // A story shows the moment of the last mark that the middle of the screen has passed, while its pictures stay in view.
-  const stories = [...document.querySelectorAll('.story')].map((story) => ({ story, marks: [...story.querySelectorAll('.mark')] }));
-  let waiting = false;
-  const follow = () => {
-    waiting = false;
-    for (const { story, marks } of stories) {
-      const passed = marks.filter((mark) => mark.getBoundingClientRect().top < innerHeight / 2).length;
-      story.dataset.step = String(Math.max(1, passed));
-    }
-  };
-  addEventListener('scroll', () => { if (!waiting) { waiting = true; requestAnimationFrame(follow); } }, { passive: true });
-  follow();
+  // A click on the title of a point shows its picture.
+  for (const story of document.querySelectorAll('.story')) {
+    const picks = story.querySelectorAll('.pick');
+    picks.forEach((pick) => pick.addEventListener('click', () => {
+      picks.forEach((one) => one.setAttribute('aria-pressed', String(one === pick)));
+      story.querySelectorAll('.step').forEach((step) => { step.hidden = step.dataset.n !== pick.dataset.n; });
+    }));
+  }
   // The cards go by with the track's own scroll; the buttons move it by one card, and the card in the middle is lit.
   const track = document.querySelector('.track');
   document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => {
