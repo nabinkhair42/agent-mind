@@ -210,7 +210,7 @@ pub fn to(go: Go) -> Ask {
 
 /// What works also when there is nothing to show but a reason.
 pub fn handle(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::files_view::edit::quit(cx));
     cx.on_action(|_: &AskToQuit, cx| ask_to_quit(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -263,7 +263,7 @@ pub fn handle_asks(updates: Entity<Updates>, ask: impl Fn(Ask, &mut App) + Clone
 /// The key is beside others, and the agents that AgentMind runs end with it. So it is pressed twice, as in Chrome.
 fn ask_to_quit(cx: &mut App) {
     if cx.default_global::<Leaving>().0.replace(Instant::now()).is_some_and(|at| at.elapsed() < AGAIN) {
-        return cx.quit();
+        return crate::files_view::edit::quit(cx);
     }
     in_window(cx, |window, cx| {
         let keys = parts::keys(&Quit, cx).map(|keys| Kbd::format(&keys)).unwrap_or_default();

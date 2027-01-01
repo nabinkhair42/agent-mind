@@ -1,3 +1,4 @@
+pub mod edit;
 mod list;
 mod player;
 mod read;
@@ -12,6 +13,7 @@ use crate::ui::{Back, PAGE, PageDown, PageUp, Shared, parts};
 use agentmind_desktop::app::{GONE, is_full, shown_path};
 use agentmind_desktop::files::{Root, find};
 use agentmind_desktop::tree::Tree;
+use edit::{EditFile, Editing};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::diff::{Diff, DiffChangeIndicator, DiffGutterMarker};
 use gpui_kit::component::list::ListState;
@@ -62,12 +64,18 @@ pub struct FilesView {
     width: Pixels,
     /// Has the focus while there are no lines.
     focus: FocusHandle,
+    /// The wanted file is being changed, in this view or another one.
+    editing: Option<(Entity<Editing>, Subscription)>,
+    /// Why the file cannot be changed, after the person tried.
+    refused: Option<SharedString>,
+    beginning: Task<()>,
 }
 
 impl Focusable for FilesView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.shown {
             _ if self.in_place() => self.list.0.focus_handle(cx),
+            _ if let Some(editing) = self.editor(cx) => editing.read(cx).editor.read(cx).focus_handle(cx),
             Some(Shown { body: Body::Lines(lines), .. }) if self.source || lines.prose.is_none() => {
                 lines.diff.focus_handle(cx)
             }
@@ -112,6 +120,9 @@ impl FilesView {
             rich,
             width: px(0.),
             focus: cx.focus_handle().tab_stop(true),
+            editing: None,
+            refused: None,
+            beginning: Task::ready(()),
         }
     }
 
@@ -129,6 +140,7 @@ impl FilesView {
         self.browsing = false;
         (self.source, self.uncovered) = (false, false);
         (self.file_task, self.reading) = (Task::ready(()), None);
+        self.follow_edit(cx);
         cx.notify();
     }
 
@@ -145,6 +157,7 @@ impl FilesView {
         (self.browsing, self.source) = (false, line.is_some());
         self.uncovered &= self.wanted.as_ref().is_some_and(|(before, _)| *before == path);
         self.wanted = Some((path.clone(), line));
+        self.follow_edit(cx);
         if let Some(Shown { path: shown, body: Body::Lines(lines), .. }) = &self.shown
             && *shown == path
             && let Some(line) = line
@@ -264,8 +277,13 @@ impl FilesView {
         }
     }
 
-    fn wrap(&mut self, cx: &mut Context<Self>) {
+    fn wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shared.keep_layout(|layout| layout.wrap ^= true, cx);
+        if let Some((editing, _)) = &self.editing {
+            let wrap = self.shared.layout.get().wrap;
+            let editor = editing.read(cx).editor.clone();
+            editor.update(cx, |editor, cx| editor.set_soft_wrap(wrap, window, cx));
+        }
         cx.notify();
     }
 
@@ -273,7 +291,8 @@ impl FilesView {
         let (at, layout) = (shown_path(&shown.path), self.shared.layout.get());
         let (within, name) = at.rsplit_once('/').unwrap_or(("", &at));
         let lines = if let Body::Lines(lines) = &shown.body { Some(lines) } else { None };
-        let is_prose = lines.is_some_and(|lines| lines.prose.is_some());
+        let editing = self.editor(cx).is_some();
+        let is_prose = lines.is_some_and(|lines| lines.prose.is_some()) && !editing;
         let source = is_prose.then(|| {
             parts::icon("source", Lucide::Code, "Show the source").selected(self.source).toggled(self.source).on_click(
                 cx.listener(|this, _, _, cx| {
@@ -285,7 +304,12 @@ impl FilesView {
         let wrap = (lines.is_some() && (self.source || !is_prose)).then(|| {
             let button =
                 parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(layout.wrap).toggled(layout.wrap);
-            parts::keyed(button.on_click(cx.listener(|this, _, _, cx| this.wrap(cx))), "Wrap long lines", &Wrap, cx)
+            parts::keyed(
+                button.on_click(cx.listener(|this, _, window, cx| this.wrap(window, cx))),
+                "Wrap long lines",
+                &Wrap,
+                cx,
+            )
         });
         let says = if places::has_code() { "Open in VS Code".into() } else { format!("Show in {}", places::FILES) };
         // A program here cannot open what is on another computer.
@@ -302,7 +326,11 @@ impl FilesView {
                 .detach();
             }))
         });
-        let values = lines.is_some_and(|lines| lines.can_uncover).then(|| {
+        // A file in which the filter covered something can be changed here only with its values.
+        let here = self.at.as_ref().and_then(Root::folder).is_some();
+        let can_uncover =
+            lines.is_some_and(|lines| lines.can_uncover || here && (self.uncovered || !lines.covers.is_empty()));
+        let values = can_uncover.then(|| {
             parts::icon("values", Lucide::Eye, if self.uncovered { "Cover the values" } else { "Show the values" })
                 .selected(self.uncovered)
                 .toggled(self.uncovered)
@@ -323,9 +351,20 @@ impl FilesView {
         let back = (!wide)
             .then(|| parts::back("Back to the files", cx.listener(|this, _, window, cx| this.browse(window, cx))))
             .flatten();
-        let buttons =
-            h_flex().gap(px(2.)).children(wrap).children(list).children(values).children(source).children(out);
-        parts::opened(back, name, at.clone(), Some(folder(within.into(), cx).flex_shrink(1000.)), buttons, cx)
+        let buttons = h_flex()
+            .gap(px(2.))
+            .child(self.edit_buttons(cx))
+            .children(wrap)
+            .children(list)
+            .children(values)
+            .children(source)
+            .children(out);
+        let within = h_flex()
+            .min_w_0()
+            .gap(theme::CLOSE)
+            .children(self.unsaved_dot(cx))
+            .child(folder(within.into(), cx).flex_shrink(1000.));
+        parts::opened(back, name, at.clone(), Some(within.flex_shrink(1000.)), buttons, cx)
     }
 
     /// The player of the file, which lives only as long as this is asked for with each picture of the window. Another file,
@@ -365,6 +404,7 @@ impl FilesView {
                     .child(picture)
                     .into_any_element()
             }
+            Body::Lines(_) if let Some(editing) = self.editor(cx).cloned() => self.edit_body(&editing, cx),
             Body::Lines(lines) => {
                 let body = match &lines.prose {
                     Some((text, words)) if !self.source => {
@@ -385,7 +425,14 @@ impl FilesView {
                             .child(text)
                             .into_any_element()
                     }
-                    _ => self.lines(lines, window, cx).into_any_element(),
+                    _ => self
+                        .lines(lines, window, cx)
+                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                            if event.click_count() == 2 {
+                                this.begin_edit(window, cx);
+                            }
+                        }))
+                        .into_any_element(),
                 };
                 let cut = lines.cut.then(|| {
                     strip(IconName::Info, "This file is too large to show completely. The rest is left out.".into(), cx)
@@ -395,7 +442,7 @@ impl FilesView {
         }
     }
 
-    fn lines(&self, lines: &Lines, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn lines(&self, lines: &Lines, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let focused = lines.diff.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
         let size = cx.theme().mono_font_size;
         let rem = window.rem_size();
@@ -429,6 +476,7 @@ impl FilesView {
             });
         let ring = cx.theme().ring;
         div()
+            .id("lines")
             .relative()
             .size_full()
             .child(diff)
@@ -471,7 +519,8 @@ impl Render for FilesView {
         });
         let file = v_flex()
             .id("file")
-            .key_context("ChangedLines")
+            // Its letters would never reach the editor.
+            .when(self.editor(cx).is_none(), |d| d.key_context("ChangedLines"))
             .relative()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll(-PAGE, cx)))
@@ -480,7 +529,8 @@ impl Render for FilesView {
             .min_w_0()
             .h_full()
             .on_action(cx.listener(|this, _: &FindFile, window, cx| this.browse(window, cx)))
-            .on_action(cx.listener(|this, _: &Wrap, _, cx| this.wrap(cx)))
+            .on_action(cx.listener(|this, _: &Wrap, window, cx| this.wrap(window, cx)))
+            .on_action(cx.listener(|this, _: &EditFile, window, cx| this.begin_edit(window, cx)))
             .when(self.width < theme::WITH_FILE_LIST, |d| {
                 d.on_action(cx.listener(|this, _: &Back, window, cx| this.browse(window, cx)))
             });
@@ -495,9 +545,11 @@ impl Render for FilesView {
                 }
             }))
         });
+        let refused = self.refused.clone().map(|why| strip(IconName::Info, why, cx));
         let file = match &self.shown {
             Some(shown) => file
                 .child(self.toolbar(shown, cx))
+                .children(refused)
                 .child(div().flex_1().min_h_0().child(self.body(shown, player, window, cx))),
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),
             None => file,

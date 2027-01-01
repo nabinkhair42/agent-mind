@@ -66,7 +66,7 @@ pub fn show(open: impl Fn(&mut App) + 'static, cx: &mut App) {
         while let Ok(told) = told.recv().await {
             cx.update(|cx| match told {
                 Told::Open => open(cx),
-                Told::Quit => cx.quit(),
+                Told::Quit => crate::files_view::edit::quit(cx),
                 Told::Shows(shows) => goes_on(shows, cx),
             });
         }

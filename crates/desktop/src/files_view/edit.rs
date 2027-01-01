@@ -1,0 +1,539 @@
+//! The open file while the person changes it. Only their click or key writes, never an agent's text. What they typed
+//! stays until the window ends, also when they look at another file, tab or session.
+
+use super::FilesView;
+use super::read::{Body, Shown};
+use crate::theme;
+use crate::ui::StopEditing;
+use crate::ui::parts::{self, Tone};
+use agentmind_desktop::app::{App as Backend, Edit, Saved, Stamp};
+use agentmind_desktop::files::Root;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::diff::DiffSide;
+use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
+use gpui_kit::*;
+use std::sync::Arc;
+
+actions!(files_edit, [EditFile, SaveFile]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("e", EditFile, Some("ChangedLines")),
+        KeyBinding::new("secondary-s", SaveFile, Some("FileEditor")),
+    ]);
+}
+
+/// The kit's rows are this many times the size of its font.
+const ROWS: f32 = 1.5;
+
+pub struct Editing {
+    pub at: Root,
+    session: String,
+    backend: Arc<Backend>,
+    pub path: String,
+    pub editor: Entity<EditorState>,
+    /// The file as it was opened or last saved. What differs from it is the person's own.
+    base: String,
+    stamp: Stamp,
+    /// The values of a file with keys are in it, so it is shown only while they are uncovered.
+    pub covered: bool,
+    pub changed: bool,
+    /// The agent's version, after it changed the file under the person's own changes.
+    pub theirs: Option<Edit>,
+    pub saving: bool,
+    pub failed: Option<SharedString>,
+    _typed: Subscription,
+}
+
+/// Every file that is being changed in this window.
+#[derive(Default)]
+struct Edits(Vec<Entity<Editing>>);
+
+impl Global for Edits {}
+
+pub fn find(at: &Root, path: &str, cx: &App) -> Option<Entity<Editing>> {
+    let edits = cx.try_global::<Edits>()?;
+    edits.0.iter().find(|editing| editing.read(cx).is(at, path)).cloned()
+}
+
+/// Those with changes that are not saved.
+pub fn unsaved(cx: &App) -> Vec<Entity<Editing>> {
+    let Some(edits) = cx.try_global::<Edits>() else { return Vec::new() };
+    edits.0.iter().filter(|editing| editing.read(cx).changed).cloned().collect()
+}
+
+pub fn forget(editing: &Entity<Editing>, cx: &mut App) {
+    cx.default_global::<Edits>().0.retain(|one| one != editing);
+}
+
+/// Reads the true text of the file and opens it in the kit's editor, `top` as its first line in sight. Not for a file
+/// that is being changed already.
+pub fn begin(
+    (at, session, backend): (Root, String, Arc<Backend>),
+    path: String,
+    language: SharedString,
+    (top, wrap, covered): (usize, bool, bool),
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Result<Entity<Editing>, String>> {
+    window.spawn(cx, async move |cx| {
+        let (asked, id, of) = (backend.clone(), session.clone(), path.clone());
+        let edit = cx.background_spawn(async move { asked.edit_file(&id, &of) }).await?;
+        cx.update(|window, cx| {
+            if let Some(editing) = find(&at, &path, cx) {
+                return editing;
+            }
+            let size = cx.theme().mono_font_size;
+            let editor = cx.new(|cx| {
+                let mut editor = EditorState::new(window, cx).language(language).soft_wrap(wrap);
+                editor.set_value(edit.text.clone(), window, cx);
+                editor.set_scroll_y_f64(-(top.saturating_sub(1) as f64) * f64::from(f32::from(size * ROWS)), cx);
+                editor
+            });
+            let editing = cx.new(|cx: &mut Context<Editing>| {
+                let _typed = cx.subscribe(&editor, |this: &mut Editing, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.changed = this.editor.read(cx).value().as_ref() != this.base;
+                        cx.notify();
+                    }
+                });
+                Editing {
+                    at: at.clone(),
+                    session: session.clone(),
+                    backend: backend.clone(),
+                    path: path.clone(),
+                    editor,
+                    base: edit.text,
+                    stamp: edit.stamp,
+                    covered,
+                    changed: false,
+                    theirs: None,
+                    saving: false,
+                    failed: None,
+                    _typed,
+                }
+            });
+            cx.default_global::<Edits>().0.push(editing.clone());
+            editing
+        })
+        .map_err(|_| String::from("The window is gone."))
+    })
+}
+
+impl Editing {
+    pub fn is(&self, at: &Root, path: &str) -> bool {
+        self.at == *at && self.path == path
+    }
+
+    /// Writes the person's text. `mine` writes it over the agent's version, which they have seen in the line above.
+    /// Done when it was written.
+    pub fn save(&mut self, mine: bool, cx: &mut Context<Self>) -> Task<bool> {
+        if self.saving {
+            return Task::ready(false);
+        }
+        let stamp = match (&self.theirs, mine) {
+            (Some(theirs), true) => theirs.stamp,
+            _ => self.stamp,
+        };
+        let text = self.editor.read(cx).value().to_string();
+        (self.saving, self.failed) = (true, None);
+        cx.notify();
+        let (backend, session, path) = (self.backend.clone(), self.session.clone(), self.path.clone());
+        cx.spawn(async move |this, cx| {
+            let wrote = text.clone();
+            let saved = cx
+                .background_spawn(async move {
+                    match backend.save_file(&session, &path, &wrote, stamp)? {
+                        Saved::Done(stamp) => Ok(Ok(stamp)),
+                        // What the agent wrote meanwhile, for "Show its version".
+                        Saved::Changed => backend.edit_file(&session, &path).map(Err),
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.saving = false;
+                let done = matches!(saved, Ok(Ok(_)));
+                match saved {
+                    Ok(Ok(stamp)) => {
+                        (this.base, this.stamp, this.theirs) = (text, stamp, None);
+                        this.changed = this.editor.read(cx).value().as_ref() != this.base;
+                    }
+                    Ok(Err(theirs)) => this.theirs = Some(theirs),
+                    Err(why) => this.failed = Some(why.into()),
+                }
+                cx.notify();
+                done
+            })
+            .unwrap_or(false)
+        })
+    }
+
+    /// After the file changed on the disk. Without own changes the editor shows the new text, and else the line above
+    /// offers the agent's version.
+    pub fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let (backend, session, path) = (self.backend.clone(), self.session.clone(), self.path.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = async move { backend.edit_file(&session, &path) };
+            let Ok(edit) = cx.background_spawn(asked).await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.saving || edit.stamp == this.stamp {
+                    return;
+                }
+                if this.changed {
+                    this.theirs = Some(edit);
+                } else {
+                    this.take(edit, window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Show its version": the agent's text comes into the editor, and Undo brings back the person's own.
+    pub fn show_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(theirs) = self.theirs.take() {
+            self.editor.update(cx, |editor, cx| editor.replace_all(theirs.text.clone(), window, cx));
+            (self.base, self.stamp) = (theirs.text, theirs.stamp);
+            self.changed = false;
+            cx.notify();
+        }
+    }
+
+    /// Keeps the place in the file, which the kit would move to the top.
+    fn take(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            let (place, cursor) = (editor.scroll_y_f64(), editor.cursor_position());
+            editor.set_value(edit.text.clone(), window, cx);
+            editor.set_scroll_y_f64(place, cx);
+            editor.set_cursor_position(cursor, window, cx);
+        });
+        (self.base, self.stamp, self.changed) = (edit.text, edit.stamp, false);
+    }
+}
+
+/// What the person answers about changes that are not saved.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Leave {
+    Save,
+    Lose,
+    Stay,
+}
+
+/// Asks before changes are left: with Escape, when the window closes, and before quitting. Nothing is asked without
+/// them.
+pub fn ask(editing: &[Entity<Editing>], window: &mut Window, cx: &mut App) -> Task<Leave> {
+    if editing.is_empty() {
+        return Task::ready(Leave::Lose);
+    }
+    let names: Vec<String> = editing.iter().map(|one| one.read(cx).path.clone()).collect();
+    let title = match &names[..] {
+        [one] => format!("Save the changes to {}?", one.rsplit('/').next().unwrap_or(one)),
+        _ => format!("Save the changes to {} files?", names.len()),
+    };
+    let detail = (names.len() > 1).then(|| names.join("\n"));
+    let answer = window.prompt(PromptLevel::Warning, &title, detail.as_deref(), &["Save", "Don't Save", "Cancel"], cx);
+    cx.spawn(async move |_| match answer.await {
+        Ok(0) => Leave::Save,
+        Ok(1) => Leave::Lose,
+        _ => Leave::Stay,
+    })
+}
+
+/// Saves them all. True when each was written. One that the agent changed meanwhile stays, with its line.
+pub fn save_all(editing: Vec<Entity<Editing>>, cx: &mut App) -> Task<bool> {
+    let saves: Vec<_> = editing.iter().map(|one| one.update(cx, |one, cx| one.save(false, cx))).collect();
+    cx.spawn(async move |cx| {
+        let mut all = true;
+        for (save, one) in saves.into_iter().zip(editing) {
+            if save.await {
+                cx.update(|cx| forget(&one, cx));
+            } else {
+                all = false;
+            }
+        }
+        all
+    })
+}
+
+/// Before the window closes. The kit asks this on each try, so the question is answered later and the window closed
+/// then.
+pub fn guard_window(window: &mut Window, cx: &mut App) {
+    window.on_window_should_close(cx, |window, cx| {
+        let unsaved = unsaved(cx);
+        if unsaved.is_empty() {
+            cx.set_global(Edits::default());
+            return true;
+        }
+        let answer = ask(&unsaved, window, cx);
+        window
+            .spawn(cx, async move |cx| {
+                let leave = match answer.await {
+                    Leave::Stay => return,
+                    Leave::Save => cx.update(|_, cx| save_all(unsaved, cx)).ok(),
+                    Leave::Lose => None,
+                };
+                if let Some(saved) = leave
+                    && !saved.await
+                {
+                    return;
+                }
+                let _ = cx.update(|window, cx| {
+                    cx.set_global(Edits::default());
+                    window.remove_window();
+                });
+            })
+            .detach();
+        false
+    });
+}
+
+/// Before quitting, from the menu or its keys.
+pub fn quit(cx: &mut App) {
+    let unsaved = unsaved(cx);
+    let Some(window) = cx.windows().first().copied().filter(|_| !unsaved.is_empty()) else { return cx.quit() };
+    let _ = window.update(cx, |_, window, cx| {
+        let answer = ask(&unsaved, window, cx);
+        cx.spawn(async move |cx| {
+            let saved = match answer.await {
+                Leave::Stay => return,
+                Leave::Save => cx.update(|cx| save_all(unsaved, cx)),
+                Leave::Lose => Task::ready(true),
+            };
+            if saved.await {
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+    });
+}
+
+#[cfg(test)]
+mod tests;
+
+impl FilesView {
+    /// The file that is wanted may be changed already, here or in another tab or session.
+    pub(super) fn follow_edit(&mut self, cx: &mut Context<Self>) {
+        let found = match (&self.at, &self.wanted) {
+            (Some(at), Some((path, _))) => find(at, path, cx),
+            _ => None,
+        };
+        if found.as_ref() == self.editing.as_ref().map(|(editing, _)| editing) {
+            return;
+        }
+        self.cover_edit(cx);
+        self.refused = None;
+        self.editing = found.map(|editing| {
+            let seen = cx.observe(&editing, |_, _, cx| cx.notify());
+            (editing, seen)
+        });
+        cx.notify();
+    }
+
+    /// The values of a file with keys are covered again once it is out of sight, and so the editor that holds them
+    /// goes, unless the person changed something.
+    pub(super) fn cover_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some((editing, _)) = &self.editing
+            && editing.read(cx).covered
+            && !editing.read(cx).changed
+        {
+            forget(&editing.clone(), cx);
+            self.editing = None;
+        }
+    }
+
+    /// The editor, where the file is changed and can be seen. One of a file with keys waits for "Show the values".
+    pub(super) fn editor(&self, cx: &App) -> Option<&Entity<Editing>> {
+        let (editing, _) = self.editing.as_ref()?;
+        (!editing.read(cx).covered || self.uncovered).then_some(editing)
+    }
+
+    /// Why the file that is shown cannot be changed.
+    fn refusal(&self) -> Option<SharedString> {
+        let Some(shown) = &self.shown else { return Some("No file is open.".into()) };
+        let lines = match &shown.body {
+            Body::Lines(lines) => lines,
+            Body::Nothing(why) => return Some(why.clone()),
+            Body::Picture(_) | Body::Plays(_) => return Some("Only text can be edited.".into()),
+        };
+        let covered = lines.can_uncover || !lines.covers.is_empty() || shown.uncovered;
+        if lines.cut {
+            Some("This file is too large to edit.".into())
+        } else if covered && self.at.as_ref().and_then(Root::folder).is_none() {
+            Some("A file that can hold keys can only be edited on the device that has it.".into())
+        } else if covered && !self.uncovered {
+            Some("Show the values to edit this file.".into())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn begin_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editor(cx).cloned() {
+            return editing.read(cx).editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        if let Some(why) = self.refusal() {
+            self.refused = Some(why);
+            return cx.notify();
+        }
+        let (Some(at), Some(Shown { path, uncovered, body: Body::Lines(lines), .. })) = (self.at.clone(), &self.shown)
+        else {
+            return;
+        };
+        let place = (at, self.session.clone(), self.shared.backend.clone());
+        let diff = lines.diff.read(cx);
+        let language = diff.files()[0].language();
+        let top = diff.top_visible_line(DiffSide::Modified).map_or(1, |place| place.line());
+        let (path, wrap, covered) = (path.clone(), self.shared.layout.get().wrap, *uncovered);
+        self.source = true;
+        let begun = begin(place, path, language, (top, wrap, covered), window, cx);
+        self.beginning = cx.spawn_in(window, async move |this, cx| {
+            let begun = begun.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match begun {
+                    Ok(_) => {
+                        this.follow_edit(cx);
+                        if let Some(editing) = this.editor(cx) {
+                            editing.read(cx).editor.read(cx).focus_handle(cx).focus(window, cx);
+                        }
+                    }
+                    Err(why) => this.refused = Some(why.into()),
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    /// Escape. Changes that are not saved are asked about first.
+    pub(super) fn stop_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editor(cx).cloned() else { return };
+        let answer = ask(&unsaved(cx).into_iter().filter(|one| *one == editing).collect::<Vec<_>>(), window, cx);
+        self.beginning = cx.spawn_in(window, async move |this, cx| {
+            let leave = match answer.await {
+                Leave::Stay => return,
+                Leave::Save => Some(editing.update(cx, |editing, cx| editing.save(false, cx))),
+                Leave::Lose => None,
+            };
+            if let Some(saved) = leave
+                && !saved.await
+            {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                forget(&editing, cx);
+                this.follow_edit(cx);
+                // It shows what was written.
+                this.read(window, cx);
+                this.focus_handle(cx).focus(window, cx);
+            });
+        });
+    }
+
+    pub(super) fn save_edit(&mut self, mine: bool, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editor(cx).cloned() {
+            editing.update(cx, |editing, cx| editing.save(mine, cx)).detach();
+        }
+    }
+
+    /// The file changed on the disk while it is being changed here.
+    pub(super) fn changed_there(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((editing, _)) = &self.editing
+            && editing.read(cx).path == path
+        {
+            editing.update(cx, |editing, cx| editing.look(window, cx));
+        }
+    }
+
+    /// Beside the title: Edit, or while it is being changed Save and the way out.
+    pub(super) fn edit_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let Some(editing) = self.editor(cx) else {
+            let why = self.refusal();
+            let edit = parts::small(parts::normal("edit", "Edit"))
+                .disabled(why.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.begin_edit(window, cx)));
+            let says = why.unwrap_or_else(|| "Change this file".into());
+            return h_flex().child(parts::keyed(edit, says, &EditFile, cx));
+        };
+        let editing = editing.read(cx);
+        let save = parts::small(parts::normal("save", "Save"))
+            .disabled(!editing.changed || editing.saving)
+            .loading(editing.saving)
+            .on_click(cx.listener(|this, _, _, cx| this.save_edit(false, cx)));
+        let leave = parts::untold("stop-editing", IconName::Close, "Stop editing")
+            .on_click(cx.listener(|this, _, window, cx| this.stop_edit(window, cx)));
+        h_flex().gap(px(2.)).child(parts::keyed(save, "Save", &SaveFile, cx)).child(parts::keyed(
+            leave,
+            "Stop editing",
+            &StopEditing,
+            cx,
+        ))
+    }
+
+    /// Stands after the title while the person has changes that are not saved.
+    pub(super) fn unsaved_dot(&self, cx: &App) -> Option<AnyElement> {
+        let (editing, _) = self.editing.as_ref()?;
+        editing.read(cx).changed.then(|| {
+            div()
+                .id("unsaved")
+                .role(Role::Status)
+                .aria_label("Not saved")
+                .tooltip(|window, cx| Tooltip::new("Not saved").build(window, cx))
+                .child(parts::sign(Tone::You, cx))
+                .into_any_element()
+        })
+    }
+
+    pub(super) fn edit_body(&self, editing: &Entity<Editing>, cx: &mut Context<Self>) -> AnyElement {
+        let one = editing.read(cx);
+        let line = |id: &'static str, text: SharedString, buttons: Vec<Button>| {
+            h_flex()
+                .id(id)
+                .role(Role::Status)
+                .flex_none()
+                .gap(theme::CLOSE)
+                .px(theme::NEAR)
+                .py(theme::TIGHT)
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .text_size(theme::SMALL)
+                .text_color(cx.theme().muted_foreground)
+                .child(div().flex_1().min_w_0().child(text))
+                .children(buttons)
+        };
+        let theirs = one.theirs.is_some().then(|| {
+            let show = parts::small(parts::quiet("show-theirs", "Show its version")).on_click(cx.listener(
+                |this, _, window, cx| {
+                    if let Some(editing) = this.editor(cx).cloned() {
+                        editing.update(cx, |editing, cx| editing.show_theirs(window, cx));
+                    }
+                },
+            ));
+            let mine = parts::small(parts::quiet("save-mine", "Save mine"))
+                .disabled(one.saving)
+                .on_click(cx.listener(|this, _, _, cx| this.save_edit(true, cx)));
+            line("theirs", "The agent changed this file".into(), vec![show, mine])
+        });
+        let failed = one.failed.clone().map(|why| line("failed", why, Vec::new()));
+        let editor = Editor::new(&one.editor)
+            .appearance(false)
+            .bordered(false)
+            .h_full()
+            .aria_label(SharedString::from(format!("Change {}", one.path)));
+        v_flex()
+            .id("editing")
+            .key_context("Editing FileEditor")
+            .size_full()
+            .bg(cx.theme().title_bar)
+            .on_action(cx.listener(|this, _: &StopEditing, window, cx| this.stop_edit(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_edit(false, cx)))
+            .children(theirs)
+            .children(failed)
+            .child(div().flex_1().min_h_0().child(editor))
+            .into_any_element()
+    }
+}
