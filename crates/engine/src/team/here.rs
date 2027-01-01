@@ -22,7 +22,7 @@ use agentmind::suggested::Told as InConversation;
 use agentmind::team::Peer;
 use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Around, Diff, FileChange, Scope};
-use agentmind_messaging::{self as messaging, Agent};
+use agentmind_messaging::{self as messaging, Agent, Stopped};
 use agentmind_sync::{
     self as sync, Behind, Changed, Counted, Deed, Edit, Fate, Grid, Handler, How, Live, Opened, Printed, Program,
     Saved, Stamp, Work,
@@ -728,7 +728,7 @@ pub(crate) fn session_modes(folders: &Folders, session: &str) -> Reply<Modes> {
     messaging::session_modes(&store, &folders.homes(), session).map_err(|e| clean(&app::text(e)))
 }
 
-pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<()> {
+pub(crate) fn stop(folders: &Folders, session: &str, turn: &str) -> Reply<Stopped> {
     let store = Store::open(&folders.graph()).map_err(app::text)?;
     messaging::stop(&store, &folders.homes(), session, turn).map_err(|e| clean(&app::text(e)))
 }

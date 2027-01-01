@@ -169,7 +169,7 @@ impl Keeper {
 
     /// `work` comes back when the turn is over or says why it is not. Everybody sees meanwhile that the session stops,
     /// and after `STOPS` seconds that it still works.
-    pub fn stop<E: ToString>(self: &Arc<Self>, session: &str, work: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+    pub fn stop<T, E: ToString>(self: &Arc<Self>, session: &str, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         held(&self.stops).insert(session.into(), Stop { at: Instant::now(), end: None });
         self.tell();
         let late = Arc::downgrade(self);

@@ -18,6 +18,7 @@ use asking::Asking;
 pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::{NAMES, add_on};
+use other::Switch;
 pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, small_button, tipped, writing};
 use pieces::{hint, outside};
 use queue::Lift;
@@ -26,7 +27,7 @@ use super::in_context::InContext;
 use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
-use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
+use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Stopped, Usage};
 use agentmind_desktop::drafts::{Another, Known, Look, Mentioned, Named, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
@@ -123,8 +124,10 @@ pub struct Composer {
     nameless: Option<Instant>,
     naming: Task<()>,
     stopping: Option<String>,
-    /// After "Switch now": the account that goes on with the session by itself once its turn has stopped.
-    goes_on_as: Option<Another>,
+    /// After "Switch now": who goes on with the session by itself once its turn has stopped, and what the stop said.
+    goes_on_as: Option<Switch>,
+    /// Looks again once the record has had its moment to say that a stopped turn was cut off.
+    after_stop: Task<()>,
     /// The page saw the turn end, also while the session still counts as working.
     ended: bool,
     permission: Option<Permission>,
@@ -242,6 +245,7 @@ impl Composer {
             naming: Task::ready(()),
             stopping: None,
             goes_on_as: None,
+            after_stop: Task::ready(()),
             ended: false,
             permission: None,
             blocked: None,
@@ -358,20 +362,22 @@ impl Composer {
         cx.notify();
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, turn)) = self.id().zip(self.turn.clone()) else { return };
         self.stopping = Some(turn.clone());
         let shared = self.shared.clone();
         shared.drafts().forgive(&id);
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let backend = shared.backend.clone();
             let session = id.clone();
             let name = turn.clone();
             // The session itself says how that ends.
-            let _ = cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await;
-            let _ = this.update(cx, |this, cx| {
+            let said = cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.stopping.take_if(|stopping| *stopping == turn);
+                // A stop that failed cut nothing off, and the turn goes on to its end.
+                this.stopped(said.unwrap_or(Stopped::Over), window, cx);
                 cx.notify();
             });
         })

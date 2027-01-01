@@ -75,13 +75,13 @@ impl Composer {
                 let name = if self.is_switching() { "Switching" } else { "Switch now" };
                 small_button("switch-now", name, cx)
                     .disabled(self.is_switching() || self.turn.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.switch_now(cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.switch_now(window, cx)))
                     .into_any_element()
             }
             // Its place in the box has the button that sends.
             Step::Stop => small_button("stop", if self.is_stopping() { "Stopping" } else { "Stop" }, cx)
                 .disabled(self.is_stopping() || self.turn.is_none())
-                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)))
                 .into_any_element(),
             Step::Restore => small_button("restore", "Restore worktree", cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Restore)))
@@ -409,13 +409,12 @@ impl Composer {
         } else {
             !empty && !waits && !self.chooser.read(cx).adding()
         };
-        let send =
-            send_button(label, can, cx)
-                .when(editing, |b| b.icon(IconName::Check))
-                .when(stops, |b| b.icon(Icon::empty().path("stop.svg")))
-                .on_click(cx.listener(
-                    move |this, _, window, cx| if stops { this.stop(cx) } else { this.send(false, window, cx) },
-                ));
+        let send = send_button(label, can, cx)
+            .when(editing, |b| b.icon(IconName::Check))
+            .when(stops, |b| b.icon(Icon::empty().path("stop.svg")))
+            .on_click(cx.listener(
+                move |this, _, window, cx| if stops { this.stop(window, cx) } else { this.send(false, window, cx) },
+            ));
         Some(tipped(tip, send))
     }
 

@@ -983,19 +983,29 @@ fn switch_now_goes_on_only_where_the_stopped_turn_left_something(cx: &mut TestAp
     is_of(&data, Agent::Claude, &work, "Ana Lee");
     let session = Session { agent: Some(Agent::Claude), account: Some(Login::default()), ..Session::default() };
     let (composer, cx) = resting(&data, session, cx);
-    // Whether the chosen one got "Continue" once the turn was over, with what `paused` says about its end.
+    // How often words went out. A start that failed leaves no row behind, so only this says it afterwards.
+    let went = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = went.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&composer, move |_, did: &Did, _| count.set(count.get() + usize::from(matches!(did, Did::Left))))
+            .detach()
+    });
+    // What the chosen one got once the turn was over, with what the stop said and what the record says.
     let switch = |chosen: &dyn Fn(&mut Composer, &mut Context<Composer>),
+                  said: Stopped,
                   paused: Option<Paused>,
                   composer: &mut Composer,
                   window: &mut Window,
                   cx: &mut Context<Composer>| {
         let rests = Session { paused: None, ..Session::clone(composer.session.as_ref().unwrap()) };
-        let working = Arc::new(Session { state: State::Working, ..rests.clone() });
-        composer.show(working.clone(), window, cx);
+        composer.show(Arc::new(Session { state: State::Working, ..rests.clone() }), window, cx);
         chosen(composer, cx);
         composer.asking_other = Task::ready(());
-        composer.switch_now(cx);
+        composer.switch_now(window, cx);
         assert!(composer.is_switching());
+        // The stop answers before the record says that the turn is over.
+        composer.stopped(said, window, cx);
+        assert!(composer.is_switching(), "the turn still runs");
         composer.show(Arc::new(Session { paused, ..rests }), window, cx);
         composer.starting().is_some()
     };
@@ -1003,19 +1013,24 @@ fn switch_now_goes_on_only_where_the_stopped_turn_left_something(cx: &mut TestAp
     let agent = |composer: &mut Composer, cx: &mut Context<Composer>| composer.switch_agent(Agent::Codex, cx);
     composer.update_in(cx, |composer, window, cx| {
         composer.seen = true; // Somebody looks at the page, so no toast says that nothing started.
-        assert!(!switch(&account, None, composer, window, cx), "the turn had ended well by itself");
+        assert!(!switch(&account, Stopped::Over, None, composer, window, cx), "the turn had ended by itself");
         assert!(!composer.is_switching(), "nothing waits for it any more");
         assert_eq!(composer.other().and_then(|other| other.account), Some(work.clone()), "it stays chosen");
-        assert!(switch(&account, Some(Paused::Stopped), composer, window, cx), "the turn was cut off");
+        // The moment in between: the turn was cut off, and its pause is not in the record yet.
+        assert!(switch(&account, Stopped::Cut, None, composer, window, cx), "the stop says that it cut it off");
     });
     // Without a session of its own nothing starts, and who was chosen still is.
     cx.run_until_parked();
-    // The same for another agent, which goes on in a session of its own.
+    // The same for another agent, whose stop cannot say what it did: then the record has a few seconds to say it.
     composer.update_in(cx, |composer, window, cx| {
-        assert!(composer.starting().is_none(), "the start is over");
-        assert!(!switch(&agent, None, composer, window, cx), "the turn had ended well by itself");
+        assert!(!switch(&agent, Stopped::Unsure, None, composer, window, cx), "nobody says yet how it ended");
+        assert!(composer.is_switching(), "it waits for the record");
         assert_eq!(composer.other().map(|other| other.agent), Some(Agent::Codex), "it stays chosen");
-        assert!(switch(&agent, Some(Paused::Error), composer, window, cx), "the turn ended with an error");
+    });
+    cx.executor().advance_clock(other::WRITTEN);
+    composer.update(cx, |composer, _| {
+        assert_eq!(went.get(), 2, "no pause came, so it counts as cut off");
+        assert!(!composer.is_switching());
     });
     let _ = std::fs::remove_dir_all(data);
 }
@@ -1033,10 +1048,12 @@ fn switch_now_waits_for_the_stopped_turn_and_never_goes_against_a_later_choice(c
         composer.show(Arc::new(working.clone()), window, cx);
         composer.switch_to(Some(work.clone()), cx);
         composer.asking_other = Task::ready(());
-        composer.switch_now(cx);
+        composer.switch_now(window, cx);
         assert!(composer.is_switching());
         composer.show(Arc::new(working.clone()), window, cx);
         assert!(composer.is_switching(), "while the turn runs");
+        composer.stopped(Stopped::Cut, window, cx);
+        assert!(composer.is_switching(), "the record does not say yet that the turn is over");
         composer.take_other(None, cx);
         composer.show(Arc::new(Session { state: State::Ready, ..working }), window, cx);
         assert!(!composer.is_switching() && composer.starting().is_none(), "the person chose otherwise since");

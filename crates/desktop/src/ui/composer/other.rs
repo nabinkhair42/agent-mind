@@ -7,7 +7,7 @@ use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
-    CONTINUE, HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
+    CONTINUE, HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Stopped, Whose, from_computer, hide,
 };
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session, State};
@@ -26,6 +26,16 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 const NEVER: &str = "It started, but its session did not come. Look for it on the board before you send this again.";
 const LOOK: Duration = Duration::from_millis(100);
+/// How long the record may take to say that a stopped turn was cut off, where only the agent of the session knows.
+pub(super) const WRITTEN: Duration = Duration::from_secs(5);
+
+/// After "Switch now": who goes on with the session once its turn has stopped, and what the stop said about that turn.
+#[derive(Clone)]
+pub(super) struct Switch {
+    pub next: Another,
+    /// None until the stop answers.
+    pub said: Option<Stopped>,
+}
 
 type Turn = Box<dyn Fn(&mut Composer, &mut Context<Composer>)>;
 
@@ -284,22 +294,48 @@ impl Composer {
 
     /// Stops the turn, and then the chosen one goes on with the session by itself, see `switched`. Only on a click: it
     /// stops work.
-    pub(super) fn switch_now(&mut self, cx: &mut Context<Self>) {
-        self.goes_on_as = self.other();
-        self.stop(cx);
+    pub(super) fn switch_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.goes_on_as = self.other().map(|next| Switch { next, said: None });
+        self.stop(window, cx);
     }
 
-    /// Once the stopped turn is over, with the word that a cut-off session goes on with. Nothing goes out where the turn
-    /// left nothing to go on with, because it ended by itself before the stop reached it or ran on to its end: then the
-    /// chosen one only stays chosen for the next message (issue 130). Not when the person has chosen otherwise since.
-    /// What waits and what is in the box stay, as with any other start of that one.
+    /// What the stop said about the turn that it named. Nothing goes out before that answer is there, whatever the
+    /// record says meanwhile.
+    pub(super) fn stopped(&mut self, said: Stopped, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(switch) = &mut self.goes_on_as else { return };
+        switch.said = Some(said);
+        if said == Stopped::Unsure {
+            self.after_stop = cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(WRITTEN).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    // Nobody said that the turn ended well either, so it counts as cut off.
+                    if let Some(switch) = this.goes_on_as.as_mut().filter(|s| s.said == Some(Stopped::Unsure)) {
+                        switch.said = Some(Stopped::Cut);
+                    }
+                    this.switched(window, cx);
+                });
+            });
+        }
+        self.switched(window, cx);
+    }
+
+    /// Once the stopped turn is over, with the word that a cut-off session goes on with. Nothing goes out where the stop
+    /// cut nothing off, because the turn had ended by itself before it got there, or ran on to its end: then the chosen
+    /// one only stays chosen for the next message (issue 130). Not when the person has chosen otherwise since. What
+    /// waits and what is in the box stay, as with any other start of that one.
     pub(super) fn switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone().filter(|session| words::at_work(session).is_none()) else { return };
-        let Some(next) = self.goes_on_as.take() else { return };
-        // A stop, an error and used-up credit each leave the work unfinished. Nothing says so when the turn ended well.
-        if session.paused.is_some() && self.other().as_ref() == Some(&next) && self.starting().is_none() {
-            self.begin(next, CONTINUE.into(), Vec::new(), window, cx);
+        let Some(switch) = self.goes_on_as.clone() else { return };
+        let Some(said) = switch.said else { return };
+        // Where its agent alone says how the turn ended, the record says it for the few seconds that `stopped` waits.
+        if said == Stopped::Unsure && session.paused.is_none() {
+            return;
         }
+        self.goes_on_as = None;
+        if said != Stopped::Over && self.other().as_ref() == Some(&switch.next) && self.starting().is_none() {
+            self.begin(switch.next, CONTINUE.into(), Vec::new(), window, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn is_switching(&self) -> bool {

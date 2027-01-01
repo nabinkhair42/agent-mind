@@ -7,7 +7,7 @@ use agentmind::live::Answer;
 use agentmind::store::{Store, held};
 use agentmind::{attached, pictures, turns};
 use agentmind_changes as changes;
-use agentmind_messaging as messaging;
+use agentmind_messaging::{self as messaging, Stopped};
 use agentmind_sync::{self as sync, Deed, Near};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -365,14 +365,17 @@ impl App {
 
     /// `turn` is from a picture of the session, see `Live::turn`, so it never ends the one after it. A teammate's
     /// computer has to be there now: nothing waits for it. Can take ten seconds.
-    pub fn stop_turn(&self, session: &str, turn: &str) -> Reply<()> {
+    pub fn stop_turn(&self, session: &str, turn: &str) -> Reply<Stopped> {
         let elsewhere = self.elsewhere(session)?;
-        self.agents.keeper.stop(session, || match &elsewhere {
-            Some((computer, there)) => self.team.ask(computer, async |team| team.stop(computer, there, turn).await),
+        let said = self.agents.keeper.stop(session, || match &elsewhere {
+            Some((computer, there)) => {
+                // Another device does not say what its stop did, so only its record tells.
+                self.team.ask(computer, async |team| team.stop(computer, there, turn).await).map(|()| Stopped::Unsure)
+            }
             None => crate::team::stop(&self.folders, bare(session), turn),
         })?;
         self.agents.wake();
-        Ok(())
+        Ok(said)
     }
 
     /// The session goes on here, or on its own device, once the program that has it open lets go of it (ADR 0034). `account`

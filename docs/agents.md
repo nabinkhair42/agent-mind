@@ -97,6 +97,8 @@ Where AgentMind would hand the message of a Claude Code session to a program of 
 
 A stop names one turn ([decision 0014](adr/0014-stop-one-turn.md)). That an agent took it does not say that the turn ended, so AgentMind looks for five seconds and says when nobody confirms it. Claude Code and Codex check the name of the turn themselves. OpenCode, VS Code and the protocol do not, so AgentMind compares it right before.
 
+**A stop says what it did**: it cut the turn off, or the turn was over before it got there, and then nothing was cut off. Where only the agent of the session knows — the add-on of Claude Code takes the stop, and another device does not say it — the record tells it afterwards, with the pause that a cut-off turn leaves.
+
 ## Questions
 
 Who may answer is in [decision 0019](adr/0019-answer-a-question.md), and what can be answered in [decision 0026](adr/0026-more-answers.md). The agent's own window shows the question too, and the first answer counts. A second one is refused.

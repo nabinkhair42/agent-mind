@@ -338,10 +338,21 @@ pub fn listen(homes: &Homes, agent: Agent, session: &str, tell: &mut Tell) -> Re
     }
 }
 
+/// What a stop did to the turn that it named. An error says that nothing was cut off and why.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stopped {
+    /// It cut the turn off, and [`turns::stops`] says so: the follow-ups of the session wait from now on.
+    Cut,
+    /// The turn was over before the stop reached it, so nothing was cut off.
+    Over,
+    /// Its agent took the stop and alone says how the turn ended, so only the record tells it, a moment later.
+    Unsure,
+}
+
 /// Ends the turn that [`Did::Turn`] named, and nothing else: one that ended by itself meanwhile is no error, and the
 /// turn after it runs on. The follow-ups of the session then wait for the person. That the agent took it does not say
 /// that the turn ended, so it is looked at for five seconds. Can take fifteen seconds.
-pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> {
+pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<Stopped> {
     check_session(session)?;
     if !agentmind::models::is_id(turn) {
         return Err("That turn does not exist.".into());
@@ -349,22 +360,30 @@ pub fn stop(store: &Store, homes: &Homes, session: &str, turn: &str) -> Res<()> 
     note(&store.conn, session, What::StopAsked, "");
     let ours = line::has(session);
     let done = stop_there(store, homes, session, turn);
-    match &done {
+    let said = match &done {
         Ok(true) => {
             store.conn.execute_batch(SCHEMA)?;
             change(store, session, |db| turns::stops(db, session, Why::Stopped))?;
             note(&store.conn, session, What::Stopped, "");
+            Stopped::Cut
         }
         // The add-on takes the stop, and says itself how the turn ended.
         Ok(false)
             if !ours && source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Claude) =>
         {
-            note(&store.conn, session, What::StopTaken, "")
+            note(&store.conn, session, What::StopTaken, "");
+            Stopped::Unsure
         }
-        Ok(false) => note(&store.conn, session, What::StopLate, ""),
-        Err(why) => note(&store.conn, session, What::NotStopped, &why.to_string()),
-    }
-    done.map(drop)
+        Ok(false) => {
+            note(&store.conn, session, What::StopLate, "");
+            Stopped::Over
+        }
+        Err(why) => {
+            note(&store.conn, session, What::NotStopped, &why.to_string());
+            Stopped::Over
+        }
+    };
+    done.map(|_| said)
 }
 
 /// False when the turn was over before.
