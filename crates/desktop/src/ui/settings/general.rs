@@ -1,4 +1,4 @@
-use super::super::menu::{CheckForUpdates, ShowUpdates};
+use super::super::menu::{CheckForUpdates, ShowUpdates, ToggleStatusBar};
 use super::super::popup::{Item, Opens, Row};
 use super::super::updates::State;
 use super::super::{EnterJoins, Shared, parts, updates};
@@ -13,6 +13,7 @@ use gpui_kit::*;
 use std::rc::Rc;
 
 const ACCENT: &str = "Accent color";
+const STATUS_BAR: &str = "Status bar (beta)";
 const AWAKE: &str = "Keep this device awake";
 const PUT_AWAY: &str = "Put finished tasks away";
 const AFTER_RESET: &str = "Continue after a limit resets";
@@ -34,7 +35,7 @@ pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
 }
 
 fn window(shared: Shared, cx: &App) -> Div {
-    let (now, accent) = (shared.layout.get().look, shared.layout.get().accent);
+    let (now, accent, bar) = (shared.layout.get().look, shared.layout.get().accent, shared.layout.get().status_bar);
     let kept = shared.clone();
     let looks = ToggleGroup::new("look")
         .accessibility_label("Look")
@@ -61,11 +62,17 @@ fn window(shared: Shared, cx: &App) -> Div {
         },
     );
     let accent = line(ACCENT, div(), choice(accents, cx));
+    // The shell puts what it knows into the bar when it comes.
+    let bar = Switch::new("status-bar")
+        .accessibility_label(STATUS_BAR)
+        .checked(bar)
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleStatusBar), cx));
+    let bar = line(STATUS_BAR, div(), bar);
     let closing = closing_quits().then(|| {
         let note = "Quits AgentMind, because this desktop has no tray. Follow-ups wait until you open it again.";
         row("closing-note", "Closing the window", Ok(note.into()), div(), cx)
     });
-    card("Window", None, [look, accent].into_iter().chain(closing).map(IntoElement::into_any_element), None, cx)
+    card("Window", None, [look, accent, bar].into_iter().chain(closing).map(IntoElement::into_any_element), None, cx)
 }
 
 fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {

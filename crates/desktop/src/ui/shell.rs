@@ -502,6 +502,12 @@ impl Shell {
         self.status.update(cx, |bar, cx| bar.take(facts, cx));
     }
 
+    pub(super) fn toggle_status(&mut self, cx: &mut Context<Self>) {
+        self.shared.keep_layout(|layout| layout.status_bar ^= true, cx);
+        self.tell_status(cx);
+        cx.notify();
+    }
+
     fn with_panel(&self) -> Option<&Entity<SessionView>> {
         match &self.settings {
             Some(_) => None,
@@ -656,6 +662,7 @@ impl Shell {
                 (None, open) => open.as_ref().map(|_| "Close Tab"),
             },
             update: self.shared.updates.read(cx).waiting().is_some(),
+            status_bar: self.shared.layout.get().status_bar,
         }
     }
 
