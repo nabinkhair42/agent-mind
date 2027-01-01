@@ -156,7 +156,7 @@ fn a_task_whose_giver_went_on_goes_by_itself_and_a_new_tell_keeps_it() {
         .conn
         .execute(
             "UPDATE node SET at = strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch') WHERE id = 'session:task'",
-            [now + 1],
+            [now + 60], // A slow run takes longer than a second until here.
         )
         .unwrap();
     app.team.marks.wake(|session| (crate::marks::last_did(&store, session).unwrap_or(0), false));
