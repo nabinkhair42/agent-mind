@@ -881,3 +881,17 @@ fn a_turn_that_another_agents_words_began_ends_the_work_before_it() {
     let second = store.read(&format!("tell:{second}"), None, "c", "agentmind").unwrap();
     assert!(second.contains("> state: Working"), "and the one that runs is working: {second}");
 }
+
+/// Issue 118: words of an agent are in no queue of the person, so their failure holds back nothing of theirs.
+#[test]
+fn a_failed_message_of_an_agent_stops_nothing_of_the_person() {
+    let store = told_sessions(&["a", "b"]);
+    tell(&store, &Homes::default(), Some("a"), "shop", "b", "Round once", false).unwrap();
+    let mine = enqueue(&store, "b", "and test it").unwrap();
+    // The words of an agent stand before those that wait, so they go first.
+    let agents = crate::delivery::claim(&store, "b").unwrap().unwrap().id;
+    set_status(&store, "b", agents, "failed: made up").unwrap();
+    let next = crate::delivery::claim(&store, "b").unwrap().map(|one| one.id);
+    assert_eq!(next, Some(mine), "the words of the person go on");
+    assert!(!turns::paused(&store.conn).unwrap().contains_key("b"), "and nothing of theirs stands still");
+}

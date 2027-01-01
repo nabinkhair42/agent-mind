@@ -835,6 +835,17 @@ fn words_of_another_agent_never_stand_on_the_tray() {
     assert_eq!(at(&mut waits, State::Working, &[told(3, said[0])], &[], 0), texts(&[], &said), "on its way");
     // Once the record has it, the quiet line of the record stands there instead.
     assert_eq!(at(&mut waits, State::Working, &[], &[(4, said[0])], 11), texts(&[], &[]), "never twice");
+
+    // One that failed says so where it stands, and needs nothing of the person: its sender hears it.
+    let mut failed = Drafts::default();
+    let why = "The session is closed.";
+    let row = Followup { failed: Some(why.into()), ..told(3, said[0]) };
+    let (session, none) = (session("s", 0, State::Working), asked(&[]));
+    let known = failed.known("s");
+    let look = Look { session: &session, sent: &SENT, queue: &[row], known, asked: Some(&none), today: "", now: 0 };
+    let (tray, pending) = failed.look(&look);
+    assert_eq!(tray.len(), 0, "{tray:?}");
+    assert_eq!(pending.iter().map(|p| (p.text.as_str(), p.says.as_str())).collect::<Vec<_>>(), [(said[0], why)]);
 }
 
 /// Issue 118: a message of an agent is in no queue of the person, so it does not send their words to the tray.

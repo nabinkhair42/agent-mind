@@ -397,6 +397,10 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
         let open = Blocked::OpenElsewhere.to_string();
         let stops = status.starts_with("failed")
             && ![REFUSED, free::KEPT, open.as_str()].iter().any(|why| status.ends_with(why));
+        // Words of an agent, and what AgentMind writes to one, are in no queue of the person: `told` says so for a
+        // session here and for one that a teammate's device relayed. Only the sender hears of them (issue 118).
+        let mine = "SELECT told IS NULL FROM follow_up WHERE id = ?1";
+        let stops = stops && db.query_row(mine, [id], |r| r.get(0))?;
         if changed > 0 && stops && db.query_row(others, [session], |r| r.get(0))? {
             turns::stops(db, session, Why::Error)?;
             // Only this one is the reason now, so `confirm` knows whose stop to lift when it arrives after all.
