@@ -5,7 +5,7 @@ use agentmind_desktop::app::{Choice, Followup, from_computer, is_elsewhere};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
-use agentmind_desktop::{task, wishes, words};
+use agentmind_desktop::{queue, task, wishes, words};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
@@ -199,11 +199,13 @@ impl Composer {
             true => Choice::default(),
             false => Choice { mode: self.mode().map(|mode| mode.id), ..self.picked().unwrap_or_default().choice() },
         };
-        // A command is a turn of its own.
-        let joins = joins && !starts && !text.trim_start().starts_with('/');
         let mode = self.mode_now();
-        let into = |s: &Arc<Session>| keeper::can(s, Turn::Open).now.yes() && task::joins(s, &choice, mode.as_deref());
-        let now = joins && self.session.as_ref().is_some_and(into);
+        let into = |s: &Arc<Session>| {
+            keeper::can(s, Turn::Open).now.yes()
+                && queue::joins_turn(s.agent, &text)
+                && task::joins(s, &choice, mode.as_deref())
+        };
+        let now = joins && !starts && self.session.as_ref().is_some_and(into);
         self.leave(id, Next { text, named, now, choice }, window, cx);
     }
 

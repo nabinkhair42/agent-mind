@@ -16,7 +16,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Send a follow-up, a wish or the output of Run | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Its program is ready before Enter | yes | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no²⁸ | no¹ |
 | Go on with a finished session | yes | yes | yes | while VS Code runs | yes | yes² | yes² | yes² | yes² | no¹ |
-| Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
+| Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | without pictures | without pictures | no¹ |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose the model and the effort | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose or carry over a mode | yes | yes | yes | yes | yes | yes | yes | yes | version 2 | no¹ |

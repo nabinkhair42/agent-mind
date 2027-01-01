@@ -65,8 +65,10 @@ impl Composer {
 
     /// Whether the running turn takes this follow-up, or why it takes only others.
     pub(super) fn goes_now(&self, followup: &Followup) -> Option<Result<(), Notice>> {
-        let session =
-            self.session.as_ref().filter(|s| keeper::can(s, Turn::Open).now.yes() && queue::joins(followup))?;
+        let session = self
+            .session
+            .as_ref()
+            .filter(|s| keeper::can(s, Turn::Open).now.yes() && queue::joins(s.agent, followup))?;
         let mode = self.mode_now();
         if task::joins(session, &followup.choice, mode.as_deref()) {
             return Some(Ok(()));

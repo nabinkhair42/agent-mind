@@ -14,6 +14,7 @@ use agentmind_desktop::app::{Blocked, Other};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
+use agentmind_desktop::queue;
 use agentmind_desktop::receiver::Receiver;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{
@@ -436,12 +437,15 @@ impl Render for Composer {
             Some(_) => self.cannot().filter(|(_, sure)| *sure || !works).unzip(),
             None => (self.unusable().filter(|_| !editing && starting.is_none()), None),
         };
+        let draft = self.chooser.read(cx).whole(cx);
         let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
             _ if other.is_some() => (None, true),
             _ => match words::sending(&session) {
                 Ok(hint) => {
-                    let joins = self.shared.layout.get().enter_joins.then(|| words::joins_now(&session)).flatten();
+                    let joins = (self.shared.layout.get().enter_joins && queue::joins_turn(session.agent, &draft))
+                        .then(|| words::joins_now(&session))
+                        .flatten();
                     (unusable.as_ref().map(|notice| notice.whole.clone()).or(joins).or(hint), true)
                 }
                 Err(why) => (Some(why), false),
@@ -480,7 +484,7 @@ impl Render for Composer {
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
-        let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
+        let empty = draft.trim().is_empty();
         let now = Now { session, other, waits, starting, receiver, editing, open, empty, sentence, takes };
         let calm = trouble.is_none();
         let told = self.told(&now, notice, trouble, cx);

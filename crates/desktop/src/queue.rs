@@ -1,16 +1,23 @@
 use crate::app::{Followup, Way};
+use crate::graph::Agent;
+use crate::pictures;
 
 /// What failed, is being sent or may have left stays where it is.
 pub fn movable(followup: &Followup) -> bool {
     followup.failed.is_none() && !followup.sending && followup.to.as_ref().is_none_or(|(_, way)| *way == Way::Here)
 }
 
-/// Into the running turn, here or on the device with the session. A command is a turn of its own.
-pub fn joins(followup: &Followup) -> bool {
+/// A command is a turn of its own. Kiro and Grok Build can only take words into a running turn.
+pub fn joins_turn(agent: Option<Agent>, text: &str) -> bool {
+    !text.trim_start().starts_with('/')
+        && (!matches!(agent, Some(Agent::Kiro | Agent::Grok)) || pictures::taken(text).1.is_empty())
+}
+
+pub fn joins(agent: Option<Agent>, followup: &Followup) -> bool {
     let there = followup.to.as_ref().is_some_and(|(_, way)| *way == Way::There);
     (movable(followup) || there && followup.failed.is_none() && !followup.sending)
         && followup.from.is_none()
-        && !followup.text.trim_start().starts_with('/')
+        && joins_turn(agent, &followup.text)
 }
 
 /// The one that it stands before once it moves. None inside at the end, None when nothing changes for the agent.
@@ -65,11 +72,22 @@ mod tests {
         assert!(!movable(&row(6, false, None, Some(("Ben".into(), Way::Leaving)))));
         let command = Followup { text: "/compact".into(), ..row(7, false, None, None) };
         assert_eq!(
-            queue.iter().chain([&command]).map(joins).collect::<Vec<_>>(),
+            queue.iter().chain([&command]).map(|f| joins(None, f)).collect::<Vec<_>>(),
             [false, true, false, true, true, false],
             "sending, failed, a command"
         );
         let there = row(8, false, None, Some(("Ben".into(), Way::There)));
-        assert!(joins(&there) && !movable(&there));
+        assert!(joins(None, &there) && !movable(&there));
+    }
+
+    #[test]
+    fn a_picture_waits_for_its_own_turn_only_where_it_has_to() {
+        let text = pictures::with("Look", &[format!("/made/agentmind-{:032x}.png", 1)]);
+        let row = Followup { text, ..Followup::default() };
+        for agent in [Agent::Kiro, Agent::Grok] {
+            assert!(!joins(Some(agent), &row));
+            assert!(joins_turn(Some(agent), "Look"));
+        }
+        assert!(joins(Some(Agent::Antigravity), &row));
     }
 }
