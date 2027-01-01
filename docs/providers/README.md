@@ -56,6 +56,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | End one of these commands | yes | yes | yes | yes | no¹⁶ | no¹⁵ | no¹⁶ | no¹⁵ | yes | no¹⁵ |
 | Tokens | yes | yes | yes | yes | yes | no¹⁷ | no¹⁷ | no¹⁷ | yes | yes |
 | Export its conversation, including talks | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Break down the context by answer | yes | yes | yes | yes | yes | no¹⁷ | no¹⁷ | no¹⁷ | no¹⁷ | yes |
 | How full its context window is | yes | yes | while it is open | while it is open | yes² | yes² | yes² | yes² | yes² | no¹⁷ |
 | What is left of the subscription | yes | yes | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ | no¹⁸ |
 
@@ -135,7 +136,7 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ¹⁴ Nothing is known about how they write it down.
 - ¹⁵ Kiro ends each command with its turn. Cursor and Cline do not tell what they run.
 - ¹⁶ Only Copilot's own agent can end one. Antigravity ends them all together, with a stop.
-- ¹⁷ Cursor and Antigravity do not write tokens into their transcripts, and Kiro counts credits. Cline's files do not say how large the window is.
+- ¹⁷ Cursor and Antigravity do not write tokens into their transcripts, and Kiro counts credits. Cline's files do not say how large the window is. Grok Build counts whole turns. Without a breakdown, Context shows the known totals and window use.
 - ¹⁸ Only Claude Code and Codex tell it.
 - ¹⁹ In sessions that AgentMind runs, through our MCP server. OpenCode, Copilot in VS Code and every session in a window of its own need the server set up by the person, or the text behind a `#`.
 - ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead. Side chat suggests a follow-up only where one can go.

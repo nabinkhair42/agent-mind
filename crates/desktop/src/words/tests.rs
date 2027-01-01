@@ -41,6 +41,17 @@ fn a_card_that_was_never_told_says_no_time() {
 }
 
 #[test]
+fn context_can_have_a_total_or_a_fill_without_a_breakdown() {
+    let mut usage = crate::app::Usage::default();
+    assert_eq!(context_summary(&usage), None);
+    usage.total.fresh = 50;
+    assert_eq!(context_summary(&usage).as_deref(), Some("This session: 50 tokens"));
+    usage.total.fresh = 0;
+    usage.window = Some(Window { used: 50, size: Some(100) });
+    assert_eq!(context_summary(&usage), Some(window(usage.window.as_ref().unwrap())));
+}
+
+#[test]
 fn a_number_of_tokens_is_short_and_never_rounds_to_a_thousand() {
     let short = [
         0,

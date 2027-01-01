@@ -33,6 +33,7 @@ pub struct InContext {
     shared: Shared,
     session: String,
     found: Option<Reply<Option<Breakdown>>>,
+    summary: Option<String>,
     shows: Shows,
     width: Pixels,
     scroll: ScrollHandle,
@@ -46,6 +47,7 @@ impl InContext {
             shared,
             session: String::new(),
             found: None,
+            summary: None,
             shows: Shows::Added,
             width: px(0.),
             scroll: ScrollHandle::new(),
@@ -59,7 +61,11 @@ impl InContext {
         matches!(self.found, Some(Ok(_)))
     }
 
-    pub fn show(&mut self, session: &Session, cx: &mut Context<Self>) {
+    pub fn show(&mut self, session: &Session, summary: Option<String>, cx: &mut Context<Self>) {
+        if self.summary != summary {
+            self.summary = summary;
+            cx.notify();
+        }
         if self.session != session.id {
             self.session = session.id.clone();
             self.found = None;
@@ -374,8 +380,10 @@ impl Render for InContext {
                 return note(title, why.clone(), cx).into_any_element();
             }
             Some(Ok(None)) => {
-                return note(None, "The agent wrote down no tokens for this session, or its transcript is gone.", cx)
-                    .into_any_element();
+                let reason = "No breakdown is available for this session.";
+                let detail =
+                    self.summary.as_ref().map_or_else(|| reason.to_string(), |sum| format!("{sum}\n\n{reason}"));
+                return note(None, detail, cx).into_any_element();
             }
             Some(Ok(Some(found))) => found.clone(),
         };

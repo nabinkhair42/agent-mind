@@ -258,7 +258,7 @@ impl Tally {
             Agent::Claude | Agent::Cline if row["isSidechain"] != true => self.claude(row),
             Agent::Codex => self.codex(row),
             Agent::Copilot if !row["agentId"].is_string() || row["type"] == "session.usage_record" => self.copilot(row),
-            _ => {} // The others write down no tokens.
+            _ => {} // A total for a turn does not say what each answer read.
         }
     }
 

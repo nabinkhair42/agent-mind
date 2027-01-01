@@ -181,16 +181,16 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         None => Icon::new(assets::IconName::Gauge).with_size(theme::ICON).text_color(color).into_any_element(),
     };
     let (says, total) = (usage.window.as_ref().map(|window| SharedString::from(words::window(window))), usage.total);
-    let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
+    let summary = words::context_summary(usage);
     let left = left.and_then(|left| words::left(left, crate::ui::now()));
-    let label = says.iter().map(|says| says.to_string()).chain(used).chain(left.clone()).collect::<Vec<_>>().join(". ");
+    let label = summary.iter().chain(&left).cloned().collect::<Vec<_>>().join(". ");
     let button = ring_button(label, ring).on_click(open);
     let asks = inside.cloned();
     let reads = inside.cloned();
     let session = session.clone();
     let ring = div().id("usage").flex_none().child(button).on_hover(move |on, _, cx| {
         if let Some(inside) = asks.as_ref().filter(|_| *on) {
-            inside.update(cx, |inside, cx| inside.show(&session, cx));
+            inside.update(cx, |inside, cx| inside.show(&session, summary.clone(), cx));
         }
     });
     parts::above(ring, move || {
@@ -212,8 +212,8 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
                     .w(theme::TOKENS_CARD)
                     .gap(theme::CLOSE)
                     .child(div().font_weight(FontWeight::MEDIUM).child(says));
-                let window = window
-                    .children(full.is_none().then(|| div().text_color(quiet).child("Its size is not known yet.")));
+                let window =
+                    window.children(full.is_none().then(|| div().text_color(quiet).child("Window size unavailable.")));
                 match parts {
                     Some(parts) => window.child(parts),
                     None => window.children(full.map(track)),

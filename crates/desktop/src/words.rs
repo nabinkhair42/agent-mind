@@ -523,6 +523,14 @@ pub fn window(window: &Window) -> String {
     }
 }
 
+/// When the transcript cannot say how the context divides up.
+pub fn context_summary(usage: &crate::app::Usage) -> Option<String> {
+    let total = usage.total.total();
+    let sum = (total > 0).then(|| format!("This session: {}", all_tokens(total)));
+    let lines = usage.window.as_ref().map(window).into_iter().chain(sum).collect::<Vec<_>>();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// "1 file", "1,204 files".
 pub fn count(n: usize, thing: &str) -> String {
     format!("{} {thing}{}", number(n), if n == 1 { "" } else { "s" })

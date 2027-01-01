@@ -140,7 +140,8 @@ impl SessionView {
             self.files.update(cx, |files, cx| files.refresh(window, cx));
         }
         if self.tab == Tab::Context && seen {
-            self.in_context.update(cx, |page, cx| page.show(&self.session, cx));
+            let summary = self.composer.read(cx).usage.as_ref().and_then(words::context_summary);
+            self.in_context.update(cx, |page, cx| page.show(&self.session, summary, cx));
         }
         // Of what stands in front of another tab only its number is read.
         let front = seen && self.shown(cx) == Some(Tab::Changes);
