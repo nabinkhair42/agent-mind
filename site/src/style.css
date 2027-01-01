@@ -133,6 +133,8 @@ html:has(.dialog[open]) { overflow: hidden }
 }
 .sm { height: 32px; gap: 6px; padding-inline: 12px; font-size: 14px; font-weight: 450 }
 .sm:has(svg) { padding-inline: 10px }
+/* The stars of the repository after a thin line, as on GitHub. */
+.star .count { margin-left: 2px; padding-left: 8px; border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent); color: var(--muted-foreground); font-variant-numeric: tabular-nums }
 .lg { height: 40px; padding-inline: 24px }
 .lg:has(svg) { padding-inline: 16px }
 /* The arrow of a link to lower on the page leans the way it goes. */
