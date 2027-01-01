@@ -26,7 +26,8 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Answer its questions | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Approve its plan | yes | no⁶ | no⁶ | yes | no⁶ | no⁶ | no⁶ | no⁶ | no⁶ | no¹ |
 | Allow once what its own check blocked | yes | only shown⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no¹ |
-| Its own `/commands` | yes | skills, `/compact`, `/review` | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Its own `/commands` | yes | skills, `/compact`, `/review` | while it is open | while it is open | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | no¹ |
+| [Skills](#skills) in a folder, in New task and every session | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | An error or a used-up limit holds the queue | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Goes on or says so when its program ends in a turn | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
@@ -78,6 +79,24 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 The terminal and Run belong to a project or a folder, so they work with every provider. Only what Run printed cannot go to Cline.
 
 The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
+
+## Skills
+
+AgentMind finds a folder with a `SKILL.md` itself ([decision 0054](../adr/0054-a-skill-goes-with-a-note.md)): in the folder of the session and each one above it up to the root of the repository, then in the main checkout of a worktree, and in the home folder. The folders of the chosen agent come first, then `.agents/skills`, then those of the others. One that the agent lists itself wins.
+
+| Agent | In the project | In the home folder | Its maker says so |
+|---|---|---|---|
+| Claude Code | `.claude/skills` | `~/.claude/skills` (`CLAUDE_CONFIG_DIR`) | [skills](https://code.claude.com/docs/en/skills) |
+| Codex | `.agents/skills` | `~/.agents/skills`, `~/.codex/skills` (`CODEX_HOME`) | [skills](https://developers.openai.com/codex/skills) |
+| OpenCode | `.opencode/skills`, `.claude/skills`, `.agents/skills` | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | [skills](https://opencode.ai/docs/skills) |
+| Copilot | `.github/skills`, `.claude/skills`, `.agents/skills` | `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills` | [agent skills](https://code.visualstudio.com/docs/agent-customization/agent-skills) |
+| Cursor | `.cursor/skills`, `.claude/skills`, `.codex/skills`, `.agents/skills` | the same below `~` | [skills](https://cursor.com/docs/skills) |
+| Antigravity | `.agents/skills`, `.agent/skills` | `~/.gemini/config/skills`, `~/.gemini/antigravity/skills` | [skills](https://antigravity.google/docs/skills) |
+| Kiro | `.kiro/skills` | `~/.kiro/skills` (`KIRO_HOME`) | [skills](https://kiro.dev/docs/skills/) |
+| Grok Build | `.grok/skills`, `.agents/skills` | `~/.grok/skills` (`GROK_HOME`), `~/.agents/skills` | not documented by its maker |
+| Cline | none: it takes no messages | | |
+
+Looked up on 1 January 2027. A skill that the agent does not read goes with the path of its `SKILL.md`, which can lie outside the folder of the session: Claude Code asks before it reads there unless its mode allows it, Codex reads anywhere in its sandbox, and for the others nothing is documented, so they may ask.
 
 ## Whose login it is
 

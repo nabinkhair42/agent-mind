@@ -260,6 +260,10 @@ _Avoid_: Request, permission, wish
 What a person asks a session on the side, in a tab beside its conversation or with `/btw`. A copy answers, and the session hears nothing of it.
 _Avoid_: Side question, fork
 
+**Skill note**:
+The lines below a person's message that name a skill the agent does not list, with the path of its `SKILL.md`. Only the agent reads them ([decision 0054](docs/adr/0054-a-skill-goes-with-a-note.md)).
+_Avoid_: Skill hint, skill prompt
+
 ### Screens
 
 **Board**:

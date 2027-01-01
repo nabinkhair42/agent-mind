@@ -63,7 +63,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - A session whose agent took a message and gave no answer for five minutes says so.
 - Choose the model, the effort and the [mode](agents.md#modes), and see the choice on all of the person's devices. The mode stays when the account or the provider changes, also without checks. *Tried with stand-ins and in tests only.*
 - [Bring back with Up what the person wrote before](window/prompt-box.md#earlier-messages), with its files, sessions and pictures. *Not tried between two real devices.*
-- Send `/commands` and skills, name files with `@` and sessions with `#`, and send pictures and files.
+- Send `/commands` and skills, name files with `@` and sessions with `#`, and send pictures and files. [Skills work with every agent](providers/README.md#skills) that takes messages, also in New task and after a change of the provider, and a click opens their `SKILL.md`. *Tried in tests with made-up folders only, never with a real agent.*
 - Start a task on this or another computer: in a project, in any folder, [without a project](adr/0032-tasks-without-a-project.md), or in [a new worktree](adr/0008-worktrees.md). Bring the work of a worktree back, remove it, restore it.
 - Fork a session, branch from an answer, and [edit something the person wrote](adr/0015-a-copy-goes-on.md). *Not tried on Windows.*
 - [Another provider goes on](adr/0018-another-agent-goes-on.md) with a session. From the choice on, the page [speaks of the one that gets the next message](window/prompt-box.md#model-mode-and-agent), and says before Enter when it cannot start. *Tried in a real window with made-up agents only.* [What gets lost](agents.md#another-agent-or-another-account).
