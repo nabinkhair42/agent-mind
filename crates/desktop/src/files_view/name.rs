@@ -280,20 +280,34 @@ impl Rows {
         };
         let field = Input::new(&naming.input)
             .appearance(false)
+            // Its own padding would push the name to the right of where it stood in the row.
+            .px_0()
             .text_size(theme::BODY)
             .aria_label("Name")
             .disabled(naming.saving);
+        // The thin ring of the other fields of the app. It lies over the row, so the name does not move for it.
+        let ring = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(-theme::TIGHT)
+            .right(-theme::TIGHT)
+            .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().ring);
         let spot = self.spot.clone();
-        let row = h_flex()
-            .w_full()
+        let within = h_flex()
+            .relative()
+            .flex_1()
             .min_w_0()
-            .h(theme::FILE_ROW)
             .gap(theme::CLOSE)
-            .pl(theme::APART * depth as f32)
-            // A row of the list is cut off at its own edges, so the list draws the reason where this one stood.
+            // A row of the list is cut off at its own edges, so the list draws the reason where the field stood.
             .on_prepaint(move |bounds, _, _| spot.set(bounds))
+            .child(ring)
             .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
             .child(div().flex_1().min_w_0().child(field));
+        let row = h_flex().w_full().min_w_0().h(theme::FILE_ROW).pl(theme::APART * depth as f32).child(within);
         let whole = div()
             .relative()
             .w_full()
