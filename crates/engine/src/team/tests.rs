@@ -188,3 +188,30 @@ fn a_device_tells_who_began_its_own_sessions_and_nothing_of_the_others() {
     let by = |on: Option<&str>| sync::Began { by: "lead".into(), on: on.map(String::from) };
     assert_eq!(began(&store), [("kid".to_string(), by(None)), ("other".to_string(), by(Some("ben")))].into());
 }
+
+/// Issue 125: a finished session of the terminal got the reason of VS Code.
+#[test]
+fn a_device_without_the_copilot_command_says_so_of_the_sessions_of_the_terminal() {
+    let root = std::env::temp_dir().join(format!("agentmind-copilot-{}", std::process::id()));
+    let agents = Arc::new(Agents::default());
+    let here = here(&agents);
+    copilots(&root, &here);
+    assert!(sync::Handler::live(&here).stuck.is_empty(), "nobody has looked for the command yet");
+    agents.set_goes_on(Agent::Copilot, Ok(false));
+    let stuck = [(messaging::facts::NO_COPILOT.to_string(), vec!["terminal".to_string()])];
+    assert_eq!(sync::Handler::live(&here).stuck, stuck.into());
+    agents.set_goes_on(Agent::Copilot, Ok(true));
+    assert!(sync::Handler::live(&here).stuck.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Two finished ones, of which VS Code wrote the second.
+fn copilots(root: &Path, here: &Here) {
+    for (session, about) in [("terminal", ""), ("editor", "client_name: vscode-agent-host\n")] {
+        let folder = root.join("session-state").join(session);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("workspace.yaml"), about).unwrap();
+        let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, ?2, '/work/shop', '', 0)";
+        held(&here.store).conn.execute(source, [folder.join("events.jsonl").to_str().unwrap(), session]).unwrap();
+    }
+}

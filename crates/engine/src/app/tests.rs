@@ -534,3 +534,26 @@ fn an_agent_that_cannot_start_has_a_reason_before_enter() {
     drop(app);
     std::fs::remove_dir_all(data).unwrap();
 }
+
+/// Issue 125: that one had to be opened in VS Code first, where it never was.
+#[test]
+fn a_finished_copilot_session_of_another_device_has_the_reason_of_its_own_program() {
+    use crate::keeper::{Able, can};
+    use agentmind_messaging::facts::{NO_COPILOT, keeps};
+    let peer = agentmind::team::Peer { id: "ben".into(), name: "Studio".into(), synced_at: String::new() };
+    let live = sync::Live { stuck: [(NO_COPILOT.into(), vec!["terminal".into()])].into(), ..Default::default() };
+    let near = Near { peer, link: Link::Online, live };
+    let send = |own: &str| {
+        let mut session = graph::Session {
+            id: format!("session:@1/{own}"),
+            agent: Some(Agent::Copilot),
+            state: graph::State::Closed,
+            computer: Some("Studio".into()),
+            ..Default::default()
+        };
+        assert_eq!(finished_there(&mut session, &near), Asked::Yes);
+        can(&session, crate::keeper::Turn::Open).send
+    };
+    assert_eq!(send("terminal"), Able::No(NO_COPILOT.into()));
+    assert_eq!(send("editor"), Able::No(keeps(Agent::Copilot, false).unwrap().into()));
+}

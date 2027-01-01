@@ -46,7 +46,7 @@ Forks in VS Code:
 
 ## In the terminal
 
-`copilot --acp --stdio`, over the [Agent Client Protocol](acp.md). All sessions of the terminal go on, once they are closed. A new Copilot task goes here, and to VS Code only where `copilot` is not installed.
+`copilot --acp --stdio`, over the [Agent Client Protocol](acp.md). All sessions of the terminal go on, once they are closed. A new Copilot task goes here, and to VS Code only where `copilot` is not installed. A finished session of the terminal on another device without that command says so from 0.9.2 on. An older AgentMind there does not tell it from one of VS Code.
 
 - **Nothing goes into a session that is open in a terminal.** `inuse.<pid>.lock` beside the transcript says that one is (not documented). Two ways were tried:
 

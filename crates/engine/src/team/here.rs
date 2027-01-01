@@ -364,7 +364,7 @@ impl Handler for Here {
                 what: Offered { folders, projects, agents, again, whose, copies, stuck, worktrees },
             });
         }
-        let Offered { folders, projects, agents, again, whose, copies, stuck, worktrees } =
+        let Offered { folders, projects, agents, again, whose, copies, mut stuck, worktrees } =
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
         let goes_on: Vec<String> = messaging::facts::FIRST
             .into_iter()
@@ -385,6 +385,14 @@ impl Handler for Here {
                     || self.agents.goes_on(agent) == Some(Ok(true))
             }
         };
+        // Whether VS Code wrote one, only its own device can see.
+        if self.agents.goes_on(Agent::Copilot) == Some(Ok(false)) {
+            let terminal = again.iter().filter(|one| one.agent == Agent::Copilot && !one.vscode);
+            let terminal: Vec<_> = terminal.map(|one| one.session.clone()).collect();
+            if !terminal.is_empty() {
+                stuck.insert(messaging::facts::NO_COPILOT.into(), terminal);
+            }
+        }
         let again = again.into_iter().filter(|one| here(one.agent, one.vscode)).map(|one| one.session).collect();
         // An older AgentMind takes Claude Code and Codex from `agents` too, and would show them twice.
         let first = goes_on.iter().filter(|name| !agents.contains(name)).cloned();

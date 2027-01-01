@@ -415,6 +415,9 @@ pub(super) fn finished_there(session: &mut Session, near: &Near) -> Asked {
     if let Some(why) = stuck.and_then(|(why, _)| Blocked::named(why)).filter(|_| session.goes_on) {
         (session.goes_on, session.blocked) = (false, Some(why.to_string()));
     }
+    if stuck.is_some_and(|(why, _)| why == messaging::facts::NO_COPILOT) {
+        session.blocked = Some(messaging::facts::NO_COPILOT.into());
+    }
     session.goes_on |= near.live.again.iter().any(|again| again == own);
     Asked::Yes
 }

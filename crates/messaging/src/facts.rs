@@ -164,6 +164,9 @@ pub fn stays_stopped(agent: &str) -> bool {
     agent == Agent::Codex.name()
 }
 
+/// The same as in `keeps`, for a finished session of the terminal on another device, which says it.
+pub const NO_COPILOT: &str = "Its copilot command is not on that device, so this session cannot go on there.";
+
 /// Where its provider keeps some sessions to itself. None when it only has to be opened again.
 pub fn keeps(agent: Agent, here: bool) -> Option<&'static str> {
     Some(match agent {
