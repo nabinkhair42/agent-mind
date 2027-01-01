@@ -80,7 +80,7 @@ A follow-up is a row in the queue: waiting, sending, given, sent or failed. ["Gi
 - A change or a removal checks in the same statement that the row still waits with the text that the person saw.
 - Right before a follow-up goes, the session's own record is read once more, because the reader can be behind. A session whose record cannot be read keeps its follow-ups.
 - What waits for 7 days fails, here as on another computer.
-- One for another computer goes with the same request id at each try, so it arrives once. After it may have left, it cannot be changed.
+- One for another computer goes with the same request id at each try, so it arrives once. After it may have left, it cannot be changed. Send now on one that is still on its way is said again until that computer has heard it.
 - **What another agent writes never counts as the person's words.** It ends no pause, brings no mode and starts nothing without checks. The control room is the exception for a mode. What a person writes on a connected device counts as typed here ([decision 0045](adr/0045-one-kind-of-connected-device.md)).
 - **Words of another session go into the running turn by themselves**, or stand before the others that wait. Those of the control room also go into a session without checks ([decision 0038](adr/0038-the-control-room.md)). The role is looked at on the device with the session, at the moment when the row goes.
 - A notice, a question or an answer alone starts no finished session.

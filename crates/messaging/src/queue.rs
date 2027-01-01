@@ -564,7 +564,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     ))?;
     let rows = stmt.query_map(params, |r| {
         let status: String = r.get(3)?;
-        let now = r.get::<_, Option<bool>>(9)? == Some(true);
+        let now = r.get::<_, Option<i64>>(9)? == Some(1);
         // An agent takes one for its running turn at once, but can say so only when it has read it.
         let given = match status.as_str() {
             "given" | "sending" if now && r.get::<_, Option<String>>(5)?.is_none() => Some(Given::Now),

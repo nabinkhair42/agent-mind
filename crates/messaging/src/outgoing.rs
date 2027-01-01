@@ -39,7 +39,7 @@ pub(super) fn insert_to(store: &Store, session: &str, text: &str, choice: &Choic
 pub fn awaited(store: &Store) -> Res<Vec<String>> {
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(
-        "SELECT DISTINCT computer FROM follow_up WHERE status IN ('waiting', 'sending') AND computer IS NOT NULL",
+        "SELECT DISTINCT computer FROM follow_up WHERE (status IN ('waiting', 'sending') OR status = 'there' AND now = 2) AND computer IS NOT NULL",
     )?;
     Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
 }
@@ -84,7 +84,9 @@ pub fn tried(store: &Store, sent: &Outgoing, outcome: &Outcome) -> Res<()> {
         // An earlier try may have arrived, so it is too late to change it.
         Outcome::NotSent | Outcome::Unsure => return Ok(()),
     };
-    let sql = "UPDATE follow_up SET status = ?2, claimed_at = iif(?2 = 'waiting', NULL, claimed_at) WHERE id = ?1 AND status = 'sending'";
+    // A 2 in `now` means that its computer has it and has not heard yet that it goes into the running turn.
+    let sql = "UPDATE follow_up SET status = ?2, claimed_at = iif(?2 = 'waiting', NULL, claimed_at), now = iif(?2 = 'there' AND now = 1, 2, now)
+               WHERE id = ?1 AND status = 'sending'";
     store.conn.execute(sql, params![sent.id, status])?;
     Ok(())
 }
@@ -104,10 +106,10 @@ pub fn ended(store: &Store, computer: &str, request: &str, status: &str) -> Res<
     Ok(())
 }
 
-/// It went into the running turn there, and is not read yet.
+/// It went into the running turn there, and is not read yet. That it waits is no news while that computer has to hear of
+/// Send now.
 pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res<()> {
-    let sql =
-        "UPDATE follow_up SET now = ?3 WHERE computer = ?1 AND request = ?2 AND status = 'there' AND now IS NOT ?3";
+    let sql = "UPDATE follow_up SET now = ?3 WHERE computer = ?1 AND request = ?2 AND status = 'there' AND now IS NOT ?3 AND (?3 = 1 OR now IS NOT 2)";
     store.conn.execute(sql, params![computer, request, joined.then_some(1)])?;
     Ok(())
 }
@@ -116,6 +118,20 @@ pub fn joined(store: &Store, computer: &str, request: &str, joined: bool) -> Res
 pub fn now_there(store: &Store, id: i64) -> Res<Option<String>> {
     let sql = "SELECT request FROM follow_up WHERE id = ?1 AND now = 1 AND status = 'there'";
     Ok(store.conn.query_row(sql, [id], |r| r.get(0)).optional()?)
+}
+
+/// The requests that this computer has, and for which it has not heard yet that they go into the running turn.
+pub fn unsaid_now(store: &Store, computer: &str) -> Res<Vec<String>> {
+    let sql = "SELECT request FROM follow_up WHERE computer = ?1 AND now = 2 AND status = 'there' ORDER BY coalesce(place, id)";
+    let mut stmt = store.conn.prepare_cached(sql)?;
+    Ok(stmt.query_map([computer], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+/// That computer heard it, and took it or not.
+pub fn said_now(store: &Store, computer: &str, request: &str, took: bool) -> Res<()> {
+    let sql = "UPDATE follow_up SET now = ?3 WHERE computer = ?1 AND request = ?2 AND now = 2";
+    store.conn.execute(sql, params![computer, request, took.then_some(1)])?;
+    Ok(())
 }
 
 /// `joined` for one that the agent has for its running turn.

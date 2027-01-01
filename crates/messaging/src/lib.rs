@@ -78,7 +78,7 @@ pub use log::{Event, What, events, note, note_answers, note_of, report, speaker}
 pub use modes::session_modes;
 pub use outgoing::{
     FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, joined, move_there, next_for,
-    now_there, standing, status_for, tried, unanswered,
+    now_there, said_now, standing, status_for, tried, unanswered, unsaid_now,
 };
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
@@ -277,7 +277,7 @@ CREATE TABLE IF NOT EXISTS follow_up(
   place INTEGER, -- where it stands in the queue once somebody moved it, NULL means at its id
   arrived TEXT, -- the time of the row in which the agent wrote it down
   held INTEGER, -- until when it stays, with those behind it, because somebody edits it
-  now INTEGER, -- set when it goes into the running turn, here or on the other computer
+  now INTEGER, -- set when it goes into the running turn, here or on the other computer. 2 while that computer has it and has to hear of that
   again INTEGER, -- id of the failed one that was sent again with it
   choice TEXT, -- the model, the effort and the mode chosen for it, one in each line, NULL leaves the session as it is
   told TEXT, -- id of the agent session that wrote it as the graph here knows it, empty when that is not known, NULL when a person did; tell:<number> says what came of that work

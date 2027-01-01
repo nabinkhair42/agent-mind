@@ -48,6 +48,22 @@ fn follow_ups_for_another_computer_go_once_and_in_order() {
 }
 
 #[test]
+fn send_now_for_one_on_its_way_stands_until_the_other_computer_heard_it() {
+    let store = with_team(&["one"]);
+    let one = next_for(&store, "ben").unwrap().unwrap();
+    send_now(&store, &Homes::default(), "@1/s", one.id).unwrap();
+    tried(&store, &one, &Outcome::There).unwrap();
+    joined(&store, "ben", &one.request, false).unwrap(); // It only says that it has it.
+    assert_eq!(awaited(&store).unwrap(), ["ben"], "it has to be said there");
+    let given = || queued(&store, "@1/s").unwrap()[0].given;
+    assert_eq!((unsaid_now(&store, "ben").unwrap(), given()), (vec![one.request.clone()], None));
+    said_now(&store, "ben", &one.request, true).unwrap();
+    assert!(awaited(&store).unwrap().is_empty() && given() == Some(Given::Now));
+    joined(&store, "ben", &one.request, false).unwrap();
+    assert_eq!(given(), None);
+}
+
+#[test]
 fn follow_ups_for_another_computer_end_after_a_week_or_with_its_removal() {
     let day = 86400;
     let mut store = with_team(&["one"]);

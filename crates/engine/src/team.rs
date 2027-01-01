@@ -538,11 +538,36 @@ pub(crate) async fn give(team: &Team, data: &Path, computer: &str, text: &str) -
     team.give_files(computer, &files).await.map(|()| text)
 }
 
+/// Says Send now for those that were still on their way at the click. An error means that it has to be said again. True
+/// when something changed.
+async fn say_now(team: &Team, store: &Mutex<Store>, computer: &str) -> Reply<bool> {
+    let requests = block_in_place(|| messaging::unsaid_now(&held(store), computer).map_err(text))?;
+    for request in &requests {
+        let took = match team.send_now(computer, request).await {
+            Ok(()) => true,
+            // It waits there for the end of the turn, and its row says so.
+            Err(sync::Error::Told(why)) => {
+                eprintln!("agentmind: a follow-up waits on another computer: {why}");
+                false
+            }
+            Err(e) => return Err(text(e)),
+        };
+        block_in_place(|| messaging::said_now(&held(store), computer, request, took).map_err(text))?;
+    }
+    Ok(!requests.is_empty())
+}
+
 /// Until all are handed over, or one is not taken now. That one goes first the next time.
 // shortcut: a large file holds up the later messages for the same computer, send short ones past it when that is felt.
 async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, computer: String, changed: impl Fn()) {
     let next = || block_in_place(|| messaging::next_for(&held(&store), &computer).map_err(text));
     loop {
+        match say_now(&team, &store, &computer).await {
+            Ok(false) => {}
+            Ok(true) => changed(),
+            // The next round says it again. It holds up no other one.
+            Err(e) => eprintln!("agentmind: Send now has not reached another computer yet: {e}"),
+        }
         let sent = match next() {
             Ok(Some(sent)) => sent,
             Ok(None) => return,
@@ -557,12 +582,6 @@ async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, compu
         if let Err(e) = block_in_place(|| messaging::tried(&held(&store), &sent, &outcome).map_err(text)) {
             // It stays marked as being sent, and goes again with the same request.
             return eprintln!("agentmind: what became of a follow-up was not saved: {e}");
-        }
-        if let Ok(Some(request)) = block_in_place(|| messaging::now_there(&held(&store), sent.id))
-            && let Err(e) = team.send_now(&computer, &request).await
-        {
-            eprintln!("agentmind: a follow-up waits on another computer: {e}");
-            let _ = block_in_place(|| messaging::joined(&held(&store), &computer, &request, false));
         }
         changed();
         if matches!(outcome, Outcome::NotSent | Outcome::Unsure) {
