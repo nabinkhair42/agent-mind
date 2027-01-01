@@ -404,6 +404,14 @@ fn what_a_session_here_cannot_take_for_a_week_ends_too() {
 }
 
 #[test]
+fn a_finished_grok_build_one_session_has_no_modes() {
+    let store = memory();
+    let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'g', '/w', '', 0)";
+    store.conn.execute(sql, ["/made/.grok/sessions/w/g/updates.jsonl"]).unwrap();
+    assert_eq!(session_modes(&store, &Homes::default(), "g").unwrap(), agentmind::modes::Modes::default());
+}
+
+#[test]
 fn finished_sessions_go_on_where_their_agent_can() {
     let (store, dir) = (memory(), std::env::temp_dir().join(format!("agentmind-goes-on-{}", std::process::id())));
     let copilot = |id: &str, client: &str| {
