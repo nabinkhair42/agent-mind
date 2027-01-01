@@ -328,9 +328,11 @@ impl FilesView {
                 let cannot = (why(backend.writes_files(&session)), why(backend.copies_files(&session)));
                 let mut paths = at.list(&backend)?;
                 let ignored = at.ignored(&backend, &open).unwrap_or_else(|_| before.ignored.clone());
-                // A folder that the person made and that holds no file yet is named by nobody else.
+                // A folder that the person made and that holds no file yet is named by nobody else. An agent can have
+                // deleted it since; on another device nobody can look.
                 let named = |made: &String| menu::in_tree(&paths, made) || ignored.contains(&format!("{made}/"));
-                let empty: Vec<String> = made.into_iter().filter(|made| !named(made)).collect();
+                let there = |made: &String| at.folder().is_none_or(|folder| folder.join(made).is_dir());
+                let empty: Vec<String> = made.into_iter().filter(|made| !named(made) && there(made)).collect();
                 paths.extend(empty.iter().map(|made| format!("{made}/")));
                 let same = (&paths, &ignored, &open) == (&before.paths, &before.ignored, &before.read);
                 let tree = (!same).then(|| (is_full(&paths), Arc::new(Tree::new(paths, ignored, open))));
@@ -726,6 +728,33 @@ mod tests {
         cx.run_until_parked();
         view.read_with(cx, |view, _| assert!(view.listed == Some(Ok(())) && !view.full));
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_folder_that_the_person_made_goes_when_an_agent_deletes_it(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-made-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        let shop = root.join("shop");
+        std::fs::create_dir_all(shop.join("drafts")).unwrap();
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        let listed = |cx: &mut VisualTestContext| {
+            view.update_in(cx, |view, window, cx| view.refresh(window, cx));
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| view.made.clone())
+        };
+        view.update_in(cx, |view, window, cx| {
+            view.show(Some(Root::Here(shop.clone())), "session:a", window, cx);
+            view.keep_made("drafts".into());
+        });
+        assert_eq!(listed(cx), ["drafts"]);
+        std::fs::remove_dir(shop.join("drafts")).unwrap();
+        assert!(listed(cx).is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// Draws the player alone, and knows the last one.
