@@ -182,10 +182,12 @@ pub fn copies_of(conn: &Connection, session: &str) -> Res<Vec<PathBuf>> {
 }
 
 /// The text for the agent: the words, and below them the path of each copy. A text that begins with `/` is a command.
+/// The note about skills stays at the very end, or nobody would cut it off again.
 pub fn with(words: &str, copies: &[String]) -> String {
+    let (words, note) = words.split_at(crate::skill_note::cut(words).len());
     let lines: Vec<String> = copies.iter().map(|path| format!("{LINE}{path}")).collect();
     let gap = if words.is_empty() || copies.is_empty() { "" } else { "\n\n" };
-    format!("{words}{gap}{}", lines.join("\n"))
+    format!("{words}{gap}{}{note}", lines.join("\n"))
 }
 
 pub fn taken(text: &str) -> (String, Vec<String>) {

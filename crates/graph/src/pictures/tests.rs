@@ -96,6 +96,10 @@ fn the_text_for_an_agent_names_copies_and_the_graph_does_not() {
         assert_eq!(taken(&with(words, &[a.clone(), b.clone()])), (words.into(), vec![a.clone(), b.clone()]));
         assert_eq!((with(words, &[]), taken(words)), (words.into(), (words.into(), vec![])));
     }
+    let skill = crate::skill_note::Named { name: "tidy", file: "/made/up/SKILL.md", has: false };
+    let sent = with(&crate::skill_note::add("Use $tidy", &[skill], 30_000), std::slice::from_ref(&a));
+    assert!(sent.ends_with("/made/up/SKILL.md"), "{sent}");
+    assert_eq!(crate::skill_note::cut(&sent), with("Use $tidy", std::slice::from_ref(&a)));
     let joined =
         format!("{}\n\n{}\n\nEnd", with("One", std::slice::from_ref(&a)), with("Two", std::slice::from_ref(&b)));
     assert_eq!(taken(&joined), ("One\n\nTwo\n\nEnd".into(), vec![a.clone(), b.clone()]));
