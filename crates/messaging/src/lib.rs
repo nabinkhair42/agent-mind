@@ -35,6 +35,7 @@ mod resets;
 mod runs;
 mod silent;
 mod sizes;
+pub mod skills;
 mod started;
 mod suggestions;
 mod tell;

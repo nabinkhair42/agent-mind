@@ -18,6 +18,7 @@ pub mod opencode;
 pub mod pictures;
 mod rollout;
 pub mod secrets;
+pub mod skill_note;
 pub mod steps;
 pub mod store;
 pub mod subagents;

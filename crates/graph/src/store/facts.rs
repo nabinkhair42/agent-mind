@@ -67,7 +67,7 @@ impl Asked {
             Some(name) if teller(name).is_some() => By::Agent(name.into()),
             Some(name) => By::Teammate(name.into()),
         };
-        let own = pictures::words(own_words(text));
+        let own = pictures::words(own_words(crate::skill_note::cut(text)));
         let quotes = own.find(&format!("\n{QUOTED}")).map(|at| own[..at].rfind("\n\n").unwrap_or(at));
         let own = own[..quotes.unwrap_or(own.len())].trim();
         Self {
