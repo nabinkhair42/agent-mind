@@ -543,9 +543,7 @@ impl Render for Composer {
             .id("prompt")
             .test_support()
             .key_context("Prompt")
-            .when(keeper::can(&now.session, Turn::Open).now.yes() && !editing, |d| {
-                d.on_action(cx.listener(|this, _: &SendNow, window, cx| this.send_other(window, cx)))
-            })
+            .on_action(cx.listener(|this, _: &SendNow, window, cx| this.pressed_send_now(window, cx)))
             .w_full()
             .max_w(theme::MEASURE)
             .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))

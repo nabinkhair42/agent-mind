@@ -812,15 +812,18 @@ fn a_question_waits_for_its_action_and_says_why_it_failed(cx: &mut TestAppContex
     assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 1);
 }
 
+/// "f6" is chosen in place of the usual ones, which then only do what the box has them for.
 #[gpui_kit::test]
-fn the_keys_of_send_now_send_also_while_the_agent_rests(cx: &mut TestAppContext) {
+fn the_keys_of_send_now_send_in_a_turn_and_while_the_agent_rests(cx: &mut TestAppContext) {
     let (shell, cx) = window("send-now", 800., cx);
     let works = Arc::new(Session { joins: true, ..(*at("a", 1, State::Working)).clone() });
     told(&[works, at("b", 1, State::Ready)], &shell, cx);
     for id in ["session:a", "session:b"] {
-        for keys in ["secondary-enter", "ctrl-enter", "secondary-shift-enter"] {
-            if (id, keys) == ("session:b", "secondary-shift-enter") {
-                continue; // A new line, as Shift+Enter.
+        for keys in ["secondary-enter", "ctrl-enter", "secondary-shift-enter", "f6"] {
+            let send_now =
+                shortcuts::FEATURES.iter().flat_map(|(_, all)| *all).find(|one| one.name == "Send now").unwrap();
+            if keys == "f6" {
+                cx.update(|_, cx| shortcuts::choose(send_now, Some(&Keystroke::parse(keys).unwrap()), cx)).unwrap();
             }
             go(Go::Session(id.into()), &shell, cx);
             let text =
@@ -829,6 +832,15 @@ fn the_keys_of_send_now_send_also_while_the_agent_rests(cx: &mut TestAppContext)
             assert_eq!(text(cx), "go on");
             press(keys, cx);
             assert_eq!(text(cx), "", "{keys} in {id}");
+            if keys != "f6" {
+                continue;
+            }
+            cx.simulate_input("go on");
+            press("secondary-shift-enter", cx);
+            assert!(text(cx).trim() == "go on", "a freed key loses nothing: {:?}", text(cx));
+            press("f6", cx);
+            assert_eq!(text(cx), "");
+            cx.update(|_, cx| shortcuts::reset(send_now, cx)).unwrap();
         }
     }
 }

@@ -67,6 +67,7 @@ fn main() {
         theme::show(layout.look, None, cx);
         changes_view::bind_keys(cx);
         ui::bind_keys(Shortcuts::load(), cx);
+        cx.set_global(ui::EnterJoins(layout.enter_joins));
         ui::menu::handle(cx);
         ui::menu::show(ui::menu::Now { window: true, ..Default::default() }, cx);
         let closed = main.clone();

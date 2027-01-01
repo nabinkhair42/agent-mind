@@ -204,6 +204,18 @@ fn a_question_whose_answer_was_lost_takes_another_one(cx: &mut TestAppContext) {
         assert!(composer.shared.drafts().problem("session:a").unwrap().contains("Answer it again"));
         assert!(!asking.read(cx).sent);
     });
+    // In its own field the key of Send now answers, as Enter does, and sends nothing from the box.
+    composer.update_in(cx, |composer, window, cx| {
+        composer.input.update(cx, |input, cx| input.set_value("And then?", window, cx));
+        composer.asking_words.clone().unwrap().update(cx, |asking, cx| asking.focus(window, cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_input("The first");
+    composer.update_in(cx, |composer, window, cx| {
+        composer.pressed_send_now(window, cx);
+        assert!(composer.asking_words.clone().unwrap().read(cx).sent);
+        assert_eq!(composer.input.read(cx).value().as_ref(), "And then?");
+    });
     let _ = std::fs::remove_dir_all(data);
 }
 
@@ -398,8 +410,15 @@ fn only_what_the_running_turn_takes_has_send_now_and_the_rest_says_why(cx: &mut 
         assert_eq!(starts.short, "Starts with Read only");
         assert!(composer.goes_now(&composer.queue[1]) == Some(Ok(())));
         // From an empty box the key takes the first one that can go.
-        composer.send_other(window, cx);
+        composer.pressed_send_now(window, cx);
         assert_eq!(composer.pressed, 8);
+        // While one is edited it saves that, as Enter does, and pushes nothing.
+        (composer.busy, composer.pressed) = (Vec::new(), 0);
+        composer.start_editing(7, window, cx);
+        composer.input.update(cx, |input, cx| input.set_value("text seven", window, cx));
+        composer.focus(window, cx);
+        composer.pressed_send_now(window, cx);
+        assert_eq!((composer.edited(), composer.pressed), (None, -1));
     });
     let _ = std::fs::remove_dir_all(data);
 }
