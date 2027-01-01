@@ -45,7 +45,14 @@ impl FilesView {
                     list.delegate_mut().choose(*at)
                 });
                 if let Some(path) = file {
-                    this.focus.focus(window, cx);
+                    let twice = list.read(cx).delegate().twice.get();
+                    // After one click beside the file, as in VS Code, F2, Delete and the keys of the clipboard still
+                    // mean the row. Enter and a double click go on into the file.
+                    if this.beside() && !twice && !window.last_input_was_keyboard() {
+                        list.update(cx, |list, cx| list.focus(window, cx));
+                    } else {
+                        this.focus.focus(window, cx);
+                    }
                     this.open(path, None, window, cx);
                 } else if this.unread(cx) {
                     this.refresh(window, cx);
@@ -212,6 +219,9 @@ pub(super) struct Rows {
     chosen: Rc<Cell<Bounds<Pixels>>>,
     /// Where the field of a name was drawn, for the reason below it.
     pub(super) spot: Rc<Cell<Bounds<Pixels>>>,
+    /// Whether the last press on a row was the second of a double click. The kit confirms each click alike, and its
+    /// events can come after both presses.
+    twice: Cell<bool>,
 }
 
 impl Rows {
@@ -439,6 +449,10 @@ impl ListDelegate for Rows {
                     cx.new(|_| Dragged { at, ..dragged.clone() })
                 })
             })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|list, event: &MouseDownEvent, _, _| list.delegate().twice.set(event.click_count >= 2)),
+            )
             .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
             .child(div().min_w_0().truncate().when(node.ignored, |d| d.text_color(quiet)).child(name.to_string()))
             .when(flat, |d| d.child(changes_view::folder(within.into(), cx).flex_shrink(1000.)));

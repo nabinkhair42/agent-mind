@@ -270,3 +270,53 @@ fn the_keys_for_the_trash_mean_the_chosen_row_while_nothing_is_typed(cx: &mut Te
     assert!(root.join("shop/src/cart.rs").is_file());
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
+
+fn row_id(path: &str, files: &Entity<FilesView>, cx: &mut VisualTestContext) -> SharedString {
+    let row = files.read_with(cx, |files, cx| files.list.0.read(cx).delegate().place(path)).unwrap().row;
+    format!("list-item-{}", IndexPath::new(row)).into()
+}
+
+#[gpui_kit::test]
+fn after_a_click_the_keys_mean_the_row_and_after_a_double_click_the_text(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt as _;
+    let root = folder("click-keys");
+    let (files, cx) = with_files(&root, &["plan.md", "cart.rs"], cx);
+    with_keys(cx);
+    files.update_in(cx, |files, _, cx| {
+        files.width = px(900.); // It is measured with the next frame, which never comes in a test.
+        cx.notify();
+    });
+    drawn(cx);
+    let id = row_id("plan.md", &files, cx);
+    cx.update(|window, cx| window.click(id, cx));
+    drawn(cx);
+    let shown = files.read_with(cx, |files, _| files.wanted.as_ref().map(|(path, _)| path.clone()));
+    assert_eq!(shown.as_deref(), Some("plan.md"), "one click shows the file");
+    cx.update(|window, cx| window.press("f2", cx));
+    drawn(cx);
+    let renaming = |cx: &mut VisualTestContext| {
+        files.read_with(cx, |files, cx| {
+            files.list.0.read(cx).delegate().naming.as_ref().map(|naming| naming.what.clone())
+        })
+    };
+    assert!(matches!(renaming(cx), Some(What::Rename { path }) if path == "plan.md"), "F2 renames the clicked file");
+    cx.update(|window, cx| window.press("escape", cx));
+    drawn(cx);
+    // So that the key only says why, because a test never calls the trash of the system.
+    files.update(cx, |files, _| files.cannot_write = Some("made up".into()));
+    let toasts = |cx: &mut VisualTestContext| cx.update(|window, cx| window.notifications(cx).len());
+    cx.update(|window, cx| window.press("delete", cx));
+    cx.run_until_parked();
+    assert_eq!(toasts(cx), 1, "Delete means the clicked file");
+    cx.update(|window, cx| Toast::close(&"files".into(), window, cx));
+    drawn(cx);
+    // After a double click the keys mean the text.
+    let id = row_id("cart.rs", &files, cx);
+    cx.update(|window, cx| window.double_click(id, cx));
+    drawn(cx);
+    cx.update(|window, cx| window.press("delete", cx));
+    cx.update(|window, cx| window.press("f2", cx));
+    cx.run_until_parked();
+    assert!(toasts(cx) == 0 && renaming(cx).is_none(), "the keys in the file never take it");
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
