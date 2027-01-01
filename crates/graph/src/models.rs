@@ -95,6 +95,12 @@ pub fn is_surely(model: &Model, used: Option<&str>) -> bool {
     used.is_some_and(|used| used == model.id || named(used))
 }
 
+/// Whether two ids certainly mean one model, which a record can spell otherwise than the list: with its date, or `5.5` for
+/// `5-5`. Of two providers that sell it only the id says which.
+pub fn is_one(id: &str, other: &str) -> bool {
+    id == other || !id.contains('/') && !other.contains('/') && name(id) == name(other)
+}
+
 /// They can differ in what stands in brackets behind them.
 pub fn same(one: &str, other: &str) -> bool {
     let bare = |name: &str| {

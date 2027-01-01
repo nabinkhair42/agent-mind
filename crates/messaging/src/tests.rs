@@ -82,7 +82,11 @@ fn what_the_turn_has_already_is_no_change_and_goes_into_it() {
     };
     assert!(goes(&mode("full-access")), "its record says so");
     assert!(goes(&Choice { mode: Some("full-access".into()), ..used.clone() }));
-    for other in [mode("read-only"), Choice::new(Some("gpt-6-luna"), None), Choice::new(None, Some("low"))] {
+    assert!(goes(&Choice::new(Some("gpt-6-sol-20261201"), None)), "the same one, spelled otherwise");
+    let others = [mode("read-only"), Choice::new(Some("gpt-6-luna"), None), Choice::new(None, Some("low"))];
+    for other in
+        [others, ["other/gpt-6-sol", "gpt-6-sol[1m]", "gpt-6.1-sol"].map(|id| Choice::new(Some(id), None))].concat()
+    {
         assert!(!goes(&other), "{other:?}");
     }
 

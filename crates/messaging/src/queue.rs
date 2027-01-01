@@ -298,9 +298,13 @@ fn changes(store: &Store, homes: &Homes, session: &str, choice: &Choice) -> Res<
     let went = went.collect::<Result<Vec<_>, _>>()?;
     let last = |part: fn(&Choice) -> &Option<String>| went.iter().find_map(|one| part(one).clone());
     let used = last_used(store, session)?;
-    let new = |chosen: &Option<String>, now: Option<String>| chosen.clone().filter(|id| now.as_ref() != Some(id));
     let (model, effort) = (last(|one| &one.model).or(used.model), last(|one| &one.effort).or(used.effort));
-    Ok(Choice { model: new(&choice.model, model), effort: new(&choice.effort, effort), mode })
+    let same = |id: &String| model.as_ref().is_some_and(|now| models::is_one(id, now));
+    Ok(Choice {
+        model: choice.model.clone().filter(|id| !same(id)),
+        effort: choice.effort.clone().filter(|id| effort.as_ref() != Some(id)),
+        mode,
+    })
 }
 
 /// When the turn has ended by then, it goes as a normal one. One that has left already is fine too: it never goes
