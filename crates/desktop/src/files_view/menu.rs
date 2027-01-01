@@ -3,8 +3,8 @@
 
 use super::FilesView;
 use super::name::What;
-use crate::ui::files;
 use crate::ui::folder as places;
+use crate::ui::named::Wants;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Delete, Rename};
@@ -145,7 +145,7 @@ impl FilesView {
         Some(folder.join(path).components().collect())
     }
 
-    pub(super) fn trash(&mut self, path: String, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn trash(&mut self, path: String, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
         if folder {
             return self.ask_to_trash(path, window, cx);
         }
@@ -238,9 +238,42 @@ impl FilesView {
         });
     }
 
+    /// What the menu of a path outside of the tree chose: in Changes, or in a text of the conversation.
+    pub fn wants(&mut self, wants: Wants, window: &mut Window, cx: &mut Context<Self>) {
+        let path = wants.path().to_string();
+        match wants {
+            // The prompt box takes it, not the tree.
+            Wants::Named(_) => {}
+            Wants::WholePath(_) => {
+                if let Some(place) = self.whole(&path) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(place.to_string_lossy().into_owned()));
+                }
+            }
+            Wants::Revealed(_) => {
+                if let Some(place) = self.whole(&path) {
+                    places::reveal(place, window, cx);
+                }
+            }
+            Wants::OpenedUsual(_) => {
+                if let Some(file) = self.whole(&path) {
+                    places::open_usual(file, window, cx);
+                }
+            }
+            Wants::Renamed(_) => self.rename(path, window, cx),
+            // Only a file of the session stands in Changes or in a text as a path below its folder.
+            Wants::Trashed(_) => self.trash(path, false, window, cx),
+        }
+    }
+
+    /// The new name is written in the row of the tree, so the row is brought into sight first.
+    pub fn rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark(&path, window, cx);
+        self.begin(What::Rename { path }, window, cx);
+    }
+
     /// The person wants the path in the prompt box, as the chip after `@`. Nothing is sent.
     pub(super) fn name_in_message(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.rich.files.update(cx, |_, cx| cx.emit(files::Name(path.into())));
+        self.rich.files.update(cx, |_, cx| cx.emit(Wants::Named(path.into())));
     }
 
     /// A folder that the person made stays in the tree until the list names something in it.

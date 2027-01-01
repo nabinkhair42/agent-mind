@@ -11,7 +11,7 @@ mod several;
 mod shell;
 
 use super::parts;
-use super::picture::with_menu;
+use super::popup::with_menu;
 use super::popup::{Item, Row};
 use super::runs::Block;
 use super::{Backend, ToggleTerminal};

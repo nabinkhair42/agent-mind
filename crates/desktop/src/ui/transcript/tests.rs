@@ -586,7 +586,7 @@ struct Whole(Entity<Transcript>);
 
 impl Render for Whole {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.0.clone()).child(crate::ui::picture::place(cx))
+        div().size_full().child(self.0.clone()).child(crate::ui::popup::place(cx))
     }
 }
 

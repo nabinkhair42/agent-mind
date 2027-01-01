@@ -3,14 +3,16 @@
 mod in_chat;
 mod in_text;
 
+use super::named::{Wants, outside};
 use super::parts;
-use super::picture::{Shot, with_menu};
+use super::picture::Shot;
+use super::popup::with_menu;
 use super::popup::{Item, Row};
 use crate::theme;
 use agentmind_desktop::app::{App as Backend, shown_path};
 use agentmind_desktop::files::{self, Kind, Root};
 use agentmind_desktop::pictures::{self, Sent};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 pub use in_chat::{Place, Spot, Which};
@@ -66,9 +68,6 @@ impl Whose {
 /// A picture was read, so its text has another height: the text of an agent, or this message of a person.
 pub struct PictureRead(pub Option<i64>);
 
-/// The person wants this path in the prompt box, as the chip after `@`. Nothing is sent.
-pub struct Name(pub String);
-
 #[derive(Default)]
 pub struct Files {
     /// None for a session whose folder is not known.
@@ -115,7 +114,7 @@ impl Small {
 impl EventEmitter<ShowChanged> for Files {}
 impl EventEmitter<ShowFile> for Files {}
 impl EventEmitter<PictureRead> for Files {}
-impl EventEmitter<Name> for Files {}
+impl EventEmitter<Wants> for Files {}
 
 impl Files {
     pub fn open(&mut self, at: Option<Root>, computer: Option<String>, cx: &mut Context<Self>) {
@@ -150,20 +149,13 @@ impl Files {
         files::among(&self.changed, self.at.as_ref()?.folder(), found.unwrap_or(path))
     }
 
-    fn opens(&self, path: &str) -> bool {
-        self.changes_of(path).is_some() || matches!(self.there.get(path), Some(Ok(Some(_))))
+    /// The path below the folder of the session that this one means, as far as anybody knows it.
+    pub fn inner(&self, path: &str) -> Option<String> {
+        self.there.get(path).and_then(|there| there.as_ref().ok()?.clone())
     }
 
-    fn whole(&self, path: &str) -> String {
-        let found = self
-            .at
-            .as_ref()
-            .and_then(Root::folder)
-            .zip(self.there.get(path).and_then(|there| there.as_ref().ok()?.as_ref()));
-        // The parts anew, because Windows has its own separator.
-        found.map_or(path.into(), |(folder, inner)| {
-            folder.join(inner).components().collect::<std::path::PathBuf>().to_string_lossy().into_owned()
-        })
+    fn opens(&self, path: &str) -> bool {
+        self.changes_of(path).is_some() || matches!(self.there.get(path), Some(Ok(Some(_))))
     }
 
     fn says(&self, path: &str) -> String {
@@ -488,13 +480,32 @@ pub fn leads(files: &Entity<Files>, path: String, line: Option<u32>, on: Statefu
     let go = files.clone();
     let hovered = path.clone();
     let asked = path.clone();
-    let copied = (files.clone(), path.clone());
-    let on = with_menu(parts::reached(on, cx), "File", None, move |_| {
-        let (files, path) = copied.clone();
-        vec![Row::Item(Item::new("Copy path", IconName::Copy, move |_, cx| {
-            let whole = files.read(cx).whole(&path);
-            cx.write_to_clipboard(ClipboardItem::new_string(whole));
-        }))]
+    let named = (files.clone(), path.clone());
+    let on = with_menu(parts::reached(on, cx), "File", None, move |cx| {
+        let (files, path) = named.clone();
+        let (open, wanted) = (files.clone(), files.clone());
+        let shown = path.clone();
+        // A text of an agent only names it, so nobody here knows whether it is a file of the session at all.
+        let inner = files.read(cx).inner(&path);
+        let why = inner.is_none().then(|| SharedString::from(files.read(cx).says(&path)));
+        let rows = outside(
+            inner.unwrap_or(path),
+            files.read(cx).at.as_ref().and_then(Root::folder).is_some(),
+            false,
+            move |wants, _, cx| wanted.update(cx, |_, cx| cx.emit(wants)),
+        );
+        let first = Item::new("Open", assets::IconName::FileText, move |_, cx| {
+            open.update(cx, |files, cx| files.go(shown.clone(), line, cx));
+        });
+        let first = Row::Item(Item { off: why.is_some(), about: why.clone(), ..first });
+        // Until it is known where the file is, only its name can be copied.
+        let rows = rows.into_iter().map(move |row| match (&why, row) {
+            (Some(why), Row::Item(item)) if item.name != "Copy relative path" => {
+                Row::Item(Item { off: true, about: Some(why.clone()), ..item })
+            }
+            (_, row) => row,
+        });
+        std::iter::once(first).chain(rows).collect()
     });
     on.on_hover(move |on, _, cx| {
         if *on {

@@ -3,6 +3,7 @@ use crate::changes_view::{Changes, Of, Place, ShowCommits, Source, note, strip};
 use crate::theme;
 use crate::ui::aside::Does;
 use crate::ui::files::ShowFile;
+use crate::ui::named::Wants;
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
 use crate::ui::transcript::{RunBlock, Transcript};
@@ -45,6 +46,21 @@ impl SessionView {
     /// The path goes into the prompt box, as the chip after `@`, and nothing is sent.
     pub fn name_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |composer, cx| composer.name_file(path, window, cx));
+        cx.notify();
+    }
+
+    /// What the menu of a path in Changes or in a text chose. Only the tree of the Files tab writes, so it goes there.
+    pub fn wants(&mut self, wants: &Wants, window: &mut Window, cx: &mut Context<Self>) {
+        if let Wants::Named(path) = wants {
+            return self.name_file(path, window, cx);
+        }
+        // The new name is written in the row of the tree, so the person has to see it.
+        if matches!(wants, Wants::Renamed(_)) {
+            self.front(Tab::Files, cx);
+            self.see(window, cx);
+        }
+        let wants = wants.clone();
+        self.files.update(cx, |files, cx| files.wants(wants, window, cx));
         cx.notify();
     }
 

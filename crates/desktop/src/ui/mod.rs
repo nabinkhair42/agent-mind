@@ -18,6 +18,7 @@ pub mod live;
 mod marks;
 pub mod menu;
 mod model_menu;
+pub mod named;
 mod new_task;
 pub mod notify;
 pub mod panel;

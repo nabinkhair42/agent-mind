@@ -7,8 +7,12 @@
 
 #[path = "../src/changes_view/mod.rs"]
 mod changes_view;
+#[path = "../src/ui/folder.rs"]
+mod folder;
 #[path = "../src/ui/icons.rs"]
 mod icons;
+#[path = "../src/ui/named.rs"]
+mod named;
 #[path = "../src/ui/panel.rs"]
 mod panel;
 #[path = "../src/ui/parts/mod.rs"]
@@ -20,7 +24,7 @@ mod secret;
 #[path = "../src/theme/mod.rs"]
 mod theme;
 mod ui {
-    pub(crate) use crate::{StopEditing, panel, parts, popup, secret};
+    pub(crate) use crate::{StopEditing, folder, named, panel, parts, popup, secret};
 }
 
 use agentmind::store::{Store, put_edge, put_node};

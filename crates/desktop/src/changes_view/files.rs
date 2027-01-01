@@ -2,8 +2,10 @@
 
 use super::drawn::about;
 use super::read::Shown;
-use super::{counts, folder};
+use super::{Changes, counts, folder};
 use crate::theme;
+use crate::ui::named::outside;
+use crate::ui::popup::with_menu;
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath, h_flex, tooltip::Tooltip};
 use gpui_kit::*;
@@ -16,10 +18,13 @@ pub struct Files {
     selected: Option<IndexPath>,
     query: String,
     marked: Option<SharedString>,
+    view: WeakEntity<Changes>,
+    /// The session is on this device, so a program here can reach its files.
+    here: bool,
 }
 
 impl Files {
-    pub fn new(shown: Rc<Shown>, height: Pixels) -> Self {
+    pub fn new(shown: Rc<Shown>, height: Pixels, view: WeakEntity<Changes>, here: bool) -> Self {
         Self {
             height,
             found: (0..shown.files.len()).collect(),
@@ -27,6 +32,8 @@ impl Files {
             selected: None,
             query: String::new(),
             marked: None,
+            view,
+            here,
         }
     }
 
@@ -84,6 +91,14 @@ impl ListDelegate for Files {
             .gap(theme::CLOSE)
             .child(about(row, cx).child(folder(row.folder.clone(), cx)))
             .child(counts(row.file.added as usize, row.file.removed as usize, cx));
+        // The rows of the tree of the Files tab, as far as they fit: the file lies below the folder of the session.
+        let (view, path, here) = (self.view.clone(), file.diff.path().to_string(), self.here);
+        let content = with_menu(content, "File", None, move |_| {
+            let asked = view.clone();
+            outside(path.clone(), here, true, move |wants, _, cx| {
+                let _ = asked.update(cx, |_, cx| cx.emit(wants));
+            })
+        });
         let item = ListItem::new(at)
             .h(self.height)
             .py_0()

@@ -275,7 +275,7 @@ impl Render for Shell {
                 d.child(div().absolute().top_0().left(self.shared.sidebar() - px(1.)).h_full().w_0().child(handle))
             })
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
-            .child(crate::ui::picture::place(cx))
+            .child(crate::ui::popup::place(cx))
             .child(toggle.absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)))
     }
 }
