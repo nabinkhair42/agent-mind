@@ -749,7 +749,8 @@ pub(crate) fn come(
         }
         None => None,
     };
-    let account = account.map(|(_, words, choice)| (to.as_ref(), words, choice));
+    let words = account.map(|(_, words, _)| app::told_as(folders, &store, to.as_ref(), &own(session), words));
+    let account = account.zip(words.as_deref()).map(|((.., choice), words)| (to.as_ref(), words, choice));
     let done = match on {
         true => messaging::continue_here(&store, session, account),
         false => messaging::stay(&store, session),

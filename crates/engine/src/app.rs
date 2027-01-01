@@ -37,7 +37,7 @@ pub use overview::Overview;
 use overview::{apart, own_id};
 pub use pictured::Pictured;
 pub(crate) use queue::{
-    commands, goes_on, is_command, session_skill, session_skills, task_commands, task_skill, told, told_task,
+    commands, goes_on, is_command, session_skill, session_skills, task_commands, task_skill, told, told_as, told_task,
 };
 pub use subscriptions::{Allowance, Other, Span};
 pub use suggested::{InConversation, Suggested};

@@ -480,6 +480,25 @@ fn a_skill_of_another_agent_goes_to_a_task_with_its_path_and_opens_from_our_list
     let own = super::queue::told_task(&folders, Agent::Cursor, None, &shop, "Use /tidy");
     assert!(own.contains("`tidy` is one of your skills"));
 
+    // A session that no program has open, and one that is open where it takes no messages.
+    app.graph()
+        .unwrap()
+        .store()
+        .conn
+        .execute(
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('a.jsonl', 0, 'a', ?1, '', 0)",
+            [shop.to_str().unwrap()],
+        )
+        .unwrap();
+    let store = Store::open(&folders.graph()).unwrap();
+    for _ in 0..2 {
+        let copy = super::begin::told_copy(&folders, &store, "a", "/tidy the cart");
+        assert!(copy.starts_with("$tidy the cart\n\n") && copy.contains("SKILL.md"), "{copy}");
+        let open = sync::LiveSession { agent: "claude".into(), session: "a".into(), ..Default::default() };
+        app.agents.set_open("session:a", open);
+    }
+    drop(store);
+
     let (file, words) = super::queue::task_skill(&folders, Agent::Kiro, &shop, "tidy").unwrap().unwrap();
     assert!(file.ends_with("SKILL.md") && words == "# Tidy\nSort it.\n", "without its front matter");
     assert_eq!(super::queue::task_skill(&folders, Agent::Kiro, &shop, "../tidy").unwrap(), None);

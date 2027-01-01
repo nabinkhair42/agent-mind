@@ -1,7 +1,7 @@
 use super::work::{branches, folder, shown_path};
 use super::{App, Choice, Command, HERE, Reply, hide, text};
 use crate::agents::{Agents, Folders, bare};
-use crate::graph::Agent;
+use crate::graph::{self, Agent};
 use crate::team::give;
 use agentmind::live::Answer;
 use agentmind::store::{Store, held};
@@ -526,6 +526,22 @@ pub(crate) fn told_task(
             .unwrap_or_default()
     };
     messaging::skills::told(task, &skills, listed)
+}
+
+/// The same for a session that goes on in a copy or with `account`. Unlike `told` it also looks when a program that takes
+/// no messages has the session open. Without a known folder the words stay as they are.
+pub(crate) fn told_as(
+    folders: &Folders,
+    store: &Store,
+    account: Option<&messaging::Account>,
+    session: &str,
+    words: &str,
+) -> String {
+    let source = graph::sources(&store.conn).unwrap_or_default().remove(session);
+    match source.filter(|(_, folder)| !folder.as_os_str().is_empty()) {
+        Some((agent, folder)) => told_task(folders, agent, account, &folder, words),
+        None => words.into(),
+    }
 }
 
 /// The `SKILL.md` that the list of the session or the task found for this name, as Markdown without its front

@@ -72,6 +72,16 @@ impl Ben {
         Self { folders, network: network.clone(), blog, key, pem, day, lock, theirs, there }
     }
 
+    /// Its last message begins with `words` and names the file of the skill on the device of Ben.
+    fn told_of_the_skill(&self, session: &str, words: &str) -> i64 {
+        let sql = "SELECT id, text FROM follow_up WHERE session = ?1 ORDER BY id DESC LIMIT 1";
+        let store = Store::open(&self.folders.graph()).unwrap();
+        let (id, text): (i64, String) = store.conn.query_row(sql, [session], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let file = self.folders.claude.join("skills/tidy/SKILL.md").canonicalize().unwrap();
+        assert!(text.starts_with(&format!("{words}\n\n")) && text.ends_with(file.to_str().unwrap()), "{text}");
+        id
+    }
+
     fn start(&self) -> (Arc<App>, Receiver<()>) {
         crate::say_yes(&self.folders);
         let other = Arc::new(App::open_on(self.folders.clone(), self.network.clone()).unwrap());
@@ -373,8 +383,15 @@ pub fn its_thoughts_stay_there(here: &Here, ben: &Ben, other: &App) {
         theirs == own && theirs.last().unwrap().2 && theirs.iter().all(|(_, id, _)| id.is_some()),
         "{theirs:?} {own:?}"
     );
-    let edited = app.edit(there, theirs[0].1.as_deref().unwrap(), "Write two posts", &Choice::default());
+    let skill = ben.folders.claude.join("skills/tidy");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "---\nname: tidy\n---\nSort it.\n").unwrap();
+    app.fork(Agent::Codex, there, None, "/tidy Write one post").unwrap();
+    let got = fs::read_to_string(here.root.join("codex-task")).unwrap();
+    assert!(got.starts_with("$tidy Write one post\n\n") && got.ends_with("tidy/SKILL.md"), "{got}");
+    let edited = app.edit(there, theirs[0].1.as_deref().unwrap(), "/tidy Write two posts", &Choice::default());
     assert_eq!(edited.unwrap(), format!("session:@1/{TASK}"), "the copy is there too");
+    ben.told_of_the_skill(TASK, "$tidy Write two posts");
     let steps = app.steps(last.key).unwrap();
     assert!(steps.note.is_none() && steps.steps.iter().any(|step| step.more == "I look."), "{steps:?}");
 }
@@ -699,6 +716,11 @@ pub fn a_session_there_goes_on_in_agentmind(here: &Here, ben: &Ben) {
     let is = |right: &dyn Fn(&agentmind_engine::graph::Session) -> bool| {
         here.until(40, &|find| find(theirs).is_some_and(|session| right(&session)))
     };
+    is(&|session| session.moves && session.coming.is_none());
+    app.continue_here(there, Some((None, "/tidy Go on", &Choice::default()))).unwrap();
+    let id = ben.told_of_the_skill(THEIRS, "$tidy Go on");
+    app.stay_there(there).unwrap();
+    agentmind_messaging::remove(&Store::open(&ben.folders.graph()).unwrap(), THEIRS, id).unwrap();
     is(&|session| session.moves && session.coming.is_none());
     assert!(app.let_go(there, false).is_err(), "AgentMind does not run it there");
     app.continue_here(there, None).unwrap();

@@ -1,3 +1,4 @@
+use super::queue::told_as;
 use super::work::shown_path;
 use super::{App, Choice, HERE, Mode, Model, Modes, Pick, Reply, hide, text, there};
 use crate::agents::{Agents, Folders, bare};
@@ -9,6 +10,7 @@ use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind_messaging::{self as messaging, facts::FIRST};
 use agentmind_sync::{self as sync, Delivery, How, Near};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// How long another device may take to hear what was chosen here.
@@ -223,9 +225,7 @@ impl App {
             let how = How::Fork { agent: agent.name().into(), at: at.map(String::from) };
             return self.begin_there(&computer, &there, task, how);
         }
-        let told = super::folder(&self.graph()?.main, session)
-            .map(|folder| super::queue::told_task(&self.folders, agent, None, &folder, task));
-        fork(&self.folders, &self.agents, agent, bare(session), at, told.as_deref().unwrap_or(task))
+        fork(&self.folders, &self.agents, agent, bare(session), at, task)
     }
 
     pub(super) fn begin_there(&self, computer: &str, session: &str, words: &str, how: How) -> Reply<String> {
@@ -278,6 +278,7 @@ pub(crate) fn fork(
     task: &str,
 ) -> Reply<String> {
     let (store, homes) = (Store::open(&folders.graph()).map_err(text)?, folders.homes());
+    let task = &told_copy(folders, &store, session, task);
     let id = match at {
         Some(at) => messaging::fork_at(&store, &homes, session, at, task),
         None => messaging::fork(&store, &homes, agent, session, task),
@@ -299,10 +300,19 @@ pub(crate) fn edit(
     if let Some(why) = keeps_messages(&store, agents, &format!("session:{session}")) {
         return Err(format!("This message cannot be changed. {why}."));
     }
+    let words = &told_copy(folders, &store, session, words);
     let id = messaging::edit(&store, &folders.homes(), session, at, words, choice);
     let id = id.map_err(|e| hide(&text(e)))?;
     agents.started(folders, &id);
     Ok(format!("session:{id}"))
+}
+
+/// The copy works in the folder and with the account of its session.
+pub(super) fn told_copy(folders: &Folders, store: &Store, session: &str, words: &str) -> String {
+    let session = format!("session:{session}");
+    let path = steps::transcript(&store.conn, &session).ok().and_then(|found| found.0).unwrap_or_default();
+    let account = messaging::accounts::of(&folders.data, Path::new(&path)).ok().flatten();
+    told_as(folders, store, account.as_ref(), &session, words)
 }
 
 pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
