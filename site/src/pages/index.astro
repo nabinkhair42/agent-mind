@@ -2,6 +2,7 @@
 import Page from '../layouts/Page.astro';
 import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
+import { logo } from '../layouts/links.js';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
 const art = import.meta.glob('../art/*.svg', { eager: true, query: '?raw', import: 'default' });
 const draw = (name) => art[`../art/${name}.svg`];
@@ -36,6 +37,8 @@ const questions = [
   ['What does it cost?', 'Nothing. AgentMind is free and open source, under the MIT license, and has no account.'],
   ['Why does my Mac refuse to open it?', 'The app has no certificate from Apple. Open it once, then go to System Settings > Privacy & Security > Open Anyway.'],
 ];
+// The app shows a session that goes on by itself with its mark in grey.
+const working = `<svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${logo}"/></svg>`;
 const description = 'See and lead the coding agents on all your computers. They ask each other, hand over work and share one memory.';
 ---
 <Page kind="home" title="AgentMind – Every agent. One team." description={description}>
@@ -46,9 +49,11 @@ const description = 'See and lead the coding agents on all your computers. They 
       <p class="lead">{description}</p>
       <Download><a class="more" href="#how">How it works</a></Download>
     </div>
-    <div class="picture brackets">
-      <pre class="noise" aria-hidden="true">{noise(11, 40, 26)}</pre>
-      <div class="art" set:html={draw('hero')} />
+    <div class="picture tray">
+      <div class="surface">
+        <pre class="noise" aria-hidden="true">{noise(11, 40, 26)}</pre>
+        <div class="art" set:html={draw('hero')} />
+      </div>
     </div>
   </section>
 
@@ -56,8 +61,8 @@ const description = 'See and lead the coding agents on all your computers. They 
     <div class="rule"><h2>How AgentMind works</h2><i class="hatch"></i></div>
     <div class="cards">
       {cards.map(([keys, title, text], index) => (
-        <article class="brackets">
-          <div class="art"><pre class="noise" aria-hidden="true">{noise(20 + index, 36, 13)}</pre><Fragment set:html={draw(`keys-${keys}`)} /></div>
+        <article class="tray">
+          <div class="art surface"><pre class="noise" aria-hidden="true">{noise(20 + index, 36, 13)}</pre><Fragment set:html={draw(`keys-${keys}`)} /></div>
           <h3>{title}</h3>
           <p>{text}</p>
         </article>
@@ -136,23 +141,23 @@ const description = 'See and lead the coding agents on all your computers. They 
       <div class="board">
         <header><b>Board</b><span>3 open</span></header>
         <ul>
-          <li><b>Split the checkout work</b><small>acme · Ana’s Mac</small><span class="now">Working</span></li>
-          <li><b>Move the checkout</b><small>acme/shop · Ana’s Mac</small><span class="now">Working</span></li>
-          <li><b>Fix cart rounding</b><small>acme/shop · Ben’s PC</small><span>Ready</span></li>
+          <li><b>Split the checkout work</b><small>acme · Ana’s Mac</small><span><Fragment set:html={working} />Working</span></li>
+          <li><b>Move the checkout</b><small>acme/shop · Ana’s Mac</small><span><Fragment set:html={working} />Working</span></li>
+          <li><b>Fix cart rounding</b><small>acme/shop · Ben’s PC</small><span class="you">Ready</span></li>
         </ul>
       </div>
     </div>
   </section>
 
   <section class="section pair" id="worktrees">
-    <div class="tree brackets" aria-hidden="true">
-      <svg viewBox="0 0 480 220">
+    <div class="tree tray" aria-hidden="true">
+      <div class="surface"><svg viewBox="0 0 480 220">
         <path class="line" d="M240 66V104M110 104H370M110 104V150M370 104V150" />
-        <circle class="line" cx="240" cy="104" r="4" fill="var(--ground)" />
+        <circle class="line" cx="240" cy="104" r="4" />
         <g transform="rotate(-1.5 240 44)"><rect class="under" x="186" y="29" width="108" height="38" rx="5" /><rect class="box" x="186" y="26" width="108" height="38" rx="5" /><text x="240" y="50" text-anchor="middle">main</text></g>
         <g transform="rotate(2 110 170)"><rect class="under" x="40" y="155" width="140" height="38" rx="5" /><rect class="box" x="40" y="152" width="140" height="38" rx="5" /><text x="110" y="176" text-anchor="middle">fix-cart</text></g>
         <g transform="rotate(-3 370 170)"><rect class="under" x="290" y="155" width="160" height="38" rx="5" /><rect class="box" x="290" y="152" width="160" height="38" rx="5" /><text x="370" y="176" text-anchor="middle">move-checkout</text></g>
-      </svg>
+      </svg></div>
     </div>
     <div>
       <p class="label">Worktrees</p>
@@ -167,7 +172,7 @@ const description = 'See and lead the coding agents on all your computers. They 
       <h2 class="big">Every question<br />finds you.</h2>
       <p>When an agent wants to run a command, its card moves to Needs you, on every computer of the team. Allow it, or deny it.</p>
     </div>
-    <div class="hatch">
+    <div class="tray hatch">
       <div class="term">
         <header><span><b>Ben’s PC</b> ~/acme/shop</span><span>fix-cart</span></header>
         <div class="body">

@@ -2,7 +2,7 @@
 
 The landing page and the privacy page, made with Astro. The result is plain files, so any web server can serve them.
 
-The landing page has line drawings made for it (`src/art/`), terminals and a board with made-up sessions, and the fonts of the app: Geist and Paper Mono. The only JavaScript is `src/download.js`; the steps of the sample session switch with CSS. There are no outside fonts, trackers or cookies.
+The landing page has line drawings made for it (`src/art/`), terminals and a board with made-up sessions, and the fonts, colors, corners and buttons of the app: the values in `src/style.css` come from `crates/desktop/src/theme/` with the same names, so change them there first. The only JavaScript is `src/download.js`; the steps of the sample session switch with CSS. There are no outside fonts, trackers or cookies.
 
 - Work on it: `npm install`, then `npm run dev`
 - Test: `npm test`

@@ -1,8 +1,7 @@
 ---
 import '../style.css';
-import { github } from './links.js';
+import { github, logo } from './links.js';
 const { title, description, kind = 'text' } = Astro.props;
-const logo = 'M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z';
 ---
 <!doctype html>
 <html lang="en">
@@ -28,7 +27,7 @@ const logo = 'M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4
           <a href="/#worktrees">Worktrees</a>
           <a href="/#faq">FAQ</a>
         </nav>
-        <a class="solid" href="/#download">Download</a>
+        <a class="grey" href="/#download">Download</a>
       </div>
     </header>
     <main class="wrap"><slot /></main>
