@@ -460,3 +460,39 @@ fn escape_and_stop_editing_leave_without_a_question_when_nothing_waits(cx: &mut 
     gone(cx);
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
+
+#[gpui_kit::test]
+fn a_card_floats_over_the_file_and_the_text_stays_where_it_was(cx: &mut TestAppContext) {
+    let root = folder("card");
+    let (files, cx) = page_in_a_window(&root, cx);
+    let first_row = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let rows = window.find_all("source");
+            rows.iter().map(|row| f32::from(row.bounds().top())).fold(f32::MAX, f32::min)
+        })
+    };
+    let before = first_row(cx);
+    let left = Left { folder: root.join("shop"), path: "notes.txt".into(), text: "mine\n".into() };
+    cx.update(|_, cx| cx.set_global(Waiting(vec![left], None)));
+    files.update(cx, |_, cx| cx.notify());
+    drawn(cx);
+    let card = cx.update(|window, _| window.find("left").bounds());
+    assert_eq!(first_row(cx), before, "the kept text");
+    let page = cx.update(|window, _| window.viewport_size());
+    assert!(card.bottom() < page.height && card.size.width <= px(420.), "{card:?} at the bottom of {page:?}");
+
+    cx.update(|_, cx| cx.set_global(Waiting(Vec::new(), None)));
+    let editing = begins_with_e(&files, cx);
+    let top =
+        |cx: &mut VisualTestContext| editing.read_with(cx, |editing, cx| editing.editor.read(cx).input_bounds().top());
+    let before = top(cx);
+    editing.update(cx, |editing, cx| {
+        editing.failed = Some("Made-up reason.".into());
+        cx.notify();
+    });
+    files.update(cx, |_, cx| cx.notify());
+    drawn(cx);
+    assert!(cx.update(|window, _| window.try_find("failed").is_some()));
+    assert_eq!(top(cx), before, "a save that failed");
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}

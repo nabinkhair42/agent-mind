@@ -80,6 +80,8 @@ pub struct FilesView {
     bringing: Option<String>,
     /// A file that the menu of another row wants to edit, once it is read.
     edit_next: Option<String>,
+    /// How high the cards over the file stood when last drawn, which the file leaves free at its end.
+    cards: std::rc::Rc<std::cell::Cell<Pixels>>,
 }
 
 impl Focusable for FilesView {
@@ -138,6 +140,7 @@ impl FilesView {
             beginning: Task::ready(()),
             bringing: None,
             edit_next: None,
+            cards: Default::default(),
         }
     }
 
@@ -572,11 +575,10 @@ impl Render for FilesView {
         });
         let refused = self.refused.clone().map(|why| strip(IconName::Info, why, cx));
         let file = match &self.shown {
-            Some(shown) => file
-                .child(self.toolbar(shown, cx))
-                .children(refused)
-                .children(self.left_line(cx))
-                .child(div().flex_1().min_h_0().child(self.body(shown, player, window, cx))),
+            Some(shown) => file.child(self.toolbar(shown, cx)).children(refused).child({
+                let body = self.body(shown, player, window, cx);
+                self.under_cards(body, window, cx)
+            }),
             None if self.wanted.is_none() => file.child(note(None, "No file is open.", cx)),
             None => file,
         };

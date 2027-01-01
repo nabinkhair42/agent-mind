@@ -262,11 +262,35 @@ impl Render for Toast {
     }
 }
 
+/// What the toasts would cover: the prompt box, and a card over an open file.
+#[derive(Default)]
+struct Clear {
+    prompt: Option<Bounds<Pixels>>,
+    card: Option<Bounds<Pixels>>,
+}
+
+impl Global for Clear {}
+
 /// `of` is the prompt box, which the toasts would cover. None while the page has none.
 pub fn keep_clear(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
+    cx.default_global::<Clear>().prompt = of;
+    lift(window, cx);
+}
+
+/// `of` is a card that floats over an open file. None once it is gone.
+pub fn keep_clear_of_card(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
+    if cx.default_global::<Clear>().card != of {
+        cx.global_mut::<Clear>().card = of;
+        lift(window, cx);
+    }
+}
+
+fn lift(window: &Window, cx: &mut App) {
     let page = window.viewport_size();
-    let below = of.filter(|prompt| prompt.right() > page.width - theme::TOAST - theme::TOAST_EDGE * 2.);
-    let bottom = below.map_or(theme::TOAST_EDGE, |prompt| page.height - prompt.top() + theme::CLOSE);
+    let clear = cx.global::<Clear>();
+    let below = [clear.prompt, clear.card].into_iter().flatten();
+    let below = below.filter(|part| part.right() > page.width - theme::TOAST - theme::TOAST_EDGE * 2.);
+    let bottom = below.map(|part| page.height - part.top() + theme::CLOSE).fold(theme::TOAST_EDGE, Pixels::max);
     if cx.theme().notification.margins.bottom != bottom {
         // Later, because the page is drawn at this moment.
         cx.defer(move |cx| {

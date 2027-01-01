@@ -24,7 +24,7 @@ use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
-pub use toast::{Toast, keep_clear};
+pub use toast::{Toast, keep_clear, keep_clear_of_card};
 
 /// How far Page Down goes, so that the last lines stay in view.
 pub const PAGE: f32 = 0.8;

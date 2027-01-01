@@ -4,11 +4,12 @@
 use super::FilesView;
 use super::read::{Body, Shown};
 use crate::theme;
-use crate::ui::StopEditing;
 use crate::ui::parts::{self, Tone, asking};
 use crate::ui::secret;
+use crate::ui::{StopEditing, popup};
 use agentmind_desktop::app::{App as Backend, Edit, Saved, Stamp};
 use agentmind_desktop::files::Root;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::diff::DiffSide;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, RopeExt as _};
@@ -248,6 +249,23 @@ impl Editing {
         });
         (self.base, self.stamp, self.changed) = (edit.text, edit.stamp, false);
     }
+}
+
+/// One card over the end of a file, in the look of the app's floating parts. Its words and buttons share a line where
+/// the panel has room. It stays until the person chooses.
+fn card(id: &'static str, words: SharedString, buttons: Vec<Button>, cx: &App) -> AnyElement {
+    let inside = h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .flex_wrap()
+        .gap(theme::CLOSE)
+        .px(theme::CLOSE)
+        .py(theme::TIGHT)
+        .text_size(theme::SMALL)
+        .child(div().flex_1().min_w_0().child(words))
+        .child(h_flex().flex_none().gap(theme::TIGHT).children(buttons));
+    popup::floating(inside, cx).w_full().into_any_element()
 }
 
 /// How far the editor moves to the right so that its numbers and text stand where the reading view has them: that one
@@ -581,12 +599,37 @@ impl FilesView {
         }
     }
 
-    /// A line above a file whose unsaved text was kept when AgentMind ended without asking.
-    pub(super) fn left_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The file with what it says about itself floating over its end, so that the text never moves when that comes or
+    /// goes: the text kept when AgentMind ended without asking, the agent's version, and a save that failed.
+    pub(super) fn under_cards(&self, body: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
+        let cards: Vec<_> =
+            [self.left_card(cx), self.theirs_card(cx), self.failed_card(cx)].into_iter().flatten().collect();
+        let file = div().flex_1().min_h_0().relative();
+        if cards.is_empty() {
+            parts::keep_clear_of_card(None, window, cx);
+            return file.child(body);
+        }
+        let (room, view) = (self.cards.clone(), cx.weak_entity());
+        // At most as wide as a toast and a bit, and the toasts stand above it where they would cover it.
+        let cards = v_flex().w_full().max_w(px(420.)).gap(theme::TIGHT).children(cards).on_prepaint(
+            move |bounds, window, cx| {
+                parts::keep_clear_of_card(Some(bounds), window, cx);
+                if room.replace(bounds.size.height) != bounds.size.height {
+                    window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()).unwrap_or(()));
+                }
+            },
+        );
+        let placed = h_flex().absolute().bottom(theme::NEAR).left(theme::NEAR).right(theme::NEAR).justify_center();
+        // The last rows can be scrolled out from under the cards.
+        file.child(div().size_full().pb(self.cards.get() + theme::NEAR * 2.).child(body)).child(placed.child(cards))
+    }
+
+    /// A text that was kept when AgentMind ended without asking.
+    fn left_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Some(at), Some((path, _))) = (&self.at, &self.wanted) else { return None };
         let left = waiting(at, path, cx).filter(|_| self.editing.is_none())?;
         let back = left.clone();
-        let bring = parts::small(parts::quiet("bring-back", "Bring it back")).on_click(cx.listener(
+        let bring = parts::small(parts::normal("bring-back", "Bring it back")).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.bringing = Some(back.text.clone());
                 done_with(&back, cx);
@@ -597,21 +640,29 @@ impl FilesView {
             done_with(&left, cx);
             cx.notify();
         }));
-        let line = h_flex()
-            .id("left")
-            .role(Role::Status)
-            .flex_none()
-            .gap(theme::CLOSE)
-            .px(theme::NEAR)
-            .py(theme::TIGHT)
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .text_size(theme::SMALL)
-            .text_color(cx.theme().muted_foreground)
-            .child(div().flex_1().min_w_0().child("What you typed here was not saved when AgentMind ended."))
-            .child(bring)
-            .child(go);
-        Some(line.into_any_element())
+        Some(card("left", "Unsaved text from last time".into(), vec![bring, go], cx))
+    }
+
+    fn theirs_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let one = self.editor(cx)?.read(cx);
+        let saving = one.saving;
+        one.theirs.as_ref()?;
+        let show = parts::small(parts::quiet("show-theirs", "Show its version")).on_click(cx.listener(
+            |this, _, window, cx| {
+                if let Some(editing) = this.editor(cx).cloned() {
+                    editing.update(cx, |editing, cx| editing.show_theirs(window, cx));
+                }
+            },
+        ));
+        let mine = parts::small(parts::quiet("save-mine", "Save mine"))
+            .disabled(saving)
+            .on_click(cx.listener(|this, _, _, cx| this.save_edit(true, cx)));
+        Some(card("theirs", "The agent changed this file".into(), vec![show, mine], cx))
+    }
+
+    fn failed_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let why = self.editor(cx)?.read(cx).failed.clone()?;
+        Some(card("failed", why, Vec::new(), cx))
     }
 
     /// Beside the title: Edit, or while it is being changed Save and the way out.
@@ -655,35 +706,6 @@ impl FilesView {
 
     pub(super) fn edit_body(&self, editing: &Entity<Editing>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let one = editing.read(cx);
-        let line = |id: &'static str, text: SharedString, buttons: Vec<Button>| {
-            h_flex()
-                .id(id)
-                .role(Role::Status)
-                .flex_none()
-                .gap(theme::CLOSE)
-                .px(theme::NEAR)
-                .py(theme::TIGHT)
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .text_size(theme::SMALL)
-                .text_color(cx.theme().muted_foreground)
-                .child(div().flex_1().min_w_0().child(text))
-                .children(buttons)
-        };
-        let theirs = one.theirs.is_some().then(|| {
-            let show = parts::small(parts::quiet("show-theirs", "Show its version")).on_click(cx.listener(
-                |this, _, window, cx| {
-                    if let Some(editing) = this.editor(cx).cloned() {
-                        editing.update(cx, |editing, cx| editing.show_theirs(window, cx));
-                    }
-                },
-            ));
-            let mine = parts::small(parts::quiet("save-mine", "Save mine"))
-                .disabled(one.saving)
-                .on_click(cx.listener(|this, _, _, cx| this.save_edit(true, cx)));
-            line("theirs", "The agent changed this file".into(), vec![show, mine])
-        });
-        let failed = one.failed.clone().map(|why| line("failed", why, Vec::new()));
         let shift = shift(one.editor.read(cx).text().lines_len(), window, cx);
         let editor = Editor::new(&one.editor)
             .with_size(Size::XSmall)
@@ -705,8 +727,6 @@ impl FilesView {
             .bg(cx.theme().title_bar)
             .on_action(cx.listener(|this, _: &StopEditing, window, cx| this.stop_edit(window, cx)))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_edit(false, cx)))
-            .children(theirs)
-            .children(failed)
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element()
     }
