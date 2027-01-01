@@ -12,47 +12,27 @@ const dock = [
   ['claude', '#d97757', '#fff'], ['codex', '#fff', '#111'], ['githubcopilot', '#0d1117', '#fff'], ['cursor', '#0b0b0b', '#fff'],
   ['opencode', '#1c1c1c', '#fff'], ['antigravity', '#fff', '#1a73e8'], ['kiro', '#7b3ff2', '#fff'], ['grok', '#000', '#fff'], ['cline', '#fff', '#111'],
 ];
-// The windows that stand open before AgentMind: each agent in its own, with a made-up task that waits for you.
-const crowd = [
-  ['claude', 'Claude Code — acme/shop', 'term', 'Fix cart rounding', 'Wants to run npm test'],
-  ['cursor', 'Cursor — acme/shop', 'editor', 'Move the checkout to one page', 'Waits for your review'],
-  ['codex', 'Codex — acme/api', 'app', 'Speed up product search', 'Needs your approval'],
-  ['githubcopilot', 'Copilot — acme/api', 'editor', 'Update payments', 'Asks a question'],
-  ['opencode', 'OpenCode — acme/website', 'term', 'Check the sign-in page', 'Done, waits for you'],
-  ['kiro', 'Kiro — acme/shop', 'app', 'Plan the returns page', 'Asks which option'],
-];
 const cards = [
   ['task', 'Start a task', 'Pick a folder and an agent, on this computer or on another one of the team.'],
   ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
   ['search', 'Find anything', 'Search sessions, messages, commits and files from one box.'],
 ];
+// Each step of a story says where in its picture it happens: left, top, width and height in percent.
+const region = (where) => where.split(' ').map((value, index) => `--${'xywh'[index]}:${value}`).join(';');
 const talk = [
-  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.'],
-  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.'],
-  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.'],
+  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', '1.7 33 56 13.5'],
+  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', '1.7 53 56 5'],
+  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', '59.6 6 40.2 23.2'],
 ];
 const lead = [
-  ['One session leads', 'Give a session the control room with a click. It leads the others, on every connected computer.'],
-  ['It hands out the work', 'With agentmind tell it gives each part to a session of its own.'],
-  ['It hears when each is done', 'Finished work comes back to it by itself, and its Tasks show where each part stands.'],
-  ['It tidies up', 'agentmind archive puts finished sessions away. Nothing is deleted.'],
+  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex, each in a session of its own.', '6 43.5 61 16.5'],
+  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', '6 63 61 17.5'],
+  ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', '73 7.3 27 10.2'],
 ];
-const groups = [
-  ['Keep every agent busy', 'Nothing waits for you to come back.', [
-    ['A queue for follow-ups', 'Write the next step now. It goes when the agent is free, in order and once.'],
-    ['Send now', 'Put a message into the turn that runs, with ⌘↵.'],
-    ['A wish list', 'When a turn ends well, the next wish of the session starts by itself.'],
-  ]],
-  ['See what the agents did', 'Read the work before you take it.', [
-    ['Changes and commits', 'Every changed file in one scroll, and each commit of a session.'],
-    ['Files', 'The folder of a session as a tree, also on another computer.'],
-    ['A terminal', 'Your own shell, also on your other computer.'],
-  ]],
-  ['Stay within your limits', 'Know what each account has left.', [
-    ['Usage', 'Tokens by agent, account and model, and what is left of each plan.'],
-    ['Several accounts', 'A session goes on with another login of the same agent.'],
-    ['After a limit', 'With a switch in General, sessions go on by themselves when credit is back.'],
-  ]],
+const panels = [
+  ['teal', 'answer', 'Answer from one place', 'Allow or deny, answer a question or send the next step, without going to the agent’s own window.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
+  ['violet', 'did', 'See what the agents did', 'Every step, changed file and commit of a session, before you take the work.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
+  ['orange', 'devices', 'Every computer on one board', 'Sessions on Ben’s PC stand beside yours, and you answer them from here.', 'Cards on the board of AgentMind from Ana’s Mac and Ben’s PC.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, directly and encrypted.'],
@@ -96,26 +76,10 @@ const description = 'See and lead the coding agents on all your computers. They 
 
   <section class="section why" id="why">
     <div class="head">
-      <p class="badge">Why AgentMind</p>
       <h2 class="big">Nine agents. <span class="now">One board.</span></h2>
       <p>Each agent lives in its own app or terminal, with its own account, sometimes on another computer. You go looking for the one that waits for you, and carry what one learned to the next by hand.</p>
     </div>
     <div class="desk">
-      <div class="crowd" aria-hidden="true">
-        {crowd.map(([agent, title, kind, task, waits], index) => (
-          <div class={`pw ${kind}`} style={`--n:${index}`}>
-            <p class="pw-bar"><i></i><i></i><i></i><span><Fragment set:html={mark(agent)} />{title}</span></p>
-            <div class="pw-body">
-              {kind === 'editor' && <span class="pw-side"><b></b><b></b><b></b><b></b></span>}
-              <span class="pw-main">
-                <span class="pw-task">{kind === 'term' ? '› ' : ''}{task}</span>
-                <b style="--w:82%"></b><b style="--w:64%"></b><b style="--w:74%"></b>{kind !== 'term' && <b style="--w:48%"></b>}
-                <span class="pw-wait">{waits}</span>
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
       <div class="rim window">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset={board.dark} sizes="(min-width: 1168px) 900px, 86vw" />
@@ -145,24 +109,26 @@ const description = 'See and lead the coding agents on all your computers. They 
     </div>
   </section>
 
-  <section class="section" id="sample">
+  <section class="section story" id="sample">
     <div class="head">
-      <p class="badge">Sample session</p>
       <h2>An agent asks another</h2>
       <p>Update payments has to match what the cart sends. Instead of guessing, it asks the session that fixed the cart.</p>
     </div>
-    <div class="feature">
-      <figure class="scene blue">
+    <div class="story-grid">
+      <ol class="moments">
+        {talk.map(([title, text, region]) => <li data-region={region}><h3>{title}</h3><p>{text}</p></li>)}
+      </ol>
+      <figure class="stage blue" style={region(talk[0][2])}>
         <div class="rim">
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset={shot('talk', 1183).dark} sizes="900px" />
-            <img src={shot('talk', 1183).src} srcset={shot('talk', 1183).light} sizes="900px" width="1183" height="900" loading="lazy" decoding="async" alt="Update payments in AgentMind: the answer of Fix cart rounding in the conversation, and the exchange of both in the tab Talks." />
-          </picture>
+          <div class="zoom">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset={shot('talk', 1183).dark} sizes="(min-width: 1168px) 700px, 90vw" />
+              <img src={shot('talk', 1183).src} srcset={shot('talk', 1183).light} sizes="(min-width: 1168px) 700px, 90vw" width="1183" height="900" loading="lazy" decoding="async" alt="Update payments in AgentMind: the answer of Fix cart rounding in the conversation, and the exchange of both in the tab Talks." />
+            </picture>
+            <i class="spot" aria-hidden="true"></i>
+          </div>
         </div>
       </figure>
-      <ul class="points">
-        {talk.map(([title, text]) => <li><h3>{title}</h3><p>{text}</p></li>)}
-      </ul>
     </div>
   </section>
 
@@ -171,40 +137,42 @@ const description = 'See and lead the coding agents on all your computers. They 
       <h2>What else it does</h2>
       <p>Everything your agents need from you, in one window.</p>
     </div>
-    <div class="groups">
-      {groups.map(([title, text, items]) => (
-        <div>
+    <div class="panels">
+      {panels.map(([color, name, title, text, alt]) => (
+        <figure class={`panel ${color}`}>
           <h3>{title}</h3>
-          <p class="sub">{text}</p>
-          <ul>{items.map(([name, about]) => <li><b>{name}</b><span>{about}</span></li>)}</ul>
-        </div>
+          <p>{text}</p>
+          <div class="rim">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset={shot(name, 700).dark} sizes="(min-width: 1168px) 500px, 90vw" />
+              <img src={shot(name, 700).src} srcset={shot(name, 700).light} sizes="(min-width: 1168px) 500px, 90vw" width="700" height="420" loading="lazy" decoding="async" alt={alt} />
+            </picture>
+          </div>
+        </figure>
       ))}
     </div>
   </section>
 
-  <section class="section" id="control">
+  <section class="section story" id="control">
     <div class="head">
-      <p class="badge">Control room</p>
       <h2>One session leads the others</h2>
-      <p>Get the spring release ready gives the checkout to Claude Code and the search to Codex, checks their work, and tells you when to decide.</p>
+      <p>Give a session the control room with a click. It leads the others, on every connected computer.</p>
     </div>
-    <div class="feature flip">
-      <figure class="scene violet">
+    <div class="story-grid">
+      <ol class="moments">
+        {lead.map(([title, text, region]) => <li data-region={region}><h3>{title}</h3><p>{text}</p></li>)}
+      </ol>
+      <figure class="stage blue" style={region(lead[0][2])}>
         <div class="rim">
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset={shot('control', 890).dark} sizes="760px" />
-            <img src={shot('control', 890).src} srcset={shot('control', 890).light} sizes="760px" width="890" height="900" loading="lazy" decoding="async" alt="The control room Get the spring release ready in AgentMind, with its two tasks: Move the checkout to one page works, Speed up product search is done." />
-          </picture>
-        </div>
-        <div class="notes" aria-hidden="true">
-          {[['Speed up product search', 'Finished · acme/shop'], ['Move the checkout to one page', 'Ready · acme/shop']].map(([title, what], index) => (
-            <p class="note" style={`--n:${index}`}><span class="note-icon"><svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d={logo} /></svg></span><span><b>{title}</b><small>{what}</small></span><time>now</time></p>
-          ))}
+          <div class="zoom">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset={shot('control', 1183).dark} sizes="(min-width: 1168px) 700px, 90vw" />
+              <img src={shot('control', 1183).src} srcset={shot('control', 1183).light} sizes="(min-width: 1168px) 700px, 90vw" width="1183" height="900" loading="lazy" decoding="async" alt="The control room Get the spring release ready in AgentMind: it gave the checkout and the search to two sessions, and its Tasks show one working and one done." />
+            </picture>
+            <i class="spot" aria-hidden="true"></i>
+          </div>
         </div>
       </figure>
-      <ul class="points">
-        {lead.map(([title, text]) => <li><h3>{title}</h3><p>{text}</p></li>)}
-      </ul>
     </div>
   </section>
 
@@ -213,7 +181,6 @@ const description = 'See and lead the coding agents on all your computers. They 
       <div class="art" set:html={draw('worktrees')} />
     </figure>
     <div>
-      <p class="badge">Worktrees</p>
       <h2 class="big">One project.<br />Two agents at once.</h2>
       <p>Start a task in a new worktree, and each agent works in its own copy of the project. Bring the work back when it is done.</p>
     </div>
@@ -236,4 +203,17 @@ const description = 'See and lead the coding agents on all your computers. They 
 <script>
   import { fields } from '../field.js';
   fields(document.querySelectorAll('.noise'));
+  // A story shows in its picture the moment that stands in the middle of the screen.
+  for (const story of document.querySelectorAll('.story')) {
+    const stage = story.querySelector('.stage');
+    const moments = [...story.querySelectorAll('[data-region]')];
+    const show = (moment) => {
+      moments.forEach((one) => one.classList.toggle('on', one === moment));
+      const [x, y, w, h] = moment.dataset.region.split(' ');
+      Object.entries({ x, y, w, h }).forEach(([name, value]) => stage.style.setProperty(`--${name}`, value));
+    };
+    show(moments[0]);
+    const watch = new IntersectionObserver((seen) => seen.forEach((one) => one.isIntersecting && show(one.target)), { rootMargin: '-45% 0px -45% 0px' });
+    moments.forEach((moment) => watch.observe(moment));
+  }
 </script>
