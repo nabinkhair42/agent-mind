@@ -1,0 +1,27 @@
+name: Something is wrong
+description: A fault in AgentMind
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please put in no transcript, key or picture of a real conversation. A security hole does not belong here, see "Report a security problem".
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: I clicked … in a Codex session. I expected …, and saw …
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Your system, the version of AgentMind, and the agent with its version
+      placeholder: macOS 27, AgentMind 0.9.1, Claude Code 2.1.358
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: Settings > Diagnostics > Copy report. It has no words of a conversation, no titles and no names. Read it before you send it.
+      render: text
