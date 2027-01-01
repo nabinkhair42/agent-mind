@@ -15,7 +15,6 @@ const windows = `${release}/AgentMind-windows-x64-setup.exe`;
 <Page poster title="AgentMind – Every agent. One team." description="See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.">
   <h1>Every agent.<br />One team.</h1>
   <p id="note">See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.</p>
-  <p id="free">Free and open source. An early version.</p>
   <div class="download">
     <a class="button" id="download" href={install} data-mac={mac} data-windows={windows}>
       {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}

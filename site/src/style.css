@@ -24,7 +24,6 @@ body > header svg { width: 24px }
 .poster main { display: grid; align-content: center; justify-items: center; text-align: center; padding: 32px 0 }
 .poster h1 { font-size: clamp(34px, 3.9vw, 56px); line-height: 1.1; letter-spacing: -.04em }
 .poster main #note { max-width: min(52ch, 100%); margin-top: 16px; color: var(--quiet); font-size: 17px; line-height: 1.45; text-wrap: balance }
-.poster main #free { margin-top: 10px; color: var(--quiet); font-size: 14px; line-height: 1.45 }
 
 .download { display: grid; justify-items: center; margin-top: 26px }
 .button {
