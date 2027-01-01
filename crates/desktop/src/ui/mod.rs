@@ -395,8 +395,13 @@ impl Shared {
         if cfg!(test) {
             return;
         }
-        let kept = self.kept.clone();
-        cx.background_spawn(async move { Kept::save(&kept) }).detach();
+        let (kept, backend) = (self.kept.clone(), self.backend.clone());
+        cx.background_spawn(async move {
+            let pinned = kept.lock().unwrap_or_else(PoisonError::into_inner).pinned.clone();
+            Kept::save(&kept);
+            backend.note_pins(&pinned)
+        })
+        .detach();
     }
 
     pub fn keep_left(&self, left: WhereLeft, cx: &App) {

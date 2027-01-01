@@ -136,6 +136,8 @@ pub struct Layout {
     pub tell_needs: bool,
     /// How many sessions that one began may work at the same time.
     pub at_once: u8,
+    /// A task that another session began goes to the archive by itself once its work is over.
+    pub put_away: bool,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
     /// None until the window was moved or got another size.
@@ -165,6 +167,7 @@ impl Default for Layout {
             tell_finished: Tell::Behind,
             tell_needs: true,
             at_once: 4,
+            put_away: true,
             cost: false,
             window: None,
         }

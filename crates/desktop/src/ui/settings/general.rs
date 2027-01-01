@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 const ACCENT: &str = "Accent color";
 const AWAKE: &str = "Keep this device awake";
+const PUT_AWAY: &str = "Put finished tasks away";
 const AFTER_RESET: &str = "Continue after a limit resets";
 const ENTER: &str = "While the agent works, Enter";
 const TELL_RUNS: &str = "Send the result of Run to the agent";
@@ -102,6 +103,7 @@ fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
     );
     let runs = line(TELL_RUNS, div(), switch);
     let at_once = at_once(shared.clone(), page);
+    let put_away = put_away(shared.clone(), cx);
     let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
         shared.backend.stay_awake(*on);
@@ -109,7 +111,22 @@ fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
     });
     let awake =
         row("awake-note", AWAKE, Ok("Only while an agent works, and not with the lid closed.".into()), switch, cx);
-    card("Sessions", None, [enter, after, runs, at_once, awake].map(IntoElement::into_any_element), None, cx)
+    let all = [enter, after, runs, at_once, awake, put_away];
+    card("Sessions", None, all.map(IntoElement::into_any_element), None, cx)
+}
+
+/// It counts in the graph, so also without a window.
+fn put_away(shared: Shared, cx: &App) -> Div {
+    let on = shared.layout.get().put_away;
+    let switch = Switch::new("put-away").accessibility_label(PUT_AWAY).checked(on).on_click(move |on, window, cx| {
+        let on = *on;
+        shared.keep_layout(|layout| layout.put_away = on, cx);
+        let backend = shared.backend.clone();
+        cx.background_spawn(async move { backend.put_finished_away(on) }).detach();
+        window.refresh();
+    });
+    let note = "A session that another one began goes to the archive ten minutes after its work is done, when nobody wrote in it and its work is committed.";
+    row("put-away-note", PUT_AWAY, Ok(note.into()), switch, cx)
 }
 
 /// It counts in the graph, which `agentmind start` reads without a window.
