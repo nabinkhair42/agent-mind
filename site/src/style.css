@@ -190,7 +190,6 @@ kbd + kbd { margin-left: 2px }
 /* The scenes of the stories lie on one calm color each, as the pages of the product show their windows. */
 .scene.blue { background: #3d5b98 }
 .scene.violet { background: #5a4c98 }
-.scene.teal { background: radial-gradient(90% 120% at 15% 0%, #4fd6d2 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #076765 0%, #0000 60%), linear-gradient(150deg, #04504e, #077774 50%, #023836) }
 /* A window on it: the glass edge of a Mac window around a picture of the app. */
 .rim { padding: 4px; border: .5px solid #ffffff80; border-radius: 16px; background: #ffffff4d; backdrop-filter: blur(24px); box-shadow: 0 1px 2px #0003, 0 6px 8px -4px #0003, 0 30px 60px -20px #0006 }
 .rim img { display: block; width: 100%; height: auto; border-radius: 12px }
@@ -201,21 +200,19 @@ kbd + kbd { margin-left: 2px }
 .feature.flip .scene { order: 1 }
 .scene { position: relative; overflow: hidden; aspect-ratio: 852 / 640; margin: 0; border-radius: var(--radius-xl) }
 .scene::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff1f; pointer-events: none }
-/* Here the part that tells the story is on the right of the window, so the window holds to the right and runs off left and bottom. */
-.scene .rim { position: absolute; top: 40px; right: 40px; width: 150% }
-.feature.flip .rim { width: 125% }
+/* One window, as tall as the scene, so it runs off the bottom and the far side. */
+.scene .rim { position: absolute; top: 40px; left: 40px; width: max-content; height: 100% }
+.scene .rim.right { left: auto; right: 40px }
+.scene picture { display: block; height: 100% }
+.scene .rim img { width: auto; max-width: none; height: 100% }
 @media (prefers-color-scheme: dark) { .scene::before, .hero-shot::after { content: ''; position: absolute; inset: 0; background: #0000004d; pointer-events: none } }
 .points { display: grid; gap: 28px; padding: 0; list-style: none }
 .points h3 { font-size: 18px; line-height: 27px; font-weight: 480 }
 .points p { margin-top: 6px; color: var(--muted-foreground); font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
 
-/* A story: a click on the title of a point shows its scene, real windows of the app laid out at 760 by 600, and the title is
-   lit as the links of the header are. Nothing else moves. */
+/* A story: a click on the title of a point shows its window, and the title is lit as the links of the header are. Nothing else moves. */
 .story .scene { aspect-ratio: 760 / 600 }
-.story .stage { position: absolute; inset: 0 }
-.step { display: block }
 .step[hidden] { display: none }
-.step img { display: block; width: 100%; height: auto }
 .pick { padding: 0; border: 0; border-radius: 2px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer }
 .pick[aria-pressed=true] .wipe::after { clip-path: inset(0) }
 @media (hover: hover) { .pick:hover .wipe::after { clip-path: inset(0) } }
@@ -304,7 +301,9 @@ kbd + kbd { margin-left: 2px }
   .hero-shot { height: 220px }
   .hero-shot .rim { top: 48px; width: 92% }
   .pixels { display: none }
-  .scene .rim, .feature.flip .rim { top: 20px; right: 20px; width: 170% }
+  .story .scene { aspect-ratio: 600 / 640 }
+  .scene .rim { top: 24px; left: 24px }
+  .scene .rim.right { left: auto; right: 24px }
   .carousel-head { padding-inline: 16px }
   .hero h1 { font-size: 40px }
   .head h2, .title, .end h2, .carousel-head h2 { font-size: 28px }
