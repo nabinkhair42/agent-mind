@@ -27,7 +27,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Answer its questions | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Approve its plan | yes | no⁶ | no⁶ | yes | no⁶ | no⁶ | no⁶ | no⁶ | no⁶ | no¹ |
 | Allow once what its own check blocked | yes | only shown⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no⁷ | no¹ |
-| Its own `/commands` | yes | skills, `/compact`, `/review` | while it is open | while it is open | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | no¹ |
+| Its own `/commands` | yes | skills, `/compact`, `/review` | while it is open | while it is open | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it | while AgentMind runs it, with `/compact` | while AgentMind runs it | no¹ |
 | [Skills](#skills) in a folder, in New task and every session | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Pictures and files | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | An error or a used-up limit holds the queue | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |

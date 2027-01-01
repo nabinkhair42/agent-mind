@@ -112,6 +112,8 @@ pub struct Now {
     options: Vec<Value>,
     older: Value,
     pub commands: Vec<Command>,
+    /// Kiro takes `/compact` as a request of its own, and answers the words as chat.
+    pub compacts: bool,
     pub turn: Option<String>,
     turns: u64,
     /// The agent began the turn by itself, for example because a command in the background ended.
@@ -159,6 +161,7 @@ impl Now {
             options: Vec::new(),
             older: json!({}),
             commands: Vec::new(),
+            compacts: false,
             turn: None,
             turns: 0,
             own: false,
@@ -297,6 +300,9 @@ impl Now {
                     .filter_map(command)
                     .filter(|command| !frees(&command.name))
                     .collect();
+                if self.compacts && !self.commands.iter().any(|command| command.name == COMPACT) {
+                    self.commands.push(Command { name: COMPACT.into(), about: "Summarize the conversation".into() });
+                }
             }
             "config_option_update" => self.named(update),
             "current_mode_update" => {
@@ -642,10 +648,25 @@ fn tool_id(id: &Value) -> String {
         .collect()
 }
 
+/// Kiro's name for it (T3 Code's recording with 2.33.1).
+pub const COMPACT: &str = "compact";
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::acp::provider::provider;
+
+    #[test]
+    fn kiro_offers_compact_where_it_names_its_request() {
+        let update =
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "quick-spec"}]});
+        let mut now = Now::new(provider(Agent::Kiro).unwrap(), false);
+        now.update(&update);
+        assert_eq!(now.commands.len(), 1);
+        now.compacts = true;
+        now.update(&update);
+        assert_eq!(now.commands.iter().map(|command| &*command.name).collect::<Vec<_>>(), ["quick-spec", COMPACT]);
+    }
 
     #[test]
     fn grok_without_modes_does_not_offer_even_the_preset() {

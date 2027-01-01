@@ -1,6 +1,6 @@
 use super::form::declined;
 use super::log::Log;
-use super::now::{Given, Note, Now, Prompt, What};
+use super::now::{COMPACT, Given, Note, Now, Prompt, What};
 use super::provider::{Provider, Steers, notes};
 use crate::accounts::{self, Whose};
 use crate::agents::{QUICK, SIGNED_OUT, SLOW};
@@ -9,7 +9,7 @@ use crate::delivery::{Claimed, Sent, UNSURE};
 use crate::line::{Line, Timed};
 use crate::link::{Failed, Link, answer};
 use crate::pipe::Pipe;
-use crate::queue::offered;
+use crate::queue::{command, offered};
 use crate::runs::{self, RUN};
 use crate::{Agent, Command, LiveSession, Res, is_id, local};
 use agentmind::background::{State, Task};
@@ -33,6 +33,7 @@ const SILENT: Duration = Duration::from_millis(1500);
 /// How long the commands may take to come after a session began.
 const LISTS: Duration = Duration::from_secs(2);
 /// How long the last rows of a program that was ended may take.
+const COMPACTS: &str = "_kiro/session/compact";
 const REASON: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy)]
@@ -130,6 +131,8 @@ impl Session {
             now.images = can["promptCapabilities"]["image"] == true;
             now.copies = can["sessionCapabilities"]["fork"].is_object();
             now.steers = self.provider.steers(&hello);
+            let methods = can["_meta"]["kiro"]["extensionMethods"].as_array();
+            now.compacts = methods.is_some_and(|methods| methods.iter().any(|method| method == COMPACTS));
             // `session/load` tells the whole conversation once more, and that is no news.
             (now.id, now.replays) = (old.unwrap_or_default().into(), old.is_some());
         }
@@ -293,6 +296,18 @@ impl Session {
     /// that nobody knows.
     pub fn say(&self, text: &str, pictures: &[Sent], key: &str) -> Res<()> {
         offered(text, || self.wait(LISTS, |now| !now.commands.is_empty()).commands.clone())?;
+        if let Some(words) = self.compact(text) {
+            if !words.is_empty() || !pictures.is_empty() {
+                return Err("Kiro takes nothing after /compact, so nothing was sent.".into());
+            }
+            let params = json!({"sessionId": self.id()});
+            let done = self.link.call(COMPACTS, params, SLOW).map_err(|failed| self.not_taken(failed))?;
+            if done["success"] != true {
+                return Err("Kiro did not compact the conversation.".into());
+            }
+            held(&self.now).notes.push(Note::Read(key.into()));
+            return Ok(());
+        }
         let number = {
             let mut now = held(&self.now);
             if now.own {
@@ -337,6 +352,9 @@ impl Session {
             return Ok(false);
         }
         offered(text, || now.commands.clone())?;
+        if now.compacts && command(text).is_some_and(|(name, _)| name == COMPACT) {
+            return Err("Kiro compacts only between two turns. Send /compact after this one.".into());
+        }
         match now.steers {
             Steers::No => Err(format!("{} takes nothing into a running turn.", self.provider.name).into()),
             Steers::Prompts => self.prompt(&mut now, text, pictures, key, true).map(|_| true),
@@ -382,6 +400,12 @@ impl Session {
                 Ok(true)
             }
         }
+    }
+
+    /// The words after `/compact`, where the agent takes it as a request of its own.
+    fn compact<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let compacts = held(&self.now).compacts;
+        command(text).filter(|(name, _)| compacts && *name == COMPACT).map(|(_, words)| words)
     }
 
     fn not_taken(&self, failed: Failed) -> String {
