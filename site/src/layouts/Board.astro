@@ -1,85 +1,151 @@
 ---
-// The board of the app, built again for the web with made-up sessions. The light covers it, and the pointer opens it.
+// The board of the app, built again for the web with made-up sessions, in the sizes and greys of crates/desktop/src/theme.
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
 const icon = (name) => icons[`../agents/${name}.svg`];
+const laptop = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3" y="3.5" width="10" height="7" rx="1"/><path d="M1.5 12.5h13"/></svg>';
+const desktop = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></svg>';
+const device = (name) => (name.endsWith('Mac') ? laptop : desktop);
 const projects = [
   ['acme/shop', ['Fix rounding in the cart total', 'Move the checkout to the new form', 'Speed up product search', 'Print the delivery note']],
-  ['acme/api', ['Find out why sign-in is slow', 'Make the invoice export faster', 'Explain the tax rules', 'Remove the old address fields']],
-  ['acme/website', ['Compare the prices on a phone', 'Write the page about our team', 'Find pages without a description']],
-  ['notes', ['Sort the meeting notes by week']],
+  ['acme/api', ['Find out why sign-in is slow', 'Update the payment library', 'Make the invoice export faster', 'Explain the tax rules']],
+  ['acme/website', ['Write the page about our team', 'Compare the prices on a phone', 'Find pages without a description']],
 ];
-// Agent, project, computer, time, title, text, and the line below.
+// Agent, project, device, time, title, text, the line below, and whether it waits for the person.
 const columns = [
-  ['Needs you', 4, [
-    ['claude', 'acme/shop', 'Ana’s Mac', '1 min', 'Fix rounding in the cart total', 'Do you want me to correct the old orders too?', 'Asks a question'],
+  ['Needs you', [
+    ['claude', 'acme/shop', 'Ana’s Mac', 'Now', 'Fix rounding in the cart total', 'Do you want me to correct the old orders too?', 'Asks a question'],
     ['codex', 'acme/api', 'Ben’s PC', '2 min', 'Update the payment library', 'Wants to run cargo update', 'Needs your permission'],
     ['githubcopilot', 'acme/website', 'Ana’s Mac', '6 min', 'Write the page about our team', 'Which of the two pictures should be at the top?', 'Asks a question'],
-    ['claude', 'acme/api', 'Studio', '9 min', 'Make the nightly import faster', 'Shall I move the exchange rate out of the loop?', 'Asks a question'],
+    ['claude', 'acme/api', 'Studio PC', '9 min', 'Make the nightly import faster', 'Shall I move the exchange rate out of the loop?', 'Asks a question'],
   ]],
-  ['Working', 5, [
+  ['Working', [
     ['claude', 'acme/api', 'Ana’s Mac', '3 min', 'Find out why sign-in is slow on Mondays', 'Comparing the two password checks', '2 messages wait'],
     ['cursor', 'acme/shop', 'Ben’s PC', '5 min', 'Speed up product search', 'Edited search/index.rs', ''],
-    ['codex', 'acme/shop', 'Studio', '14 min', 'Move the checkout to the new payment form', '3 agents working', '1 message waits'],
+    ['codex', 'acme/shop', 'Studio PC', '14 min', 'Move the checkout to the new payment form', '3 agents working', '1 message waits'],
     ['opencode', 'notes', 'Ana’s Mac', '20 min', 'Sort the meeting notes by week', 'Reading 48 files', ''],
-    ['grok', 'acme/website', 'Ben’s PC', '31 min', 'Find pages without a description', 'Ran npm test', ''],
   ]],
-  ['Ready', 4, [
-    ['claude', 'acme/api', 'Ana’s Mac', '21 min', 'Make the invoice export faster', 'The export now takes 19 seconds instead of 118.', ''],
-    ['kiro', 'acme/website', 'Studio', '40 min', 'Compare the prices on a phone', 'All prices fit now, also the long ones.', '1 commit'],
+  ['Ready', [
+    ['claude', 'acme/api', 'Ana’s Mac', '21 min', 'Make the invoice export faster', 'The export now takes 19 seconds instead of 118.', '3 files'],
+    ['kiro', 'acme/website', 'Studio PC', '40 min', 'Compare the prices on a phone', 'All prices fit now, also the long ones.', '1 commit'],
     ['codex', 'acme/api', 'Ana’s Mac', '1 h', 'Explain how the tax rules are chosen', 'The country of the delivery address decides.', ''],
-    ['antigravity', 'acme/shop', 'Ben’s PC', '1 h', 'Print the delivery note in two languages', 'Both notes are on one page.', '2 commits'],
-  ]],
-  ['Finished', 12, [
-    ['claude', 'acme/shop', 'Ana’s Mac', '2 h', 'Add a dark look to the admin page', '14 files changed, all tests pass.', '3 commits'],
-    ['cline', 'acme/shop', 'Ben’s PC', '3 h', 'Remove unused email templates', 'Nine templates are gone.', '1 commit'],
-    ['opencode', 'acme/api', 'Studio', '5 h', 'Check every price for its currency', 'Two prices had none. Both are fixed.', '1 commit'],
-    ['claude', 'acme/website', 'Ana’s Mac', '1 d', 'Clean up the log messages', 'The log is half as long.', '2 commits'],
   ]],
 ];
+const finished = [
+  ['claude', 'Add a dark look to the admin page', 'acme/shop', 'Ana’s Mac', '2 h', '3 commits'],
+  ['cline', 'Remove unused email templates', 'acme/shop', 'Ben’s PC', '3 h', '1 commit'],
+  ['opencode', 'Check every price for its currency', 'acme/api', 'Studio PC', '5 h', '1 commit'],
+  ['antigravity', 'Print the delivery note in two languages', 'acme/shop', 'Ben’s PC', '6 h', '2 commits'],
+  ['claude', 'Clean up the log messages', 'acme/website', 'Ana’s Mac', '1 d', '2 commits'],
+  ['grok', 'Find pages without a description', 'acme/website', 'Ben’s PC', '1 d', ''],
+  ['codex', 'Update the shipping rates', 'acme/api', 'Studio PC', '1 d', '1 commit'],
+];
 ---
-<div class="board" aria-hidden="true" inert>
+<div class="app" aria-hidden="true" inert>
   <aside>
-    <b>New task</b><b>Search</b><b class="on">Board</b>
-    {projects.map(([name, sessions]) => <><i>{name}</i>{sessions.map((title) => <span>{title}</span>)}</>)}
+    <b class="brand"><svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>AgentMind</b>
+    <span>New task</span><span>Search</span><span class="on">Board</span>
+    {projects.map(([name, sessions]) => <><i>{name}</i>{sessions.map((title, n) => <span class="row">{title}{n === 0 && <em />}</span>)}</>)}
+    <span class="me"><Fragment set:html={laptop} />Ana’s Mac</span>
   </aside>
-  {columns.map(([state, count, cards], column) => (
-    <section class={column === 0 && 'needs'}>
-      <h2>{state} <span>{count}</span></h2>
-      {cards.map(([agent, project, computer, time, title, text, below]) => (
-        <article>
-          <header><Fragment set:html={icon(agent)} />{project}<span>{computer}</span><time>{time}</time></header>
-          <div><h3>{title}</h3><p>{text}</p></div>
-          {below && <footer>{below}</footer>}
-        </article>
+  <div class="page">
+    <p class="title">Board <span>19 open</span></p>
+    <div class="columns">
+      {columns.map(([state, cards], column) => (
+        <section>
+          <h3>{state} {column === 0 ? <span class="count"><span>3</span><span>4</span></span> : <span>{cards.length}</span>}</h3>
+          {cards.map(([agent, project, computer, time, title, text, below], n) => (
+            <div class={column === 0 && n === 0 ? 'slot new' : 'slot'}>
+              <article class={column === 0 ? 'waits' : undefined}>
+                <header><Fragment set:html={icon(agent)} /><span class="project">{project}</span><span class="device"><Fragment set:html={device(computer)} />{computer}</span><time>{time}</time></header>
+                <div><strong>{title}</strong><p>{text}</p></div>
+                {below && <footer>{below}</footer>}
+              </article>
+            </div>
+          ))}
+        </section>
       ))}
-    </section>
-  ))}
+      <section>
+        <h3>Finished <span>27</span></h3>
+        <ul>
+          {finished.map(([agent, title, project, computer, time, commits]) => (
+            <li>
+              <Fragment set:html={icon(agent)} />
+              <strong>{title}</strong><time>{time}</time>
+              <span class="device">{project}<Fragment set:html={device(computer)} />{computer}</span><span>{commits}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  </div>
 </div>
 
 <style>
-  .board {
-    --tray: light-dark(#eef2f9, #16203a); --card: light-dark(#fff, #243253); --soft: light-dark(#5a6478, #a9bbdd); --blue: light-dark(#1450d8, #8dbaff); /* The greys of the app with some of the light in them. */
-    position: absolute; inset: 12px; z-index: -2; overflow: hidden; border-radius: 28px;
-    display: grid; grid-template-columns: 236px repeat(4, minmax(230px, 1fr)); gap: 18px; padding-right: 18px;
-    background: light-dark(#fff, #0c1326); color: light-dark(#131a2a, #f4f7ff); font-size: 13px; line-height: 1.45;
+  .app {
+    --side: light-dark(#f5f6f7, #1f2225); --canvas: light-dark(#fff, #181818); --tray: light-dark(#f4f4f4, #242424);
+    --raised: light-dark(#fff, #2e2e2e); --line: light-dark(#ececec, #282828); --ink: light-dark(#1c1c1c, #ededed);
+    --quiet: light-dark(#626262, #a3a6a8); --blue: light-dark(#1450d8, #629fff);
+    display: grid; grid-template-columns: 216px 1fr; height: 640px; overflow: hidden; border-radius: 14px;
+    background: var(--canvas); color: var(--ink); font-size: 13px; line-height: 1.45; text-align: left;
+    box-shadow: 0 0 0 1px light-dark(#0000001a, #ffffff1f), 0 24px 60px -20px light-dark(#0000002e, #000000);
+    -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); /* What is scrolled away fades, as in the app. */
   }
-  aside { display: flex; flex-direction: column; padding: 92px 14px 0; background: light-dark(#f3f6fb, #111a31) }
-  aside > * { padding: 6px 10px; border-radius: 9px; font-weight: 400; font-style: normal; white-space: nowrap; overflow: hidden }
-  aside .on { background: light-dark(#00000012, #ffffff14) }
-  aside i { margin-top: 14px; color: var(--soft) }
-  section { display: flex; flex-direction: column; gap: 12px; padding-top: 28px }
-  h2 { font-size: 14px; font-weight: 500; letter-spacing: 0 }
-  h2 span, header { color: var(--soft) }
-  article { flex: none; padding: 4px; border-radius: 16px; background: var(--tray) }
-  header { display: flex; align-items: center; gap: 7px; padding: 5px 9px 8px; font-size: 12px; white-space: nowrap }
-  header :global(svg) { width: 14px; height: 14px; flex: none }
-  time { margin-left: auto }
-  article > div { padding: 11px 12px 12px; border-radius: 12px; background: var(--card) }
-  h3 { font-size: 14px; font-weight: 500; line-height: 1.35 }
-  article p { margin-top: 5px; color: var(--soft) }
-  article footer { display: block; padding: 8px 10px 5px; color: var(--soft); font-size: 12px }
-  .needs footer { color: var(--blue) }
-  .needs footer::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: currentColor }
-  @media (max-width: 900px) { .board { grid-template-columns: repeat(4, 250px); padding: 0 14px } aside { display: none } }
-  @media (max-width: 600px) { .board { inset: 8px } }
+  .app :global(svg) { flex: none; width: 14px; height: 14px }
+  aside { display: flex; flex-direction: column; gap: 1px; padding: 14px 10px; background: var(--side); border-right: 1px solid var(--line); white-space: nowrap }
+  aside > * { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 6px; overflow: hidden; font-style: normal }
+  .brand { margin-bottom: 14px; font-weight: 500 }
+  .brand :global(svg) { width: 16px; height: 16px }
+  .on { background: light-dark(#00000012, #ffffff14) }
+  i { margin-top: 12px; color: var(--quiet) }
+  .row { padding-left: 20px; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent) }
+  .row em { width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--blue); flex: none }
+  .me { margin-top: auto }
+  .page { min-width: 0; padding: 14px 18px 0 }
+  .title { margin-bottom: 14px; font-size: 14px; font-weight: 500 }
+  .title span, h3 > span { color: var(--quiet); font-weight: 400 }
+  .columns { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px }
+  section { display: flex; flex-direction: column; min-width: 0 }
+  h3 { display: flex; gap: 6px; margin: 0 0 10px 6px; font-size: 14px; font-weight: 500; letter-spacing: 0 }
+  .slot { display: grid; grid-template-rows: 1fr }
+  .slot > article { min-height: 0; overflow: hidden }
+  article { margin-bottom: 10px; padding: 3px; border-radius: 13px; background: var(--tray) }
+  header { display: flex; align-items: center; gap: 6px; padding: 6px 9px 7px; color: var(--quiet); font-size: 12px; white-space: nowrap }
+  .project { overflow: hidden; text-overflow: ellipsis }
+  .device { display: inline-flex; align-items: center; gap: 4px }
+  time { margin-left: auto; padding-left: 8px }
+  article > div { padding: 10px 11px 11px; border-radius: 10px; background: var(--raised) }
+  strong { display: block; font-weight: 500; font-size: 13.5px; line-height: 1.35 }
+  article p { margin-top: 4px; color: var(--quiet); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  article footer { padding: 7px 9px 5px; color: var(--quiet); font-size: 12px }
+  .waits footer { color: var(--blue) }
+  .waits footer::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 1px 0; border-radius: 50%; background: currentColor }
+  ul { padding: 3px; list-style: none; border-radius: 13px; background: var(--tray) }
+  li { display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 8px; align-items: center; padding: 9px 10px; border-radius: 10px; background: var(--raised) }
+  li + li { margin-top: 2px }
+  li strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px }
+  li > span { color: var(--quiet); font-size: 12px; white-space: nowrap }
+  li > .device { grid-column: 2 }
+  li time { padding: 0; color: var(--quiet); font-size: 12px }
+  .count { display: inline-grid }
+  .count > span { grid-area: 1 / 1 }
+  .count > span:first-child { opacity: 0 }
+
+  /* The one moment of the page: a session on Ana's Mac asks something, and its card comes in at the top. */
+  @media (prefers-reduced-motion: no-preference) {
+    .new { animation: arrive 520ms cubic-bezier(.2, 0, 0, 1) 1.1s both }
+    .new > article { animation: appear 420ms ease-out 1.3s both }
+    .count > span:first-child { animation: held 1.3s }
+    .count > span:last-child { animation: hid 1.3s }
+    @keyframes arrive { from { grid-template-rows: 0fr } }
+    @keyframes appear { from { opacity: 0; filter: blur(4px); translate: 0 -12px } }
+    @keyframes held { from, to { opacity: 1 } }
+    @keyframes hid { from, to { opacity: 0 } }
+  }
+
+  @media (max-width: 1100px) { .app { grid-template-columns: 1fr } aside { display: none } }
+  @media (max-width: 700px) {
+    .app { height: 560px; font-size: 12.5px }
+    .columns { grid-template-columns: repeat(4, 256px) }
+    .page { padding: 12px 12px 0 }
+  }
 </style>

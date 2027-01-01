@@ -1,7 +1,7 @@
 ---
 import '../style.css';
-import Board from './Board.astro';
-const { title, description, poster } = Astro.props;
+import { github } from './links.js';
+const { title, description, kind = 'text' } = Astro.props;
 ---
 <!doctype html>
 <html lang="en">
@@ -16,21 +16,24 @@ const { title, description, poster } = Astro.props;
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="preload" href="/fonts/geist-Regular.woff2" as="font" type="font/woff2" crossorigin />
   </head>
-  <body class={poster ? 'poster' : 'text'}>
-    {poster && <><Board /><canvas aria-hidden="true"></canvas></>}
-    <header>
-      <a href="/">
+  <body class={kind}>
+    <header class="top">
+      <a href="/" class="logo">
         <svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"></path></svg>AgentMind
       </a>
+      <nav aria-label="Main"><a href={github}>GitHub</a></nav>
     </header>
     <main><slot /></main>
-    <slot name="foot" />
-    {poster && <script>
-      import { shine } from '../light.js';
+    <footer class="bottom">
+      <span>AgentMind is free and open source, under the MIT license.</span>
+      <nav aria-label="Footer">
+        <a href={github}>GitHub</a>
+        <a href="/privacy">Privacy</a>
+      </nav>
+    </footer>
+    {kind === 'home' && <script>
       import { download } from '../download.js';
-      const light = shine(document.querySelector('canvas'));
-      const button = document.querySelector('#download');
-      if (button) download(button, document.querySelector('#next'), light);
+      for (const button of document.querySelectorAll('.get')) download(button, button.parentElement.querySelector('.next'));
     </script>}
   </body>
 </html>

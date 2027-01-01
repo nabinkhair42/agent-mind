@@ -1,55 +1,257 @@
 ---
 import Page from '../layouts/Page.astro';
+import Board from '../layouts/Board.astro';
+import Download from '../layouts/Download.astro';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
+const icon = (name) => icons[`../agents/${name}.svg`];
 const agents = Object.entries({
   claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
   antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
 });
-const systems = import.meta.glob('../systems/*.svg', { eager: true, query: '?raw', import: 'default' });
-const github = 'https://github.com/nabinkhair42/agent-mind';
-const install = `${github}#install`;
-const release = `${github}/releases/latest/download`;
-const mac = `${release}/AgentMind-mac-arm64.dmg`;
-const windows = `${release}/AgentMind-windows-x64-setup.exe`;
+const description = 'See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.';
 ---
-<Page poster title="AgentMind – Every agent. One team." description="See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.">
-  <h1>Every agent.<br />One team.</h1>
-  <p id="note">See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.</p>
-  <div class="download">
-    <a class="button" id="download" href={install} data-mac={mac} data-windows={windows}>
-      {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
-      <span>Download</span>
-    </a>
-    <div class="needs" id="needs">
-      <p data-os="mac">For Macs with an Apple chip. Also for <a href={windows}>Windows</a> and <a href={install}>Linux</a>.</p>
-      <p data-os="windows">For Windows 10 or 11, 64 bit. Also for <a href={mac}>Mac</a> and <a href={install}>Linux</a>.</p>
-      <p data-os="linux">For Debian, Ubuntu, Fedora and others. Also for <a href={mac}>Mac</a> and <a href={windows}>Windows</a>.</p>
-      <p data-os="other">For <a href={mac}>Macs with an Apple chip</a>, <a href={windows}>Windows 10 or 11</a> and <a href={install}>Linux</a>.</p>
+<Page kind="home" title="AgentMind – Every agent. One team." description={description}>
+  <section class="hero">
+    <h1>Every agent.<br />One team.</h1>
+    <div>
+      <p class="lead">{description}</p>
+      <Download />
     </div>
-    <div class="steps">
-      <div class="next" id="next" role="status" aria-live="polite" aria-atomic="true"></div>
-      <div class="room" aria-hidden="true">
-        <div data-steps="mac">
-          <p>Open it and drag AgentMind to Applications.</p>
-          <p>Your Mac refuses it the first time, because it has no certificate from Apple.<br />Then go to System Settings &gt; Privacy &amp; Security &gt; Open Anyway.</p>
-        </div>
-        <div data-steps="windows">
-          <p>Open it and run the installer.</p>
-          <p>If it says “Windows protected your PC”: More info &gt; Run anyway.</p>
+  </section>
+
+  <figure class="board">
+    <Board />
+    <figcaption>
+      <span id="works">Works with</span>
+      <ul class="agents" aria-labelledby="works">
+        {agents.map(([file, name]) => <li><Fragment set:html={icon(file)} />{name}</li>)}
+      </ul>
+    </figcaption>
+  </figure>
+
+  <section class="part">
+    <div class="words">
+      <h2>See which one waits for you</h2>
+      <p>Every session of every agent is a card on one board, wherever it began: in a terminal, in an editor or in AgentMind. Those that ask a question or want your permission come first, from all your computers.</p>
+    </div>
+    <div class="stage" aria-hidden="true" inert>
+      <div class="ask">
+        <p class="who"><Fragment set:html={icon('codex')} />Update the payment library<span>Ben’s PC</span></p>
+        <div class="card">
+          <p>Wants to run</p>
+          <code>cargo update -p stripe</code>
+          <div class="choices"><span class="blue">Allow</span><span>Allow for this session</span><span>Deny</span></div>
         </div>
       </div>
     </div>
-  </div>
-  <footer slot="foot">
-    <div class="agents">
-      <span id="works">Works with</span>
-      <ul aria-labelledby="works">
-        {agents.map(([file, name]) => <li role="img" aria-label={name} data-name={name} set:html={icons[`../agents/${file}.svg`]} />)}
-      </ul>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Send the next step from anywhere</h2>
+      <p>Write to a session on any of your computers. While its agent works, your message waits in the queue and goes as soon as the session is free. Or send it now, into the running turn.</p>
     </div>
-    <nav class="links" aria-label="Footer">
-      <a href={github}>GitHub</a>
-      <a href="/privacy">Privacy</a>
-    </nav>
-  </footer>
+    <div class="stage" aria-hidden="true" inert>
+      <div class="chat">
+        <p class="who"><Fragment set:html={icon('claude')} />Fix rounding in the cart total<span>Ana’s Mac</span></p>
+        <p class="said">Prices are now rounded once, on the total. The test with 3 × 0.10 passes.</p>
+        <p class="working"><svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>Working · 40 s</p>
+        <div class="box">
+          <p class="queued"><span>Correct the old orders too</span><em>Waits until Claude is done</em><b>Send now</b></p>
+          <p class="field">Write a follow-up</p>
+          <p class="tools"><Fragment set:html={icon('claude')} />Claude Code<span class="send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Agents ask each other</h2>
+      <p>An agent that does not know something asks the session that does, also on another computer. It gets the answer from the agent that did the work, so you no longer carry it from one to the next by hand.</p>
+      <p>One agent can also give another a task. It waits in that session’s queue until its present work is done.</p>
+    </div>
+    <div class="stage" aria-hidden="true" inert>
+      <div class="chat">
+        <p class="who"><Fragment set:html={icon('claude')} />Write the release notes<span>Ana’s Mac</span></p>
+        <div class="talk">
+          <p class="asked"><Fragment set:html={icon('codex')} />Asked <b>Move the checkout to the new form</b> on Studio PC</p>
+          <p class="q">What did we ship today?</p>
+          <p class="a">The new payment form is live on checkout. The old one stays behind a switch until Friday, and the card test passes on both.</p>
+        </div>
+        <p class="said">The notes now start with the new payment form, and say that the old one goes away on Friday.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part wide">
+    <div class="words">
+      <h2>Open a session and read all of it</h2>
+      <p>The conversation as it happens, with its steps, tables, code, changed files and commits. Also of a session that runs on a teammate’s computer.</p>
+    </div>
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="/pictures/session-dark-1440.webp 1440w, /pictures/session-dark-2880.webp 2880w" sizes="(max-width: 1360px) calc(100vw - 48px), 1312px" />
+      <img src="/pictures/session-light-1440.webp" srcset="/pictures/session-light-1440.webp 1440w, /pictures/session-light-2880.webp 2880w" sizes="(max-width: 1360px) calc(100vw - 48px), 1312px" width="1440" height="900" loading="lazy" decoding="async" alt="A session in AgentMind: the agent’s answer with two tables, a list and a piece of SQL, and a box to write a follow-up." />
+    </picture>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>One memory for all of them</h2>
+      <p>AgentMind keeps what your agents did in one knowledge graph: sessions, messages, commits and files. You search it, and agents read it through MCP. When a session has no credit left, the graph answers for it.</p>
+    </div>
+    <div class="stage" aria-hidden="true" inert>
+      <div class="search">
+        <p class="query"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>exchange rate</p>
+        <p class="group">Sessions</p>
+        <p class="hit on"><Fragment set:html={icon('claude')} /><span>Make the nightly import faster</span><em>Studio PC</em></p>
+        <p class="hit"><Fragment set:html={icon('codex')} /><span>Explain how the tax rules are chosen</span><em>Ana’s Mac</em></p>
+        <p class="group">Commits</p>
+        <p class="hit"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/></svg><span>Read the exchange rate once for each import</span><em>acme/api</em></p>
+        <p class="group">Files</p>
+        <p class="hit"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 1.5h5l3.5 3.5v9.5h-8.5z"/><path d="M9 1.5V5h3.5"/></svg><span>import/rates.rs</span><em>acme/api</em></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part">
+    <div class="words">
+      <h2>Your computers, one team</h2>
+      <p>Connect a computer with a six-digit code on the same network, or with an invite from far away. They talk to each other directly and encrypted. No account, and no server of ours in between.</p>
+      <p>Any agent, any account, any person in the team. On macOS, Windows and Linux.</p>
+    </div>
+    <div class="stage" aria-hidden="true" inert>
+      <div class="devices">
+        <p class="code"><span>4</span><span>8</span><span>2</span><span>9</span><span>1</span><span>3</span></p>
+        <p class="hint">Type this code on the other computer.</p>
+        <ul>
+          <li><b>Ana’s Mac</b><span>This device</span></li>
+          <li><b>Ben’s PC</b><span class="online">Online</span></li>
+          <li><b>Studio PC</b><span class="online">Online</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="plain">
+    <h2>Yours, and free</h2>
+    <ul>
+      <li><b>Free and open source.</b> MIT license. Nobody hosts anything.</li>
+      <li><b>No account.</b> The app sends us no usage data.</li>
+      <li><b>Your sessions stay on your computers</b>, and go only to the ones you connect.</li>
+      <li><b>Keys are filtered.</b> Passwords and keys it recognizes are removed before text is stored or shared.</li>
+      <li><b>Your agents work as before</b>, with your own accounts. AgentMind runs no model of its own.</li>
+    </ul>
+    <p><a href="/privacy">What happens with your data</a></p>
+  </section>
+
+  <section class="again">
+    <h2>Lead them all from one place.</h2>
+    <Download />
+  </section>
 </Page>
+
+<style>
+  .hero { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 28px clamp(32px, 6vw, 96px); align-items: start; padding: clamp(40px, 6vw, 88px) 0 clamp(16px, 2vw, 32px) }
+  h1 { font-size: clamp(48px, 7.4vw, 104px); line-height: .98; letter-spacing: -.05em }
+  .hero > div { margin-top: clamp(0px, 1.4vw, 20px) }
+  .lead { max-width: 34ch; color: var(--quiet); font-size: clamp(19px, 1.7vw, 23px); line-height: 1.4; text-wrap: pretty }
+  .hero :global(.download) { margin-top: 28px }
+
+  .board { margin: 0 calc(var(--gutter) * -.5) }
+  figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 20px; margin: 20px calc(var(--gutter) * .5) 0; color: var(--quiet); font-size: 15px }
+  .agents { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0; list-style: none; color: var(--ink) }
+  .agents li { display: inline-flex; align-items: center; gap: 7px }
+  .agents :global(svg) { width: 16px; height: 16px; color: var(--quiet) }
+
+  .part { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px clamp(32px, 6vw, 96px); align-items: center; padding-top: clamp(88px, 11vw, 160px) }
+  .words { max-width: 40ch }
+  h2 { font-size: clamp(30px, 3.3vw, 44px); line-height: 1.08; letter-spacing: -.035em }
+  .words p { margin-top: 16px; color: var(--quiet); text-wrap: pretty }
+  .wide { grid-template-columns: 1fr }
+  .wide .words { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px clamp(32px, 6vw, 96px); max-width: none; align-items: end }
+  .wide .words p { max-width: 44ch; margin: 0 }
+  .shot img { display: block; width: 100%; height: auto; border-radius: 14px; outline: 1px solid light-dark(oklch(0 0 0 / .1), oklch(1 0 0 / .1)); outline-offset: -1px }
+
+  /* The pieces of the app beside the words, in its own greys and sizes. */
+  .stage {
+    --canvas: light-dark(#fff, #181818); --tray: light-dark(#f4f4f4, #242424); --raised: light-dark(#fff, #2e2e2e); --composer: light-dark(#f1f1f1, #343434);
+    --text: light-dark(#1c1c1c, #ededed); --soft: light-dark(#626262, #a3a6a8); --blue: light-dark(#1450d8, #629fff); --bubble: light-dark(#e4edfb, #183e76);
+    display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center;
+    color: var(--text); font-size: 14px; line-height: 1.5;
+  }
+  .stage > div { width: min(100%, 500px); border-radius: 14px; background: var(--canvas); box-shadow: 0 0 0 1px light-dark(#0000000f, #ffffff14), 0 12px 32px -12px light-dark(#0000001f, #000) }
+  .stage :global(svg) { flex: none; width: 15px; height: 15px }
+  .who { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid light-dark(#ececec, #282828); font-weight: 500 }
+  .who span { margin-left: auto; color: var(--soft); font-weight: 400; font-size: 13px; white-space: nowrap }
+
+  .ask { padding-bottom: 16px }
+  .ask .who { border: 0; padding-bottom: 8px }
+  .card { margin: 0 12px; padding: 14px; border-radius: 12px; background: var(--tray) }
+  .card p { color: var(--soft); font-size: 13px }
+  code { display: block; margin: 6px 0 14px; padding: 10px 12px; border-radius: 8px; background: var(--raised); font: 13px/1.4 ui-monospace, monospace }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px }
+  .choices span { padding: 6px 12px; border-radius: 8px; background: light-dark(#1c1c1c14, #ededed1f); font-size: 13px; font-weight: 500 }
+  .choices .blue { background: light-dark(#1f5fd0, #2a64c8); color: #fff }
+
+  .chat { padding-bottom: 14px }
+  .said { padding: 16px 16px 0; text-wrap: pretty }
+  .working { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0; color: var(--soft); font-size: 13px }
+  .box { margin: 18px 12px 0; padding: 4px; border-radius: 14px; background: var(--composer) }
+  .queued { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--raised); font-size: 13px }
+  .queued em { margin-left: auto; color: var(--soft); font-style: normal }
+  .queued b { padding: 2px 9px; border-radius: 6px; background: light-dark(#1c1c1c14, #ededed1f); font-weight: 500 }
+  .field { padding: 12px 10px 18px; color: var(--soft) }
+  .tools { display: flex; align-items: center; gap: 7px; padding: 0 6px 6px; color: var(--soft); font-size: 13px }
+  .send { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border-radius: 50%; background: light-dark(#1c1c1c1f, #ededed1f); color: var(--text) }
+
+  .talk { margin: 14px 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--tray); font-size: 13.5px }
+  .asked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; color: var(--soft); font-size: 13px }
+  .asked b { color: var(--text); font-weight: 500 }
+  .q { width: fit-content; margin: 10px 0 0 auto; padding: 6px 12px; border-radius: 12px; background: var(--bubble) }
+  .a { margin-top: 10px; text-wrap: pretty }
+
+  .search { padding: 6px 6px 10px }
+  .query { display: flex; align-items: center; gap: 10px; padding: 12px; font-size: 15px; border-bottom: 1px solid light-dark(#ececec, #282828); margin-bottom: 6px }
+  .group { padding: 10px 12px 4px; color: var(--soft); font-size: 12.5px }
+  .hit { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; color: var(--text) }
+  .hit :global(svg) { color: var(--soft) }
+  .hit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .hit em { color: var(--soft); font-style: normal; font-size: 13px; white-space: nowrap }
+  .hit.on { background: light-dark(#00000012, #ffffff14) }
+
+  .devices { padding: 24px 16px 12px }
+  .code { display: flex; justify-content: center; gap: 8px }
+  .code span { display: grid; place-items: center; width: 44px; height: 54px; border-radius: 10px; background: var(--tray); font-size: 26px; font-variant-numeric: tabular-nums }
+  .code span:nth-child(3) { margin-right: 10px }
+  .hint { margin: 12px 0 18px; color: var(--soft); font-size: 13px; text-align: center }
+  .devices ul { padding: 0; list-style: none; border-top: 1px solid light-dark(#ececec, #282828) }
+  .devices li { display: flex; justify-content: space-between; padding: 11px 4px }
+  .devices li + li { border-top: 1px solid light-dark(#ececec, #282828) }
+  .devices b { font-weight: 500 }
+  .devices li span { color: var(--soft); font-size: 13px }
+  .online::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: light-dark(#166b2f, #5bc97b) }
+
+  .plain { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px clamp(32px, 6vw, 96px); padding-top: clamp(104px, 13vw, 180px) }
+  .plain ul { display: grid; gap: 14px; padding: 0; list-style: none; color: var(--quiet) }
+  .plain b { color: var(--ink); font-weight: 500 }
+  .plain > p { grid-column: 2; font-size: 16px }
+  .plain a { color: var(--link) }
+
+  .again { padding: clamp(104px, 13vw, 180px) 0 clamp(64px, 8vw, 112px) }
+  .again :global(.download) { margin-top: 28px }
+
+  @media (max-width: 900px) {
+    .part, .plain, .wide .words { grid-template-columns: minmax(0, 1fr) }
+    .plain > p { grid-column: auto }
+    .hero { grid-template-columns: minmax(0, 1fr) }
+    .hero > div { margin-top: 0 }
+    .stage { justify-items: start }
+  }
+  @media (max-width: 600px) {
+    .board { margin: 0 }
+    figcaption { margin: 16px 0 0 }
+    .shot img { aspect-ratio: 4 / 5; object-fit: cover; object-position: 58% 60% }
+    .code span { width: 38px; height: 48px; font-size: 22px }
+  }
+</style>

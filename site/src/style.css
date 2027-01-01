@@ -1,42 +1,46 @@
 @font-face { font-family: Geist; src: url(/fonts/geist-Regular.woff2); font-weight: 400; font-display: swap }
 @font-face { font-family: Geist; src: url(/fonts/geist-Medium.woff2); font-weight: 500; font-display: swap }
 
+/* The ink, greys and blue of the app (crates/desktop/src/theme/colors.rs), on a black or white ground. */
 :root {
   color-scheme: light dark;
   --ground: light-dark(#fff, #000);
-  --ink: light-dark(#0d1526, #f5f8ff);
-  --quiet: light-dark(#45506a, #b4bdd0);
-  --link: light-dark(#1450d8, #7fb0ff);
+  --ink: light-dark(#1c1c1c, #ededed);
+  --quiet: light-dark(#626262, #a3a6a8);
+  --link: light-dark(#1450d8, #629fff);
+  --stage: light-dark(#f4f4f4, #101010);
+  --gutter: clamp(24px, 4vw, 48px);
 }
 * { box-sizing: border-box; margin: 0 }
-body { background: var(--ground); color: var(--ink); font: 400 18px/1.55 Geist, system-ui, sans-serif }
-h1, h2 { font-weight: 400; letter-spacing: -.035em; text-wrap: balance }
+body { background: var(--ground); color: var(--ink); font: 400 17px/1.55 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+h1, h2 { font-weight: 400; text-wrap: balance }
 a { color: inherit; text-underline-offset: 4px }
-:focus-visible { outline: 3px solid var(--link); outline-offset: 3px }
-body > header a { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; font-weight: 500; font-size: 18px; letter-spacing: -.02em; text-decoration: none }
-body > header svg { width: 24px }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 4px }
 
-.poster { position: relative; display: grid; grid-template-rows: auto 1fr auto; min-height: 100svh; padding: 34px 44px; isolation: isolate }
-.poster canvas {
-  position: absolute; inset: 12px; z-index: -1; width: calc(100% - 24px); height: calc(100% - 24px); border-radius: 28px;
-  background: radial-gradient(circle at 75% 60%, light-dark(#9cc3ff, #1f5fd0), light-dark(#f5f8fd, #090a0c) 60%);
-}
-.poster main { display: grid; align-content: center; justify-items: center; text-align: center; padding: 32px 0 }
-.poster h1 { font-size: clamp(34px, 3.9vw, 56px); line-height: 1.1; letter-spacing: -.04em }
-.poster main #note { max-width: min(52ch, 100%); margin-top: 16px; color: var(--quiet); font-size: 17px; line-height: 1.45; text-wrap: balance }
+body > * { width: min(100% - var(--gutter) * 2, 1312px); margin-inline: auto }
+.top { display: flex; justify-content: space-between; align-items: center; padding-top: 20px }
+.top a { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; text-decoration: none }
+.logo { font-weight: 500; font-size: 18px; letter-spacing: -.02em }
+.logo svg { width: 22px }
+.top nav a { color: var(--quiet); font-size: 15px }
+@media (hover: hover) { .top nav a:hover, .bottom a:hover { color: var(--ink) } }
 
-.download { display: grid; justify-items: center; margin-top: 26px }
+.bottom { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 32px; padding: 20px 0 28px; border-top: 1px solid light-dark(#ececec, #222); color: var(--quiet); font-size: 14px }
+.bottom nav { display: flex; gap: 22px }
+.bottom a { display: inline-flex; align-items: center; min-height: 44px }
+
+/* Download */
+.download { display: grid; justify-items: start }
 .button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px 0 20px; border-radius: 14px;
-  background: var(--ink); color: light-dark(#fff, #0d1526); font: 500 17px Geist, system-ui, sans-serif; white-space: nowrap;
-  text-decoration: none; cursor: pointer; transition: scale .15s ease-out, background-color .15s;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px 0 20px; border-radius: 12px;
+  background: light-dark(#1f5fd0, #2a64c8); color: #fff; font: 500 17px Geist, system-ui, sans-serif; white-space: nowrap;
+  text-decoration: none; cursor: pointer; transition-property: scale, background-color; transition-duration: .15s; transition-timing-function: ease-out;
 }
-@media (hover: hover) { .button:hover { background: light-dark(#26324c, #d9e6ff) } }
+@media (hover: hover) { .button:hover { background: light-dark(#1a52b5, #285cb6) } }
 .button:active { scale: .96 }
 .button svg { display: block; width: 20px; height: 20px }
 .button [data-os=mac] { translate: 0 -1px } /* The leaf makes it look too low. */
-.button:focus-visible { outline-width: 2px; outline-offset: 2px }
-.poster main .needs { max-width: min(60ch, 100%); margin-top: 14px; color: var(--quiet); font-size: 14px; line-height: 1.55; text-wrap: balance }
+.needs { max-width: 60ch; margin-top: 14px; color: var(--quiet); font-size: 14px; line-height: 1.55 }
 /* What is for one system, and what stands there when it is not known. */
 [data-os] { display: none }
 [data-os=other],
@@ -44,43 +48,26 @@ body > header svg { width: 24px }
 [data-system=windows] [data-os=windows],
 [data-system=linux] [data-os=linux] { display: block }
 [data-system] [data-os=other] { display: none }
-.needs a { color: var(--quiet); white-space: nowrap; text-underline-offset: 3px; text-decoration-color: light-dark(#45506a80, #b4bdd080) }
-.needs a:hover { color: var(--ink) }
+.needs a { color: var(--quiet); white-space: nowrap; text-underline-offset: 3px; text-decoration-color: light-dark(#62626280, #a3a6a880) }
+@media (hover: hover) { .needs a:hover { color: var(--ink) } }
 
-.steps { display: grid; justify-items: center; width: 100%; margin-top: 16px }
+.steps { display: grid; width: 100%; margin-top: 14px }
 .steps > *, .room > div { grid-area: 1 / 1 }
-.room { display: grid; justify-items: center; width: 100%; visibility: hidden }
-.next, .room > div { width: min(68ch, 100%); color: var(--ink); font-size: 15px; line-height: 1.5; text-align: center }
+.room { display: grid; visibility: hidden }
+/* Steps come only after a download for a Mac or Windows, so nothing else keeps their place free. */
+:root:not([data-system=mac], [data-system=windows]) .steps { display: none }
+.next, .room > div { max-width: 68ch; color: var(--ink); font-size: 15px; line-height: 1.5 }
 .next p + p, .room p + p { margin-top: 6px }
 
-body > footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 32px; color: var(--quiet); font-size: 15px }
-body > footer a { display: inline-flex; align-items: center; min-height: 44px }
-body > footer nav { display: flex; gap: 22px }
-
-.agents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
-.agents ul { display: flex; padding: 0; list-style: none }
-.agents li { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink); background: light-dark(#fff, #141a27); box-shadow: 0 0 0 1px light-dark(#0d15261f, #ffffff2e), 0 0 0 3px light-dark(#f1f5fc, #090b10); transition: translate .15s ease-out }
-.agents li + li { margin: 0 0 0 -9px }
-.agents svg { width: 20px; height: 20px }
-.agents li::after { content: attr(data-name); position: absolute; bottom: calc(100% + 8px); padding: 4px 10px; border-radius: 9px; background: var(--ink); color: light-dark(#fff, #0d1526); font-size: 14px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .15s }
-.agents li:first-child::after { left: 0 }
-@media (hover: hover) {
-  .agents li:hover { z-index: 1; translate: 0 -4px }
-  .agents li:hover::after { opacity: 1 }
-}
-
-.text { padding: 34px max(24px, (100vw - 640px) / 2) 96px; font-size: 15px; line-height: 1.6 }
-.text h1 { margin: 40px 0 16px; font-size: 32px; line-height: 1.15 }
+/* Privacy */
+.text main { padding: 24px 0 96px; font-size: 15px; line-height: 1.6 }
+.text h1 { margin: 40px 0 16px; font-size: 40px; line-height: 1.1; letter-spacing: -.04em }
 .text h2 { margin: 36px 0 8px; font-size: 18px; font-weight: 500; line-height: 1.3; letter-spacing: -.015em }
 .text p, .text li { color: var(--quiet) }
 .text p + p, .text li + li { margin-top: 10px }
 .text p a { color: var(--link) }
 .text ul { padding-left: 18px }
+.text main > * { max-width: 640px }
 .text strong { color: var(--ink); font-weight: 500 }
 
-@media (max-width: 600px) {
-  .poster { padding: 26px 28px }
-  .poster canvas { inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px) }
-  .button { padding: 0 20px 0 17px }
-}
-@media (prefers-reduced-motion: reduce) { .button, .agents li { transition: none !important } }
+@media (prefers-reduced-motion: reduce) { .button { transition: none } }

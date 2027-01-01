@@ -1,0 +1,34 @@
+---
+// The button with the sign of the visitor's system, and what comes after the click. download.js fills it in.
+import { github } from './links.js';
+const systems = import.meta.glob('../systems/*.svg', { eager: true, query: '?raw', import: 'default' });
+const install = `${github}#install`;
+const release = `${github}/releases/latest/download`;
+const mac = `${release}/AgentMind-mac-arm64.dmg`;
+const windows = `${release}/AgentMind-windows-x64-setup.exe`;
+---
+<div class="download">
+  <a class="button get" href={install} data-mac={mac} data-windows={windows}>
+    {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
+    <span>Download</span>
+  </a>
+  <div class="needs">
+    <p data-os="mac">For Macs with an Apple chip. Also for <a href={windows}>Windows</a> and <a href={install}>Linux</a>.</p>
+    <p data-os="windows">For Windows 10 or 11, 64 bit. Also for <a href={mac}>Mac</a> and <a href={install}>Linux</a>.</p>
+    <p data-os="linux">For Debian, Ubuntu, Fedora and others. Also for <a href={mac}>Mac</a> and <a href={windows}>Windows</a>.</p>
+    <p data-os="other">For <a href={mac}>Macs with an Apple chip</a>, <a href={windows}>Windows 10 or 11</a> and <a href={install}>Linux</a>.</p>
+  </div>
+  <div class="steps">
+    <div class="next" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div class="room" aria-hidden="true">
+      <div data-steps="mac">
+        <p>Open it and drag AgentMind to Applications.</p>
+        <p>Your Mac refuses it the first time, because it has no certificate from Apple.<br />Then go to System Settings &gt; Privacy &amp; Security &gt; Open Anyway.</p>
+      </div>
+      <div data-steps="windows">
+        <p>Open it and run the installer.</p>
+        <p>If it says “Windows protected your PC”: More info &gt; Run anyway.</p>
+      </div>
+    </div>
+  </div>
+</div>

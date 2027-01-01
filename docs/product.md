@@ -114,7 +114,7 @@ The packages [are built on GitHub](adr/0047-packages-built-on-github.md), starte
 
 ### Website
 
-`site/` has one download page and a privacy page, built into plain files with Astro. The page picks the Mac (Apple chip) or Windows (64 bit) download for the visitor's system, names the requirement before the click and shows the first-launch steps after it. Linux, phones, unknown systems and browsers without JavaScript go to the install part of the README. The early-access form is gone; `https://api.hitchai.chat/api/early-access` stays as it is and keeps the addresses that were asked for. `am.hitchai.chat` still shows the page for early access from 29 December 2026: the new one can go online now, because version 0.8.9 is public and has its two downloads.
+`site/` has one landing page and a privacy page, built into plain files with Astro. The landing page shows the board rebuilt with made-up sessions, what AgentMind does in six short parts, and the download at the top and the end (issue 120, waits for the owner's word). It picks the Mac (Apple chip) or Windows (64 bit) download for the visitor's system, names the requirement before the click and shows the first-launch steps after it. Linux, phones, unknown systems and browsers without JavaScript go to the install part of the README. The early-access form is gone; `https://api.hitchai.chat/api/early-access` stays as it is and keeps the addresses that were asked for. `am.hitchai.chat` still shows the page for early access from 29 December 2026: the new one can go online now, because version 0.8.9 is public and has its two downloads.
 
 ## Platforms
 
