@@ -196,14 +196,25 @@ impl Composer {
         });
     }
 
-    pub(super) fn take_other(&mut self, other: Option<Another>, cx: &mut Context<Self>) {
+    pub(super) fn take_other(&mut self, mut other: Option<Another>, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
         {
             let mut drafts = self.shared.drafts();
-            match other {
-                Some(other) => drafts.others.insert(id, other),
-                None => drafts.others.remove(&id),
-            };
+            let key = |one: &Another| (one.agent.name(), one.account.clone());
+            let was = drafts.others.remove(&id);
+            if was.as_ref().map(key) != other.as_ref().map(key) {
+                if let Some(was) = was {
+                    self.other_picks.insert(key(&was), was.picked);
+                }
+                if let Some(next) = &mut other
+                    && let Some(picked) = self.other_picks.remove(&key(next))
+                {
+                    next.picked = picked;
+                }
+            }
+            if let Some(other) = other {
+                drafts.others.insert(id, other);
+            }
         }
         self.shared.save_drafts(cx);
         cx.notify();

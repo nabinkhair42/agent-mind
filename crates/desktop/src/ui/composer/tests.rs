@@ -622,8 +622,15 @@ fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut 
             Some(team.clone()),
             Ok(vec![Model { id: "six".into(), ..Model::default() }]),
         ));
-        let mut drafts = composer.shared.drafts();
-        drafts.others.get_mut("session:a").unwrap().picked.model = Some(gone);
+        let picked = Picked { model: Some(gone), effort: Some("high".into()) };
+        composer.shared.drafts().others.get_mut("session:a").unwrap().picked = picked.clone();
+        composer.switch_agent(Agent::Cursor, cx);
+        silent(composer);
+        assert_eq!(composer.other().unwrap().picked, Picked::default());
+        composer.take_other(None, cx);
+        composer.switch_agent(Agent::Codex, cx);
+        silent(composer);
+        assert_eq!(composer.other().unwrap().picked, picked);
     });
     assert_eq!((label(cx), names(cx)), ("Go on with Codex · Team".into(), rows(2)));
     assert_eq!(send(State::Ready, cx), (None, text), "nothing else goes in its place");
