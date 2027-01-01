@@ -202,6 +202,7 @@ pub(super) fn tend(
             looked = Some(Instant::now());
             messaging::note_answers(&store, works)?;
             messaging::tell_silent(&store, since.is_some(), |session| agents.does(&store, session))?;
+            agents.finished.get().inspect(|put_away| put_away());
         }
         if agents.caught_up() {
             wishes.look(&store, agents)?;

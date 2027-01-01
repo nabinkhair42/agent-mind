@@ -1,16 +1,22 @@
+use super::finished::{Busy, busy};
 use super::{App, Compare, Reply};
 use crate::agents::bare;
-use crate::graph::State;
 use agentmind::store::Marked;
 use agentmind::team::from_computer;
 use agentmind_messaging::{self as messaging, What};
 use std::sync::Arc;
 
 impl App {
-    /// Until this is called an agent hears that nothing can be put away.
+    /// Until this is called an agent hears that nothing can be put away, and finished tasks stay.
     pub fn on_archive(self: &Arc<Self>) {
         let app = Arc::downgrade(self);
         self.team.on_archive(move |node| app.upgrade().ok_or("AgentMind is closing.")?.put_away(node));
+        let app = Arc::downgrade(self);
+        let _ = self.agents.finished.set(Box::new(move || {
+            if let Some(Err(e)) = app.upgrade().map(|app| app.put_away_finished()) {
+                eprintln!("agentmind: finished tasks were not put away: {e}");
+            }
+        }));
     }
 
     /// Renames, moves or archives a session of this device or of a connected one, see `marks`. Only changes what is
@@ -29,14 +35,15 @@ impl App {
         let overview = self.overview()?;
         let session = overview.sessions.iter().find(|session| session.id == node);
         let session = session.ok_or("It stands in no list of AgentMind here, so nothing was put away.")?;
-        if matches!(session.state, State::Elsewhere | State::Looking | State::Unknown) {
-            return Err("AgentMind cannot tell now whether it works, so it was not put away. Try again later.".into());
-        }
-        if session.state == State::NeedsYou || session.failed.is_some() {
-            return Err("It needs your person, so it was not put away.".into());
-        }
-        if session.works() || session.agents_working > 0 {
-            return Err("It still works, so it was not put away.".into());
+        match busy(session) {
+            Some(Busy::Unknown) => {
+                return Err(
+                    "AgentMind cannot tell now whether it works, so it was not put away. Try again later.".into()
+                );
+            }
+            Some(Busy::NeedsYou) => return Err("It needs your person, so it was not put away.".into()),
+            Some(Busy::Works) => return Err("It still works, so it was not put away.".into()),
+            None => {}
         }
         if session.worktree.is_some() {
             let left = self.changed_files(node, &Compare::Uncommitted).map_err(|why| {

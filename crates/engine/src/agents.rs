@@ -77,6 +77,8 @@ pub struct Agents {
     pub held_wishes: Mutex<HashSet<String>>,
     /// By the agent's own id, when each has credit again.
     resumes: Mutex<BTreeMap<String, i64>>,
+    /// Puts away the tasks that are over, see `App::put_away_finished`. Set once there is an `App`.
+    pub finished: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 struct Running {

@@ -47,9 +47,11 @@ pub enum What {
     ComesHere,
     LetGo,
     Archived,
+    /// A task that another session began, once its work was over, see issue 119.
+    PutAway,
 }
 
-const ALL: [(What, &str, &str); 29] = [
+const ALL: [(What, &str, &str); 30] = [
     (What::Queued, "queued", "Message queued"),
     (What::Handed, "handed", "Message handed to {}"),
     (What::There, "there", "Message waits on the other device"),
@@ -79,6 +81,7 @@ const ALL: [(What, &str, &str); 29] = [
     (What::ComesHere, "comes_here", "Waits until it is closed in {}, to continue here"),
     (What::LetGo, "let_go", "Let go, so it can be opened in {}"),
     (What::Archived, "archived", "Archived by another session"),
+    (What::PutAway, "put_away", "Archived by itself, its work is done"),
 ];
 
 impl What {

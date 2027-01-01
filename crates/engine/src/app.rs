@@ -8,6 +8,7 @@ mod begin;
 mod delete;
 mod devices;
 mod files;
+mod finished;
 mod log;
 mod overview;
 mod pictured;
