@@ -399,11 +399,11 @@ impl SessionView {
         };
         let section = |title, rows| Section { title, rows, ..Section::default() };
         let mut all = vec![
-            section("Tasks", self.tasks(cx)),
             section("Session", place),
             Section { told, ..section("Usage", usage) },
             section("Changes", changes),
             section("Runs in the background", behind),
+            section("Tasks", self.tasks(cx)),
             section("Wishes and Talks", others),
             section("", vec![happened.draw(cx)]),
         ];
