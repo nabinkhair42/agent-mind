@@ -123,6 +123,8 @@ pub struct Composer {
     nameless: Option<Instant>,
     naming: Task<()>,
     stopping: Option<String>,
+    /// After "Switch now": the account that goes on with the session by itself once its turn has stopped.
+    switching: Option<Another>,
     /// The page saw the turn end, also while the session still counts as working.
     ended: bool,
     permission: Option<Permission>,
@@ -239,6 +241,7 @@ impl Composer {
             nameless: Some(Instant::now()),
             naming: Task::ready(()),
             stopping: None,
+            switching: None,
             ended: false,
             permission: None,
             blocked: None,
@@ -301,6 +304,10 @@ impl Composer {
             // What the session before is still asked for is not for this one.
             (self.asking, self.asking_modes) = (Task::ready(()), Task::ready(()));
         }
+        if other {
+            self.switching = None;
+        }
+        self.switched(window, cx);
         if ask {
             self.ask_models(cx);
             self.ask_other(cx);

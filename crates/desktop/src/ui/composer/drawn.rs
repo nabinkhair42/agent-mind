@@ -70,6 +70,14 @@ impl Composer {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::Attached(line.clone()))))
                     .into_any_element()
             }
+            // Another account of the same agent: a running program keeps its login.
+            Step::Stop if self.other().is_some_and(|other| self.is_own(&other)) => {
+                let name = if self.is_switching() { "Switching" } else { "Switch now" };
+                small_button("switch-now", name, cx)
+                    .disabled(self.is_switching() || self.turn.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.switch_now(cx)))
+                    .into_any_element()
+            }
             // Its place in the box has the button that sends.
             Step::Stop => small_button("stop", if self.is_stopping() { "Stopping" } else { "Stop" }, cx)
                 .disabled(self.is_stopping() || self.turn.is_none())

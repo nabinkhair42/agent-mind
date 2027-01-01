@@ -7,7 +7,7 @@ use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
-    HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
+    CONTINUE, HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
 };
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session, State};
@@ -280,6 +280,29 @@ impl Composer {
         }
         self.take_other(Some(Another { agent, picked: Picked::default(), account, mode: None }), cx);
         self.ask_other(cx);
+    }
+
+    /// Stops the turn, and then the chosen account goes on with the session by itself, see `switched`. Only on a click: it
+    /// stops work.
+    pub(super) fn switch_now(&mut self, cx: &mut Context<Self>) {
+        self.switching = self.other().filter(|other| self.is_own(other));
+        self.stop(cx);
+    }
+
+    /// Once the stopped turn is over, with the word that a cut-off session goes on with. Not when the person has chosen
+    /// otherwise since. What waits and what is in the box stay, as with any other start of that account.
+    pub(super) fn switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.as_ref().is_none_or(|session| words::at_work(session).is_some()) {
+            return;
+        }
+        let Some(next) = self.switching.take() else { return };
+        if self.other().as_ref() == Some(&next) && self.starting().is_none() {
+            self.begin(next, CONTINUE.into(), Vec::new(), window, cx);
+        }
+    }
+
+    pub(super) fn is_switching(&self) -> bool {
+        self.switching.is_some()
     }
 
     /// When that fails and nobody looks at the page, a toast says it.

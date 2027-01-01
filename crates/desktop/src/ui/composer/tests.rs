@@ -974,3 +974,27 @@ fn a_chosen_model_and_account_show_at_once_and_say_when_a_running_turn_takes_the
     });
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn switch_now_waits_for_the_stopped_turn_and_never_goes_against_a_later_choice(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-switch-now-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let work = agentmind::accounts::add(&data, Agent::Claude).unwrap().id;
+    is_of(&data, Agent::Claude, &work, "Ana Lee");
+    let session = Session { agent: Some(Agent::Claude), account: Some(Login::default()), ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    composer.update_in(cx, |composer, window, cx| {
+        let working = Session { state: State::Working, ..Session::clone(composer.session.as_ref().unwrap()) };
+        composer.show(Arc::new(working.clone()), window, cx);
+        composer.switch_to(Some(work.clone()), cx);
+        composer.asking_other = Task::ready(());
+        composer.switch_now(cx);
+        assert!(composer.is_switching());
+        composer.show(Arc::new(working.clone()), window, cx);
+        assert!(composer.is_switching(), "while the turn runs");
+        composer.take_other(None, cx);
+        composer.show(Arc::new(Session { state: State::Ready, ..working }), window, cx);
+        assert!(!composer.is_switching() && composer.starting().is_none(), "the person chose otherwise since");
+    });
+    let _ = std::fs::remove_dir_all(data);
+}
