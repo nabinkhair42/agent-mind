@@ -73,7 +73,7 @@ code { font: 13px var(--mono) }
   content: attr(data-text) / ''; position: absolute; inset: 0 -3px; padding-inline: 3px; z-index: 1;
   background: var(--primary); color: var(--primary-foreground); clip-path: inset(0 100% 0 0); transition: clip-path 160ms var(--ease-inout);
 }
-@media (hover: hover) { a:hover .wipe::after, .tools li:hover .wipe::after { clip-path: inset(0) } }
+@media (hover: hover) { a:hover .wipe::after { clip-path: inset(0) } }
 a:focus-visible .wipe::after { clip-path: inset(0) }
 
 /* Header and footer */
@@ -117,8 +117,7 @@ a:focus-visible .wipe::after { clip-path: inset(0) }
 .ghost .arrow { transition: translate 160ms var(--ease-out) }
 @media (hover: hover) and (pointer: fine) { .ghost:hover .arrow { translate: 0 2px } }
 
-/* Badge and Kbd (shadcn) */
-.badge { display: inline-flex; width: fit-content; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid transparent; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 500 12px/18px Geist, system-ui, sans-serif; white-space: nowrap }
+/* Kbd (shadcn) */
 kbd { display: inline-flex; height: 20px; min-width: 20px; align-items: center; justify-content: center; padding: 0 4px; border-radius: var(--radius-sm); background: var(--muted); color: var(--muted-foreground); font: 500 12px/1 Geist, system-ui, sans-serif; vertical-align: 1px; user-select: none }
 kbd + kbd { margin-left: 2px }
 
@@ -164,7 +163,6 @@ kbd + kbd { margin-left: 2px }
 .home main > * + * { border-top: 1px solid var(--border) }
 .home main > .shot { border-top: 0 }
 .head h2, .title { font-size: 36px; line-height: 1.1; letter-spacing: -.05em }
-.head .badge, .pair .badge { margin-bottom: 16px }
 .head h2 + p { max-width: 576px; margin-top: 16px; color: var(--muted-foreground) }
 .rule { display: flex; align-items: center; gap: 24px }
 .rule h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.045em; white-space: nowrap }
@@ -202,80 +200,72 @@ kbd + kbd { margin-left: 2px }
 .desk { position: relative; height: 640px; margin-top: 40px; overflow: hidden; border-radius: var(--radius-xl) }
 .desk .window { position: absolute; top: 40px; left: 50%; width: min(86%, 900px); translate: -50% 0; transform-origin: 50% 100%; opacity: 0 }
 .dock { --size: 56px; --gap: 4px; position: absolute; bottom: 18px; left: 50%; z-index: 1; display: flex; align-items: flex-end; translate: -50% 0; padding: 8px 4px; border: 1px solid #ffffff59; border-radius: 22px; background: #ffffff38; backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 10px 30px -10px #00000066 }
-.app { display: grid; width: var(--size); height: var(--size); flex: none; margin-inline: var(--gap); place-items: center; border-radius: 23%; background: var(--tile, #1c1c1c); color: var(--ink, #fff); box-shadow: inset 0 0 0 .5px #0000001f, 0 2px 4px #0000002e }
+.app { position: relative; display: grid; width: var(--size); height: var(--size); flex: none; margin-inline: var(--gap); place-items: center; border-radius: 23%; background: var(--tile, #1c1c1c); color: var(--ink, #fff); box-shadow: inset 0 0 0 .5px #0000001f, 0 2px 4px #0000002e }
 .app svg { width: 54%; height: 54% }
 .app.system { background: linear-gradient(#3a3a3a, #121212); color: #e6e6e6; font: 600 17px var(--mono) }
 .app.files { background: linear-gradient(#7fb2ff, #3b7de8); color: #fff }
 .app.mind { width: 0; margin-inline: 0; scale: 0; opacity: 0; background: linear-gradient(#2f2f2f, #111); color: #fff }
 .after { margin-top: 20px; color: var(--muted-foreground); font-size: 14px; text-align: center }
-/* The windows of the agents, each on its own: drawn plainly, as any Mac window, with a made-up task. */
-.crowd { position: absolute; inset: 0 }
-.pw { position: absolute; display: flex; flex-direction: column; overflow: hidden; border: .5px solid #ffffff59; border-radius: 12px; background: #1e1e1e; color: #e8e8e8; font-size: 12px; box-shadow: 0 1px 2px #0003, 0 24px 48px -16px #0009 }
-.pw:nth-child(1) { top: 6%; left: 4%; width: 34% }
-.pw:nth-child(2) { top: 12%; left: 31%; width: 38%; --x: 10px; --y: -90px }
-.pw:nth-child(3) { top: 5%; right: 4%; width: 30%; --x: 90px; --y: -60px }
-.pw:nth-child(4) { top: 42%; left: 8%; width: 34%; --x: -90px; --y: 40px }
-.pw:nth-child(5) { top: 40%; right: 7%; width: 31%; --x: 90px; --y: 40px }
-.pw:nth-child(6) { top: 48%; left: 38%; width: 27%; --x: 0px; --y: 70px }
-.pw:nth-child(1) { --x: -90px; --y: -60px }
-.pw.app { background: #f7f7f8; color: #1c1c1c }
-.pw-bar { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; background: #ffffff0d; border-bottom: 1px solid #ffffff12; font-size: 11px; color: #a3a3a3; white-space: nowrap }
-.pw.app .pw-bar { background: #0000000a; border-color: #0000000f; color: #666 }
-.pw-bar i { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #ff5f57 }
-.pw-bar i:nth-child(2) { background: #febc2e }
-.pw-bar i:nth-child(3) { background: #28c840; margin-right: 6px }
-.pw-bar span { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis }
-.pw-bar svg { width: 12px; height: 12px; flex: none }
-.pw-body { display: flex; gap: 12px; padding: 12px; min-height: 110px }
-.pw.term .pw-body { font-family: var(--mono) }
-.pw-side { display: grid; align-content: start; gap: 8px; width: 22%; padding-right: 10px; border-right: 1px solid #ffffff12 }
-.pw-main { display: grid; flex: 1; align-content: start; gap: 7px; min-width: 0 }
-.pw b { display: block; width: var(--w, 100%); height: 6px; border-radius: 3px; background: #ffffff1f }
-.pw.app b { background: #0000001a }
-.pw-side b:nth-child(odd) { width: 80% }
-.pw-task { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap }
-.pw-wait { display: inline-flex; width: fit-content; max-width: 100%; overflow: hidden; white-space: nowrap; align-items: center; gap: 6px; margin-top: 4px; padding: 2px 8px 2px 6px; border-radius: 999px; background: #ffb02e26; color: #ffc864; font: 500 11px/18px Geist, system-ui, sans-serif }
-.pw.app .pw-wait { background: #ff9f0a24; color: #a35b00 }
-.pw-wait::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+/* A running app has a dot below its icon in the Dock. */
+.app::after { content: ''; position: absolute; bottom: -6px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #ffffffd9 }
+.mind::after { opacity: 0 }
+/* The pointer, drawn as the Mac's arrow. The desk is its container, so the pointer finds the Dock in cqw and cqh. */
+.desk { container-type: size }
+.cursor { position: absolute; top: 0; left: 0; z-index: 3; width: 24px; height: 24px; translate: calc(50cqw - 330px) calc(100cqh - 64px); pointer-events: none; filter: drop-shadow(0 1px 2px #0006) }
+.cursor svg { display: block; width: 100%; height: 100%; fill: #111; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round }
 
-/* Twelve seconds, the film's order: the agents' windows stand open, the focus runs along the Dock, windows and icons blow away
-   from the middle out, the row closes, AgentMind lands and its window opens out of it, stays, closes into it, and the
-   nine come back, each with its window. */
+/* Fourteen seconds, as a Mac does it. The pointer runs along the Dock and the icons grow under it; the nine leave from the
+   middle out and the row closes; AgentMind lands; the pointer clicks it, it bounces while it starts and gets its dot; its
+   window comes up as a Mac window does, and the pointer goes to what needs you. Then the window goes and it begins again. */
 @media (prefers-reduced-motion: no-preference) {
-  .agent { animation: peek 12s var(--ease-inout) calc(300ms + var(--i) * 70ms) infinite, leave 12s linear calc(var(--d) * 50ms) infinite }
-  .mind { animation: land 12s linear infinite }
-  .desk .window { animation: open 12s linear infinite }
-  .pw { animation: crowd 12s linear calc(var(--n) * 60ms) infinite }
-  .pw-wait::before { animation: wait 1.2s ease-in-out infinite alternate }
+  .agent { animation: peek 14s var(--ease-inout) calc(140ms + var(--i) * 80ms) infinite, leave 14s linear calc(var(--d) * 45ms) infinite }
+  .mind { animation: land 14s linear infinite, bounce 14s linear infinite }
+  .mind::after { animation: running 14s linear infinite }
+  .desk .window { animation: open 14s linear infinite }
+  .cursor { animation: pointer 14s linear infinite }
 }
-@keyframes wait { to { opacity: .3 } }
-@keyframes crowd {
-  0%, 14% { opacity: 1; transform: none; filter: none; animation-timing-function: var(--ease-travel) }
-  19% { opacity: 0; transform: translate(var(--x), var(--y)) scale(.85); filter: blur(10px) }
-  19.5%, 88% { opacity: 0; transform: translateY(24px) scale(.92); filter: none; animation-timing-function: var(--ease-out) }
-  94%, 100% { opacity: 1; transform: none; filter: none }
-}
-@keyframes peek { 0%, 2%, 5.6%, 100% { translate: 0; scale: 1 } 3.8% { translate: 0 -10px; scale: 1.2 } }
+@keyframes peek { 0%, 100% { translate: 0; scale: 1 } 1.5% { translate: 0 -12px; scale: 1.28 } 3.5% { translate: 0; scale: 1 } }
 @keyframes leave {
-  0%, 14% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-travel) }
-  19% { transform: translate(calc((var(--i) - 4) * 36px), calc(-70px - var(--d) * 10px)) rotate(calc((var(--i) - 4) * 9deg)) scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-inout) }
-  22%, 86% { transform: scale(.5); filter: blur(8px); opacity: 0; width: 0; margin-inline: 0; animation-timing-function: var(--ease-inout) }
-  88.5% { transform: scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-out) }
-  93%, 100% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap) }
+  0%, 8% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-travel) }
+  12% { transform: translate(calc((var(--i) - 4) * 30px), calc(-60px - var(--d) * 8px)) scale(.6); filter: blur(6px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-inout) }
+  14.5%, 91% { transform: scale(.6); filter: blur(6px); opacity: 0; width: 0; margin-inline: 0; animation-timing-function: var(--ease-inout) }
+  93% { transform: scale(.6); filter: blur(6px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-out) }
+  97%, 100% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap) }
 }
 @keyframes land {
-  0%, 21% { width: 0; margin-inline: 0; scale: 0; opacity: 0; animation-timing-function: var(--ease-pop) }
-  26%, 82% { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1; animation-timing-function: var(--ease-inout) }
-  85%, 100% { width: 0; margin-inline: 0; scale: 0; opacity: 0 }
+  0%, 14% { width: 0; margin-inline: 0; scale: 0; opacity: 0; animation-timing-function: var(--ease-pop) }
+  18%, 89% { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1; filter: none; animation-timing-function: var(--ease-inout) }
+  19.6% { filter: none } 20% { filter: brightness(.6) } 20.6% { filter: none }
+  92%, 100% { width: 0; margin-inline: 0; scale: 0; opacity: 0 }
 }
+/* The bounce of an app that starts: up, down, a lower one, down. */
+@keyframes bounce {
+  0%, 21% { translate: 0; animation-timing-function: cubic-bezier(.3, 0, .5, 1) }
+  22.5% { translate: 0 -26px; animation-timing-function: cubic-bezier(.5, 0, .7, 1) }
+  24% { translate: 0; animation-timing-function: cubic-bezier(.3, 0, .5, 1) }
+  25.2% { translate: 0 -12px; animation-timing-function: cubic-bezier(.5, 0, .7, 1) }
+  26.4%, 100% { translate: 0 }
+}
+@keyframes running { 0%, 21%, 89%, 100% { opacity: 0 } 22%, 88% { opacity: 1 } }
+/* A Mac window comes up quickly from a little smaller, and goes the same way. */
 @keyframes open {
-  0%, 27% { opacity: 0; transform: translateY(40%) scale(.06); animation-timing-function: var(--ease-out) }
-  34%, 76% { opacity: 1; transform: none; animation-timing-function: var(--ease-inout) }
-  81%, 100% { opacity: 0; transform: translateY(40%) scale(.06) }
+  0%, 26.5% { opacity: 0; transform: translateY(10px) scale(.95); animation-timing-function: var(--ease-out) }
+  28.5%, 85% { opacity: 1; transform: none; animation-timing-function: var(--ease-inout) }
+  87%, 100% { opacity: 0; transform: scale(.98) }
+}
+@keyframes pointer {
+  0%, 1% { translate: calc(50cqw - 330px) calc(100cqh - 64px); scale: 1; animation-timing-function: linear }
+  7.5%, 13% { translate: calc(50cqw + 330px) calc(100cqh - 64px); animation-timing-function: var(--ease-inout) }
+  19% { translate: calc(50cqw - 4px) calc(100cqh - 58px); scale: 1 }
+  19.8% { scale: .85 } 20.6% { scale: 1 }
+  28% { translate: calc(50cqw - 4px) calc(100cqh - 58px); animation-timing-function: var(--ease-inout) }
+  34%, 84% { translate: calc(50cqw - min(24cqw, 250px)) calc(40px + min(16cqw, 160px)); animation-timing-function: var(--ease-inout) }
+  94%, 100% { translate: calc(50cqw - 330px) calc(100cqh - 64px) }
 }
 @media (prefers-reduced-motion: reduce) {
-  .agent, .crowd { display: none }
+  .agent, .cursor { display: none }
   .mind { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1 }
+  .mind::after { opacity: 1 }
   .desk .window { opacity: 1 }
 }
 
@@ -303,30 +293,47 @@ kbd + kbd { margin-left: 2px }
 .points h3 { font-size: 17px; font-weight: 500; letter-spacing: -.02em }
 .points p { margin-top: 6px; color: var(--muted-foreground); font-size: 15px }
 
-/* What else: three groups of what else it does, in words. */
-.more .head h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.045em }
-.groups { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 40px }
-.groups h3 { padding-top: 20px; border-top: 2px solid var(--foreground); font-size: 20px; letter-spacing: -.035em }
-.groups .sub { margin-top: 4px; color: var(--muted-foreground); font-size: 15px }
-.groups ul { display: grid; gap: 18px; margin-top: 24px; padding: 0; list-style: none }
-.groups li { display: grid; gap: 2px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 15px }
-.groups li b { font-weight: 500 }
-.groups li span { color: var(--muted-foreground) }
+/* A story: its pictures stay in view while the page scrolls past its three marks, and the moment whose mark crosses the
+   middle of the screen shows its picture and has its title underlined in the accent. */
+:root.js .pin { height: 230vh }
+.pin { position: relative }
+.mark { position: absolute; left: 0; width: 1px; height: 1px }
+.mark:nth-child(1) { top: 8% }
+.mark:nth-child(2) { top: 38% }
+.mark:nth-child(3) { top: 68% }
+:root.js .pin .feature { position: sticky; top: max(88px, calc(50vh - 280px)) }
+.story .scene { aspect-ratio: 16 / 11 }
+.story .scene .rim, .story .feature.flip .rim { left: 40px; right: auto; width: calc(100% - 80px) }
+.step { display: block; opacity: 0; transition: opacity 450ms var(--ease-out) }
+.step + .step { position: absolute; inset: 4px }
+.story[data-step="1"] .step[data-n="1"], .story[data-step="2"] .step[data-n="2"], .story[data-step="3"] .step[data-n="3"] { opacity: 1 }
+.story .points h3 { width: fit-content; text-decoration: underline 2px transparent; text-underline-offset: 6px; transition: text-decoration-color 300ms var(--ease-out) }
+.story[data-step="1"] li[data-n="1"] h3, .story[data-step="2"] li[data-n="2"] h3, .story[data-step="3"] li[data-n="3"] h3 { text-decoration-color: var(--ring) }
 
-/* Control room: what the Mac tells you while the control room works, one after another. */
-.notes { position: absolute; top: 16px; right: 16px; width: min(320px, calc(100% - 32px)) }
-.note {
-  position: absolute; top: 0; right: 0; display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; width: 100%; align-items: center; padding: 10px 12px;
-  border: .5px solid #ffffff80; border-radius: 16px; background: #f6f6f6d9; backdrop-filter: blur(24px); box-shadow: 0 10px 30px -10px #0006; color: #1c1c1c; font-size: 13px; line-height: 1.35; opacity: 0;
-}
-.note b { display: block; font-weight: 600 }
-.note small { color: #555; font-size: 13px }
-.note time { align-self: start; color: #777; font-size: 12px }
-.note-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 8px; background: linear-gradient(#2f2f2f, #111); color: #fff }
-.note-icon svg { width: 18px; height: 18px }
-@media (prefers-reduced-motion: no-preference) { .note { animation: note 9s var(--ease-out) calc(1s + var(--n) * 4.5s) infinite } }
-@media (prefers-reduced-motion: reduce) { .note:first-child { opacity: 1 } }
-@keyframes note { 0% { opacity: 0; translate: 24px 0 } 5%, 40% { opacity: 1; translate: 0 } 46%, 100% { opacity: 0; translate: 0 -8px } }
+/* What else: cards that go by sideways, from rail to rail, without gaps; the one in the middle is lit. */
+.carousel { padding-block: 80px 0 }
+.carousel-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 0 40px 32px }
+.carousel-head h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.045em }
+.carousel-head p { margin-top: 8px; color: var(--muted-foreground) }
+.arrows { display: flex; gap: 8px }
+.track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-block: 1px solid var(--border) }
+.track::-webkit-scrollbar { display: none }
+.track::before, .track::after { content: ''; flex: 0 0 8% }
+.track:focus-visible { outline: none; box-shadow: inset var(--focus) }
+.slide { display: grid; flex: 0 0 84%; grid-template-columns: 1fr 1fr; min-height: 460px; scroll-snap-align: center; color: #fff; transition: opacity 400ms var(--ease-out) }
+:root.js .slide:not(.on) { opacity: .45 }
+.slide.blue { --tone: #1d3f86 }
+.slide.teal { --tone: #1f5e58 }
+.slide.violet { --tone: #4b3a87 }
+.slide.orange { --tone: #7c4526 }
+.slide-text { display: flex; flex-direction: column; padding: 40px; background: var(--tone) radial-gradient(#ffffff1f 1px, #0000 1px) 0 0 / 18px 18px }
+.slide-label { color: #ffffffb3; font-size: 14px; font-weight: 500 }
+.slide h3 { margin-top: 16px; font-size: clamp(28px, 3.2vw, 40px); font-weight: 500; line-height: 1.1; letter-spacing: -.04em }
+.slide dl { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: auto; padding-top: 32px }
+.slide dt { font-size: clamp(28px, 3vw, 40px); font-weight: 500; letter-spacing: -.04em; line-height: 1 }
+.slide dd { margin: 8px 0 0; color: #ffffffcc; font-size: 14px }
+.slide picture { overflow: hidden; background: var(--tone) }
+.slide img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left top }
 
 /* Worktrees: the two worktrees leave the project with an agent each, work, and come back. */
 .pair { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 64px; align-items: center }
@@ -382,30 +389,14 @@ kbd + kbd { margin-left: 2px }
 .text ul { padding-left: 18px }
 .text strong { color: var(--foreground); font-weight: 500 }
 
-/* The end */
-.end { display: grid; grid-template-columns: auto 1fr auto; gap: 24px 32px; align-items: center; padding: 56px 40px }
-.end h2 { font-size: 36px; letter-spacing: -.055em }
-.end .hatch { height: 40px }
-.end .download { display: contents }
-.end .needs, .end .steps { grid-column: 1 / -1; margin: 0 }
-
-/* Privacy */
-.text main { padding: 24px 40px 96px; font-size: 15px; line-height: 1.6 }
-.text main > * { max-width: 640px }
-.text h1 { margin: 40px 0 16px; font-size: 48px; line-height: 1.05; letter-spacing: -.055em }
-.text h2 { margin: 36px 0 8px; font-size: 20px; line-height: 1.3; letter-spacing: -.04em }
-.text p, .text li { color: var(--muted-foreground) }
-.text p + p, .text li + li { margin-top: 10px }
-.text p a { color: var(--ring) }
-.text ul { padding-left: 18px }
-.text strong { color: var(--foreground); font-weight: 500 }
-
 @media (max-width: 1040px) {
   .top nav a:not(:last-child) { display: none }
   .hero, .feature, .feature.flip, .pair, .faq { grid-template-columns: 1fr }
+  .slide { flex-basis: 92%; grid-template-columns: 1fr; min-height: 0 }
+  .slide picture { aspect-ratio: 4 / 3 }
+  .track::before, .track::after { flex-basis: 4% }
   .feature.flip .scene { order: 0 }
   .hero .picture { width: min(100%, 423px) }
-  .groups { grid-template-columns: 1fr; gap: 32px }
   .faq { gap: 32px }
   .faq h2 { white-space: normal }
   .desk { height: 52vw }
@@ -419,17 +410,13 @@ kbd + kbd { margin-left: 2px }
   .desk { height: 300px }
   .desk .window { top: 20px; width: 92% }
   .dock { --size: 21px; --gap: 2px; bottom: 10px; padding: 5px 2px }
-  .pw:nth-child(n+4) { display: none }
-  .pw { font-size: 10px }
-  .pw:nth-child(1) { width: 60% }
-  .pw:nth-child(2) { top: 30%; left: auto; right: 4%; width: 60% }
-  .pw:nth-child(3) { display: none }
-  .pw-body { min-height: 70px; padding: 8px }
   .app { border-radius: 6px }
   .app.system { font-size: 8px }
   .scene .rim, .feature.flip .rim { top: 20px; right: 20px; width: 170% }
-  .notes { top: 10px; right: 10px }
-  .rule h2, .head h2, .title, .end h2, .more .head h2 { font-size: 30px }
+  .story .scene .rim, .story .feature.flip .rim { top: 16px; left: 16px; width: calc(100% - 32px) }
+  .carousel-head { padding-inline: 16px }
+  .slide-text { padding: 24px }
+  .cursor { display: none }  .rule h2, .head h2, .title, .end h2, .more .head h2 { font-size: 30px }
   .big { font-size: 40px }
   .rule { flex-wrap: wrap; gap: 12px }
   .rule h2 { white-space: normal }
