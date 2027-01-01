@@ -8,7 +8,8 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 - **One line at a time stands on the tray above it**, a few words with the rest on hover and one button: "Needs the add-on" with "Add it", "Out of credit until 14:05" with another account. It is there only for what the person can do something about. The rest is on hover on the send button.
 - Why something was not sent is red and takes the place of that line. One about the text in the box goes away when that changes. One about something that failed stays, and can be closed when it hides another line.
 - **Enter always works and empties the box at once.** When the message could not be handed over, the text comes back.
-- Drafts are kept for each session, also after a restart, with secrets removed.
+- Drafts are kept for each session, also after a restart, with secrets removed. So are those of the Side chat and of a new wish.
+- **The [Side chat](right-panel.md#side-chat) has this box** with the same look, size, growing, lists, chips, pictures, keys and drafts, and only two buttons: the `+` and send, which is Stop while an answer comes (issue 129). The field of a wish keeps its own look and shares the rest.
 - The box takes nothing only when an agent truly cannot get a message. Until that is known, the message waits on the tray.
 - Where nobody knows the mode, "Read only" or "Full access" stands in its place.
 - **While the agent works and the box is empty, the send button is Stop**, as in Codex. It says "Stopping" until the provider confirms it, on every page and device. When it works on after 15 seconds, a red line says what else can be done. Where AgentMind cannot stop it, the button is grey and says where: "Stop it in Claude Code on Studio".
@@ -73,7 +74,7 @@ One small button with the same words wherever only the program that has the sess
 
 - **Up before the first letter brings back what the person wrote before**, the latest first, and Down goes forward to what they were writing. Everywhere else, and while a list is open or an input method composes a word, the arrows do what they always do. Down also works from the end of an earlier message, as in Codex.
 - Only their own words count, in this session and those that it goes on with, also from another device or the provider's program. Not those of an agent or AgentMind, such as "Continue" and "Allow once", nor a wish that ran by itself. Another device does not say which wishes did, so those of a session there come back too.
-- On New task they are the first messages of the latest 100 sessions of the chosen project.
+- On New task they are the first messages of the latest 100 sessions of the chosen project. In the Side chat they are its own questions, which stay in memory only, and in the field of a new wish the messages of the session. Editing a wish or a message brings nothing back.
 - **Nothing written is lost.** The draft waits while an earlier message stands in the box. Who changes that one or sends it finds the draft with Up, also after a restart.
 - Enter sends with what is chosen now, not with the model or the mode of then.
 - Files, sessions and pictures come back where they are still there. A message with a hidden secret is left out, as Edit is dimmed for it, and so is one of more than 8000 letters, of which the graph has only the beginning.

@@ -2,7 +2,7 @@ use super::moving::{Lift, Lifted};
 use super::{Entry, change, refused, save};
 use crate::changes_view::note;
 use crate::theme;
-use crate::ui::composer::chooser::{Chooser, Target, add_button, boxed, pictures_row, with_list};
+use crate::ui::composer::chooser::{Before, Chooser, Target, add_button, boxed, pictures_row, with_before, with_list};
 use crate::ui::composer::{problem, writing};
 use crate::ui::popup::At;
 use crate::ui::{Down, MoveEarlier, MoveLater, Open, Shared, StopEditing, Up, panel, parts};
@@ -67,8 +67,9 @@ impl Column {
             cx.observe(&shared.wishes, |this, _, cx| this.follow(cx)),
             cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    if matches!(this.writes, Some(Writes::New)) {
-                        let text = this.chooser.read(cx).whole(cx);
+                    // None while an earlier message stands there unchanged.
+                    let typed = this.chooser.update(cx, |chooser, cx| chooser.typed(cx));
+                    if let Some(text) = typed.filter(|_| matches!(this.writes, Some(Writes::New))) {
                         this.shared.drafts().write(&this.draft(), text);
                         this.shared.save_drafts(cx);
                     }
@@ -254,6 +255,7 @@ impl Column {
             None => return,
         };
         self.saving = true;
+        self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
         cx.notify();
         let new = old.is_none();
         cx.spawn_in(window, async move |this, cx| {
@@ -307,6 +309,10 @@ impl Column {
         let surface = boxed(&self.chooser, open, panel::surface(cx).p(theme::CLOSE), cx)
             .children(pictures_row(&self.chooser, open, window, cx))
             .child(text);
+        // Up brings back what the person wrote in the session, as in the prompt box, but not while a wish is edited.
+        let before =
+            matches!(self.writes, Some(Writes::New)).then(|| (Before::In(self.session.id.clone()), self.draft()));
+        let surface = with_before(&self.chooser, before, surface);
         let note = self.chooser.read(cx).note().map(|why| problem(why.to_string(), cx));
         let cancel = parts::small(parts::normal("cancel-wish", "Cancel"))
             .disabled(self.saving)
@@ -603,6 +609,35 @@ mod tests {
             column.save(window, cx);
         });
         assert_eq!(wishes(cx)[0].1, "@plan.pdf soon");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[gpui_kit::test]
+    fn up_brings_back_what_was_written_before_in_a_new_wish(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-wish-up-{}", std::process::id()));
+        let shared = Shared::made_up(root.clone(), cx);
+        cx.update(gpui_kit::init);
+        let draft = format!("session:a{WISH}");
+        shared.drafts().write(&draft, "Round in cents".into());
+        shared.drafts().set_aside(&draft, String::new(), 5);
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let column = cx.new(|cx| Column::new(shared.clone(), window, cx));
+            made = Some(column.clone());
+            Root::new(column, window, cx)
+        });
+        let column = made.unwrap();
+        column.update_in(cx, |column, window, cx| {
+            let session = Session { id: "session:a".into(), state: State::Ready, ..Session::default() };
+            column.show(Arc::new(session), window, cx);
+            column.add(window, cx);
+            column.text.update(cx, |text, cx| text.focus(window, cx));
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert_eq!(column.read_with(cx, |column, cx| column.chooser.read(cx).whole(cx)), "Round in cents");
+        assert_eq!(shared.drafts().text(&draft), "", "an earlier one is no draft");
         let _ = std::fs::remove_dir_all(root);
     }
 }
