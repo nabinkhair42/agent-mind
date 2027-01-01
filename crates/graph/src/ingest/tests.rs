@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::process::Command;
-#[cfg(unix)]
 use std::time::Duration;
 
 const A: &str = "11111111-1111-1111-1111-111111111111";
