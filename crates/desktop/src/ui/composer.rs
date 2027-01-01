@@ -27,12 +27,11 @@ use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Usage};
-use agentmind_desktop::drafts::{Known, Look, Mentioned, Named, Pending};
+use agentmind_desktop::drafts::{Another, Known, Look, Mentioned, Named, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::mention;
 use agentmind_desktop::settings::change_add_on;
-use agentmind_desktop::task::Picked;
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
@@ -96,7 +95,8 @@ pub struct Composer {
     opener: Entity<Opener>,
     /// By agent and account.
     others: Vec<(Agent, Option<String>, Reply<Vec<Model>>)>,
-    other_picks: HashMap<(&'static str, Option<String>), Picked>,
+    /// Those that were chosen before, with their model and mode, for when the person comes back to one.
+    were: HashMap<(&'static str, Option<String>), Another>,
     asking_other: Task<()>,
     /// The chosen account goes on without the person's own instructions.
     lacks: bool,
@@ -220,7 +220,7 @@ impl Composer {
             asking: Task::ready(()),
             opener: cx.new(Opener::new),
             others: Vec::new(),
-            other_picks: HashMap::new(),
+            were: HashMap::new(),
             asking_other: Task::ready(()),
             lacks: false,
             whole: true,
@@ -280,7 +280,7 @@ impl Composer {
             self.ask_accounts(cx);
         }
         if other {
-            self.other_picks.clear();
+            self.were.clear();
             self.all = Vec::new();
             self.queue = Vec::new();
             self.read_small(cx);

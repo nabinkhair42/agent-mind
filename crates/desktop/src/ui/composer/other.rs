@@ -211,13 +211,9 @@ impl Composer {
             let was = drafts.others.remove(&id);
             if was.as_ref().map(key) != other.as_ref().map(key) {
                 if let Some(was) = was {
-                    self.other_picks.insert(key(&was), was.picked);
+                    self.were.insert(key(&was), was);
                 }
-                if let Some(next) = &mut other
-                    && let Some(picked) = self.other_picks.remove(&key(next))
-                {
-                    next.picked = picked;
-                }
+                other = other.map(|next| self.were.remove(&key(&next)).unwrap_or(next));
             }
             if let Some(other) = other {
                 drafts.others.insert(id, other);
