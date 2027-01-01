@@ -47,7 +47,7 @@ const githubMark = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.5
       <div class="dialog-body">
         <h2 id="license-title">{licenseTitle}</h2>
         <p class="dialog-note">AgentMind is free and open source under this license.</p>
-        {license.map((part) => <p>{part}</p>)}
+        <div class="typeset typeset-am">{license.map((part) => <p>{part}</p>)}</div>
         <form method="dialog"><button class="dialog-close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></form>
       </div>
     </dialog>

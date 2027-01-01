@@ -1,3 +1,7 @@
+/* Resets lie in `base`, under shadcn's Typeset in `components` (typeset.css); everything else here is above both. */
+@layer base, components;
+@import './typeset.css';
+
 /* The type of github.com/features/copilot: Mona Sans and Mona Sans Mono, variable, unmodified from the authors (OFL, see
    public/fonts/MonaSans-OFL.txt; "Mona" is a reserved name, so these files must stay unchanged). */
 @font-face { font-family: 'Mona Sans'; src: url(/fonts/mona-sans.woff2) format('woff2'); font-weight: 200 900; font-display: swap }
@@ -54,14 +58,16 @@
   --mono: 'Mona Sans Mono', ui-monospace, monospace;
   --width: 1152px;
 }
-* { box-sizing: border-box; margin: 0 }
+@layer base {
+  * { box-sizing: border-box; margin: 0 }
+  h1, h2, h3 { font-weight: 440; text-wrap: balance }
+  p { text-wrap: pretty }
+  a { color: inherit; text-underline-offset: 4px }
+  code { font: 13px var(--mono) }
+}
 /* No rubber-band past the top or bottom; x stays on for trackpad swipe-back. */
 html { scroll-behavior: smooth; scroll-padding-top: 80px; overscroll-behavior-y: none }
 body { background: var(--background); color: var(--foreground); font: 400 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip }
-h1, h2, h3 { font-weight: 440; text-wrap: balance }
-p { text-wrap: pretty }
-a { color: inherit; text-underline-offset: 4px }
-code { font: 13px var(--mono) }
 ::selection { background: color-mix(in oklab, var(--ring) 25%, transparent) }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 2px }
 .wrap { width: min(100% - 16px, var(--width)); margin-inline: auto; border-inline: 1px solid var(--border) }
@@ -107,8 +113,7 @@ html:has(.dialog[open]) { overflow: hidden }
 @media (prefers-reduced-motion: reduce) { .dialog { transition-property: opacity, overlay, display } }
 .dialog-body { position: relative; display: grid; gap: 16px; padding: 24px }
 .dialog h2 { padding-right: 32px; font-size: 18px; line-height: 1; font-weight: 600 }
-.dialog p { color: var(--muted-foreground); font-size: 14px; line-height: 22px; letter-spacing: .015em }
-.dialog .dialog-note { margin-top: -8px }
+.dialog .dialog-note { margin-top: -8px; color: var(--muted-foreground); font-size: 14px; line-height: 22px }
 .dialog-close { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; opacity: .7; cursor: pointer; transition: opacity 150ms ease-out }
 .dialog-close:hover { opacity: 1 }
 .dialog-close svg { width: 16px; height: 16px }
@@ -292,11 +297,17 @@ kbd + kbd { margin-left: 2px }
 .text main { padding: 24px 40px 96px; font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .text main > * { max-width: 640px }
 .text h1 { margin: 40px 0 16px; font-size: 48px; line-height: 1.18; font-weight: 440; letter-spacing: normal }
-.text h2 { margin: 36px 0 8px; font-size: 22px; line-height: 30.8px; font-weight: 480; letter-spacing: normal }
-.text p, .text li { color: var(--muted-foreground) }
-.text p + p, .text li + li { margin-top: 10px }
-.text :is(p, li) a { color: var(--ring) }
-.text h3 { margin: 20px 0 8px; font-size: 16px; line-height: 24px; font-weight: 500 }
+.text main > p { color: var(--muted-foreground) }
+/* Running text, such as the notes of a version: shadcn's Typeset with the names of this theme and its type. */
+.typeset-am {
+  --color-foreground: var(--foreground); --color-muted-foreground: var(--muted-foreground); --color-border: var(--border);
+  --color-muted: var(--muted); --color-ring: var(--ring); --color-primary: var(--primary);
+  --typeset-font-heading: var(--sans); --typeset-font-mono: var(--mono);
+  --typeset-size: 16px; --typeset-leading: 1.75; --typeset-flow: 1.25em;
+  max-width: 37em;
+}
+.text main > .typeset-am { max-width: 37em; margin-top: 40px }
+.dialog .typeset-am { --typeset-size: 14px; --typeset-leading: 1.6; --typeset-flow: 1em; color: var(--muted-foreground) }
 /* Changelog: a line down the left with a dot for each version, the newest in blue; its day and number beside it. */
 .text main > .timeline { max-width: 960px }
 .timeline { position: relative; margin-top: 56px; padding: 0 0 0 32px; list-style: none }
@@ -304,12 +315,14 @@ kbd + kbd { margin-left: 2px }
 .text .timeline li { position: relative; display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 8px 40px; margin: 0; padding-bottom: 64px; color: var(--foreground); scroll-margin-top: 96px }
 .timeline li::before { content: ''; position: absolute; top: 6px; left: -32px; width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); box-shadow: 0 0 0 4px var(--background) }
 .timeline li:first-child::before { background: var(--primary) }
-.when { display: grid; align-content: start; gap: 2px; font-size: 14px; line-height: 21px }
+.when { display: grid; align-content: start; gap: 2px; color: var(--muted-foreground); font-size: 14px; line-height: 21px }
 .when span { font: 13px/20px var(--mono) }
-.text .timeline h2 { margin: -4px 0 0 }
+.text .timeline h2 { margin: -4px 0 0; font-size: 22px; line-height: 30.8px; font-weight: 480 }
+.timeline p { color: var(--muted-foreground) }
 .text .timeline h2 a { color: inherit; text-decoration: none }
 @media (hover: hover) { .timeline h2 a:hover { text-decoration: underline } }
 .text .timeline h2 + p { margin-top: 8px }
+.text .timeline p + p { margin-top: 10px }
 .timeline .more { display: inline-flex; margin-top: 16px; border-radius: 2px; color: var(--foreground); font-size: 14px; font-weight: 500; text-decoration: none }
 .cover img, img.cover { display: block; width: 100%; height: auto; margin-top: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg) }
 .back { display: inline-flex; align-items: center; gap: 4px; margin-top: 40px; border-radius: 2px; color: var(--muted-foreground); font-size: 14px; text-decoration: none }
@@ -317,8 +330,6 @@ kbd + kbd { margin-left: 2px }
 .back + .when { display: flex; gap: 12px; margin-top: 32px }
 .text .back ~ h1 { margin-top: 8px }
 .text .summary { color: var(--foreground); font-size: 18px; line-height: 27px }
-.text ul { padding-left: 18px }
-.text strong { color: var(--foreground); font-weight: 500 }
 
 @media (max-width: 1040px) {
   .hero-top, .feature, .feature.flip, .faq { grid-template-columns: 1fr }
