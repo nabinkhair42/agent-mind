@@ -186,6 +186,10 @@ impl Now {
 
     pub fn modes(&self) -> Modes {
         let (agent, (listed, present)) = (self.provider.agent, self.offers(What::Mode));
+        // Grok Build 1 names no modes. Even its opening preset cannot be applied to a finished session.
+        if agent == crate::Agent::Grok && listed.is_empty() {
+            return Modes::default();
+        }
         // One that the person made, or that is new, has only the name that the server gives it.
         let mode = |(value, name): (&str, &str)| {
             let id = self.provider.mode(value);

@@ -33,7 +33,7 @@ impl Receiver {
         }
     }
 
-    /// Another agent or account that was chosen. `mode` is that of the next message in the session, and `whole` says that the
+    /// Another agent or account that was chosen. `mode` is the one going to the other agent, and `whole` says that the
     /// session itself goes on.
     pub fn another(
         session: &Session,
@@ -51,20 +51,16 @@ impl Receiver {
             let model = other.picked.model.as_ref().map(|model| model.name.clone());
             Self { model, effort: other.picked.effort.clone(), ..Self::default() }
         };
-        Self {
-            agent: Some(other.agent),
-            model,
-            effort,
-            mode: mode_then(session, other, mode),
-            fresh: !own || !whole,
-            new: !own,
-        }
+        Self { agent: Some(other.agent), model, effort, mode, fresh: !own || !whole, new: !own }
     }
 }
 
 /// What goes out: the one chosen for `other`, else the one chosen for the next message of the session, else what that has, as it
 /// is called there. Also without checks: the person said yes to it for this work.
-pub fn mode_then(session: &Session, other: &Another, next: Option<Mode>) -> Option<Mode> {
+pub fn mode_then(session: &Session, other: &Another, next: Option<Mode>, offered: &[Mode]) -> Option<Mode> {
+    if other.agent == Agent::Grok && offered.is_empty() {
+        return None;
+    }
     other.mode.clone().or_else(|| mode_for(session.agent, next.as_ref(), other.agent))
 }
 
@@ -123,7 +119,8 @@ mod tests {
     fn what_goes_out_is_what_the_page_shows_before_enter_and_after_it() {
         let (codex, free) = (session(Agent::Codex), known(Agent::Codex, "full-access"));
         for other in [to(Agent::Claude, Some("Opus")), to(Agent::Claude, None)] {
-            let before = Receiver::another(&codex, &other, None, free.clone(), true);
+            let mode = mode_then(&codex, &other, free.clone(), &[]);
+            let before = Receiver::another(&codex, &other, None, mode, true);
             assert!(before.fresh && before.new);
             assert_eq!(before.mode.as_ref().map(|mode| &*mode.id), Some("bypassPermissions"));
             // From Enter on, while it starts, and then in its own session before that has an answer.
@@ -134,6 +131,18 @@ mod tests {
                 assert_eq!(page.account, Some(Login::default()));
             }
         }
+    }
+
+    #[test]
+    fn grok_build_one_carries_no_mode_even_from_a_saved_choice() {
+        let claude = session(Agent::Claude);
+        let mut grok = to(Agent::Grok, None);
+        let plan = known(Agent::Claude, "plan");
+        let offered = [known(Agent::Grok, "plan").unwrap()];
+        assert_eq!(mode_then(&claude, &grok, plan.clone(), &offered).as_ref(), offered.first());
+        assert_eq!(mode_then(&claude, &grok, plan.clone(), &[]), None);
+        grok.mode = offered.first().cloned();
+        assert_eq!(mode_then(&claude, &grok, plan, &[]), None);
     }
 
     #[test]

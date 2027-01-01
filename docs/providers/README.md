@@ -19,7 +19,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | yes | yes | no¹ |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose the model and the effort | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
-| Choose the mode | yes | yes | yes | yes | yes | yes | yes | yes | version 2 | no¹ |
+| Choose or carry over a mode | yes | yes | yes | yes | yes | yes | yes | yes | version 2 | no¹ |
 | The mode without checks | yes | yes | no⁴ | yes | yes | no⁴ | yes | yes | version 2 | no¹ |
 | Allow or deny what it asks | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Allow it for the rest of the session | yes | yes | no⁵ | yes | no⁵ | no⁵ | no⁵ | no⁵ | no⁵ | no¹ |

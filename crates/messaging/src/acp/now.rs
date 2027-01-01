@@ -648,6 +648,13 @@ mod tests {
     use crate::acp::provider::provider;
 
     #[test]
+    fn grok_without_modes_does_not_offer_even_the_preset() {
+        let now = Now::new(provider(Agent::Grok).unwrap(), false);
+        assert!(now.modes().all.is_empty());
+        assert!(crate::start_modes(Agent::Grok).is_empty());
+    }
+
+    #[test]
     fn what_the_agent_does_by_itself_is_a_turn_until_it_falls_silent() {
         let ago = |time: Duration| Instant::now().checked_sub(time).unwrap();
         let says = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Built"}});

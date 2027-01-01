@@ -14,7 +14,7 @@ Both can be on one computer. `GROK_HOME` moves `~/.grok`.
 | Its rows | what it tells over the protocol, a message in several rows | those of [Cursor](cursor.md), with the same gaps |
 | Title, folder, model | `summary.json` | `agent-host/sessions/<id>/meta.json` and `usage.json` |
 | Sessions that go on | all that `active_sessions.json` does not name as open | those that began in AgentMind, because nothing says whether another is open |
-| Modes | none. A chosen one fails, and nothing is sent | Agent, Plan, Ask, Always approve |
+| Modes | none, including when switching from another agent | Agent, Plan, Ask, Always approve |
 
 - **Not each prompt of version 1 is the person's.** It writes one when a command in the background or a sub-agent ended, marked by `hideFromScrollback`, `hostTurn` or the beginning of its `promptId`. They are left out.
 - Messages that the person took back still show, and pictures in a prompt do not (version 1).

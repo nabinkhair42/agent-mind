@@ -7,7 +7,7 @@ use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
-    HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide, mode_for, unchecked,
+    HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide, unchecked,
 };
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session, State};
@@ -110,6 +110,11 @@ impl Composer {
         Some(Arc::new(if self.starting().is_some() { receiver::starting(page) } else { page }))
     }
 
+    fn mode_for_other(&self, session: &Session, other: &Another) -> Option<Mode> {
+        let offered = self.shared.backend.next_modes(&session.id, other.agent);
+        mode_then(session, other, self.mode_next(), &offered)
+    }
+
     /// Who gets the next message. Every part that speaks of it asks here.
     pub fn receiver(&self) -> Option<Receiver> {
         let (session, starting) = (self.session.as_ref()?, self.starting());
@@ -120,10 +125,10 @@ impl Composer {
             let fresh = !(own && self.whole) && (starting.is_some() || self.usage.is_none());
             return Some(Receiver { fresh, new: !own, ..Receiver::own(&*self.seen()?, picked, mode, true) });
         }
-        let (picked, mode) = (self.picked(), self.mode_next());
+        let picked = self.picked();
         Some(match self.other().filter(|_| self.edited().is_none()) {
-            Some(other) => Receiver::another(session, &other, picked, mode, self.whole),
-            None => Receiver::own(session, picked, mode, false),
+            Some(other) => Receiver::another(session, &other, picked, self.mode_for_other(session, &other), self.whole),
+            None => Receiver::own(session, picked, self.mode_next(), false),
         })
     }
 
@@ -228,7 +233,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.session.clone() else { return };
-        let mut another = Another { mode: mode_then(&session, &another, self.mode_next()), ..another };
+        let mode = self.mode_for_other(&session, &another);
+        let mut another = Another { mode, ..another };
         // A new session of the same agent begins with the same model, as `task::as_before` says, and its page with its name.
         if self.is_own(&another) && !self.whole && another.picked.model.is_none() {
             let models = self.models_of(&another).and_then(|models| models.as_deref().ok());
@@ -283,8 +289,8 @@ pub fn go_on(
                 }
                 // A new session would begin with the usual mode of that account or agent. Where no page chose it.
                 let has = backend.session_modes(&old).ok().and_then(|modes| modes.now);
-                let mode =
-                    choice.mode.clone().or_else(|| mode_for(session.agent, has.as_ref(), *agent).map(|mode| mode.id));
+                let offered = backend.next_modes(&old, *agent);
+                let mode = mode_then(&session, &another, has, &offered).map(|mode| mode.id);
                 if own {
                     // It is a new session, which would begin with the usual model of that account.
                     let models = backend.next_models(&old, *agent, account)?;
