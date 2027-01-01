@@ -25,7 +25,7 @@ pub fn session_modes(store: &Store, homes: &Homes, session: &str) -> Res<Modes> 
     Ok(Modes { all: if found.note.is_empty() { found.all } else { all }, note: String::new(), ..found })
 }
 
-fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
+pub(crate) fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
     let Some((path, _)) = source(store, session)? else { return Err("That session is not on this computer.".into()) };
     let (agent, path) = (Agent::of_source(&path), Path::new(&path));
     let modes = |now: Option<&str>, can: bool| Modes {

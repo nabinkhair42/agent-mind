@@ -146,6 +146,8 @@ pub struct Followup {
     pub hidden: bool,
     /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
+    /// The model and the mode that it starts with, where one was chosen for it.
+    pub choice: Choice,
     /// The computer it is for, when that is not this one.
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.

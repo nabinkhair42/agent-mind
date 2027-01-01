@@ -20,13 +20,13 @@ fn a_follow_up_keeps_the_model_that_was_chosen_for_it() {
     store.update_team(&["1".into()], &[]).unwrap();
     let choice = Choice::new(Some("gpt-6-sol"), Some("high"));
     let id = enqueue_with(&store, "a", "hi", &choice).unwrap();
-    assert!(send_now(&store, "a", id).unwrap_err().to_string().contains("keeps its model"));
+    assert!(send_now(&store, &Homes::default(), "a", id).unwrap_err().to_string().contains("keeps its model"));
     for (path, takes) in [("/x/rollout-a.jsonl", false), ("/x/opencode.db#a", true), ("/x/projects/w/a.jsonl", true)] {
         let sql =
             "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 0, 'a', '/w', '', 0)";
         store.conn.execute("DELETE FROM source", []).unwrap();
         store.conn.execute(sql, [path]).unwrap();
-        assert_eq!(send_now(&store, "a", id).is_ok(), takes, "{path}");
+        assert_eq!(send_now(&store, &Homes::default(), "a", id).is_ok(), takes, "{path}");
     }
     reword(&store, "a", id, "hi", "hello", false).unwrap();
     assert_eq!(claim(&store, "a").unwrap().unwrap().choice, choice);
@@ -41,6 +41,45 @@ fn a_follow_up_keeps_the_model_that_was_chosen_for_it() {
     let odd = Choice { model: Some("--yolo".into()), ..Choice::default() };
     assert_eq!(enqueue_with(&store, "a", "hi", &odd).unwrap_err().to_string(), "That is not the name of a model.");
 }
+#[test]
+fn what_the_turn_has_already_is_no_change_and_goes_into_it() {
+    let dir = std::env::temp_dir().join(format!("agentmind-messaging-same-{}", std::process::id()));
+    let homes = Homes { data: dir.clone(), codex: dir.join("codex"), ..Homes::default() };
+    let sessions = homes.codex.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let file = sessions.join("rollout-a.jsonl");
+    let turn = serde_json::json!({ "type": "turn_context", "payload": { "sandbox_policy": { "type": "danger-full-access" }, "approval_policy": "never" } });
+    std::fs::write(&file, format!("{turn}\n")).unwrap();
+    let store = memory();
+    let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title, used) VALUES (?1, 0, 'a', '/w', '', 0, ?2)";
+    let used = Choice::new(Some("gpt-6-sol"), Some("high"));
+    store.conn.execute(sql, [file.to_str().unwrap(), &used.body()]).unwrap();
+    let mode = |mode: &str| Choice { mode: Some(mode.into()), ..Choice::default() };
+    // Whether it goes now, and what is left of its choice.
+    let goes = |choice: &Choice| {
+        let id = enqueue_with(&store, "a", "hi", choice).unwrap();
+        let goes = send_now(&store, &homes, "a", id).is_ok();
+        let left = queued(&store, "a").unwrap().pop().unwrap().choice;
+        remove(&store, "a", id).unwrap();
+        (goes, left)
+    };
+    assert_eq!(goes(&mode("full-access")), (true, Choice::default()), "its record says so");
+    assert_eq!(goes(&Choice { mode: Some("full-access".into()), ..used.clone() }), (true, Choice::default()));
+    for other in [mode("read-only"), Choice::new(Some("gpt-6-luna"), None), Choice::new(None, Some("low"))] {
+        assert_eq!(goes(&other), (false, other.clone()), "it stays as it was");
+    }
+
+    // The turn began with another mode a moment ago, and the record does not say that yet.
+    let began = enqueue_with(&store, "a", "begin", &mode("read-only")).unwrap();
+    claim(&store, "a").unwrap();
+    set_status(&store, "a", began, "sent").unwrap();
+    enqueue(&store, "a", "into it").unwrap();
+    assert_eq!([goes(&mode("read-only")).0, goes(&mode("full-access")).0], [true, false]);
+    store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 61 WHERE id = ?1", [began]).unwrap();
+    assert_eq!([goes(&mode("read-only")).0, goes(&mode("full-access")).0], [false, true], "by now it would");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 use std::cell::RefCell;
 use std::sync::Mutex;
 

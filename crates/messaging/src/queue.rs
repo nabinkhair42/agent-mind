@@ -1,6 +1,6 @@
 //! The follow-ups of a person and what can be done with them while they wait.
 
-use super::delivery::{change, confirm, fail_abandoned, goes, joins, signal, source, waiting};
+use super::delivery::{change, confirm, fail_abandoned, goes, joins, last_used, signal, source, waiting};
 use super::outgoing::fail_old;
 use super::{
     Agent, Command, Given, Homes, MAX_BYTES, Queued, Res, SCHEMA, agents, claude, codex, data_folder, is_id, log,
@@ -276,9 +276,33 @@ pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
 
 const TOO_LATE: &str = "It is being sent or was sent already.";
 
+/// In seconds. So long the record of an agent can lack what its turn began with: Codex writes that down some seconds later.
+const RECORD_LACKS: i64 = 60;
+
+/// What of the `choice` would change something for the turn that runs. What nobody knows counts as a change. Can take ten
+/// seconds.
+fn changes(store: &Store, homes: &Homes, session: &str, choice: Choice) -> Res<Choice> {
+    let sql = "SELECT choice FROM follow_up WHERE session = ?1 AND computer IS NULL AND choice IS NOT NULL AND status IN ('given', 'sent')
+                 AND claimed_at > unixepoch() - ?2 ORDER BY claimed_at DESC, id DESC";
+    let mut stmt = store.conn.prepare_cached(sql)?;
+    let went = stmt.query_map(params![session, RECORD_LACKS], |r| Ok(chosen(r.get(0)?)))?;
+    let went = went.collect::<Result<Vec<_>, _>>()?;
+    let last = |part: fn(&Choice) -> &Option<String>| went.iter().find_map(|one| part(one).clone());
+    let used = last_used(store, session)?;
+    let mode = last(|one| &one.mode).or_else(|| {
+        let mode = choice.mode.as_ref().and_then(|_| modes::modes_now(store, homes, session).ok()?.now);
+        mode.map(|mode| mode.id)
+    });
+    Ok(Choice {
+        model: choice.model.filter(|id| last(|one| &one.model).or(used.model) != Some(id.clone())),
+        effort: choice.effort.filter(|id| last(|one| &one.effort).or(used.effort) != Some(id.clone())),
+        mode: choice.mode.filter(|id| mode != Some(id.clone())),
+    })
+}
+
 /// When the turn has ended by then, it goes as a normal one. One that has left already is fine too: it never goes
-/// twice. For a session on another computer `now_there` says whether that one has to hear it.
-pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
+/// twice. For a session on another computer `now_there` says whether that one has to hear it. Can take ten seconds.
+pub fn send_now(store: &Store, homes: &Homes, session: &str, id: i64) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = format!(
         "SELECT text, status, told IS NULL AND NOT {THEIRS}, computer IS NULL, choice FROM follow_up WHERE id = ?1 AND session = ?2"
@@ -298,14 +322,18 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
     if command(&text).is_some() {
         return Err("A command is a turn of its own, so it cannot go into the running one.".into());
     }
-    let choice = self::chosen(chosen);
-    let turns = || -> Res<bool> {
-        let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
-        Ok(choice.mode.is_none() && matches!(agent, Some(Agent::Claude | Agent::OpenCode)))
-    };
+    let mut choice = self::chosen(chosen);
     // Another computer knows its agent itself.
-    if here && status == "waiting" && choice != Choice::default() && !turns()? {
-        return Err("The running turn keeps its model and its mode.".into());
+    if here && status == "waiting" && choice != Choice::default() {
+        choice = changes(store, homes, session, choice)?;
+        let agent = source(store, session)?.map(|(path, _)| Agent::of_source(&path));
+        let turns = choice.mode.is_none() && matches!(agent, Some(Agent::Claude | Agent::OpenCode));
+        if choice != Choice::default() && !turns {
+            return Err("The running turn keeps its model and its mode.".into());
+        }
+        // Without what the turn has already, so that no agent is asked for a change.
+        let sql = "UPDATE follow_up SET choice = ?2 WHERE id = ?1 AND status = 'waiting'";
+        store.conn.execute(sql, params![id, kept(&choice)?])?;
     }
     change(store, session, |db| {
         let sql = "UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND (status = 'waiting' OR computer IS NOT NULL AND status IN ('sending', 'there'))";
@@ -315,11 +343,11 @@ pub fn send_now(store: &Store, session: &str, id: i64) -> Res<()> {
 }
 
 /// The same for one that `sender` sent here.
-pub fn send_now_from(store: &Store, id: i64, sender: &str) -> Res<()> {
+pub fn send_now_from(store: &Store, homes: &Homes, id: i64, sender: &str) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     let sql = "SELECT session FROM follow_up WHERE id = ?1 AND sender = ?2";
     let session: Option<String> = store.conn.query_row(sql, params![id, sender], |r| r.get(0)).optional()?;
-    send_now(store, &session.ok_or("It was removed.")?, id)
+    send_now(store, homes, &session.ok_or("It was removed.")?, id)
 }
 
 pub fn remove(store: &Store, session: &str, id: i64) -> Res<()> {
@@ -513,7 +541,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT id, session, text, status, sender IS NOT NULL OR told IS NOT NULL, computer, at,
-           iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now
+           iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now, choice
          FROM (SELECT * FROM follow_up WHERE status <> 'kept' AND NOT (told IS NOT NULL AND status LIKE 'failed%' AND instr(status, '{}') > 0)) {rest}",
         // Work of another agent that a session without checks refused: that agent hears it, and the person has nothing to do.
         KEPT.replace('\'', "''")
@@ -545,6 +573,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
             at: r.get(6)?,
             until: r.get(7)?,
             again: r.get(8)?,
+            choice: chosen(r.get(10)?),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

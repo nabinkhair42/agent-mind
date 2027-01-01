@@ -18,6 +18,7 @@ fn delivered_follow_ups_are_hidden_and_failures_say_why() {
         at: Some(7),
         until: None,
         again: None,
+        choice: Default::default(),
     };
     let names = HashMap::from([(1, ("ben".to_string(), "Ben".to_string()))]);
     let followup = |q| super::followup(q, &names);
