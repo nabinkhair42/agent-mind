@@ -141,8 +141,11 @@ impl Team {
         let done = tokio::task::spawn_blocking(move || match &ask {
             Ask::NewTask { agent, account, folder, text, choice, .. } => {
                 let live = handler.live();
-                if !starts(&live, agent) || !live.folders.contains(folder) {
-                    return Err("that agent or project folder is not available there".to_string());
+                if !starts(&live, agent) {
+                    return Err("that agent is not available there".to_string());
+                }
+                if !live.folders.contains(folder) {
+                    return Err("that project folder is not available there".to_string());
                 }
                 handler.new_task((agent, account.as_deref()), folder, text, choice, &peer)
             }

@@ -369,6 +369,11 @@ impl Agents {
         messaging::ASKED.into_iter().filter(|agent| known.get(agent.name()) == Some(&true)).collect()
     }
 
+    /// False also where nobody has asked yet.
+    pub fn is_missing(&self, agent: Agent) -> bool {
+        held(&self.starts).get(agent.name()) == Some(&false)
+    }
+
     /// Says whether that is new.
     pub fn note_start(&self, agent: Agent, starts: bool) -> bool {
         held(&self.starts).insert(agent.name(), starts) != Some(starts)

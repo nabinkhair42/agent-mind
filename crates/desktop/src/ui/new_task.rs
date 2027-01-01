@@ -346,6 +346,7 @@ impl NewTask {
             return task::too_long(&text);
         }
         task::obstacle(self.at(cx)?, self.folders.as_ref()?, self.folder(cx).is_some(), &text)
+            .or_else(|| self.agent.read(cx).cannot())
     }
 
     fn ready(&self, cx: &App) -> bool {

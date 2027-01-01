@@ -84,6 +84,18 @@ impl App {
         starts.contains(&agent) || starts.is_empty() && FIRST.contains(&agent)
     }
 
+    /// Why it surely cannot start there. None also where that is not known yet. Only looks at what is in memory, like
+    /// `modes`.
+    pub fn cannot_start(&self, computer: &str, agent: Agent) -> Option<String> {
+        if computer == HERE {
+            return self
+                .agents
+                .is_missing(agent)
+                .then(|| format!("{} is not installed on this device.", agent.title()));
+        }
+        lacks(&self.team.one(computer)?, agent)
+    }
+
     /// Can take ten seconds.
     pub fn session_modes(&self, session: &str) -> Reply<Modes> {
         if let Some((computer, there)) = self.elsewhere(session)? {
@@ -287,6 +299,24 @@ pub(crate) fn edit(
 pub(super) fn starts_there(near: &Near) -> Vec<Agent> {
     let first = near.live.agents.iter().filter(|name| FIRST.iter().any(|agent| agent.name() == *name));
     first.chain(&near.live.starts).filter_map(|name| Agent::named(name)).collect()
+}
+
+/// For `cannot_start`.
+pub(super) fn lacks(near: &Near, agent: Agent) -> Option<String> {
+    let (live, who, there) = (&near.live, agent.title(), &near.peer.name);
+    let names = |all: &[String]| all.iter().any(|name| name == agent.name());
+    // It has said nothing yet, or has not asked this agent.
+    let unknown = !near.link.online() || live.version.is_empty() || names(&live.looks);
+    if unknown || starts_there(near).contains(&agent) {
+        return None;
+    }
+    Some(match FIRST.contains(&agent) {
+        true if names(&live.goes_on) => format!(
+            "{who} starts on {there} only after a session there. A newer AgentMind on {there} starts it at once."
+        ),
+        true => format!("{who} is missing or too old on {there}."),
+        false => format!("{who} is not installed on {there}."),
+    })
 }
 
 pub(crate) fn their_modes(modes: Modes) -> Modes {

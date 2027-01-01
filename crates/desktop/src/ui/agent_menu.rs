@@ -61,6 +61,11 @@ impl AgentMenu {
         self.opener.read(cx).is_open()
     }
 
+    /// Why the chosen one cannot start on the chosen computer, which can have changed since.
+    pub fn cannot(&self) -> Option<String> {
+        self.shared.backend.cannot_start(&self.computer, self.agent)
+    }
+
     fn agents(&self) -> Vec<Agent> {
         STARTS
             .into_iter()
@@ -326,7 +331,9 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let agent = menu.agent;
     let picked = menu.picked();
     let list = menu.list().cloned();
-    let whose = menu.whose().map(|login| SharedString::from(words::whose(&login)));
+    let cannot = menu.cannot().map(|why| SharedString::from(words::brief(&why)));
+    let off = cannot.is_some();
+    let about = cannot.or_else(|| menu.whose().map(|login| words::whose(&login).into()));
     let agents = menu.agents().into_iter().map(|each| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
@@ -334,8 +341,9 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
             name: words::agent(Some(each)).unwrap_or_default().into(),
             icon: Some(Box::new(icons::agent(Some(each)))),
             // Below all of them it would push the models out of view.
-            about: whose.clone().filter(|_| each == agent),
+            about: about.clone().filter(|_| each == agent),
             now: each == agent,
+            off: off && each == agent,
             take: Some(Rc::new(take)),
             stays: true,
             ..Item::default()

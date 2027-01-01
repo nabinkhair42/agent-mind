@@ -501,3 +501,36 @@ fn only_what_another_device_says_it_starts_is_offered_there() {
     assert_eq!(there(&["cursor"]), [Agent::Claude, Agent::Cursor], "an older one");
     assert_eq!(there(&["codex", "cursor"]), [Agent::Claude, Agent::Codex, Agent::Cursor]);
 }
+
+/// Issue 125: New task kept an agent that cannot start, and the refusal after Enter named neither it nor the device.
+#[test]
+fn an_agent_that_cannot_start_has_a_reason_before_enter() {
+    use super::begin::lacks;
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let near = |link, version: &str| {
+        let peer = agentmind::team::Peer { id: "ben".into(), name: "Studio".into(), synced_at: String::new() };
+        let (agents, starts, looks) = (names(&["claude"]), names(&["cursor"]), names(&["kiro"]));
+        Near { peer, link, live: sync::Live { agents, starts, looks, version: version.into(), ..Default::default() } }
+    };
+    let mut there = near(Link::Online, "0.9.2");
+    let all = |near: &Near| [Agent::Claude, Agent::Cursor, Agent::Kiro].map(|agent| lacks(near, agent));
+    assert_eq!(all(&there), [None, None, None], "what nobody has asked yet is not said");
+    assert_eq!(lacks(&there, Agent::Grok).unwrap(), "Grok Build is not installed on Studio.");
+    assert_eq!(lacks(&there, Agent::Codex).unwrap(), "Codex is missing or too old on Studio.");
+    there.live.goes_on = names(&["codex"]);
+    assert!(lacks(&there, Agent::Codex).unwrap().starts_with("Codex starts on Studio only after a session there."));
+    for unknown in [near(Link::Offline, "0.9.2"), near(Link::Online, "")] {
+        assert_eq!(lacks(&unknown, Agent::Grok), None);
+    }
+
+    let data = std::env::temp_dir().join(format!("agentmind-missing-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let app = App::open(Folders { data: data.clone(), ..Folders::default() }).unwrap();
+    assert_eq!(app.cannot_start(HERE, Agent::Kiro), None);
+    app.agents.note_start(Agent::Kiro, false);
+    assert_eq!(app.cannot_start(HERE, Agent::Kiro).unwrap(), "Kiro is not installed on this device.");
+    app.agents.note_start(Agent::Kiro, true);
+    assert_eq!(app.cannot_start(HERE, Agent::Kiro), None);
+    drop(app);
+    std::fs::remove_dir_all(data).unwrap();
+}
