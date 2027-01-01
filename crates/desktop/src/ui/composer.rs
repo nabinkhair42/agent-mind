@@ -105,6 +105,8 @@ pub struct Composer {
     pub seen: bool,
     /// None until its agent has said it.
     modes: Option<Modes>,
+    /// The session is asked to take the mode that the person has just chosen.
+    switching: bool,
     asking_modes: Task<()>,
     /// How far the record was when the modes were asked for again: its time, and the person's last message.
     record: (i64, Option<i64>),
@@ -249,6 +251,7 @@ impl Composer {
             ringed: false,
             focused: false,
             narrow: false,
+            switching: false,
             adding: false,
             readied: None,
             _watch: [watch, back, skill],
@@ -294,7 +297,7 @@ impl Composer {
             // The person can be writing while another agent goes on with the session.
             self.refill(window, cx);
             self.hold(cx);
-            (self.models, self.modes) = (None, None);
+            (self.models, self.modes, self.switching) = (None, None, false);
             // What the session before is still asked for is not for this one.
             (self.asking, self.asking_modes) = (Task::ready(()), Task::ready(()));
         }
@@ -441,9 +444,11 @@ impl Composer {
             };
         }
         self.shared.share_picks();
-        // The mode is asked for when the session begins to work, and some agents write it down only seconds later.
+        // The mode is asked for when the session begins to work, and some agents write it down only seconds later. A turn
+        // on somebody else's words ends what the person chose in the one before, perhaps with no rest in between.
         let record = (session.at, asked.and_then(|asked| Some(asked.last()?.0)));
-        if self.shared.drafts().turned(&session.id).is_some() && self.record != record {
+        let chosen = session.works() && self.mode().is_some();
+        if (chosen || self.shared.drafts().turned(&session.id).is_some()) && self.record != record {
             self.record = record;
             self.ask_modes(cx);
         }

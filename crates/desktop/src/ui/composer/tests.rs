@@ -445,7 +445,7 @@ fn the_mode_is_asked_for_again_with_each_read_of_the_record_until_that_shows_it(
         composer.show_queue((vec![sending], Vec::new()), known, "", window, cx);
         assert_eq!([asked(composer, 4, cx), asked(composer, 5, cx)], [Some(4), Some(5)]);
         assert_eq!(composer.mode_now().as_deref(), Some("full-access"), "the turn began with it");
-        composer.shared.drafts().is_in("session:a", Some(&full), false);
+        composer.shared.drafts().is_in("session:a", &Modes { now: Some(full.clone()), ..Modes::default() });
         assert_eq!(asked(composer, 6, cx), Some(5), "the record shows it");
     });
     let _ = std::fs::remove_dir_all(data);
@@ -677,6 +677,38 @@ fn the_modes_say_once_that_there_is_none_without_checks(cx: &mut TestAppContext)
     };
     assert_eq!(choose(Agent::Cursor, Agent::Claude, cx), none, "also before a switch");
     assert!(choose(Agent::Codex, Agent::Claude, cx).is_empty(), "Codex has one");
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn the_button_shows_the_mode_of_the_turn_until_that_takes_the_chosen_one(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-turn-mode-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    composer.update(cx, |composer, _| {
+        let rests = Session::clone(composer.session.as_ref().unwrap());
+        composer.session =
+            Some(Arc::new(Session { agent: Some(Agent::Claude), state: State::Working, joins: true, ..rests }));
+    });
+    let mut shows = |now: &str, for_turn: bool, switching: bool| {
+        composer.update(cx, |composer, cx| {
+            let modes = ["default", "bypassPermissions"].map(|id| known(Agent::Claude, id).unwrap());
+            composer.shared.drafts().choose_mode("session:a", modes[1].clone());
+            let now = known(Agent::Claude, now);
+            composer.modes = Some(Modes { now, all: modes.into(), at_once: true, for_turn, ..Modes::default() });
+            composer.switching = switching;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let label =
+            cx.update(|window, _| window.find_all("Mode").first().and_then(|one| Some(one.label()?.to_string())));
+        let stays = composer.read_with(cx, |composer, _| composer.mode_stays().is_some());
+        (label.unwrap_or_default(), stays)
+    };
+    let (label, stays) = shows("default", true, false);
+    assert!(label.starts_with("Mode: Manual, then Bypass permissions. Another session's message began"), "{label}");
+    assert!(stays);
+    assert_eq!(shows("default", true, true), ("Mode: Manual, then Bypass permissions".into(), false), "it is asked");
+    assert_eq!(shows("bypassPermissions", true, false), ("Mode: Bypass permissions".into(), false));
     let _ = std::fs::remove_dir_all(data);
 }
 

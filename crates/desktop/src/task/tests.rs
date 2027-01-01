@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::{Modes, known};
 use crate::graph::State;
 
 #[test]
@@ -50,6 +51,31 @@ fn the_newest_models_come_first_and_the_strengths_begin_with_the_weakest() {
 }
 
 #[test]
+fn a_menu_says_when_a_mode_holds_and_the_box_why_not_yet() {
+    let works = |agent| Session { agent: Some(agent), ..crate::kept::tests::session("a", 1, State::Working) };
+    let at_once =
+        |agent, last| Modes { at_once: true, all: known(agent, last).into_iter().collect(), ..Modes::default() };
+    let theirs = Modes { for_turn: true, ..at_once(Agent::Claude, "bypassPermissions") };
+    let holds = |agent, modes: &Modes| words::mode_holds(&works(agent), modes).unwrap();
+    assert_eq!(holds(Agent::Claude, &at_once(Agent::Claude, "bypassPermissions")), "Holds at once");
+    assert_eq!(holds(Agent::Claude, &theirs), "Holds at once, for this turn and your next message");
+    assert_eq!(
+        holds(Agent::Grok, &at_once(Agent::Grok, "always-approve")),
+        "Holds at once, and Always approve from your next message on"
+    );
+    assert_eq!(holds(Agent::Codex, &Modes::default()), "Holds from your next message on");
+
+    let mode = |id| known(Agent::Claude, id).unwrap();
+    let why = |modes: &Modes| words::stays_in(&mode("default"), &mode("bypassPermissions"), modes);
+    assert_eq!(why(&theirs).short, "Another session's message began this turn, so it stays in Manual");
+    assert!(why(&theirs).whole.ends_with("your next message on, or at once when you choose it again"));
+    assert_eq!(why(&Modes::default()).short, "This turn stays in Manual");
+    let missed = Modes { missed: "It did not take this. Made up.".into(), ..Modes::default() };
+    assert_eq!(why(&missed).short, "It did not take this");
+    assert_eq!(why(&missed).whole, "It did not take this. Made up. Bypass permissions holds from your next message on");
+}
+
+#[test]
 fn a_chosen_model_goes_into_the_running_turn_only_where_the_agent_can_change_it() {
     let works =
         |agent, joins| Session { agent: Some(agent), joins, ..crate::kept::tests::session("a", 1, State::Working) };
@@ -62,8 +88,9 @@ fn a_chosen_model_goes_into_the_running_turn_only_where_the_agent_can_change_it(
     let next = Some("Holds from your next message on");
     assert_eq!([holds(Agent::Claude, false, true), holds(Agent::Codex, true, false)], [next; 2]);
     let rests = crate::kept::tests::session("a", 1, State::Ready);
+    let at_once = Modes { at_once: true, ..Modes::default() };
     assert_eq!(
-        (words::model_holds(&rests, true), words::mode_holds(&rests, true)),
+        (words::model_holds(&rests, true), words::mode_holds(&rests, &at_once)),
         (None, None),
         "it is always the next"
     );

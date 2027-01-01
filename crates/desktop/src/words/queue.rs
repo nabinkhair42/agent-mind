@@ -2,7 +2,7 @@ use super::time::clock;
 use super::{asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given, Mode,
-    REFUSED, Way, no_answer, unsure,
+    Modes, REFUSED, Way, no_answer, unsure,
 };
 use crate::graph::{Agent, Coming, Kind, Paused, Permission, Removed, Rights, Session, State};
 use crate::keeper::{self, Able, Can, Turn, takes_nothing};
@@ -374,8 +374,27 @@ pub fn model_holds(session: &Session, ours: bool) -> Option<&'static str> {
     })
 }
 
-pub fn mode_holds(session: &Session, at_once: bool) -> Option<&'static str> {
-    session.works().then_some(if at_once { "Holds at once" } else { NEXT })
+pub fn mode_holds(session: &Session, modes: &Modes) -> Option<String> {
+    // Only Claude Code takes the last one in a turn too.
+    let free = modes.all.last().filter(|mode| mode.is_unchecked() && session.agent != Some(Agent::Claude));
+    session.works().then(|| match free {
+        _ if !modes.at_once => NEXT.into(),
+        _ if modes.for_turn => "Holds at once, for this turn and your next message".into(),
+        Some(free) => format!("Holds at once, and {} from your next message on", free.name),
+        None => "Holds at once".into(),
+    })
+}
+
+/// Why the turn that runs is still in the mode `now`, although the person chose `next`.
+pub fn stays_in(now: &Mode, next: &Mode, modes: &Modes) -> Notice {
+    let (now, next) = (&now.name, &next.name);
+    let why = match modes.missed.trim().trim_end_matches('.') {
+        "" if modes.for_turn => format!("Another session's message began this turn, so it stays in {now}"),
+        "" => format!("This turn stays in {now}"),
+        missed => missed.into(),
+    };
+    let or = if modes.for_turn { ", or at once when you choose it again" } else { "" };
+    Notice { short: brief(&why), whole: format!("{why}. {next} holds from your next message on{or}"), step: None }
 }
 
 const NEXT: &str = "Holds from your next message on";

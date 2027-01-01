@@ -4,7 +4,7 @@ use crate::ui::model_menu;
 use crate::ui::popup::{Item, Row};
 use agentmind_desktop::app::{Followup, Mode, from_computer, known};
 use agentmind_desktop::drafts::Another;
-use agentmind_desktop::graph::Agent;
+use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::queue;
 use agentmind_desktop::task::{self, Picked};
@@ -39,8 +39,9 @@ impl Composer {
             let modes = cx.background_spawn(async move { backend.session_modes(&asked) }).await.ok();
             let _ = this.update(cx, |this, cx| {
                 if let Some(modes) = &modes {
-                    this.shared.drafts().is_in(&id, modes.now.as_ref(), modes.at_once);
+                    this.shared.drafts().is_in(&id, modes);
                 }
+                this.switching = false;
                 this.shared.share_picks();
                 this.modes = modes;
                 cx.notify();
@@ -52,6 +53,22 @@ impl Composer {
     pub(super) fn mode_now(&self) -> Option<String> {
         let turned = self.shared.drafts().turned(&self.session.as_ref()?.id).map(String::from);
         turned.or_else(|| Some(self.modes.as_ref()?.now.as_ref()?.id.clone()))
+    }
+
+    /// The mode of the running turn, and the one that the person chose, while these differ.
+    pub(super) fn mode_waits(&self) -> Option<(Mode, Mode)> {
+        let (session, next, modes) = (self.session.as_ref()?, self.mode()?, self.modes.as_ref()?);
+        let own = self.other().is_none() && self.starting().is_none();
+        let runs = own && session.works() && session.state != State::Starting;
+        let id = self.mode_now().filter(|id| runs && *id != next.id)?;
+        let listed = modes.all.iter().chain(&modes.now).find(|mode| mode.id == id).cloned();
+        Some((listed.or_else(|| known(session.agent?, &id))?, next))
+    }
+
+    /// Why, in one line. Not while the session is still asked to take it.
+    pub(super) fn mode_stays(&self) -> Option<Notice> {
+        let (now, next) = self.mode_waits().filter(|_| !self.switching)?;
+        Some(words::stays_in(&now, &next, self.modes.as_ref()?))
     }
 
     /// The mode in which the next message goes: the one that was chosen for it, else the one that the session is in by then.
@@ -130,7 +147,7 @@ pub(super) fn model_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     rows
 }
 
-fn last_line(words: Option<&'static str>) -> impl Iterator<Item = Row> {
+fn last_line(words: Option<impl Into<SharedString>>) -> impl Iterator<Item = Row> {
     words.into_iter().flat_map(|words| [Row::Rule, Row::Line(words.into())])
 }
 
@@ -152,10 +169,11 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     }
     let Some(id) = composer.id() else { return Vec::new() };
     let Some(modes) = composer.modes.clone() else { return vec![Row::Soon("Looking for modes".into())] };
-    let now = composer.mode_next();
+    // What the turn is in. So a choice for the next message can be made for the turn too.
+    let now = composer.mode_waits().map(|(now, _)| now).or_else(|| composer.mode_next());
     let agent = composer.session.as_ref().and_then(|session| session.agent);
     let risk = words::without_checks(agent, from_computer(&id).is_none());
-    let holds = composer.session.as_ref().and_then(|session| words::mode_holds(session, modes.at_once));
+    let holds = composer.session.as_ref().and_then(|session| words::mode_holds(session, &modes));
     let come = come_row(this, cx);
     let this = this.clone();
     let pick = move |mode: Option<Mode>, cx: &mut App| {
@@ -163,6 +181,7 @@ pub(super) fn mode_rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
             if let Some(mode) = mode {
                 this.shared.drafts().choose_mode(&id, mode);
                 this.shared.share_picks();
+                this.switching = true;
                 this.ask_modes(cx);
             }
             this.shared.save_drafts(cx);

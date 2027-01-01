@@ -197,6 +197,10 @@ fn a_model_that_left_together_with_a_mode_is_settled_too() {
     assert_eq!(drafts.chosen("s"), None);
 }
 
+fn is(now: &Mode, at_once: bool) -> Modes {
+    Modes { now: Some(now.clone()), at_once, ..Modes::default() }
+}
+
 #[test]
 fn a_chosen_mode_holds_until_the_session_is_in_it() {
     let mode = |id: &str| Mode { id: id.into(), ..Mode::default() };
@@ -235,12 +239,12 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
     assert_eq!(went.turned("s"), Some("plan"));
     look(&mut went, &[row(8, "text 8")], 3);
     assert_eq!(went.turned("s"), Some("plan"));
-    went.is_in("s", Some(&plan), false);
+    went.is_in("s", &is(&plan, false));
     assert_eq!((went.turned("s"), went.mode("s")), (None, None), "the record says it, so nobody asks again");
 
     let mut drafts = Drafts::default();
     drafts.choose_mode("s", ask.clone());
-    drafts.is_in("s", Some(&ask), false);
+    drafts.is_in("s", &is(&ask, false));
     assert_eq!(drafts.mode("s"), None, "it is in that already");
     drafts.choose_mode("s", plan.clone());
     let gone = |drafts: &Drafts, all: &[&Mode]| drafts.unusable("s", None, Some(&can(all))).is_some();
@@ -256,9 +260,9 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
     assert_eq!(leaves(&mut drafts).as_deref(), Some("plan"));
     assert_eq!(look(&mut drafts, &[], 2).as_deref(), Some("plan"));
     let mut late = drafts.clone();
-    drafts.is_in("s", Some(&ask), false);
+    drafts.is_in("s", &is(&ask, false));
     assert_eq!(look(&mut drafts, &[], 3).as_deref(), Some("plan"));
-    drafts.is_in("s", Some(&plan), false);
+    drafts.is_in("s", &is(&plan, false));
     assert_eq!(look(&mut drafts, &[], 3), None);
     assert_eq!(look(&mut late, &[], 500), None, "nothing says which it is in");
     drafts.choose_mode("s", plan.clone());
@@ -297,12 +301,12 @@ fn a_text_never_gets_more_rights_than_the_person_chose_for_it() {
     for mut drafts in [waits, runs.clone()] {
         drafts.choose_mode("s", read.clone());
         // An old answer says that the session is in it already.
-        drafts.is_in("s", Some(&read), false);
+        drafts.is_in("s", &is(&read, false));
         assert_eq!(drafts.next("s").map(|next| next.choice), None);
         assert_eq!(drafts.mode("s"), Some(read.clone()), "the next text has to bring it");
         // Nor does the answer that shows the turn before it.
         look(&mut drafts, &taken, 2);
-        drafts.is_in("s", Some(&full), false);
+        drafts.is_in("s", &is(&full, false));
         assert_eq!((drafts.turned("s"), drafts.mode("s")), (None, Some(read.clone())));
     }
     // Who takes the choice back sees what the next text gets.
@@ -316,7 +320,7 @@ fn a_text_never_gets_more_rights_than_the_person_chose_for_it() {
     let choice = Choice { mode: Some("full-access".into()), ..Choice::default() };
     look(&mut theirs, &[Followup { choice: choice.clone(), ..row(7, "go") }], 1);
     theirs.choose_mode("s", read.clone());
-    theirs.is_in("s", Some(&read), false);
+    theirs.is_in("s", &is(&read, false));
     assert_eq!((theirs.mode_then("s"), theirs.mode("s")), (Some("full-access"), Some(read.clone())));
     look(&mut theirs, &[Followup { choice, sending: true, ..row(7, "go") }], 2);
     assert_eq!(theirs.turned("s"), Some("full-access"));
@@ -325,8 +329,11 @@ fn a_text_never_gets_more_rights_than_the_person_chose_for_it() {
     at_once.choose_mode("s", full);
     sends(&mut at_once, 7, "go");
     look(&mut at_once, &taken, 1);
-    at_once.is_in("s", Some(&read), true);
+    at_once.is_in("s", &is(&read, true));
     assert_eq!(at_once.turned("s"), None);
+    at_once.choose_mode("s", read.clone());
+    at_once.is_in("s", &Modes { for_turn: true, ..is(&read, true) });
+    assert_eq!(at_once.mode("s"), Some(read), "the next message has to bring it, because it ends with the turn");
 }
 
 #[test]

@@ -20,6 +20,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose the model and the effort | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose a mode | yes | yes | yes | yes | yes | yes | yes³² | yes³² | version 2 | no¹ |
+| Another mode in the running turn | yes | no³³ | no³³ | no³³ | with checks³³ | yes | with checks³³ | with checks³³ | version 2, with checks³³ | no¹ |
 | The mode without checks | yes | yes | no⁴ | yes | yes | no⁴ | yes | yes | version 2 | no¹ |
 | Allow or deny what it asks | yes²⁹ | yes | yes | yes | yes²⁹ | yes²⁹ | yes²⁹ | yes²⁹ | yes²⁹ | no¹ |
 | Allow it for the rest of the session | yes | yes | no⁵ | yes | no⁵ | no⁵ | no⁵ | no⁵ | no⁵ | no¹ |
@@ -156,3 +157,4 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ³⁰ An effort alone keeps the model. Where a change needs a message, the control room sends both with `tell_session` or `agentmind tell`.
 - ³¹ A control room can start work within the scope the person gave it. Other sessions need permission to start without asking.
 - ³² “Default” is a mode of the agent. The first row leaves the choice to the agent.
+- ³³ Codex takes a mode only before a turn. To OpenCode and VS Code AgentMind gives it with the next message. Over the protocol most servers turn the checks off only when they start, so the mode without checks comes with the next message, and so does the way back. Claude Code takes it only at a start too, but there AgentMind answers for the person.

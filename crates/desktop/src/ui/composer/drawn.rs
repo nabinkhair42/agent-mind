@@ -310,10 +310,12 @@ impl Composer {
         } else {
             self.modes.as_ref().map(|modes| modes.all.clone()).unwrap_or_default()
         };
+        let waits = self.mode_waits().filter(|_| !now.editing);
         let can = !now.editing && !all.is_empty();
         // One that goes on keeps what it was allowed.
         let may = now.session.rights.filter(|_| now.session.is_closed()).and_then(words::may);
         let (id, name) = match (mode, may) {
+            _ if let Some((is, next)) = &waits => (Some(is.id.as_str()), format!("{}, then {}", is.name, next.name)),
             (Some(mode), _) => (Some(mode.id.as_str()), mode.name.clone()),
             (None, Some((id, name))) if !new => (Some(id), name.to_string()),
             (None, _) if can => (None, if *new { "Default mode" } else { "Mode" }.to_string()),
@@ -328,7 +330,7 @@ impl Composer {
                     Shown {
                         id,
                         name,
-                        note: self.fewer(),
+                        note: self.fewer().or_else(|| self.mode_stays().map(|notice| notice.whole)),
                         narrow: self.narrow,
                         disabled: false,
                         back: self.back(now, cx),
@@ -475,7 +477,8 @@ impl Render for Composer {
             None => words::notice(&session).filter(|_| starting.is_none()),
         };
         let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
-        let notice = unusable.or(notice);
+        // Also below a question: whoever has just chosen that nothing is asked wonders why.
+        let notice = unusable.or(notice).or_else(|| self.mode_stays().filter(|_| !editing));
         let sentence = notice.as_ref().filter(|_| waits).map(|notice| notice.whole.clone()).or(sentence);
         let trouble = {
             let drafts = self.shared.drafts();

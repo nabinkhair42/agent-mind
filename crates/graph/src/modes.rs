@@ -29,6 +29,8 @@ pub struct Modes {
     pub at_once: bool,
     /// The same, but only until the turn that runs ends: another session's message began it.
     pub for_turn: bool,
+    /// Why the running turn did not take the one that the person chose last. Else empty.
+    pub missed: String,
 }
 
 struct Row {
@@ -227,6 +229,7 @@ impl Modes {
             note: short(&self.note),
             at_once: self.at_once,
             for_turn: self.for_turn,
+            missed: short(&self.missed),
         }
     }
 }
@@ -320,6 +323,7 @@ mod tests {
             note: "Open there".into(),
             at_once: true,
             for_turn: true,
+            missed: "No".into(),
         };
         assert_eq!(
             said.from_there(str::to_string),
@@ -328,7 +332,8 @@ mod tests {
                 all: vec![mode("plan", "plan")],
                 note: "Open there".into(),
                 at_once: true,
-                for_turn: true
+                for_turn: true,
+                missed: "No".into()
             }
         );
     }

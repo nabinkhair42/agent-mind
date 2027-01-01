@@ -114,11 +114,12 @@ impl Drafts {
     }
 
     /// The session says `now`. Before its record shows what the turn began with, or while a text with another mode is on its way,
-    /// that is from before and takes no choice away. `at_once`: its program says it, and not the record.
-    pub fn is_in(&mut self, key: &str, now: Option<&Mode>, at_once: bool) {
-        let Some(now) = now else { return };
-        self.turned.retain(|of, (mode, _)| of != key || *mode != now.id && !at_once);
-        let chosen = self.modes.get(key).is_some_and(|chosen| chosen.mode.id == now.id);
+    /// that is from before and takes no choice away. Nor does a mode that holds only until the turn ends. With `at_once`
+    /// its program says it, and not the record.
+    pub fn is_in(&mut self, key: &str, modes: &Modes) {
+        let Some(now) = &modes.now else { return };
+        self.turned.retain(|of, (mode, _)| of != key || *mode != now.id && !modes.at_once);
+        let chosen = !modes.for_turn && self.modes.get(key).is_some_and(|chosen| chosen.mode.id == now.id);
         if chosen && self.mode_then(key).is_none_or(|then| then == now.id) {
             self.drop_mode(key);
         }

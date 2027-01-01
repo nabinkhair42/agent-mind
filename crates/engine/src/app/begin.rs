@@ -9,6 +9,10 @@ use agentmind::store::{Store, held};
 use agentmind::team::from_computer;
 use agentmind_messaging::{self as messaging, facts::FIRST};
 use agentmind_sync::{self as sync, Delivery, How, Near};
+use std::time::{Duration, Instant};
+
+/// How long another device may take to hear what was chosen here.
+const HEARS: Duration = Duration::from_secs(3);
 
 /// Two agents at once would change the same files.
 pub const STILL_WORKS: &str = "This session still works in the folder. Stop it, or wait until it is done.";
@@ -96,13 +100,18 @@ impl App {
         lacks(&self.team.one(computer)?, agent)
     }
 
-    /// Can take ten seconds.
+    /// Can take half a minute.
     pub fn session_modes(&self, session: &str) -> Reply<Modes> {
         if let Some((computer, there)) = self.elsewhere(session)? {
+            // Else it answers for the mode from before the last choice here.
+            let began = Instant::now();
+            while self.choices.tells(&computer, &there) && began.elapsed() < HEARS {
+                std::thread::sleep(Duration::from_millis(50));
+            }
             let modes = self.team.ask(&computer, async |team| team.session_modes(&computer, &there).await)?;
             return Ok(their_modes(modes));
         }
-        crate::team::session_modes(&self.folders, bare(session))
+        self.choices.modes(&self.folders, bare(session))
     }
 
     /// The error says why it keeps its own. Can take ten seconds.

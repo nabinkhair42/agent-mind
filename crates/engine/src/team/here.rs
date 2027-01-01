@@ -250,7 +250,7 @@ impl Handler for Here {
     }
 
     fn session_modes(&self, session: &str) -> Reply<Modes> {
-        session_modes(&self.folders, session)
+        self.choices.modes(&self.folders, session)
     }
 
     fn choose(&self, session: &str, pick: Pick, on: bool, ago: u64, sender: &Peer) -> Reply<i64> {

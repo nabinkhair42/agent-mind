@@ -2,14 +2,18 @@
 //! The others tell it, and hear from it what is chosen (ADR 0031).
 
 use crate::agents::Folders;
+use crate::app::Reply;
 use crate::graph::{Agent, Session};
 use agentmind::models::{Choice, Pick, is_id, is_surely, is_used};
 use agentmind::modes::{Modes, known};
+use agentmind::secrets::clean;
 use agentmind::store::{Store, held};
 use agentmind_messaging as messaging;
 use agentmind_sync::{self as sync, Error, Near};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 
@@ -83,6 +87,10 @@ pub(crate) struct Choices {
     all: Mutex<All>,
     /// Held while a session is given a choice, so that the last one counts.
     turning: Mutex<()>,
+    /// By session: who gives it the last choice.
+    turns: Mutex<HashMap<String, JoinHandle<()>>>,
+    /// By session: why its running turn did not take the mode that was chosen last.
+    missed: Mutex<HashMap<String, String>>,
     pub news: Notify,
 }
 
@@ -164,12 +172,26 @@ impl Choices {
         let at = self.choose(session, pick.clone(), on, ago, from);
         let clicked = Instant::now().checked_sub(Duration::from_millis(ago));
         if on || turned {
-            let (choices, folders, session) = (self.clone(), folders.clone(), session.to_string());
-            std::thread::spawn(move || {
-                choices.turn(&session, &pick, on, |pick| turn_to(&folders, &session, pick, clicked))
-            });
+            let (choices, folders, id) = (self.clone(), folders.clone(), session.to_string());
+            let turns =
+                std::thread::spawn(move || choices.turn(&id, &pick, on, |pick| turn_to(&folders, &id, pick, clicked)));
+            held(&self.turns).insert(session.into(), turns);
         }
         at
+    }
+
+    /// As they are after what was chosen here last. Can take half a minute.
+    pub fn modes(&self, folders: &Folders, session: &str) -> Reply<Modes> {
+        let turns = held(&self.turns).remove(session);
+        drop(turns.map(JoinHandle::join));
+        let missed = held(&self.missed).get(session).cloned().unwrap_or_default();
+        Ok(Modes { missed, ..crate::team::session_modes(folders, session)? })
+    }
+
+    /// Whether that device has still to hear what was chosen here.
+    pub fn tells(&self, computer: &str, session: &str) -> bool {
+        let all = held(&self.all);
+        all.there.iter().any(|one| one.computer == computer && one.session == session && one.told.is_none())
     }
 
     /// `turn_to` gets None for the model that the session had before.
@@ -191,6 +213,13 @@ impl Choices {
             // It was taken back meanwhile.
             if chosen().is_none() {
                 done = turn_to(None);
+            }
+        }
+        if let Pick::Mode(_) = pick {
+            let mut missed = held(&self.missed);
+            match &done {
+                Ok(_) => drop(missed.remove(session)),
+                Err(e) => drop(missed.insert(session.into(), clean(&e.to_string()))),
             }
         }
         match (done, pick) {
@@ -284,6 +313,8 @@ impl Choices {
 
     /// Takes a choice away once the session's record shows it, or nothing after all that was sent with it.
     pub fn settle(&self, sessions: &[Session]) {
+        let works = |id: &String| sessions.iter().any(|one| one.works() && one.id == format!("session:{id}"));
+        held(&self.missed).retain(|id, _| works(id));
         let mut all = held(&self.all);
         let before = all.here.len();
         all.here.retain_mut(|one| {
@@ -348,6 +379,7 @@ fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::State;
 
     #[test]
     fn what_was_taken_back_stays_so_after_a_restart() {
@@ -390,6 +422,21 @@ mod tests {
         };
         assert_eq!([turned(mode("acceptEdits")), turned(mode("plan"))], [false, true]);
         assert!(held(&choices.all).here.is_empty(), "nothing waits for the next message");
+    }
+
+    #[test]
+    fn a_mode_that_the_turn_has_for_itself_or_not_at_all_waits_for_the_next_message() {
+        let choices = Choices::default();
+        let missed = || held(&choices.missed).get("a").cloned();
+        let works = |state| Session { id: "session:a".into(), state, ..Session::default() };
+        choices.choose("a", mode("plan"), true, 0, None);
+        choices.turn("a", &mode("plan"), true, |_| Ok(false));
+        assert_eq!((held(&choices.all).here.len(), missed()), (1, None));
+        choices.turn("a", &mode("plan"), true, |_| Err("made up".into()));
+        choices.settle(&[works(State::Working)]);
+        assert_eq!((held(&choices.all).here.len(), missed().as_deref()), (1, Some("made up")));
+        choices.settle(&[works(State::Ready)]);
+        assert_eq!((held(&choices.all).here.len(), missed()), (1, None), "that was about the turn");
     }
 
     #[test]
