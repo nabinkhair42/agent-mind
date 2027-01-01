@@ -3,7 +3,7 @@
 
 use crate::app::{Login, Mode, mode_for};
 use crate::drafts::Another;
-use crate::graph::{Agent, Session};
+use crate::graph::{Agent, Session, State};
 use crate::task::Picked;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -82,6 +82,14 @@ pub fn begun(session: &Session, another: &Another, login: Option<Login>) -> Sess
     };
     let account = if there { session.account.clone().or(login) } else { login };
     Session { agent: Some(another.agent), account, model, effort, ..session.clone() }
+}
+
+/// Such a page while the other one starts. It takes what the person writes next, which waits for the turn that begins, and nothing
+/// that stands in the way of the one before matters to it.
+pub fn starting(page: Session) -> Session {
+    let (blocked, coming, attach, paused) = (None, None, None, None);
+    let (closed, joins, stops) = (false, false, true);
+    Session { state: State::Working, closed, blocked, coming, attach, paused, joins, stops, ..page }
 }
 
 /// Whether an agent certainly cannot start for this reason: it is not there, nobody is signed in to it, or its device is

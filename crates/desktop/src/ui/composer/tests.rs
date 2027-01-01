@@ -751,17 +751,25 @@ fn from_the_choice_on_the_box_is_that_of_the_next_agent_and_nothing_changes_its_
         composer.shared.drafts().leave_to("session:a", goes, "Go on".into(), Vec::new(), now());
     });
     assert_eq!(shows(cx), before, "while it starts");
+    let says = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |composer, _| words::sending(&composer.seen().unwrap()).unwrap().unwrap())
+    };
+    let send =
+        |cx: &mut VisualTestContext| cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string());
+    let waits = (says(cx), send(cx));
+    assert_eq!(waits, ("Claude works. Your follow-up waits until it is done.".into(), "Stop the agent".into()));
     assert_eq!(composer.read_with(cx, |composer, _| composer.seen().unwrap().agent), Some(Agent::Claude));
     let menus = cx.update(|_, cx| [choice::model_rows(&composer, cx), choice::mode_rows(&composer, cx)]);
     assert!(menus.iter().all(|rows| matches!(rows.as_slice(), [crate::ui::popup::Row::Line(_)])));
 
     composer.update_in(cx, |composer, window, cx| {
         composer.shared.drafts().move_to("session:a", "session:b");
-        let new =
-            Session { id: "session:b".into(), agent: Some(Agent::Claude), state: State::Ready, model: None, ..session };
+        let (agent, state) = (Some(Agent::Claude), State::Working);
+        let new = Session { id: "session:b".into(), agent, state, stops: true, model: None, ..session };
         composer.show(Arc::new(new), window, cx);
     });
     assert_eq!(shows(cx), before, "until its own session says something");
+    assert_eq!((says(cx), send(cx)), waits);
     let _ = std::fs::remove_dir_all(data);
 }
 

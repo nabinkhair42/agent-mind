@@ -109,6 +109,11 @@ impl EventEmitter<OpenSession> for SessionView {}
 impl EventEmitter<Go> for SessionView {}
 impl EventEmitter<OpenWish> for SessionView {}
 
+/// A message left the box, or one came back: what the lists say of its session can be another now.
+pub struct Sends;
+
+impl EventEmitter<Sends> for SessionView {}
+
 pub struct CloseTab;
 
 impl EventEmitter<CloseTab> for SessionView {}
@@ -145,10 +150,14 @@ impl SessionView {
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, did: &Did, window, cx| match did {
                 Did::Left => {
+                    cx.emit(Sends);
                     this.follow(cx);
                     this.transcript.update(cx, |t, cx| t.show_end(cx));
                 }
-                Did::Sent => this.read(window, cx),
+                Did::Sent => {
+                    cx.emit(Sends);
+                    this.read(window, cx)
+                }
                 Did::Read => this.follow(cx),
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),

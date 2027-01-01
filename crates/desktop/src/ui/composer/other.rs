@@ -106,7 +106,8 @@ impl Composer {
         let Some(another) = self.begun() else { return Some(session.clone()) };
         let mut all = self.shared.backend.accounts_for(&session.id, another.agent).into_iter();
         let login = all.find(|login| login.id == another.account);
-        Some(Arc::new(receiver::begun(session, &another, login)))
+        let page = receiver::begun(session, &another, login);
+        Some(Arc::new(if self.starting().is_some() { receiver::starting(page) } else { page }))
     }
 
     /// Who gets the next message. Every part that speaks of it asks here.
@@ -335,6 +336,8 @@ pub fn go_on(
                     _ => page.refill(window, cx),
                 }
             }
+            // Its turn is named a moment after it began.
+            page.look_for_turn(cx);
             cx.emit(Did::Sent);
             cx.notify();
         });

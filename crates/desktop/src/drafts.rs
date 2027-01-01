@@ -13,8 +13,8 @@ use crate::pictures::{cleaned, noted, split};
 use agentmind_engine::{Folders, attached};
 pub use before::before;
 use choices::{Chosen, ChosenMode};
-use sent::Sent;
 pub use sent::{Another, Known, LONGER, Look, Next, PATIENCE, Pending, shown};
+use sent::{Sent, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -130,6 +130,9 @@ pub struct Drafts {
     /// By session: who began it from this window, in place of another agent.
     #[serde(skip)]
     came: BTreeMap<String, Another>,
+    /// By session: a turn that somebody else begins from this window.
+    #[serde(skip)]
+    turns: BTreeMap<String, Turn>,
     /// By session: what was chosen here, or taken back (false), and the engine does not know yet.
     #[serde(skip)]
     pub picks: Vec<(String, Pick, bool)>,
@@ -242,6 +245,8 @@ impl Drafts {
             self.chosen.remove(id);
             self.modes.remove(id);
             self.turned.remove(id);
+            self.turns.remove(id);
+            self.came.remove(id);
             self.others.remove(id);
             self.edits.remove(id);
             self.sent.remove(id);

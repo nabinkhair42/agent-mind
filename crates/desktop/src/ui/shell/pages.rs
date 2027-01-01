@@ -1,7 +1,7 @@
 use super::{Page, Shell};
 use crate::ui::parts::{Toast, Tone};
 use crate::ui::session_menu::Asked;
-use crate::ui::session_view::{CloseTab, SessionView};
+use crate::ui::session_view::{CloseTab, Sends, SessionView};
 use crate::ui::settings::{Removed, Settings};
 use crate::ui::sidebar::Go;
 use crate::ui::update_window::UpdateWindow;
@@ -113,6 +113,7 @@ impl Shell {
         })
         .detach();
         cx.subscribe_in(&view, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)).detach();
+        cx.subscribe_in(&view, window, |this, _, _: &Sends, window, cx| this.show_turns(window, cx)).detach();
         cx.subscribe_in(&view, window, |this, _, _: &CloseTab, window, cx| this.close_tab(window, cx)).detach();
         if self.tabs.len() == TABS {
             self.tabs.remove(0);

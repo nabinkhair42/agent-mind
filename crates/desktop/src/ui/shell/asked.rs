@@ -247,8 +247,11 @@ impl Shell {
         Toast::new(key.clone(), Tone::Busy, format!("Starting with {}", login.name)).show(window, cx);
         let page = page.map_or_else(WeakEntity::new_invalid, |page| page.downgrade());
         let going = go_on(&self.shared, session.clone(), another, (words, Vec::new()), page, window, cx);
-        cx.spawn_in(window, async move |_, cx| {
-            let toast = match going.await {
+        self.show_turns(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let went = going.await;
+            let _ = this.update_in(cx, |this, window, cx| this.show_turns(window, cx));
+            let toast = match went {
                 Ok(()) => Toast::new(key, Tone::Good, format!("{} goes on with it", login.name)),
                 Err(why) => Toast::new(key, Tone::Bad, format!("{} did not start", login.name)).about(why),
             };

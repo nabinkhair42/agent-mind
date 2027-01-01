@@ -362,7 +362,7 @@ impl Composer {
         let (editing, open, empty) = (*editing, *open, *empty);
         let turn = match self.nameless {
             None => Turn::Named,
-            Some(since) if since.elapsed() < NAMES => Turn::Open,
+            Some(since) if since.elapsed() < NAMES || self.shared.drafts().begins(&session.id) => Turn::Open,
             Some(_) => Turn::Nameless,
         };
         let stop = keeper::can(session, turn).stop;
@@ -418,7 +418,8 @@ impl Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(session) = self.session.clone() else { return div().into_any_element() };
+        // From Enter on that of the next agent, also while it starts.
+        let Some(session) = self.seen() else { return div().into_any_element() };
         let Some(receiver) = self.receiver() else { return div().into_any_element() };
         // The mode says what the session may do, also when the person has just chosen another.
         let session = if receiver.mode.is_some() && session.rights.is_some() {
@@ -437,7 +438,7 @@ impl Render for Composer {
         };
         let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
-            _ if other.is_some() || starting.is_some() => (None, true),
+            _ if other.is_some() => (None, true),
             _ => match words::sending(&session) {
                 Ok(hint) => {
                     let joins = self.shared.layout.get().enter_joins.then(|| words::joins_now(&session)).flatten();

@@ -924,6 +924,7 @@ fn the_time_of_a_turn_counts_from_enter_however_long_its_agent_took_to_start(cx:
         })
     };
     view.update(cx, |view, cx| view.follow(vec![sent], (None, None), cx));
+    assert_eq!(counts(Some(at - 90_000), cx), Some(at), "not since the message before");
     assert_eq!(counts(None, cx), Some(at));
     assert_eq!(counts(Some(at + 39), cx), Some(at), "its own record begins when the agent is there");
     assert_eq!(counts(Some(at + 2), cx), Some(at), "its stream says another time");

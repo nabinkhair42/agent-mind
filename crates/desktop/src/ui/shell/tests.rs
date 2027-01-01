@@ -1174,3 +1174,46 @@ fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &
     go(Go::Session("session:e".into()), &shell, cx);
     assert_eq!(seen(cx), starting, "the message, Working and the box stand still");
 }
+
+#[gpui_kit::test]
+fn a_session_works_from_enter_on_until_the_turn_of_that_message_ends(cx: &mut TestAppContext) {
+    let (shell, cx) = window("turns", 800., cx);
+    let account = || Another { agent: Agent::Claude, picked: Picked::default(), account: Some("b".into()), mode: None };
+    let leave = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let id = shell.shared.drafts().leave_to("session:a", account(), "Go on".into(), Vec::new(), now());
+            shell.show_turns(window, cx);
+            id
+        })
+    };
+    // What all lists say, and whether it has the dot.
+    let says = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| {
+            let state = shell.shared.sessions.borrow().iter().find(|s| s.id == "session:a").unwrap().state;
+            (state, shell.shared.kept().unread.contains("session:a"))
+        })
+    };
+    let engine = |state: State, cx: &mut VisualTestContext| {
+        told(&[at("a", 0, state)], &shell, cx);
+        says(cx)
+    };
+    assert_eq!(engine(State::Closed, cx), (State::Closed, false));
+    leave(cx);
+    assert_eq!(says(cx), (State::Working, false), "at once");
+    for state in [State::Closed, State::Starting, State::Ready] {
+        assert_eq!(engine(state, cx), (State::Working, false), "{state:?}");
+    }
+    shell.update(cx, |shell, _| shell.shared.drafts().move_to("session:a", "session:a"));
+    assert_eq!(engine(State::Ready, cx), (State::Working, false), "open, and its turn has not begun");
+    assert!(shell.read_with(cx, |shell, _| shell.shared.drafts().begins("session:a")));
+    assert_eq!(engine(State::Working, cx), (State::Working, false));
+    assert!(shell.read_with(cx, |shell, _| !shell.shared.drafts().begins("session:a")));
+    assert_eq!(engine(State::Ready, cx), (State::Ready, true), "done, out of sight");
+
+    let id = leave(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.shared.drafts().did_not_start("session:a", id, "No.".into());
+        shell.show_turns(window, cx);
+    });
+    assert_eq!(says(cx).0, State::Ready, "as before, when it did not start");
+}

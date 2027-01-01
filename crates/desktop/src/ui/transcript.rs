@@ -329,7 +329,8 @@ impl Transcript {
             self.entered = None;
             return None;
         }
-        let its = entered.began || picture.since.is_none_or(|since| (0..LONGEST).contains(&(since - entered.at)));
+        // Nothing ran at Enter. Until the record has the message, the engine says the time of the one before.
+        let its = entered.began || picture.since.is_none_or(|since| since - entered.at < LONGEST);
         if picture.line.is_none() || !its {
             return None;
         }
