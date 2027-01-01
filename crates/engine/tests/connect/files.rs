@@ -184,6 +184,12 @@ pub fn files_change(root: &Path) {
     assert_eq!(ana.app.move_file(&there, "docs/deep/guide.md", "docs/guide.md"), Ok(()));
     assert!(shop.join("docs/guide.md").is_file() && !shop.join("docs/deep/guide.md").exists());
 
+    assert_eq!(ana.app.copies_files(&there), Ok(()));
+    assert_eq!(ana.app.copy_file(&there, "docs/guide.md", "docs").as_deref(), Ok("docs/guide copy.md"));
+    assert_eq!(ana.app.copy_file(&there, "docs", "").as_deref(), Ok("docs copy"));
+    assert!(shop.join("docs copy/guide copy.md").is_file());
+    fs::remove_file(shop.join("docs/guide copy.md")).unwrap();
+
     let open = ana.app.edit_file(&there, "cart.rs").unwrap();
     assert_eq!(open.text, "let total = 1;\n");
     let saved = ana.app.save_file(&there, "cart.rs", "let total = 2;\n", open.stamp).unwrap();
@@ -215,6 +221,8 @@ pub fn files_change(root: &Path) {
         assert!(ana.app.trash_file(&there, not).is_err(), "{not}");
         assert!(ana.app.count_files(&there, not).is_err(), "{not}");
         assert!(ana.app.move_file(&there, "cart.rs", not).is_err(), "{not}");
+        assert!(ana.app.copy_file(&there, not, "docs").is_err(), "{not}");
+        assert!(ana.app.copy_file(&there, "cart.rs", not).is_err(), "{not}");
     }
     assert_eq!(fs::read_to_string(root.join("outside.rs")).unwrap(), "made up");
     assert_eq!(fs::read_to_string(shop.join(".git/HEAD")).unwrap(), "made up");

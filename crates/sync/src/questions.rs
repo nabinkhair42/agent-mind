@@ -296,6 +296,13 @@ pub(crate) enum Ask {
         from: String,
         to: String,
     },
+    /// Only for a computer that `copies_files`.
+    CopyFile {
+        session: String,
+        from: String,
+        /// The folder it goes into, empty for that of the session.
+        into: String,
+    },
     TrashFile {
         session: String,
         path: String,
@@ -540,6 +547,7 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
         | Ask::CountFiles { session, path }
         | Ask::EditFile { session, path } => fits(&[session]) && fits(&[path]),
         Ask::MoveFile { session, from, to } => fits(&[session]) && fits(&[from, to]),
+        Ask::CopyFile { session, from, into } => fits(&[session]) && fits(&[from, into]),
         Ask::SaveFile { session, path, text, .. } => {
             if text.len() as u64 > LARGEST_EDIT_THERE {
                 return Err("A file to edit on another device can have 256 KB at most.".into());
@@ -584,6 +592,8 @@ fn patience(ask: &Ask) -> Duration {
         Ask::Question { .. } | Ask::Lead { .. } | Ask::Suggested { .. } | Ask::Do { .. } | Ask::Begin { .. } => {
             ANSWER_WAIT
         }
+        // A gigabyte on a slow disk.
+        Ask::CopyFile { .. } => ASIDE_WAIT,
         _ => MESSAGE_WAIT,
     }
 }

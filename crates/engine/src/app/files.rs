@@ -82,7 +82,7 @@ impl App {
     }
 
     /// Never over anything. The folders on the way are made. Only after a click or a key of the person (ADR 0053), like
-    /// the five below it.
+    /// those below it.
     pub fn make_file(&self, session: &str, path: &str) -> Reply<()> {
         match self.writing(session)? {
             Ok(folder) => change::make_file(&folder, path),
@@ -102,6 +102,16 @@ impl App {
         match self.writing(session)? {
             Ok(folder) => change::move_file(&folder, from, to),
             Err(at) => self.team.ask(&at.0, async |team| team.move_file(&at.0, &at.1, from, to).await),
+        }
+    }
+
+    /// Into the folder `into`, empty for that of the session, under the first name that is free: `name copy.ext`, then
+    /// `name copy 2.ext`. Whole or not at all, and a folder with what is in it. Gives the path of the copy.
+    pub fn copy_file(&self, session: &str, from: &str, into: &str) -> Reply<String> {
+        self.copies_files(session)?;
+        match self.writing(session)? {
+            Ok(folder) => change::copy_file(&folder, from, into),
+            Err(at) => self.team.ask(&at.0, async |team| team.copy_file(&at.0, &at.1, from, into).await),
         }
     }
 
@@ -157,6 +167,14 @@ impl App {
         match self.elsewhere(session)? {
             Some((computer, _)) => self.device_writes(&computer),
             None => Ok(()),
+        }
+    }
+
+    /// The same for copying, which came later.
+    pub fn copies_files(&self, session: &str) -> Reply<()> {
+        match self.elsewhere(session)?.and_then(|(computer, _)| self.team.one(&computer)) {
+            Some(near) if near.link.online() && !near.live.copies_files => Err(cannot(&near.peer.name)),
+            _ => Ok(()),
         }
     }
 

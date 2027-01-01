@@ -193,3 +193,82 @@ fn a_save_leaves_no_file_beside_the_one_it_wrote() {
         .collect();
     assert_eq!(left, Vec::<String>::new());
 }
+
+#[test]
+fn a_copy_takes_the_first_free_name_and_never_goes_over_anything() {
+    let folder = made_up("copy");
+    std::fs::write(folder.join("a.tar.gz"), "one").expect("it can be written");
+    std::fs::write(folder.join(".env"), "KEY=made-up").expect("it can be written");
+    make_folder(&folder, "docs").expect("it can be made");
+    let copy = |from: &str, into: &str| copy_file(&folder, from, into);
+    assert_eq!(copy("a.tar.gz", "docs").as_deref(), Ok("docs/a.tar.gz"), "the same name where it is free");
+    assert_eq!(copy("a.tar.gz", "").as_deref(), Ok("a.tar copy.gz"));
+    assert_eq!(copy("a.tar.gz", "").as_deref(), Ok("a.tar copy 2.gz"));
+    assert_eq!(copy("a.tar copy.gz", "").as_deref(), Ok("a.tar copy 3.gz"), "a copy of a copy counts on");
+    assert_eq!(copy(".env", "").as_deref(), Ok(".env copy"));
+    assert_eq!(read(&folder.join("a.tar copy 3.gz")), "one");
+    assert_eq!(read(&folder.join("docs/a.tar.gz")), "one");
+    assert_eq!(copy("gone.rs", ""), Err(NOTHING.into()));
+    assert_eq!(copy("a.tar.gz", "gone"), Err(NOTHING.into()));
+    for not in ["../other", "/etc", ".git", ".GIT"] {
+        assert!(copy("a.tar.gz", not).is_err() && copy(not, "docs").is_err(), "{not}");
+    }
+}
+
+#[test]
+fn a_folder_is_copied_whole_or_not_at_all() {
+    let folder = made_up("copy-folder");
+    make_file(&folder, "src/ui/a.rs").expect("it can be made");
+    make_folder(&folder, "src/v1.2").expect("it can be made");
+    let copy = |from: &str, into: &str| copy_file(&folder, from, into);
+    assert_eq!(copy("src", "").as_deref(), Ok("src copy"));
+    assert!(folder.join("src copy/ui/a.rs").is_file() && folder.join("src copy/v1.2").is_dir());
+    assert_eq!(copy("src/v1.2", "src").as_deref(), Ok("src/v1.2 copy"), "a folder has no ending");
+    assert_eq!(copy("src", "src/ui"), Err(INTO_ITSELF.into()));
+    assert_eq!(copy("src", "src"), Err(INTO_ITSELF.into()));
+    // A repository in it, and then more than goes.
+    std::fs::create_dir_all(folder.join("src/sub/.git")).expect("it can be made");
+    assert_eq!(copy("src", ""), Err(GIT_IN_IT.into()));
+    for nr in 0..=MOST_COPIED {
+        make_file(&folder, &format!("many/{nr}.rs")).expect("it can be made");
+    }
+    assert_eq!(copy("many", ""), Err(TOO_MUCH.into()));
+    let large = std::fs::File::create(folder.join("large.bin")).expect("it can be made");
+    large.set_len(LARGEST_COPY + 1).expect("only its length is that large");
+    assert_eq!(copy("large.bin", ""), Err(TOO_MUCH.into()));
+    let mut left: Vec<String> = std::fs::read_dir(&folder)
+        .expect("it is there")
+        .filter_map(|at| Some(at.ok()?.file_name().to_string_lossy().into_owned()))
+        .collect();
+    left.sort_unstable();
+    assert_eq!(left, [".git", "large.bin", "many", "src", "src copy"], "nothing of a copy that failed is left");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_copied_only_where_it_stays_below_the_folder() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let folder = made_up("copy-links");
+    let other = folder.parent().expect("it has one").join("other.rs");
+    std::fs::write(&other, "not for a copy").expect("it can be written");
+    make_file(&folder, "src/cart.rs").expect("it can be made");
+    std::fs::write(folder.join("src/cart.rs"), "mine").expect("it can be written");
+    std::fs::set_permissions(folder.join("src"), std::fs::Permissions::from_mode(0o700)).expect("it can be set");
+    symlink("cart.rs", folder.join("src/link.rs")).expect("a link can be made");
+    let copy = |from: &str, into: &str| copy_file(&folder, from, into);
+    assert_eq!(copy("src", "").as_deref(), Ok("src copy"));
+    let link = folder.join("src copy/link.rs");
+    assert!(link.is_symlink() && link.canonicalize().expect("it leads there").ends_with("src copy/cart.rs"));
+    let rights = folder.join("src copy").metadata().expect("it is there").permissions().mode();
+    assert_eq!(rights & 0o777, 0o700, "nobody reads more in the copy");
+    // A link that the person copies alone gives the file it leads to.
+    assert_eq!(copy("src/link.rs", "").as_deref(), Ok("link.rs"));
+    assert!(!folder.join("link.rs").is_symlink() && read(&folder.join("link.rs")) == "mine");
+    for leads in ["../../other.rs", "../.git/HEAD", "gone.rs"] {
+        let _ = std::fs::remove_file(folder.join("src/out.rs"));
+        symlink(leads, folder.join("src/out.rs")).expect("a link can be made");
+        assert_eq!(copy("src", ""), Err(LINK_OUT.into()), "{leads}");
+    }
+    assert!(copy("src/out.rs", "").is_err() && !folder.join("src copy 2").exists());
+}

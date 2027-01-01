@@ -116,6 +116,9 @@ pub struct Live {
     /// (ADR 0053). An older AgentMind would only hang up when it is asked.
     #[serde(default)]
     pub changes_files: bool,
+    /// It also copies one, which came later.
+    #[serde(default)]
+    pub copies_files: bool,
     #[serde(default)]
     pub answers: bool,
     /// What a person asks beside a session can have pictures and files, as `takes_files` for a message.
@@ -474,6 +477,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Rename and move, files and folders. Never over anything, except a change of upper and lower case alone.
     fn move_file(&self, _session: &str, _from: &str, _to: &str) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Under the first name that is free in the folder `into`. Gives the path of the copy.
+    fn copy_file(&self, _session: &str, _from: &str, _into: &str) -> Result<String, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// Into the trash of this system, never deleted for good. Gives what this system calls that place.

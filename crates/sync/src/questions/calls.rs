@@ -302,7 +302,7 @@ impl Team {
         self.ask(computer, &Ask::FindFile { session: session.into(), from: from.into(), path: path.into() }).await
     }
 
-    /// The device with the session writes, after its own `check` and its own border (ADR 0045), as in the five below.
+    /// The device with the session writes, after its own `check` and its own border (ADR 0045), as in those below.
     pub async fn make_file(&self, computer: &str, session: &str, path: &str) -> Res<()> {
         let ask = Ask::MakeFile { session: session.into(), path: path.into(), folder: false };
         self.ask(computer, &ask).await
@@ -315,6 +315,11 @@ impl Team {
 
     pub async fn move_file(&self, computer: &str, session: &str, from: &str, to: &str) -> Res<()> {
         let ask = Ask::MoveFile { session: session.into(), from: from.into(), to: to.into() };
+        self.ask(computer, &ask).await
+    }
+
+    pub async fn copy_file(&self, computer: &str, session: &str, from: &str, into: &str) -> Res<String> {
+        let ask = Ask::CopyFile { session: session.into(), from: from.into(), into: into.into() };
         self.ask(computer, &ask).await
     }
 

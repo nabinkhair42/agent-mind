@@ -7,6 +7,7 @@ pub use agentmind_sync::{Counted, Edit, LARGEST_EDIT_THERE, MOST_COUNTED, Saved,
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const OUTSIDE: &str = "This is outside of the folder of this session.";
 pub const GIT: &str = "This is git's own folder.";
@@ -101,6 +102,144 @@ pub fn move_file(folder: &Path, from: &str, to: &str) -> Result<(), String> {
 fn only_case(from: &Path, to: &Path) -> bool {
     let named = |at: &Path| Some(at.file_name()?.to_string_lossy().to_lowercase());
     from.parent() == to.parent() && from.file_name() != to.file_name() && named(from) == named(to)
+}
+
+/// A copy whole or not at all goes up to here, so that no click fills the disk.
+pub const MOST_COPIED: usize = 10_000;
+pub const LARGEST_COPY: u64 = 1 << 30;
+pub const TOO_MUCH: &str = "A copy can have 10,000 files and 1 GB at most.";
+pub const GIT_IN_IT: &str = "Git's own folder is in it, and that is never copied.";
+pub const LINK_OUT: &str = "A link in it leads nowhere or out of the folder of this session.";
+pub const ODD: &str = "There is something in it that is no file and no folder.";
+
+/// Copies a file or a folder into the folder `into`, empty for that of the session, under the first name that is free.
+/// Gives the path of the copy. It is made under a name of its own and then renamed, so nobody finds half of it.
+pub fn copy_file(folder: &Path, from: &str, into: &str) -> Result<String, String> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let named = place(folder, from)?;
+    let name = named.file_name().and_then(OsStr::to_str).ok_or(CANNOT)?;
+    // Where it is a link, what it leads to is copied: `place` saw that this lies below the folder.
+    let real = named.canonicalize().map_err(why)?;
+    let within = if into.is_empty() { folder.to_path_buf() } else { place(folder, into)? };
+    let within = within.canonicalize().map_err(why)?;
+    let is_folder = real.is_dir();
+    if is_folder && within.starts_with(&real) {
+        return Err(INTO_ITSELF.into());
+    }
+    let all = all_in(&real)?;
+    let nr = NEXT.fetch_add(1, Ordering::Relaxed);
+    let beside = within.join(format!(".{name}.agentmind-{}-{nr}", std::process::id()));
+    let copy = || {
+        put(&real, &beside, &all)?;
+        links_stay(folder, &beside, &all)?;
+        for name in names(name, is_folder) {
+            let to = if into.is_empty() { name } else { format!("{into}/{name}") };
+            let at = place(folder, &to)?;
+            if at.symlink_metadata().is_err() {
+                return std::fs::rename(&beside, &at).map(|()| to).map_err(why);
+            }
+        }
+        Err(OVER.into())
+    };
+    copy().inspect_err(|_| {
+        let _ = if is_folder { std::fs::remove_dir_all(&beside) } else { std::fs::remove_file(&beside) };
+    })
+}
+
+/// The name itself, then `name copy.ext`, `name copy 2.ext` and so on. A copy of a copy counts on.
+fn names(name: &str, is_folder: bool) -> impl Iterator<Item = String> {
+    let (stem, end) = match name.rsplit_once('.') {
+        Some((stem, end)) if !is_folder && !stem.is_empty() => (stem, format!(".{end}")),
+        _ => (name, String::new()),
+    };
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
+    let bare = stem.rsplit_once(' ').filter(|(_, last)| number(last)).map_or(stem, |(before, _)| before);
+    let bare = bare.strip_suffix(" copy").filter(|bare| !bare.is_empty()).unwrap_or(stem).to_string();
+    let first = [name.to_string(), format!("{bare} copy{end}")];
+    first.into_iter().chain((2_u32..).map(move |nr| format!("{bare} copy {nr}{end}")))
+}
+
+type Within = Vec<(PathBuf, std::fs::FileType)>;
+
+/// All that a copy needs, below `real` and with itself first, each folder before what is in it. Nothing is written before
+/// this is known.
+fn all_in(real: &Path) -> Result<Within, String> {
+    let (mut all, mut todo) = (Vec::new(), vec![PathBuf::new()]);
+    let (mut files, mut size) = (0, 0);
+    while let Some(inner) = todo.pop() {
+        let about = at(real, &inner).symlink_metadata().map_err(why)?;
+        let kind = about.file_type();
+        if kind.is_dir() {
+            for entry in std::fs::read_dir(at(real, &inner)).map_err(why)? {
+                let name = entry.map_err(why)?.file_name();
+                if is_git(&name) {
+                    return Err(GIT_IN_IT.into());
+                }
+                todo.push(inner.join(name));
+                // Also where there are only folders.
+                if all.len() + todo.len() > MOST_COPIED * 2 {
+                    return Err(TOO_MUCH.into());
+                }
+            }
+        } else if kind.is_file() || kind.is_symlink() {
+            files += 1;
+            size += if kind.is_file() { about.len() } else { 0 };
+        } else {
+            return Err(ODD.into());
+        }
+        if files > MOST_COPIED || size > LARGEST_COPY {
+            return Err(TOO_MUCH.into());
+        }
+        all.push((inner, kind));
+    }
+    Ok(all)
+}
+
+/// A path that is joined with nothing would end with a separator, which no file has.
+fn at(top: &Path, inner: &Path) -> PathBuf {
+    if inner.as_os_str().is_empty() { top.into() } else { top.join(inner) }
+}
+
+fn put(from: &Path, to: &Path, all: &Within) -> Result<(), String> {
+    for (inner, kind) in all {
+        let (from, to) = (at(from, inner), at(to, inner));
+        let done = match kind {
+            kind if kind.is_dir() => std::fs::create_dir(&to),
+            kind if kind.is_symlink() => link(&from, &to),
+            _ => std::fs::copy(&from, &to).map(drop),
+        };
+        done.map_err(why)?;
+    }
+    // The rights of a folder come last, because nothing could go into one that nobody may write.
+    for (inner, _) in all.iter().rev().filter(|(_, kind)| kind.is_dir()) {
+        let rights = at(from, inner).metadata().map_err(why)?.permissions();
+        std::fs::set_permissions(at(to, inner), rights).map_err(why)?;
+    }
+    Ok(())
+}
+
+/// The same words, which can lead elsewhere from the new place, so `links_stay` looks at each once all of it is there.
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    let leads = std::fs::read_link(from)?;
+    #[cfg(windows)]
+    return if from.is_dir() {
+        std::os::windows::fs::symlink_dir(leads, to)
+    } else {
+        std::os::windows::fs::symlink_file(leads, to)
+    };
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(leads, to)
+}
+
+fn links_stay(folder: &Path, to: &Path, all: &Within) -> Result<(), String> {
+    let root = folder.canonicalize().map_err(why)?;
+    let stays = |link: PathBuf| {
+        let real = link.canonicalize().ok()?;
+        let inner = real.strip_prefix(&root).ok()?;
+        (!inner.components().any(|part| is_git(part.as_os_str()))).then_some(())
+    };
+    let mut links = all.iter().filter(|(_, kind)| kind.is_symlink());
+    links.all(|(inner, _)| stays(at(to, inner)).is_some()).then_some(()).ok_or_else(|| LINK_OUT.into())
 }
 
 /// Into the trash of the system, never deleted for good. Gives what that system calls the place.

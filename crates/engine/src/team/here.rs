@@ -426,6 +426,7 @@ impl Handler for Here {
             wish_lists: store.wishes_at().ok(),
             takes_files: true,
             changes_files: true,
+            copies_files: true,
             limits: agentmind::usage::limits(&store.conn).unwrap_or_default(),
             approvals: approvals.collect(),
             accounts: accounts.collect(),
@@ -599,6 +600,10 @@ impl Handler for Here {
 
     fn move_file(&self, session: &str, from: &str, to: &str) -> Reply<()> {
         change::move_file(&app::folder(&self.store, &own(session))?, from, to)
+    }
+
+    fn copy_file(&self, session: &str, from: &str, into: &str) -> Reply<String> {
+        change::copy_file(&app::folder(&self.store, &own(session))?, from, into)
     }
 
     fn trash_file(&self, session: &str, path: &str) -> Reply<String> {

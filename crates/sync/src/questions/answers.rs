@@ -263,6 +263,7 @@ fn look_up(
         Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
         Ask::MakeFile { session, path, folder } => serde_json::to_value(handler.make_file(&session, &path, folder)?),
         Ask::MoveFile { session, from, to } => serde_json::to_value(handler.move_file(&session, &from, &to)?),
+        Ask::CopyFile { session, from, into } => serde_json::to_value(handler.copy_file(&session, &from, &into)?),
         Ask::TrashFile { session, path } => serde_json::to_value(handler.trash_file(&session, &path)?),
         Ask::CountFiles { session, path } => serde_json::to_value(handler.count_files(&session, &path)?),
         Ask::EditFile { session, path } => serde_json::to_value(handler.edit_file(&session, &path)?),
