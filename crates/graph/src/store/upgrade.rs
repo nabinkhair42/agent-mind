@@ -57,6 +57,9 @@ pub(super) fn upgrade(conn: &mut Connection) -> Result<()> {
     if !lacks(&tx, "turn", "session")? && lacks(&tx, "turn", "said")? {
         tx.execute_batch("ALTER TABLE turn ADD COLUMN said TEXT")?;
     }
+    if !lacks(&tx, "turn", "session")? && lacks(&tx, "turn", "error")? {
+        tx.execute_batch("ALTER TABLE turn ADD COLUMN error TEXT")?;
+    }
     if lacks(&tx, "usage", "hour")? {
         // Every transcript is counted once more, because the price of an answer depends on more than was kept of it.
         tx.execute_batch(usage::PRICED)?;

@@ -2,7 +2,7 @@
 
 use crate::live::seconds;
 use crate::secrets::clean;
-use crate::store::clip;
+use crate::store::line;
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS turn(
   full INTEGER, -- when a used-up limit of Codex ends: it says that before it refuses
   rights TEXT, -- read, write or full: what the session goes on with, empty when its agent does not say, NULL when nobody looked
   go_on INTEGER, -- when the person let them go on, in seconds since 1970
-  said TEXT) WITHOUT ROWID; -- why the last turn ended with an error, in the agent's words, until `take_errors` told it
+  said TEXT, -- why the last turn ended with an error, in the agent's words, until `take_errors` told it
+  error TEXT) WITHOUT ROWID; -- the same, as long as that turn is the last one
 ";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -107,6 +108,11 @@ pub(crate) struct Turn {
     /// The outer one is None when nobody looked, as in a graph from before this was kept.
     pub rights: Option<Option<Rights>>,
     said: Option<String>,
+    error: Option<String>,
+}
+
+fn reason(words: &str) -> String {
+    line(&clean(words.trim()), 300).trim_end_matches('.').into()
 }
 
 impl Turn {
@@ -123,11 +129,12 @@ impl Turn {
                 full: r.get(5)?,
                 rights: rights.as_deref().map(Rights::named),
                 said: r.get(7)?,
+                error: r.get(8)?,
             })
         };
         let known = conn
             .prepare_cached(
-                "SELECT started, ended, paused, why, until, full, rights, said FROM turn WHERE session = ?1",
+                "SELECT started, ended, paused, why, until, full, rights, said, error FROM turn WHERE session = ?1",
             )?
             .query_row([session], row)
             .optional()?;
@@ -136,11 +143,11 @@ impl Turn {
 
     pub fn save(&self, conn: &Connection, session: &str) -> Result<()> {
         conn.prepare_cached(
-            "INSERT INTO turn(session, started, ended, paused, why, until, full, rights, said) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO turn(session, started, ended, paused, why, until, full, rights, said, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(session) DO UPDATE SET started = excluded.started, ended = excluded.ended, paused = excluded.paused,
-               why = excluded.why, until = excluded.until, full = excluded.full, rights = excluded.rights, said = excluded.said",
+               why = excluded.why, until = excluded.until, full = excluded.full, rights = excluded.rights, said = excluded.said, error = excluded.error",
         )?
-        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full, self.rights.map(|rights| rights.map_or("", Rights::name)), self.said])?;
+        .execute(params![session, self.started, self.ended, self.paused, self.why.map(Why::name), self.until, self.full, self.rights.map(|rights| rights.map_or("", Rights::name)), self.said, self.error])?;
         Ok(())
     }
 
@@ -149,6 +156,9 @@ impl Turn {
         let at = if seconds(at).is_some() { at } else { "1970-01-01T00:00:00.000Z" };
         // The mod of Claude Code can have said it before the transcript was read. The reason here is the better one.
         let since = self.paused.take().filter(|since| since.as_str() > at);
+        if since.is_none() || [self.why, Some(why)] != [Some(Why::Error); 2] {
+            self.error = None;
+        }
         (self.paused, self.why, self.until) = (Some(since.unwrap_or_else(|| at.into())), Some(why), until);
         self.said = None;
     }
@@ -156,12 +166,13 @@ impl Turn {
     /// With what the agent said about it. That credit is used up needs no more words.
     pub fn fails(&mut self, at: &str, why: Why, until: Option<i64>, words: &Value) {
         self.stops(at, why, until);
-        self.said = words.as_str().filter(|_| why == Why::Error).map(|words| clip(&clean(words.trim()), 300));
+        self.said = words.as_str().filter(|_| why == Why::Error).map(reason);
+        self.error = self.said.clone().or(self.error.take());
     }
 
     pub fn answers(&mut self, at: &str) {
         if self.paused.as_deref().is_some_and(|since| since < at) {
-            (self.paused, self.why, self.until, self.said) = (None, None, None, None);
+            (self.paused, self.why, self.until, self.said, self.error) = Default::default();
         }
     }
 }
@@ -204,18 +215,20 @@ pub struct Pause {
     pub since: i64,
     /// The person let them go on. Only an open Codex session still waits: after a stop it starts nothing by itself.
     pub over: bool,
+    /// Why the turn ended with an error, on one line, when its agent or our program of it said so.
+    pub said: Option<String>,
 }
 
 /// By the agent's own id, and also those that the person stopped.
 pub fn paused(conn: &Connection) -> Result<HashMap<String, Pause>> {
     let sql = format!(
-        "SELECT session, why, until, coalesce(unixepoch(paused), 0), NOT ({PAUSED}) FROM turn t WHERE paused IS NOT NULL AND (why = 'stopped' OR {PAUSED})"
+        "SELECT session, why, until, coalesce(unixepoch(paused), 0), NOT ({PAUSED}), error FROM turn t WHERE paused IS NOT NULL AND (why = 'stopped' OR {PAUSED})"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], |r| {
         let why: Option<String> = r.get(1)?;
         let why = why.as_deref().and_then(Why::named).unwrap_or(Why::Error);
-        Ok((r.get(0)?, Pause { why, until: r.get(2)?, since: r.get(3)?, over: r.get(4)? }))
+        Ok((r.get(0)?, Pause { why, until: r.get(2)?, since: r.get(3)?, over: r.get(4)?, said: r.get(5)? }))
     })?;
     rows.collect()
 }
@@ -239,12 +252,23 @@ pub fn went_on(conn: &Connection, session: &str) -> Result<bool> {
 /// For whoever knows it before the transcript does. Used-up credit stays the reason when all that is known now is an
 /// error, unless the person let it go on since: that was for the stop before.
 pub fn stops(conn: &Connection, session: &str, why: Why) -> Result<()> {
+    ends(conn, session, why, None)
+}
+
+/// With an error, for which the words of the agent in its transcript count first.
+pub fn fails(conn: &Connection, session: &str, words: &str) -> Result<()> {
+    ends(conn, session, Why::Error, Some(reason(words)))
+}
+
+fn ends(conn: &Connection, session: &str, why: Why, error: Option<String>) -> Result<()> {
     conn.prepare_cached(
-        "INSERT INTO turn(session, paused, why) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2)
-         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL, go_on = NULL, said = NULL
+        "INSERT INTO turn(session, paused, why, error) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ'), ?2, ?3)
+         ON CONFLICT(session) DO UPDATE SET paused = excluded.paused, why = excluded.why, until = NULL, go_on = NULL, said = NULL,
+           error = coalesce(CASE WHEN why = 'error' AND excluded.why = 'error' AND coalesce(go_on, 0) <= unixepoch(paused)
+                                   AND unixepoch(paused) > unixepoch() - 300 THEN error END, excluded.error)
          WHERE NOT (excluded.why = 'error' AND paused IS NOT NULL AND coalesce(why, '') = 'credit' AND go_on IS NULL AND unixepoch(paused) > unixepoch() - 300)",
     )?
-    .execute(params![session, why.name()])?;
+    .execute(params![session, why.name(), error])?;
     Ok(())
 }
 

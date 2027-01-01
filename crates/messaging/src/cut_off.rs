@@ -9,7 +9,7 @@ use crate::line;
 use crate::silent::CONTINUE;
 use crate::{Agent, Res, SCHEMA, is_id};
 use agentmind::store::Store;
-use agentmind::turns::{self, Why};
+use agentmind::turns;
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
@@ -152,7 +152,7 @@ pub fn go_on(
 pub fn fails(store: &Store, session: &str, row: Option<i64>, why: &str) -> Res<()> {
     let Some(row) = row else { return says(store, session, CONTINUE, Some(why)) };
     set_status(store, session, row, &format!("failed: {why}"))?;
-    change(store, session, |db| turns::stops(db, session, Why::Error))
+    change(store, session, |db| turns::fails(db, session, why))
 }
 
 /// With `why` they stand there as failed, so that the person sees it and can send them again.
@@ -162,7 +162,7 @@ pub fn says(store: &Store, session: &str, words: &str, why: Option<&str>) -> Res
     change(store, session, |db| {
         let sql = "INSERT INTO follow_up(session, text, at, status) VALUES (?1, ?2, unixepoch(), ?3)";
         db.execute(sql, [session, words, &status])?;
-        if why.is_some() { turns::stops(db, session, Why::Error) } else { Ok(()) }
+        why.map_or(Ok(()), |why| turns::fails(db, session, why))
     })
 }
 

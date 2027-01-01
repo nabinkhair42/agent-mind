@@ -264,7 +264,10 @@ impl Store {
         Ok(Some(match pause.why {
             Why::Stopped => "its person stopped it, so its follow-ups wait until they let it go on".into(),
             Why::Error => {
-                "its last turn ended with an error, so its follow-ups wait until its person lets it go on".into()
+                let said = pause.said.map_or(String::new(), |said| format!(" ({said})"));
+                format!(
+                    "its last turn ended with an error{said}, so its follow-ups wait until its person lets it go on"
+                )
             }
             Why::Credit => format!("it is out of credit{}, so its follow-ups wait", until.unwrap_or_default()),
         }))

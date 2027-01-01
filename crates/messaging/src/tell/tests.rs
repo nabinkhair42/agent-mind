@@ -328,6 +328,71 @@ fn a_session_hears_once_what_came_of_its_work() {
     );
 }
 
+/// Issue 125: it heard only that the turn ended with an error.
+#[test]
+fn the_one_that_gave_work_hears_why_the_turn_failed() {
+    let dir = std::env::temp_dir().join(format!("agentmind-tell-why-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    let tx = store.conn.transaction().unwrap();
+    put_node(&tx, "session:a", "session", "Shop", "", "2026-01-01T00:00:00Z").unwrap();
+    let source = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/x/a.jsonl', 0, 'a', '/w', '', 0)";
+    tx.execute(source, []).unwrap();
+    tx.commit().unwrap();
+    let b = "00000000-0000-4000-8000-00000000000b";
+    let path = dir.join(format!("rollout-2026-01-02T03-04-05-{b}.jsonl"));
+    let mut rows = String::new();
+    let mut writes = |store: &mut Store, kind: &str, payload: serde_json::Value| {
+        let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ')";
+        let at: String = store.conn.query_row(sql, [], |r| r.get(0)).unwrap();
+        rows += &format!("{}\n", serde_json::json!({ "timestamp": at, "type": kind, "payload": payload }));
+        std::fs::write(&path, &rows).unwrap();
+        agentmind::ingest::Ingester::new().file(store, crate::Agent::Codex, &path).unwrap();
+    };
+    let message = |text: &str| serde_json::json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": text }] });
+    writes(&mut store, "session_meta", serde_json::json!({ "id": b, "cwd": "/w" }));
+    writes(&mut store, "response_item", message("Hi"));
+
+    let number = tell(&store, &Homes::default(), Some("a"), "shop", b, "Round once", true).unwrap().0;
+    let text = queued(&store, b).unwrap()[0].text.clone();
+    store.conn.execute("UPDATE follow_up SET status = 'sent', claimed_at = unixepoch()", []).unwrap();
+    writes(&mut store, "response_item", message(&text));
+    let why = "The 'made-up' model is not supported here.\nUse password=zebrafish1.";
+    let error = serde_json::json!({ "message": why, "codex_error_info": "model_not_found" });
+    writes(&mut store, "event_msg", serde_json::json!({ "type": "task_complete", "error": error }));
+
+    let open = [("session:a".to_string(), "Ready".to_string()), (format!("session:{b}"), "Ready".into())].into();
+    store.note_states(&States { open, ..States::default() }).unwrap();
+    let reason = "The 'made-up' model is not supported here. Use password=[secret removed: password]";
+    let heard = store.reports("agentmind").unwrap().remove(0).says;
+    assert!(heard.contains(&format!("is over: Failed: {reason}.\nIt said nothing.")), "{heard}");
+    crate::tell_silent(&store, false, |_| crate::Does::Unknown).unwrap();
+    let page = queued(&store, b).unwrap().pop().unwrap().status;
+    assert_eq!(page, format!("failed: It stopped with an error. {reason}"), "on the page of the session");
+    // Our own program of Codex can say it too, before or after the transcript.
+    crate::cut_off::fails(&store, b, None, "Codex stopped with an error. Made up").unwrap();
+    let look = store.read(b, None, "a", "agentmind").unwrap();
+    assert!(look.contains(&format!("its last turn ended with an error ({reason}), so")), "{look}");
+    assert!(
+        store.read(&format!("tell:{number}"), None, "a", "agentmind").unwrap().contains(&format!("Failed: {reason}\n"))
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Cursor, for one, writes no error down, and only our own program of it knows one.
+#[test]
+fn a_reason_that_only_our_program_knows_stays_until_the_next_turn() {
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    let why = || turns::paused(&store.conn).unwrap().remove("b").and_then(|pause| pause.said);
+    crate::cut_off::fails(&store, "b", None, "Cursor could not finish this: made up").unwrap();
+    assert_eq!(why().as_deref(), Some("Cursor could not finish this: made up"));
+    turns::stops(&store.conn, "b", Why::Error).unwrap();
+    assert_eq!(why().as_deref(), Some("Cursor could not finish this: made up"), "the same error, said twice");
+    turns::go_on(&store.conn, "b").unwrap();
+    turns::stops(&store.conn, "b", Why::Error).unwrap();
+    assert_eq!(why(), None, "another one, without a reason");
+}
+
 #[test]
 fn the_one_that_gave_work_hears_its_question_its_true_end_and_all_ends_in_one_message() {
     let dir = std::env::temp_dir().join(format!("agentmind-heard-{}", std::process::id()));

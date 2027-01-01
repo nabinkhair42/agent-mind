@@ -113,7 +113,7 @@ fn codex_failed(pass: &mut Pass, at: &str, error: &Value) {
         .as_str()
         .is_some_and(|kind| kind == "usage_limit_exceeded" || kind.ends_with("_spend_limit_exceeded"));
     let until = pass.last.full.filter(|_| credit);
-    pass.last.stops(at, if credit { Why::Credit } else { Why::Error }, until);
+    pass.last.fails(at, if credit { Why::Credit } else { Why::Error }, until, &error["message"]);
 }
 
 /// None for a thread that Codex did not import from Claude Code, else whether the original still exists.

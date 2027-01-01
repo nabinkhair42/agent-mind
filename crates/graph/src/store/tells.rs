@@ -285,7 +285,7 @@ impl Store {
             )?;
             return match pause.why {
                 Why::Stopped => ended("Stopped", "its person stopped it", at),
-                Why::Error => ended("Failed", "its turn ended with an error", at),
+                Why::Error => ended("Failed", pause.said.as_deref().unwrap_or("its turn ended with an error"), at),
                 Why::Credit => ended("Failed", "it ran out of credit", at),
             };
         }

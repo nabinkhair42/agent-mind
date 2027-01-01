@@ -367,7 +367,7 @@ fn when(at: &str) -> String {
     if at.is_empty() { "unknown time".into() } else { line(at, 40) }
 }
 
-fn line(text: &str, max: usize) -> String {
+pub(crate) fn line(text: &str, max: usize) -> String {
     clip(text, max).replace(is_line_end, " ")
 }
 
