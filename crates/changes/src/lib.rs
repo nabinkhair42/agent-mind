@@ -324,6 +324,30 @@ pub fn branches(folder: &Path) -> Res<(String, String)> {
     Ok((current, base))
 }
 
+/// Whether all work that is committed in `folder` is in the branch that `branches` compares with, also after a rebase or a
+/// squash. None when git cannot say.
+pub fn merged(folder: &Path) -> Res<Option<bool>> {
+    let repo = Repo::open(folder)?;
+    let Ok((_, base)) = repo.branch_start() else { return Ok(None) };
+    let yes = |args: &[&str]| -> Res<Option<Out>> {
+        let out = repo.git(args, LIST_BYTES)?;
+        Ok(Some(out).filter(|out| !out.cut && matches!(out.code, Some(0 | 1))))
+    };
+    let Some(ancestor) = yes(&["merge-base", "--is-ancestor", "HEAD", &base])? else { return Ok(None) };
+    if ancestor.code == Some(0) {
+        return Ok(Some(true));
+    }
+    // A "-" stands before each commit whose change is in the base already, which a rebase leaves.
+    let Some(cherry) = yes(&["cherry", &base, "HEAD"])?.filter(|out| out.code == Some(0)) else { return Ok(None) };
+    if String::from_utf8_lossy(&cherry.out).lines().all(|commit| commit.starts_with("- ")) {
+        return Ok(Some(true));
+    }
+    // A squash is one new commit: then a merge into the base changes nothing. Git knows `--write-tree` since 2.38.
+    let Some(tree) = yes(&["merge-tree", "--write-tree", &base, "HEAD"])? else { return Ok(None) };
+    let base_tree = repo.need(&["rev-parse", &format!("{base}^{{tree}}")], LIST_BYTES)?;
+    Ok(Some(tree.code == Some(0) && tree.out.split(|b| *b == b'\n').next() == Some(line(&base_tree.out).as_bytes())))
+}
+
 fn short_name(branch: &str) -> &str {
     ["refs/heads/", "refs/remotes/"].iter().find_map(|kind| branch.strip_prefix(kind)).unwrap_or(branch)
 }

@@ -296,3 +296,42 @@ fn ignored_files_come_along_when_the_project_lists_them() {
     assert!(why.contains("more than 1 GB") && !much.exists(), "{why}");
     assert_eq!(shop.git(&["branch", "--list", "agentmind/much"]), "");
 }
+
+/// Issue 119: work counts as in the base after a merge, a rebase and a squash.
+#[test]
+fn committed_work_is_found_in_the_base_however_it_came_there() {
+    let t = Temp::repo();
+    t.put("a.txt", "one\n");
+    t.commit();
+    t.git(&["switch", "-q", "-c", "fix"]);
+    let merged = || crate::merged(&t.0).unwrap();
+    assert_eq!(merged(), Some(true), "nothing new");
+    t.put("a.txt", "one\ntwo\n");
+    t.commit();
+    t.put("b.txt", "three\n");
+    let fix = t.commit();
+    assert_eq!(merged(), Some(false));
+
+    t.git(&["switch", "-q", "main"]);
+    t.put("c.txt", "other\n");
+    t.commit();
+    t.git(&["merge", "-q", "--squash", "fix"]);
+    t.git(&["commit", "-q", "-m", "squashed"]);
+    t.git(&["switch", "-q", "fix"]);
+    assert_eq!(merged(), Some(true), "squashed");
+
+    t.git(&["switch", "-q", "main"]);
+    t.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    t.git(&["cherry-pick", "main..fix"]);
+    t.git(&["switch", "-q", "fix"]);
+    assert_eq!(merged(), Some(true), "rebased");
+
+    t.git(&["switch", "-q", "main"]);
+    t.git(&["reset", "-q", "--hard", "HEAD~2"]);
+    t.git(&["merge", "-q", "--no-edit", &fix]);
+    t.git(&["switch", "-q", "fix"]);
+    assert_eq!(merged(), Some(true), "merged");
+    t.put("d.txt", "more\n");
+    t.commit();
+    assert_eq!(merged(), Some(false));
+}
