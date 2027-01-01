@@ -770,6 +770,8 @@ fn from_the_choice_on_the_box_is_that_of_the_next_agent_and_nothing_changes_its_
     });
     assert_eq!(shows(cx), before, "until its own session says something");
     assert_eq!((says(cx), send(cx)), waits);
+    composer.update(cx, |composer, _| composer.ended = true);
+    assert_eq!(shows(cx)[2], before[2], "its first answer is there, and its usage is not read yet");
     let _ = std::fs::remove_dir_all(data);
 }
 

@@ -117,7 +117,7 @@ impl Composer {
             let own = self.is_own(&another) && starting.is_some();
             let mode = self.mode_next().filter(|_| starting.is_none()).or(another.mode);
             let picked = self.picked().filter(|_| starting.is_none());
-            let fresh = !(own && self.whole) && (starting.is_some() || self.usage.is_none() && !self.ended);
+            let fresh = !(own && self.whole) && (starting.is_some() || self.usage.is_none());
             return Some(Receiver { fresh, new: !own, ..Receiver::own(&*self.seen()?, picked, mode, true) });
         }
         let (picked, mode) = (self.picked(), self.mode_next());

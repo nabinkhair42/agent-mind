@@ -26,7 +26,7 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
   - From Enter on the page is that of the next agent, in the box and in the session panel, and its own session takes that over. Every list says "Working" from Enter until that turn ends, also while the program starts or has only just opened the session. "Working" counts from Enter, however long the start takes. What was said before can no longer be edited or branched from, because it is of another session. While it starts, the menus say that it does. When it does not start, it is still the chosen one, with the same mode.
   - The message shows at once below "Codex goes on from here". When the agent does not start, the message goes to the tray with the reason. However long it takes, the page, the message and what is in the box stay as they are until its session is there. Another account of the same agent has no such line.
   - Only agents that are installed on the device of the session are there.
-- The ring shows how full the context window is: amber from 70 %, red from 90 %. **Without a known size there is an icon and no ring**, because an empty ring would say that there is room. Only an agent that starts fresh has an empty one.
+- The ring shows how full the context window is: amber from 70 %, red from 90 %. **Without a known size there is an icon and no ring**, because an empty ring would say that there is room. Only an agent that starts fresh has an empty one, until the first usage of its session is known.
 
 ## Continue here
 
