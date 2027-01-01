@@ -51,10 +51,12 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
             rows.push(Row::Item(off(item, writes.clone())));
         }
     }
-    let named = at.clone();
-    let add = does(view, "Add to message", Lucide::AtSign, move |this, _, cx| this.name_in_message(&named, cx));
     // The folder of the session is what every path is already counted from, so naming it says nothing.
-    rows.push(Row::Item(off(add, (of == Of::Ground).then_some("Every file of this session lies in it."))));
+    if of != Of::Ground {
+        let named = at.clone();
+        let add = does(view, "Add to message", Lucide::AtSign, move |this, _, cx| this.name_in_message(&named, cx));
+        rows.push(Row::Item(add));
+    }
     if of == Of::File {
         let opened = at.clone();
         let usual = does(view, "Open in your usual app", Lucide::ArrowUpRight, move |this, window, cx| {
@@ -90,7 +92,12 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
     if of != Of::File {
         rows.push(line.clone());
         let below = at.clone();
-        let all = does(view, "Expand all below", Lucide::ChevronsUpDown, move |this, _, cx| {
+        // Below the tree there is nothing else to open, so the row says what it does in two words there.
+        let name = match of {
+            Of::Ground => "Expand all",
+            _ => "Expand all below",
+        };
+        let all = does(view, name, Lucide::ChevronsUpDown, move |this, _, cx| {
             this.open_below(&below, cx);
         });
         rows.push(Row::Item(all));
@@ -375,7 +382,8 @@ mod tests {
         assert_eq!(within.last().unwrap(), &format!("Move to {TRASH}"));
         let ground = names(&view, Of::Ground, "", cx);
         assert_eq!(&ground[..2], ["New file", "New folder"]);
-        assert_eq!(ground.iter().find(|name| name.starts_with("(Add")).map(String::as_str), Some("(Add to message)"));
+        assert!(!ground.iter().any(|name| name.contains("Add to message")), "every file of the session lies in it");
+        assert!(ground.contains(&"Expand all".to_string()), "below the tree there is nothing else to open");
         assert!(!ground.iter().any(|name| name.contains("Rename") || name.contains(TRASH)), "not the session's folder");
         assert!(!ground.contains(&"Copy relative path".to_string()), "every path below it is counted from it");
         // Nothing of another device can be reached by a program of this one.
