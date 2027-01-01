@@ -339,6 +339,14 @@ impl Drafts {
         Known { newest: ids.max().unwrap_or(0), nr: self.reads }
     }
 
+    /// The record seems to have one that still waits by the last read of this queue. Either its agent has just got it, or
+    /// somebody else said the same words: only a new read tells. False once one began.
+    pub fn in_doubt(&self, key: &str, queue: &[Followup]) -> bool {
+        let waits = |id| queue.iter().any(|q| Some(q.id) == id && !q.sending);
+        let mut list = self.sent.get(key).into_iter().flatten();
+        list.any(|s| s.seen.is_some_and(|(nr, _)| nr == self.reads) && waits(s.id))
+    }
+
     /// On the tray while it waits for something or needs the person, and in the conversation from the moment on that
     /// the agent takes it. Never in both, and never nowhere.
     pub fn look(&mut self, look: &Look) -> (Vec<Followup>, Vec<Pending>) {

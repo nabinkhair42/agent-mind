@@ -399,6 +399,9 @@ impl Composer {
         let (tray, mut pending) = self.shared.drafts().look(&look);
         pending.iter_mut().for_each(|p| p.local = self.shared.local(p.at));
         self.shared.share_picks();
+        if self.shared.drafts().in_doubt(&session.id, &self.all) {
+            cx.emit(Did::Sent);
+        }
         if tray != self.queue {
             // A new one is seen at once. Otherwise the first stays in view, because it goes out next.
             if !self.queue.is_empty() && tray.len() > self.queue.len() {

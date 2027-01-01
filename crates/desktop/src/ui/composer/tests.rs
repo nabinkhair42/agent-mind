@@ -360,6 +360,38 @@ fn enter_puts_a_message_into_the_queue_and_the_other_key_into_the_turn(cx: &mut 
     let _ = std::fs::remove_dir_all(data);
 }
 
+#[gpui_kit::test]
+fn the_words_of_a_waiting_message_in_the_record_ask_for_the_queue_once(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-doubt-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    let _watch = cx.update(|_, cx| {
+        cx.subscribe(&composer, move |_, did, _| count.set(count.get() + usize::from(matches!(did, Did::Sent))))
+    });
+    let said = |key: i64, words: &str| (key, Arc::<str>::from(words));
+    let (before, after) = ([said(3, "hello")], [said(3, "hello"), said(4, "go on")]);
+    let look = |record: &[(i64, Arc<str>)], reads: bool, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |composer, window, cx| {
+            let works = Session { state: State::Working, ..Session::clone(composer.session.as_ref().unwrap()) };
+            composer.session = Some(Arc::new(works));
+            if reads {
+                let known = composer.shared.drafts().known("session:a");
+                let waits = Followup { id: 7, text: "go on".into(), at: Some(now()), ..Followup::default() };
+                composer.show_queue((vec![waits], Vec::new()), known, "", window, cx);
+            }
+            composer.arrange(Some(record), cx);
+        });
+        cx.run_until_parked();
+        composer.read_with(cx, |composer, _| composer.queue.len())
+    };
+    assert_eq!((look(&before, true, cx), asked.take()), (1, 0));
+    look(&after, false, cx);
+    assert_eq!(asked.take(), 1, "somebody typed the same words in the terminal, or its agent has it");
+    assert_eq!((look(&after, true, cx), asked.take()), (1, 0), "it still waits, so it is on the tray");
+    let _ = std::fs::remove_dir_all(data);
+}
+
 fn is_of(data: &std::path::Path, agent: Agent, id: &str, name: &str) {
     let who = Who { name: name.into(), ..Who::default() };
     agentmind::accounts::note_who(data, agent, Some(id), Some(&who)).unwrap();
