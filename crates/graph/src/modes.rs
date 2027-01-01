@@ -1,6 +1,6 @@
 //! `docs/providers/` says where each of them comes from, and which agents take one from AgentMind.
 
-use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Grok, Kiro};
+use crate::ingest::Agent::{self, Antigravity, Claude, Codex, Copilot, Cursor, Grok, Kiro, OpenCode};
 use crate::models::is_id;
 use serde::{Deserialize, Serialize};
 
@@ -88,9 +88,9 @@ enum Kind {
     Free,
 }
 
-/// For a switch to another provider (issue 100). OpenCode's are the person's own, and `dontAsk` works only with rules
-/// of the person, so they have none.
-const KINDS: [(Agent, &str, Kind); 31] = [
+/// For a switch to another provider (issue 100). Of OpenCode's, which are the person's own, only Plan is known to change
+/// nothing, and `dontAsk` works only with rules of the person, so they have none.
+const KINDS: [(Agent, &str, Kind); 32] = [
     (Claude, "default", Kind::Asks),
     (Claude, "acceptEdits", Kind::Edits),
     (Claude, "plan", Kind::Reads),
@@ -124,7 +124,18 @@ const KINDS: [(Agent, &str, Kind); 31] = [
     (Kiro, "bug-fix", Kind::Asks),
     (Kiro, "plan", Kind::Reads),
     (Kiro, "allow-all", Kind::Free),
+    (OpenCode, "plan", Kind::Reads),
 ];
+
+fn kind(agent: Agent, id: &str) -> Option<Kind> {
+    KINDS.iter().find(|(of, one, _)| *of == agent && *one == id).map(|(.., kind)| *kind)
+}
+
+/// Codex's Read only asks before every change (`on-request`), as Manual and Default ask before each one. So Manual
+/// comes back as Manual. The asking modes of the others ask only before commands, and there it stays one that reads.
+fn asks_each(agent: Agent, id: &str) -> bool {
+    matches!(agent, Claude | Antigravity) && id == "default"
+}
 
 /// The mode of `to` that means the same as `id` of `from`, and never one with more rights. Where it has none of that
 /// kind, the one that asks, and else one that only reads. None where nobody knows: then the agent decides.
@@ -132,13 +143,12 @@ pub fn like(from: Agent, id: &str, to: Agent) -> Option<Mode> {
     if from == to {
         return known(to, id);
     }
-    // Codex's Read only asks before every change (`on-request`), as Manual and Default ask before each one. So Manual
-    // comes back as Manual. The asking modes of the others ask only before commands, and there it stays one that reads.
-    if from == Codex && id == "read-only" && matches!(to, Claude | Antigravity) {
+    if from == Codex && id == "read-only" && asks_each(to, "default") {
         return known(to, "default");
     }
-    let (_, _, kind) = KINDS.iter().find(|(agent, one, _)| *agent == from && *one == id)?;
-    let tries: &[Kind] = match kind {
+    let tries: &[Kind] = match &kind(from, id)? {
+        // The rules of the person decide, and allow no more than that.
+        Kind::Free if to == OpenCode => return None,
         // Only VS Code offers Autopilot. A new Copilot session can start in the terminal.
         Kind::Auto if to == Copilot => &[Kind::Asks],
         Kind::Reads => &[Kind::Reads],
@@ -149,8 +159,21 @@ pub fn like(from: Agent, id: &str, to: Agent) -> Option<Mode> {
     tries.iter().find_map(of).and_then(|(_, id, _)| known(to, id))
 }
 
-/// Known, so that a session can show it, and never offered: it works only with rules that the person wrote for it.
-const SHOWN: Row = Row { agent: Claude, id: "dontAsk", name: "Don't ask", about: "" };
+/// Whether `now` of `to` allows less than `id` of `from`, because `to` has no mode like that.
+pub fn is_less(from: Agent, id: &str, to: Agent, now: Option<&str>) -> bool {
+    let Some(had) = kind(from, id).filter(|_| from != to) else { return false };
+    match now.and_then(|now| kind(to, now)) {
+        None => had == Kind::Free,
+        Some(now) => now != had && !(to == Codex && now == Kind::Reads && asks_each(from, id)) && had != Kind::Reads,
+    }
+}
+
+/// Known, so that a session can show them, and never offered from here: the first works only with rules that the person wrote
+/// for it, and OpenCode lists its own.
+const SHOWN: [Row; 2] = [
+    Row { agent: Claude, id: "dontAsk", name: "Don't ask", about: "" },
+    Row { agent: OpenCode, id: "plan", name: "Plan", about: "" },
+];
 
 fn mode(&Row { id, name, about, .. }: &Row) -> Mode {
     Mode { id: id.into(), name: name.into(), about: about.into() }
@@ -171,7 +194,7 @@ pub fn unchecked(id: &str) -> bool {
 
 /// Also one that is not offered.
 pub fn known(agent: Agent, id: &str) -> Option<Mode> {
-    all().chain([&SHOWN]).find(|row| row.agent == agent && row.id == id).map(mode)
+    all().chain(&SHOWN).find(|row| row.agent == agent && row.id == id).map(mode)
 }
 
 pub const REFUSED: &str = "AgentMind does not offer this mode, so nothing was sent.";
@@ -228,7 +251,7 @@ mod tests {
     #[test]
     fn a_switch_takes_the_mode_that_means_the_same_and_never_more_rights() {
         let agents = [Claude, Codex, Copilot, Cursor, Grok, Antigravity, Kiro];
-        let kind = |agent: Agent, id: &str| KINDS.iter().find(|(a, one, _)| *a == agent && *one == id).unwrap().2;
+        let kind = |agent: Agent, id: &str| kind(agent, id).unwrap();
         let rank = |kind: Kind| match kind {
             Kind::Reads => 0,
             Kind::Asks => 1,
@@ -256,6 +279,16 @@ mod tests {
         assert_eq!(id(Codex, "read-only", Cursor).as_deref(), Some("plan"));
         assert_eq!(id(Kiro, "spec", Kiro).as_deref(), Some("spec"));
         assert_eq!(id(Claude, "dontAsk", Codex), None);
+        for (from, mode) in [(Claude, "plan"), (Claude, "default"), (Codex, "workspace"), (Copilot, "autopilot")] {
+            assert_eq!(id(from, mode, OpenCode).as_deref(), Some("plan"), "its Build would do more than {mode}");
+        }
+        assert_eq!([id(Claude, BYPASS, OpenCode), id(OpenCode, "build", Codex)], [None, None]);
+        assert_eq!(id(OpenCode, "plan", Codex).as_deref(), Some("read-only"));
+        let less = |from: Agent, mode: &str, to: Agent| is_less(from, mode, to, id(from, mode, to).as_deref());
+        assert!(less(Claude, BYPASS, Cursor) && less(Claude, BYPASS, OpenCode) && less(Claude, "acceptEdits", Copilot));
+        assert!(less(Claude, "default", OpenCode) && less(Cursor, "agent", Codex));
+        assert!(!less(Claude, "default", Codex) && !less(Codex, "read-only", Claude) && !less(Claude, "plan", Codex));
+        assert!(!less(Claude, BYPASS, Codex) && !less(OpenCode, "build", Codex) && !less(Claude, "default", Claude));
         // There and back.
         let pairs = [
             (Claude, BYPASS, Codex),

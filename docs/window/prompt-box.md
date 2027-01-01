@@ -78,7 +78,7 @@ One small button with the same words wherever only the program that has the sess
 ## New task
 
 - A page and not a dialog: "What needs doing?", the same box, and the project above it, with the device where there are several.
-- The first choice leaves it to the agent. It says "Default" for the model and names who decides for the mode, because some agents have a mode called Default. The last choice is kept for each agent. On the same device the [mode](../agents.md#modes) stays for this task across accounts and agents, even without checks. When a menu closes, the keyboard is in the box, as in a session.
+- The first choice leaves it to the agent. It says "Default" for the model and names who decides for the mode, because some agents have a mode called Default. The last choice is kept for each agent. The [mode](../agents.md#modes) stays for this task across accounts and agents, without checks only on the same device. Where the next agent has none like it, it gets one with fewer rights, and a quiet line below the box and the tooltip of the button say so: "Copilot has no mode like Accept edits, so it gets Interactive". In a session the tooltip and the menu say it. When a menu closes, the keyboard is in the box, as in a session.
 - **A project that nobody chose is never guessed.** "Open folder…" takes any folder of this computer, and "No project" makes a new one ([decision 0032](../adr/0032-tasks-without-a-project.md)).
 - "Start as a new task" on a wish opens it here with its words, and new words go into it. It leaves its list once the new session runs.
 - A quiet line says "2 sessions work in this project now", except for a new worktree. It forbids nothing.

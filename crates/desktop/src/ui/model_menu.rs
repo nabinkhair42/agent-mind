@@ -125,6 +125,8 @@ pub struct Shown<'a> {
     /// None for the agent's own.
     pub id: Option<&'a str>,
     pub name: String,
+    /// Why it is not the one that was chosen.
+    pub note: Option<String>,
     pub narrow: bool,
     pub disabled: bool,
     /// Where the keyboard goes when the menu closes, when not to the button.
@@ -138,8 +140,9 @@ pub fn mode_button<T: 'static>(
     shown: Shown,
     cx: &App,
 ) -> Div {
-    let Shown { id, name, narrow, disabled, back } = shown;
-    let said = format!("Mode: {name}");
+    let Shown { id, name, note, narrow, disabled, back } = shown;
+    let tells = narrow || note.is_some();
+    let said = [Some(format!("Mode: {name}")), note].into_iter().flatten().collect::<Vec<_>>().join(". ");
     let words = label(if narrow { String::new() } else { name }, None, cx);
     let looks = Looks { small: true, open: opener.read(cx).is_open(), disabled, ..Looks::default() };
     // Red without checks, also when it was turned on on another device.
@@ -148,7 +151,7 @@ pub fn mode_button<T: 'static>(
         Some(red) => (icons::mode(id).text_color(red), words.text_color(red)),
         None => (icons::mode(id), words),
     };
-    let button = picker::button("Mode", icon, words, looks, cx).when(narrow, |b| b.tooltip(said.clone()));
+    let button = picker::button("Mode", icon, words, looks, cx).when(tells, |b| b.tooltip(said.clone()));
     let opens = Opens::new("mode", "Mode", owner, rows, button.accessibility_label(said))
         .opener(opener)
         .back(back)

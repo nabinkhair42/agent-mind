@@ -325,7 +325,14 @@ impl Composer {
                     &self.mode_opener,
                     &cx.entity(),
                     mode_rows,
-                    Shown { id, name, narrow: self.narrow, disabled: false, back: self.back(now, cx) },
+                    Shown {
+                        id,
+                        name,
+                        note: self.fewer(),
+                        narrow: self.narrow,
+                        disabled: false,
+                        back: self.back(now, cx),
+                    },
                     cx,
                 )
                 .into_any_element(),

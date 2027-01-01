@@ -4,7 +4,7 @@ use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, account_key, icons};
-use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, mode_for, unchecked};
+use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, known, mode_for, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
@@ -22,7 +22,7 @@ pub struct AgentMenu {
     reading: Task<()>,
     opener: Entity<Opener>,
     modes: Entity<Opener>,
-    /// Keep the original choice for this task. Translating it through a third agent can lose its meaning.
+    /// The original choice for this task, on this computer: translating it through a third agent can lose its meaning.
     chosen: Option<(String, Agent, Mode)>,
     accounts: Entity<Opener>,
     /// The box of the task, which gets the keyboard when a menu closes.
@@ -163,17 +163,33 @@ impl AgentMenu {
 
     /// None leaves it to the agent.
     fn mode(&self) -> Option<Mode> {
-        let last = match &self.chosen {
-            Some((computer, from, mode)) if *computer == self.computer => {
-                if *from == self.agent {
-                    mode.id.clone()
-                } else {
-                    mode_for(Some(*from), Some(mode), self.agent)?.id
-                }
+        let mode = match self.carried() {
+            Some((from, mode)) if from == self.agent => mode.clone(),
+            Some((from, mode)) => mode_for(Some(from), Some(mode), self.agent)?,
+            None => {
+                let last = self.shared.last.borrow().modes.get(self.agent.name()).filter(|id| !unchecked(id))?.clone();
+                known(self.agent, &last).unwrap_or(Mode { id: last, ..Mode::default() })
             }
-            _ => self.shared.last.borrow().modes.get(self.agent.name()).filter(|id| !unchecked(id))?.clone(),
         };
-        self.modes().into_iter().find(|mode| mode.id == last)
+        let offered = self.modes().into_iter().find(|offered| offered.id == mode.id);
+        // Its own start mode would do more than read. Without one of this name it refuses the task.
+        offered.or(Some(mode).filter(|mode| self.agent == Agent::OpenCode && mode.id == "plan"))
+    }
+
+    /// One without checks is for the computer where the person said yes to it.
+    fn carried(&self) -> Option<(Agent, &Mode)> {
+        let here = |(computer, _, mode): &&(String, Agent, Mode)| *computer == self.computer || !mode.is_unchecked();
+        self.chosen.as_ref().filter(here).map(|(_, from, mode)| (*from, mode))
+    }
+
+    /// That the agent gets a mode with fewer rights than the chosen one.
+    pub fn fewer(&self) -> Option<String> {
+        let (from, had) = self.carried()?;
+        if self.agent == Agent::Grok && self.modes().is_empty() {
+            // Until it has answered, it can be version 2.
+            return self.list().map(|_| "Grok Build 1 has no modes, so it decides itself".into());
+        }
+        words::fewer((Some(from), had), self.agent, self.mode().as_ref())
     }
 
     /// The next task begins with the usual checks.
@@ -271,6 +287,7 @@ impl AgentMenu {
         let shown = Shown {
             id: mode.as_ref().map(|mode| mode.id.as_str()),
             name,
+            note: menu.fewer(),
             narrow,
             disabled,
             back: Some(menu.back.clone()),
@@ -300,7 +317,8 @@ fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let pick: PickMode = Rc::new(move |mode, cx| view.update(cx, |this, cx| this.pick_mode(mode, cx)));
     let free = format!("{} decides", words::speaker(Some(menu.agent)));
     let risk = words::without_checks(Some(menu.agent), menu.computer == HERE);
-    model_menu::modes(&menu.modes(), menu.mode().as_ref().map(|mode| mode.id.as_str()), Some(free), &risk, "", pick)
+    let note = menu.fewer().unwrap_or_default();
+    model_menu::modes(&menu.modes(), menu.mode().as_ref().map(|mode| mode.id.as_str()), Some(free), &risk, &note, pick)
 }
 
 fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
@@ -340,7 +358,7 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
 
 #[cfg(test)]
 mod tests {
-    use super::AgentMenu;
+    use super::{AgentMenu, HERE};
     use crate::ui::Shared;
     use agentmind_desktop::graph::Agent;
     use gpui_kit::{AppContext, TestAppContext};
@@ -369,6 +387,18 @@ mod tests {
             menu.pick_mode(known(Agent::Codex, "approve-for-me"), cx);
             menu.change(Agent::Copilot, cx);
             assert_eq!(menu.mode(), known(Agent::Copilot, "interactive"));
+            assert_eq!(menu.fewer().unwrap(), "Copilot has no mode like Approve for me, so it gets Interactive");
+            menu.change(Agent::OpenCode, cx);
+            assert_eq!(menu.choice().mode.as_deref(), Some("plan"), "also before OpenCode has named its modes");
+            menu.change(Agent::Codex, cx);
+            assert_eq!((menu.mode(), menu.fewer()), (known(Agent::Codex, "approve-for-me"), None));
+            // Another device keeps a mode with checks, and never one without.
+            menu.change(Agent::Claude, cx);
+            menu.chosen = Some((HERE.into(), Agent::Codex, known(Agent::Codex, "read-only").unwrap()));
+            menu.computer = "studio".into();
+            assert_eq!(menu.carried().map(|(_, mode)| mode.id.as_str()), Some("read-only"));
+            menu.chosen = Some((HERE.into(), Agent::Claude, free.unwrap()));
+            assert_eq!(menu.carried(), None);
         });
         let _ = std::fs::remove_dir_all(data);
     }

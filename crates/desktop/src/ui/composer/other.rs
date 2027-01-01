@@ -7,7 +7,7 @@ use crate::ui::parts::{Toast, Tone};
 use crate::ui::popup::{Item, Row};
 use crate::ui::{Shared, icons, model_menu, now};
 use agentmind_desktop::app::{
-    HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide, unchecked,
+    HERE, Login, Mode, Model, Other, RUNNING, Reply, STILL_WORKS, Whose, from_computer, hide,
 };
 use agentmind_desktop::drafts::{Another, Mentioned, whole};
 use agentmind_desktop::graph::{Agent, Session, State};
@@ -117,6 +117,13 @@ impl Composer {
     fn mode_for_other(&self, session: &Session, other: &Another) -> Option<Mode> {
         let offered = self.shared.backend.next_modes(&session.id, other.agent);
         mode_then(session, other, self.mode_next(), &offered)
+    }
+
+    /// That the chosen agent gets a mode with fewer rights than the session has.
+    pub(super) fn fewer(&self) -> Option<String> {
+        let (session, other) = (self.session.as_ref()?, self.other().filter(|other| other.mode.is_none())?);
+        let (had, now) = (self.mode_next()?, self.mode_for_other(session, &other));
+        words::fewer((session.agent, &had), other.agent, now.as_ref())
     }
 
     /// Who gets the next message. Every part that speaks of it asks here.
@@ -485,10 +492,7 @@ pub(super) fn modes(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let (Some(id), Some(other)) = (composer.id(), composer.other()) else { return Vec::new() };
     let modes = composer.shared.backend.next_modes(&id, other.agent);
     let now = composer.receiver().and_then(|receiver| receiver.mode).map(|mode| mode.id);
-    let had = composer.mode_now().is_some_and(|mode| unchecked(&mode));
-    let lost = had && other.mode.is_none() && !now.as_deref().is_some_and(unchecked);
-    let note =
-        if lost { format!("{} has no mode without checks", words::speaker(Some(other.agent))) } else { String::new() };
+    let note = composer.fewer().unwrap_or_default();
     // Another account begins as the session is.
     let free = (!composer.is_own(&other)).then(|| format!("{} decides", words::speaker(Some(other.agent))));
     let risk = words::without_checks(Some(other.agent), from_computer(&id).is_none());

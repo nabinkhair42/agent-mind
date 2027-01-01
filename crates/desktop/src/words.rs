@@ -16,7 +16,9 @@ pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, local, moment, thinking, time, time_short, took, worked};
 pub use usage::{as_of, left, money, money_short, no_tokens, nothing_left, span, told, used};
 
-use crate::app::{Login, OUT, Part, Plan, Tokens, Who, Whose, Window, hide, no_answer, shown_path, unsure};
+use crate::app::{
+    Login, Mode, OUT, Part, Plan, Tokens, Who, Whose, Window, hide, is_less, no_answer, shown_path, unsure,
+};
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
 use crate::receiver::Receiver;
@@ -129,6 +131,16 @@ pub fn without_checks(agent: Option<Agent>, here: bool) -> String {
         speaker(agent),
         if here { "this" } else { "that" }
     )
+}
+
+/// When `agent` gets a mode with fewer rights than `had`, because it has none like that.
+pub fn fewer((from, had): (Option<Agent>, &Mode), agent: Agent, now: Option<&Mode>) -> Option<String> {
+    if !is_less(from?, &had.id, agent, now.map(|mode| mode.id.as_str())) {
+        return None;
+    }
+    let lacks = if had.is_unchecked() { "no mode without checks".into() } else { format!("no mode like {}", had.name) };
+    let gets = now.map_or(String::new(), |now| format!(", so it gets {}", now.name));
+    Some(format!("{} has {lacks}{gets}", speaker(Some(agent))))
 }
 
 pub fn effort(name: &str) -> String {

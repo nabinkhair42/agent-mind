@@ -177,7 +177,8 @@ impl Render for NewTask {
             let project = &self.folder(cx).filter(|_| !busy && !copies && !self.apart(cx))?.project;
             wishes::working(project, &self.shared.sessions.borrow())
         };
-        let said = known_words.as_ref().map(say).or_else(works).filter(|_| self.told.is_none());
+        let fewer = || self.agent.read(cx).fewer().filter(|_| !busy && !copies).as_ref().map(say);
+        let said = known_words.as_ref().map(say).or_else(fewer).or_else(works).filter(|_| self.told.is_none());
         let line = h_flex()
             .w_full()
             .gap(theme::TIGHT)
