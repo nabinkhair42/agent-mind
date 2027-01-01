@@ -1,6 +1,0 @@
----
-// The ground of a picture of the app, one and the same on every section and card: calm grey, with the same gap at the
-// left, the top and the right of the window (3.5 % of its width). `fill` leaves ground and gap out: the window is the frame.
-const { fill = false, class: extra } = Astro.props;
----
-<figure class:list={['frame', { fill }, extra]}><slot /></figure>

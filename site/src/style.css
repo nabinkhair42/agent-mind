@@ -190,7 +190,7 @@ kbd + kbd { margin-left: 2px }
 .big, .head .big { font-size: 48px; line-height: 1.18; font-weight: 440 }
 
 /* Start, laid out as GitHub's Copilot page: the name on the left, the sentence and the download on the right, and below
-   them the real board, which fills its frame. */
+   them the real window on a grid with a few pixels of the app's accents in its corners. */
 .hero { position: relative; padding: 0 }
 .hero-top { display: grid; grid-template-columns: 1fr 1fr }
 .hero-name { display: flex; flex-direction: column; justify-content: center; padding: 44px 40px }
@@ -200,39 +200,49 @@ kbd + kbd { margin-left: 2px }
 .hero h1 { margin-top: 16px; font-size: 56px; line-height: 1.1; font-weight: 440 }
 .hero .lead { max-width: 480px; margin: 0 0 20px; font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .hero .button.lg { height: 48px; padding-inline: 20px }
-.hero-shot { border-top: 1px solid var(--border) }
+.hero-shot { position: relative; height: 660px; margin: 0; overflow: hidden; border-top: 1px solid var(--border) }
+/* The squares of a grid over the blue, drawn after it in the cascade so both show. */
+.hero-shot::before { content: ''; position: absolute; inset: 0; background: linear-gradient(#ffffff1a 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, #ffffff1a 1px, transparent 1px) 0 0 / 32px 32px; pointer-events: none }
+.hero-shot .rim, .pixels { z-index: 1 }
+.hero-shot .rim { position: absolute; top: 80px; left: 50%; width: min(88%, 1000px); translate: -50% 0 }
 /* The first-launch steps come only after a click on Download; here they push the picture down then, instead of keeping room free. */
 .hero .room { display: none }
 .hero .needs { margin-top: 12px }
+.pixels { position: absolute; top: 24px; width: 12px; height: 12px }
+.pixels.left { left: 24px; background: #1f5fd0; box-shadow: 12px 0 #6f48c7, 0 12px #077774 }
+.pixels.right { right: 24px; background: #a74604; box-shadow: -12px 0 #6f48c7, 0 12px #1f5fd0 }
 .gutter { left: auto; right: 100%; width: calc((100vw - 100%) / 2); height: 340px; color: var(--border); caret-color: var(--input); mask-image: linear-gradient(#000, #0000) }
 .gutter.live { color: transparent }
 .gutter + .gutter { left: 100%; right: auto }
 
-/* Pictures of the app (Frame.astro, Window.astro): one calm ground everywhere, the same gap at the left, the top and the
-   right of the window, a thin line, round corners and the Mac's three buttons. With `fill` the window is the frame. */
-.frame { --win: 93; container-type: inline-size; margin: 0; border-radius: var(--radius-xl); background: light-dark(#f4f4f4, #101010) }
-.frame.fill { --win: 100; border-radius: 0; background: none }
-.window { position: relative; margin: 3.5cqw; overflow: hidden; border: 1px solid light-dark(#0000001f, #ffffff1f); border-radius: calc(var(--win) * .016cqw); background: var(--background) }
-.frame.fill .window { margin: 0 }
-.window img { display: block; width: 100%; height: auto }
-/* --u is one px of the picture at 1x on the page; the buttons are 12 px, 8 px apart, from 17 and 20 px. */
-.lights { --u: calc(var(--win) * 1cqw / var(--w)); position: absolute; top: calc(20 * var(--u)); left: calc(17 * var(--u)); display: flex; gap: calc(8 * var(--u)) }
-.lights i { width: calc(12 * var(--u)); aspect-ratio: 1; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 .5px #0000002e }
-.lights i:nth-child(2) { background: #febc2e }
-.lights i:nth-child(3) { background: #28c840 }
+/* The desktop of the Mac, in the blue of the app; the other scenes take other accents of the app (accents.rs). */
+.hero-shot { background: radial-gradient(90% 120% at 15% 0%, #6ea0ff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #1a52b5 0%, #0000 60%), linear-gradient(150deg, #123b8c, #1f5fd0 50%, #0c2560) }
+/* The scenes of the stories lie on one calm color each, as the pages of the product show their windows. */
+.scene.blue { background: #3d5b98 }
+.scene.violet { background: #5a4c98 }
+.scene.teal { background: #3b7f76 }
+/* A window on it: the glass edge of a Mac window around a picture of the app. */
+.rim { padding: 4px; border: .5px solid #ffffff80; border-radius: 16px; background: #ffffff4d; backdrop-filter: blur(24px); box-shadow: 0 1px 2px #0003, 0 6px 8px -4px #0003, 0 30px 60px -20px #0006 }
+.rim img { display: block; width: 100%; height: auto; border-radius: 12px }
 
-/* A use and its points, with the same clear space between picture and text in every section. */
-.feature { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 32px 64px; align-items: center; margin-top: 40px }
-.feature.flip { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) }
-.feature.flip .frame { order: 1 }
-/* The number and name of a use above its title, in the type of the eyebrow of the start. */
-.kicker { margin-bottom: 12px; color: var(--muted-foreground); font: 400 13px/20px var(--mono); letter-spacing: .08em; text-transform: uppercase }
+/* A scene and its points, as the pages of the product show them: the window starts 40 px in and runs off two edges. */
+.feature { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 32px 48px; align-items: center; margin-top: 40px }
+.feature.flip { grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr) }
+.feature.flip .scene { order: 1 }
+.scene { position: relative; overflow: hidden; aspect-ratio: 852 / 640; margin: 0; border-radius: var(--radius-xl) }
+.scene::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff1f; pointer-events: none }
+/* One window, as tall as the scene, so it runs off the bottom and the far side. */
+.scene .rim { position: absolute; top: 40px; left: 40px; width: max-content; height: 100% }
+.scene .rim.right { left: auto; right: 40px }
+.scene picture { display: block; height: 100% }
+.scene .rim img { width: auto; max-width: none; height: 100% }
+@media (prefers-color-scheme: dark) { .scene::before, .hero-shot::after { content: ''; position: absolute; inset: 0; background: #0000004d; pointer-events: none } }
 .points { display: grid; gap: 28px; padding: 0; list-style: none }
 .points h3 { font-size: 18px; line-height: 27px; font-weight: 480 }
 .points p { margin-top: 6px; color: var(--muted-foreground); font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
 
-
 /* A story: a click on the title of a point shows its window, and the title is lit as the links of the header are. Nothing else moves. */
+.story .scene { aspect-ratio: 760 / 600 }
 .step[hidden] { display: none }
 .pick { padding: 0; border: 0; border-radius: 2px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer }
 .pick[aria-pressed=true] .wipe::after { clip-path: inset(0) }
@@ -249,13 +259,20 @@ kbd + kbd { margin-left: 2px }
 .track::-webkit-scrollbar { display: none }
 .track::before, .track::after { content: ''; flex: 0 0 20% }
 .track:focus-visible { outline: none; box-shadow: inset var(--focus) }
-/* A card: its title and one sentence, and the picture in its frame below them; a line between two cards. */
-.slide { flex: 0 0 60%; padding: 32px 40px 40px; scroll-snap-align: center; transition: opacity 400ms var(--ease-out) }
-.slide + .slide { border-left: 1px solid var(--border) }
+/* A card as the pages of the product show a part: its color, a title and one sentence, and the window below them that
+   starts inside the left edge and runs off the right and the bottom. */
+.slide { position: relative; flex: 0 0 60%; height: 580px; overflow: hidden; padding: 44px 44px 0; scroll-snap-align: center; background: var(--tone); color: #fff; transition: opacity 400ms var(--ease-out) }
 :root.js .slide:not(.on) { opacity: .45 }
+.slide.blue { --tone: #35609f }
+.slide.teal { --tone: #3b7f76 }
+.slide.violet { --tone: #6654aa }
+.slide.orange { --tone: #9c5d35 }
+.slide.pink { --tone: #9a4a72 }
 .slide h3 { font-size: 18px; line-height: 27px; font-weight: 480 }
-.slide p { max-width: 46ch; margin-top: 8px; color: var(--muted-foreground); font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
-.slide .frame { margin-top: 24px }
+.slide p { max-width: 46ch; margin-top: 8px; color: #ffffffe0; font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
+.slide .rim { position: absolute; top: 160px; left: 44px; width: max(100%, 560px); border-color: #ffffff4d; background: #ffffff1f }
+
+/* Worktrees: the title and its sentence side by side. */
 
 /* Accordion (shadcn): a chevron that turns, and an answer that opens to its height. */
 .faq { display: grid; grid-template-columns: 395px 1fr; gap: 64px; padding-block: 96px }
@@ -322,9 +339,12 @@ kbd + kbd { margin-left: 2px }
   .hero-top, .feature, .feature.flip, .faq { grid-template-columns: 1fr }
   .hero-side { padding-top: 0; border-left: 0 }
   .hero-name { padding-bottom: 16px }
-  .slide { flex-basis: 86%; padding: 24px }
+  .hero-shot { height: 58vw }
+  .hero-shot .rim { top: 56px }
+  .slide { flex-basis: 86%; height: 500px; padding: 28px 24px 0 }
+  .slide .rim { top: 196px; left: 24px }
   .track::before, .track::after { flex-basis: 7% }
-  .feature.flip .frame { order: 0 }
+  .feature.flip .scene { order: 0 }
   .faq { gap: 32px }
   .faq h2 { white-space: normal }
 }
@@ -336,6 +356,12 @@ kbd + kbd { margin-left: 2px }
   .hero-name, .hero-side { padding-inline: 16px }
   .hero-name { padding-top: 32px }
   .hero-side { padding-bottom: 28px }
+  .hero-shot { height: 220px }
+  .hero-shot .rim { top: 48px; width: 92% }
+  .pixels { display: none }
+  .story .scene { aspect-ratio: 600 / 640 }
+  .scene .rim { top: 24px; left: 24px }
+  .scene .rim.right { left: auto; right: 24px }
   .carousel-head { padding-inline: 16px }
   .hero h1 { font-size: 40px }
   .head h2, .title, .end h2, .carousel-head h2 { font-size: 28px }
