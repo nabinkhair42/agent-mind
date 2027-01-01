@@ -12,6 +12,15 @@ const dock = [
   ['claude', '#d97757', '#fff'], ['codex', '#fff', '#111'], ['githubcopilot', '#0d1117', '#fff'], ['cursor', '#0b0b0b', '#fff'],
   ['opencode', '#1c1c1c', '#fff'], ['antigravity', '#fff', '#1a73e8'], ['kiro', '#7b3ff2', '#fff'], ['grok', '#000', '#fff'], ['cline', '#fff', '#111'],
 ];
+// The windows that stand open before AgentMind: each agent in its own, with a made-up task that waits for you.
+const crowd = [
+  ['claude', 'Claude Code — acme/shop', 'term', 'Fix cart rounding', 'Wants to run npm test'],
+  ['cursor', 'Cursor — acme/shop', 'editor', 'Move the checkout to one page', 'Waits for your review'],
+  ['codex', 'Codex — acme/api', 'app', 'Speed up product search', 'Needs your approval'],
+  ['githubcopilot', 'Copilot — acme/api', 'editor', 'Update payments', 'Asks a question'],
+  ['opencode', 'OpenCode — acme/website', 'term', 'Check the sign-in page', 'Done, waits for you'],
+  ['kiro', 'Kiro — acme/shop', 'app', 'Plan the returns page', 'Asks which option'],
+];
 const cards = [
   ['task', 'Start a task', 'Pick a folder and an agent, on this computer or on another one of the team.'],
   ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
@@ -92,6 +101,21 @@ const description = 'See and lead the coding agents on all your computers. They 
       <p>Each agent lives in its own app or terminal, with its own account, sometimes on another computer. You go looking for the one that waits for you, and carry what one learned to the next by hand.</p>
     </div>
     <div class="desk">
+      <div class="crowd" aria-hidden="true">
+        {crowd.map(([agent, title, kind, task, waits], index) => (
+          <div class={`pw ${kind}`} style={`--n:${index}`}>
+            <p class="pw-bar"><i></i><i></i><i></i><span><Fragment set:html={mark(agent)} />{title}</span></p>
+            <div class="pw-body">
+              {kind === 'editor' && <span class="pw-side"><b></b><b></b><b></b><b></b></span>}
+              <span class="pw-main">
+                <span class="pw-task">{kind === 'term' ? '› ' : ''}{task}</span>
+                <b style="--w:82%"></b><b style="--w:64%"></b><b style="--w:74%"></b>{kind !== 'term' && <b style="--w:48%"></b>}
+                <span class="pw-wait">{waits}</span>
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
       <div class="rim window">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset={board.dark} sizes="(min-width: 1168px) 900px, 86vw" />

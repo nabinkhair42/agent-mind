@@ -208,33 +208,73 @@ kbd + kbd { margin-left: 2px }
 .app.files { background: linear-gradient(#7fb2ff, #3b7de8); color: #fff }
 .app.mind { width: 0; margin-inline: 0; scale: 0; opacity: 0; background: linear-gradient(#2f2f2f, #111); color: #fff }
 .after { margin-top: 20px; color: var(--muted-foreground); font-size: 14px; text-align: center }
-/* Ten seconds, the film's order: the focus runs along the row, the nine leave from the middle out, the row closes, AgentMind lands,
-   its window opens out of it and stays, closes into it again, and the nine come back. */
+/* The windows of the agents, each on its own: drawn plainly, as any Mac window, with a made-up task. */
+.crowd { position: absolute; inset: 0 }
+.pw { position: absolute; display: flex; flex-direction: column; overflow: hidden; border: .5px solid #ffffff59; border-radius: 12px; background: #1e1e1e; color: #e8e8e8; font-size: 12px; box-shadow: 0 1px 2px #0003, 0 24px 48px -16px #0009 }
+.pw:nth-child(1) { top: 6%; left: 4%; width: 34% }
+.pw:nth-child(2) { top: 12%; left: 31%; width: 38%; --x: 10px; --y: -90px }
+.pw:nth-child(3) { top: 5%; right: 4%; width: 30%; --x: 90px; --y: -60px }
+.pw:nth-child(4) { top: 42%; left: 8%; width: 34%; --x: -90px; --y: 40px }
+.pw:nth-child(5) { top: 40%; right: 7%; width: 31%; --x: 90px; --y: 40px }
+.pw:nth-child(6) { top: 48%; left: 38%; width: 27%; --x: 0px; --y: 70px }
+.pw:nth-child(1) { --x: -90px; --y: -60px }
+.pw.app { background: #f7f7f8; color: #1c1c1c }
+.pw-bar { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; background: #ffffff0d; border-bottom: 1px solid #ffffff12; font-size: 11px; color: #a3a3a3; white-space: nowrap }
+.pw.app .pw-bar { background: #0000000a; border-color: #0000000f; color: #666 }
+.pw-bar i { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #ff5f57 }
+.pw-bar i:nth-child(2) { background: #febc2e }
+.pw-bar i:nth-child(3) { background: #28c840; margin-right: 6px }
+.pw-bar span { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis }
+.pw-bar svg { width: 12px; height: 12px; flex: none }
+.pw-body { display: flex; gap: 12px; padding: 12px; min-height: 110px }
+.pw.term .pw-body { font-family: var(--mono) }
+.pw-side { display: grid; align-content: start; gap: 8px; width: 22%; padding-right: 10px; border-right: 1px solid #ffffff12 }
+.pw-main { display: grid; flex: 1; align-content: start; gap: 7px; min-width: 0 }
+.pw b { display: block; width: var(--w, 100%); height: 6px; border-radius: 3px; background: #ffffff1f }
+.pw.app b { background: #0000001a }
+.pw-side b:nth-child(odd) { width: 80% }
+.pw-task { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap }
+.pw-wait { display: inline-flex; width: fit-content; max-width: 100%; overflow: hidden; white-space: nowrap; align-items: center; gap: 6px; margin-top: 4px; padding: 2px 8px 2px 6px; border-radius: 999px; background: #ffb02e26; color: #ffc864; font: 500 11px/18px Geist, system-ui, sans-serif }
+.pw.app .pw-wait { background: #ff9f0a24; color: #a35b00 }
+.pw-wait::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+
+/* Twelve seconds, the film's order: the agents' windows stand open, the focus runs along the Dock, windows and icons blow away
+   from the middle out, the row closes, AgentMind lands and its window opens out of it, stays, closes into it, and the
+   nine come back, each with its window. */
 @media (prefers-reduced-motion: no-preference) {
-  .agent { animation: peek 10s var(--ease-inout) calc(var(--i) * 70ms) infinite, leave 10s linear calc(var(--d) * 50ms) infinite }
-  .mind { animation: land 10s linear infinite }
-  .desk .window { animation: open 10s linear infinite }
+  .agent { animation: peek 12s var(--ease-inout) calc(300ms + var(--i) * 70ms) infinite, leave 12s linear calc(var(--d) * 50ms) infinite }
+  .mind { animation: land 12s linear infinite }
+  .desk .window { animation: open 12s linear infinite }
+  .pw { animation: crowd 12s linear calc(var(--n) * 60ms) infinite }
+  .pw-wait::before { animation: wait 1.2s ease-in-out infinite alternate }
+}
+@keyframes wait { to { opacity: .3 } }
+@keyframes crowd {
+  0%, 14% { opacity: 1; transform: none; filter: none; animation-timing-function: var(--ease-travel) }
+  19% { opacity: 0; transform: translate(var(--x), var(--y)) scale(.85); filter: blur(10px) }
+  19.5%, 88% { opacity: 0; transform: translateY(24px) scale(.92); filter: none; animation-timing-function: var(--ease-out) }
+  94%, 100% { opacity: 1; transform: none; filter: none }
 }
 @keyframes peek { 0%, 2%, 5.6%, 100% { translate: 0; scale: 1 } 3.8% { translate: 0 -10px; scale: 1.2 } }
 @keyframes leave {
-  0%, 11.5% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-travel) }
-  17% { transform: translate(calc((var(--i) - 4) * 36px), calc(-70px - var(--d) * 10px)) rotate(calc((var(--i) - 4) * 9deg)) scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-inout) }
-  20%, 88% { transform: scale(.5); filter: blur(8px); opacity: 0; width: 0; margin-inline: 0; animation-timing-function: var(--ease-inout) }
-  91% { transform: scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-out) }
-  96%, 100% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap) }
+  0%, 14% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-travel) }
+  19% { transform: translate(calc((var(--i) - 4) * 36px), calc(-70px - var(--d) * 10px)) rotate(calc((var(--i) - 4) * 9deg)) scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-inout) }
+  22%, 86% { transform: scale(.5); filter: blur(8px); opacity: 0; width: 0; margin-inline: 0; animation-timing-function: var(--ease-inout) }
+  88.5% { transform: scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-out) }
+  93%, 100% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap) }
 }
 @keyframes land {
-  0%, 19% { width: 0; margin-inline: 0; scale: 0; opacity: 0; animation-timing-function: var(--ease-pop) }
-  24.5%, 86% { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1; animation-timing-function: var(--ease-inout) }
-  89%, 100% { width: 0; margin-inline: 0; scale: 0; opacity: 0 }
+  0%, 21% { width: 0; margin-inline: 0; scale: 0; opacity: 0; animation-timing-function: var(--ease-pop) }
+  26%, 82% { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1; animation-timing-function: var(--ease-inout) }
+  85%, 100% { width: 0; margin-inline: 0; scale: 0; opacity: 0 }
 }
 @keyframes open {
-  0%, 25% { opacity: 0; transform: translateY(40%) scale(.06); animation-timing-function: var(--ease-out) }
-  32%, 80% { opacity: 1; transform: none; animation-timing-function: var(--ease-inout) }
-  85%, 100% { opacity: 0; transform: translateY(40%) scale(.06) }
+  0%, 27% { opacity: 0; transform: translateY(40%) scale(.06); animation-timing-function: var(--ease-out) }
+  34%, 76% { opacity: 1; transform: none; animation-timing-function: var(--ease-inout) }
+  81%, 100% { opacity: 0; transform: translateY(40%) scale(.06) }
 }
 @media (prefers-reduced-motion: reduce) {
-  .agent { display: none }
+  .agent, .crowd { display: none }
   .mind { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1 }
   .desk .window { opacity: 1 }
 }
@@ -379,6 +419,12 @@ kbd + kbd { margin-left: 2px }
   .desk { height: 300px }
   .desk .window { top: 20px; width: 92% }
   .dock { --size: 21px; --gap: 2px; bottom: 10px; padding: 5px 2px }
+  .pw:nth-child(n+4) { display: none }
+  .pw { font-size: 10px }
+  .pw:nth-child(1) { width: 60% }
+  .pw:nth-child(2) { top: 30%; left: auto; right: 4%; width: 60% }
+  .pw:nth-child(3) { display: none }
+  .pw-body { min-height: 70px; padding: 8px }
   .app { border-radius: 6px }
   .app.system { font-size: 8px }
   .scene .rim, .feature.flip .rim { top: 20px; right: 20px; width: 170% }
