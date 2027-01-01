@@ -282,3 +282,18 @@ fn files_stay_when_reading_them_again_fails(cx: &mut TestAppContext) {
     cx.run_until_parked();
     page.read_with(cx, |page, cx| assert!(matches!(page.chooser.read(cx).files, Some(Ok(_)))));
 }
+
+#[gpui_kit::test]
+fn the_side_chat_offers_only_skills_that_have_a_file(cx: &mut TestAppContext) {
+    let (page, cx) = page("aside-skills", cx);
+    page.update(cx, |page, cx| {
+        page.chooser.update(cx, |chooser, _| (chooser.aside, chooser.wish) = (true, Some("session:a aside".into())));
+    });
+    // None of the made-up ones has a `SKILL.md`, and `compact` only works in the session.
+    assert!(typed(&page, session(Agent::Claude), "/", cx).is_empty());
+    page.read_with(cx, |page, cx| {
+        let chooser = page.chooser.read(cx);
+        assert!(matches!(chooser.open, Some(Open::Fitting(Asks::Command, ..))));
+        assert_eq!(chooser.no_commands().as_deref(), Some("No commands or skills here"));
+    });
+}

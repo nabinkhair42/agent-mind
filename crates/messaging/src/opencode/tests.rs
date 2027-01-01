@@ -651,7 +651,7 @@ fn a_session_answers_another_agent_and_hears_nothing_of_it() {
     let copy = agentmind::pictures::keep(&dir, &b"\x89PNG\r\n\x1a\none"[..]).unwrap().unwrap();
     let homes = crate::Homes { data: dir.clone(), ..homes };
     let (shown, stop) = (agentmind::pictures::with("Is this it?", &[copy]), std::sync::atomic::AtomicBool::new(false));
-    crate::answer_aside(&store, &homes, "ses_a", &shown, None, &stop).unwrap();
+    crate::answer_aside(&store, &homes, "ses_a", &shown, None, &Default::default(), &stop).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let requests = requests.lock().unwrap();
     assert!(requests.iter().any(|r| r.contains(r#""uri":"data:image/png;base64,"#)), "{requests:?}");

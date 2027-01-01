@@ -31,7 +31,15 @@ impl App {
             }
             None => {
                 let id = session.trim_start_matches("session:");
-                messaging::answer_aside(&store, &self.folders.homes(), id, question, None, stop)?
+                messaging::answer_aside(
+                    &store,
+                    &self.folders.homes(),
+                    id,
+                    question,
+                    None,
+                    &self.folders.places(),
+                    stop,
+                )?
             }
         };
         let at = "SELECT strftime('%Y-%m-%d %H:%M', 'now', 'localtime')";

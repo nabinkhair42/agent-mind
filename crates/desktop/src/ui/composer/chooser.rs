@@ -174,7 +174,7 @@ pub struct Chooser {
     /// The key of the draft of a wish, for the box in which one is written, or of a question on the side. Copies that come late
     /// go there, and AgentMind's own commands are not offered, because the box of the session takes those.
     pub wish: Option<String>,
-    /// The text goes to a copy without tools, which takes no command.
+    /// The text goes to a copy without tools, which takes no command, and a skill only with its words.
     pub aside: bool,
     /// None until they have been read.
     files: Option<Reply<Arc<Files>>>,
@@ -483,7 +483,7 @@ impl Chooser {
 
     /// Whether the text only names a skill, which its agent then uses by itself. A new task has nothing for a command.
     fn names_skill(&self) -> bool {
-        self.inside() || self.copies || matches!(self.target, Some(Target::Task { .. }))
+        self.inside() || self.copies || self.aside || matches!(self.target, Some(Target::Task { .. }))
     }
 
     fn codex(&self) -> bool {

@@ -168,7 +168,8 @@ fn a_copy_answers_or_else_the_graph() {
     std::thread::sleep(Duration::from_secs(5));
     assert!(!root.join("lived").exists(), "what it started is gone too");
     let stop = AtomicBool::new(false);
-    let aside = |question: &str| answer_aside(&store, &Homes::default(), CLAUDE, question, None, &stop);
+    let aside =
+        |question: &str| answer_aside(&store, &Homes::default(), CLAUDE, question, None, &Default::default(), &stop);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             std::thread::sleep(Duration::from_secs(1));
@@ -195,7 +196,7 @@ fn a_copy_answers_or_else_the_graph() {
     let homes = Homes { data: root.clone(), ..Homes::default() };
     let shows = |id: &str| {
         let question = pictures::with("Is @plan.md this?", std::slice::from_ref(&copy));
-        answer_aside(&store, &homes, id, &question, None, &stop).unwrap();
+        answer_aside(&store, &homes, id, &question, None, &Default::default(), &stop).unwrap();
         let row: Value = serde_json::from_str(&fs::read_to_string(root.join("asked")).unwrap()).unwrap();
         fs::remove_file(root.join("asked")).unwrap();
         (row["args"].to_string(), row["asked"].as_str().unwrap().to_string())

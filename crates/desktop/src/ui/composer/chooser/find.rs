@@ -25,7 +25,6 @@ impl Chooser {
         let asks = asks.filter(|(what, range)| {
             let begun = match what {
                 Asks::File => return true,
-                Asks::Command if self.aside => return false,
                 Asks::Session => &mut self.typed[0],
                 Asks::Command => &mut self.typed[1],
             };
@@ -134,9 +133,9 @@ impl Chooser {
             None => Vec::new(),
             Some(Open::Menu) => {
                 let none = self.sessions("").is_empty().then(|| "There is no other one".into());
-                let command = (!self.aside).then(|| Row::Add(Add::Command, self.no_commands()));
+                let command = Row::Add(Add::Command, self.no_commands());
                 let all = [(Add::Picture, None), (Add::File, None), (Add::Session, none)];
-                all.into_iter().map(|(what, why)| Row::Add(what, why)).chain(command).collect()
+                all.into_iter().map(|(what, why)| Row::Add(what, why)).chain([command]).collect()
             }
             Some(Open::Fitting(Asks::File, _, words)) => {
                 let files = self.files.iter().flatten().next();
@@ -165,8 +164,11 @@ impl Chooser {
         let (btw, ours) = (self.btw(), !skill);
         let theirs = self.commands.iter().flatten().flatten();
         let wish = self.wish.is_some();
+        // A copy without tools gets the words of a skill, so only one with a `SKILL.md` that the list found.
+        let files = self.aside.then(|| self.shared.backend.skill_files());
         let theirs = theirs
-            .filter(move |command| !refused && !(skill && own(&command.name)) && !(wish && command.name == "wish"));
+            .filter(move |command| !refused && !(skill && own(&command.name)) && !(wish && command.name == "wish"))
+            .filter(move |command| files.as_ref().is_none_or(|files| files.contains(&command.name)));
         btw.into_iter().chain(theirs.filter(move |command| !(ours && command.name == BTW.name)))
     }
 

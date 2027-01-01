@@ -8,6 +8,7 @@ use crate::accounts::{Own, enter, named, own};
 use crate::agents::{collect, end_all, launch, read};
 use crate::claude::line::content;
 use crate::delivery::with_pictures;
+use crate::skills::{self, Places};
 use crate::{Agent, Blocked, Homes, MAX_BYTES, Res, has_transcript, is_id, known_project, opencode};
 use agentmind::store::{Act, Store, clip, quote};
 use agentmind::turns::{self, Why};
@@ -60,9 +61,10 @@ pub fn answer_aside(
     session: &str,
     question: &str,
     sender: Option<&str>,
+    places: &Places,
     stop: &AtomicBool,
 ) -> Result<String, String> {
-    let how = How { frame: ASIDE, limit: ASIDE_TIME, person: Some(sender), stop };
+    let how = How { frame: ASIDE, limit: ASIDE_TIME, person: Some((sender, places)), stop };
     ask(store, homes, session, question, how).map_err(|e| one_line(&e.to_string()))
 }
 
@@ -74,8 +76,8 @@ pub fn can_answer(agent: Agent) -> bool {
 struct How<'a> {
     frame: &'static str,
     limit: Duration,
-    /// None for an agent, whose question is only words.
-    person: Option<Option<&'a str>>,
+    /// None for an agent, whose question is only words. The computer of a person, and where the skills are.
+    person: Option<(Option<&'a str>, &'a Places)>,
     stop: &'a AtomicBool,
 }
 
@@ -206,8 +208,9 @@ fn ask(store: &Store, homes: &Homes, session: &str, question: &str, how: How) ->
     let of = Agent::of_source(&path);
     let own = own(&homes.data, Path::new(&path))?;
     let (question, copies, pictures) = match person {
-        Some(sender) => {
-            let whole = files::with_files(Path::new(&cwd), &homes.data, sender, question)?;
+        Some((sender, places)) => {
+            let skills = skills::found(places, of, Path::new(&cwd));
+            let whole = files::with_files(Path::new(&cwd), &homes.data, sender, question, &skills)?;
             let (words, pictures) = with_pictures(&homes.data, &whole, sender)?;
             let copies = if pictures.is_empty() { Vec::new() } else { pictures::taken(&whole).1 };
             (words, copies, pictures)

@@ -551,7 +551,15 @@ impl Handler for Here {
             // shortcut: a stop there does not come here, so the copy still answers. Tell it when copies get expensive.
             let question = attached::unpack(&self.folders.data, &sender.id, question).map_err(text)?;
             let stop = AtomicBool::new(false);
-            return messaging::answer_aside(&store, &homes, session, &question, Some(&sender.id), &stop);
+            return messaging::answer_aside(
+                &store,
+                &homes,
+                session,
+                &question,
+                Some(&sender.id),
+                &self.folders.places(),
+                &stop,
+            );
         }
         messaging::answer(&store, &homes, session, question, messaging::ANSWER_TIME)
     }
