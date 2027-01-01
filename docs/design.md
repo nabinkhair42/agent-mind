@@ -15,6 +15,19 @@ Rules for every part of the window. **What each part is for and does is in `docs
 
 Sizes, greys and colors stand in `crates/desktop/src/theme/` and nowhere else. The greys of the dark look were measured in the owner's Codex screenshots.
 
+## What the window has to make easy
+
+The [four main uses](vision.md#the-answer-agents-as-a-team) decide what is near and what is far away. Each has its place:
+
+| Use | Where it happens |
+|---|---|
+| Control room | the menu of a session, Tasks in the session panel, the sessions it started below it in the sidebar |
+| Agents ask each other | `#` and `@` in the prompt box, the tab Talks, the Side chat |
+| Accounts and providers | the button of the model in the prompt box, "Switch" in the session panel, Providers in Settings |
+| The whole team | the sidebar and the board, which show every device alike, and Devices in Settings |
+
+A person who leads from one session and a person who starts many get the same window. Nothing asks them which of the two they are. Before a new part is drawn, ask: does it save the person from explaining, looking for or carrying something?
+
 ## Rules
 
 - **Three looks** on every system: System, Light and Dark. System is the default and follows the computer. Check every screen in light and dark.

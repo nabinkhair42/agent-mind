@@ -1,8 +1,13 @@
 # AgentMind
 
-Your coding agents as one team, on all your computers.
+Your coding agents as one team, on all your computers. Nobody explains the same thing twice.
 
-You lead several agents at once: Claude Code in a terminal, Codex in its app, one more on your other computer. Today you carry what one of them knows to the next by hand. AgentMind makes them a team. It shows every session in one window, sends the next instruction from there, and lets agents ask each other: the session that builds the website asks the one that wrote the API how sign-in works, and that one answers.
+You lead several agents at once: Claude Code in a terminal, Codex in its app, one more on your other computer. Each new session starts at zero, so you explain the project again and again. AgentMind makes them a team, in one window:
+
+- **One session leads.** Make it the control room: it gives each task to a session of its own, hears the result, and keeps the goals in view.
+- **Or start a session for each task, and let them ask each other.** The one that builds the website asks the one that wrote the API how sign-in works, and that one answers.
+- **Go on with another account or another agent** in the same conversation.
+- **Bring your team.** You see the sessions of the people you connect, and they see yours.
 
 ![The board, and at the left the sessions that one session leads. All names and texts are made up.](docs/board.png)
 

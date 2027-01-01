@@ -1,8 +1,8 @@
 # AgentMind product
 
-AgentMind puts every coding agent session of a team on one board, whichever computer it runs on. People open a session, read its changes and send the next instruction. Agents ask what other sessions already did. AgentMind runs no model and no agent of its own: it only organizes the sessions of the agents that people already use. The [glossary](../GLOSSARY.md) has the words.
+AgentMind puts every coding agent session of a team in one window, whichever computer it runs on, so that nobody explains the same thing twice. People open a session, read its changes and send the next instruction. One session can lead the others, and agents ask what other sessions already did. [The vision](vision.md) has the four main uses. AgentMind runs no model and no agent of its own: it only organizes the sessions of the agents that people already use. The [glossary](../GLOSSARY.md) has the words.
 
-**The problem:** people run several agents at once on several computers, and lose track of which one waits for them. Teammates cannot see each other's sessions, so two agents solve the same problem, and what one session learned is gone when it ends.
+**The problem:** each new session starts at zero, and what one session learned is gone when it ends. So people explain the same thing to each agent, or stay in one session until it is full. They run several agents at once on several computers, and lose track of which one waits for them. Teammates cannot see each other's sessions, so two agents solve the same problem.
 
 **For:** a developer with several sessions, a small team that wants to know what was done today, and an agent that should know what others decided before it starts.
 
@@ -164,6 +164,6 @@ All were met on one Mac in December 2026. Windows, Linux and real networks were 
 - Running a language model, or using a person's credit to build the graph.
 - Storing logins or passwords for any agent.
 - A server that the team or the project has to run.
-- Editing code. The agent does that, or the person's editor.
+- Being an editor. A person can change a file ([decision 0053](adr/0053-files-can-be-changed.md)), but the agent writes the code, or the person in their own editor.
 
 [The decisions](adr/) say why it is this way.

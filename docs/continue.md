@@ -11,7 +11,7 @@ The to-do list and the issues are in `.scratch/`, which git ignores. They stay o
 
 - **Mac and Windows first.** They use the app on both and report what they see. Fix that before anything new. Linux has to build.
 - **A new version only when every branch is merged and checked.** The owner gets the packages together, with a short list of what to try, and tests by hand.
-- **Agents that ask each other and give each other work are the core.**
+- **Nobody explains the same thing twice. That is the core.** Two ways of working lead there, and both count the same: one session as the control room, or many sessions that ask each other. Then come several accounts and providers, and the whole team in one place ([vision](vision.md)).
 - **The prompt box is the most important component.** It goes before other parts of the window.
 - **Codex is the reference** for how it looks and behaves. When a decision is open, build what Codex does, without asking. The board stays the first screen.
 - **Every feature for every provider**, not for one first. Where one cannot, the window says why, and so does [the table](providers/README.md).
