@@ -138,8 +138,11 @@ impl Main {
         engine.stay_awake(layout.get().awake);
         engine.go_on_after_reset(layout.get().after_reset);
         let (backend, most, put_away) = (engine.clone(), layout.get().at_once, layout.get().put_away);
-        cx.background_spawn(async move { backend.start_at_once(most).and(backend.put_finished_away(put_away)) })
-            .detach();
+        let pinned = kept.pinned.clone();
+        cx.background_spawn(async move {
+            backend.start_at_once(most).and(backend.put_finished_away(put_away)).and(backend.note_pins(&pinned))
+        })
+        .detach();
         let updates = cx.new(|cx| Updates::new(Source::find(), layout.clone(), failed, cx));
         let shared = ui::Shared {
             backend: engine,

@@ -125,6 +125,8 @@ pub struct App {
     accounts: Mutex<Accounts>,
     /// What is left, for `others`: by the computer, and `HERE` for this one.
     left: Mutex<HashMap<String, Vec<Allowance>>>,
+    /// Finished tasks by their id, see `finished::Clock`. Only in memory, so a restart begins the time anew.
+    finished: Mutex<finished::Clock>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -303,6 +305,7 @@ impl App {
             work: Mutex::default(),
             shown: Mutex::default(),
             known: Mutex::default(),
+            finished: Mutex::default(),
             seen: Mutex::default(),
             opening: Mutex::default(),
             background: Mutex::default(),

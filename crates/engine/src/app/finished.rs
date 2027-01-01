@@ -4,21 +4,25 @@
 use super::{App, Compare, Reply, text};
 use crate::graph::{Session, State};
 use crate::marks::now_s;
-use agentmind::store::{Given, Marked, Store};
+use agentmind::store::{Given, Marked, Store, held};
 use agentmind_changes as changes;
 use agentmind_messaging::{self as messaging, What};
+use std::collections::HashMap;
 
 /// In seconds, how long all of it has to hold without a break. An end that was only guessed from the quiet waits longer,
 /// so that a sub-agent that says nothing has its chance.
 const QUIET: (i64, i64) = (600, 1800);
-/// In seconds. A longer break between two looks, as while AgentMind did not run, begins the time anew: nobody saw it.
+/// In seconds. A longer break between two looks, as while the computer slept, begins the time anew: nobody saw it. The
+/// engine looks once a minute.
 const GAP: i64 = 120;
 /// In `meta`, present while the person switched it off.
 const KEEPS: &str = "finished tasks stay";
-/// In `meta`, the ids with `session:` that the person pinned in the window here, as JSON.
+/// In `meta`, the ids with `session:` that the person pinned in the window here, as JSON. Until the window wrote them
+/// once, nothing goes: a pinned task would.
 const PINNED: &str = "pinned";
-/// In `meta`, with the id: since when all held, and when that was seen last, in seconds since 1970.
-const SINCE: &str = "finished:";
+
+/// By the id: since when all held, and when that was seen last, in seconds since 1970.
+pub(super) type Clock = HashMap<String, (i64, i64)>;
 
 /// Why a session cannot be put away now, for `put_away` and `stays` alike.
 #[derive(PartialEq, Debug)]
@@ -71,27 +75,17 @@ pub(crate) fn stays(session: &Session, facts: &Facts) -> Option<&'static str> {
 
 /// Whether it held since at least `wait` seconds before `now`, and after `last`, when the session last did something.
 /// Notes that it holds now.
-fn held_long(store: &Store, id: &str, (now, last, wait): (i64, i64, i64)) -> Reply<bool> {
-    let key = format!("{SINCE}{id}");
-    let kept = store.meta(&key).map_err(text)?;
-    let kept = kept.as_deref().and_then(|kept| kept.split_once(' ')).and_then(|(first, seen)| {
-        Some((first.parse::<i64>().ok()?, seen.parse::<i64>().ok()?))
-            .filter(|(_, seen)| (0..=GAP).contains(&(now - seen)))
-    });
-    let first = kept.map_or(now, |(first, _)| first);
-    store.set_meta(&key, &format!("{first} {now}")).map_err(text)?;
-    Ok(now - first.max(last) >= wait)
+fn held_long(clock: &mut Clock, id: &str, (now, last, wait): (i64, i64, i64)) -> bool {
+    let kept = clock.get(id).filter(|(_, seen)| (0..=GAP).contains(&(now - seen)));
+    let first = kept.map_or(now, |(first, _)| *first);
+    clock.insert(id.into(), (first, now));
+    now - first.max(last) >= wait
 }
 
 /// `session` without `session:`.
 fn queued(store: &Store, session: &str) -> rusqlite::Result<bool> {
     let sql = "SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ('waiting', 'sending', 'given', 'there')";
     store.conn.prepare_cached(sql)?.exists([session])
-}
-
-fn forget(store: &Store, id: &str) -> Reply<()> {
-    store.conn.execute("DELETE FROM meta WHERE key = ?1", [format!("{SINCE}{id}")]).map_err(text)?;
-    Ok(())
 }
 
 impl App {
@@ -121,7 +115,9 @@ impl App {
             if store.meta(KEEPS).map_err(text)?.is_some() {
                 return Ok(());
             }
-            store.meta(PINNED).map_err(text)?.and_then(|pins| serde_json::from_str(&pins).ok()).unwrap_or_default()
+            let pins = store.meta(PINNED).map_err(text)?.and_then(|pins| serde_json::from_str(&pins).ok());
+            let Some(pins) = pins else { return Ok(()) };
+            pins
         };
         let overview = self.overview()?;
         let Some(marks) = overview.marks.as_ref() else { return Ok(()) };
@@ -142,12 +138,16 @@ impl App {
                 }
             };
             if stays(session, &facts).is_some() {
-                forget(&graph.store(), &session.id)?;
+                held(&self.finished).remove(&session.id);
                 continue;
             }
             let wait = if facts.given.iter().any(|one| one.guessed) { QUIET.1 } else { QUIET.0 };
-            let long = held_long(&graph.store(), &session.id, (now, session.at, wait))?;
-            if !long || self.leaves_behind(session, &facts)? {
+            if !held_long(&mut held(&self.finished), &session.id, (now, session.at, wait)) {
+                continue;
+            }
+            // So git is asked at most once in that time.
+            if self.leaves_behind(session, &facts)? {
+                held(&self.finished).insert(session.id.clone(), (now, now));
                 continue;
             }
             let store = graph.store();
@@ -156,7 +156,7 @@ impl App {
             let put = match queued(&store, bare) {
                 Ok(false) => self.mark(&session.id, Marked::Archived(Some(now.max(session.at)))).map(|_| {
                     messaging::note(&store.conn, bare, What::PutAway, "");
-                    let _ = forget(&store, &session.id);
+                    held(&self.finished).remove(&session.id);
                 }),
                 _ => Ok(()),
             };

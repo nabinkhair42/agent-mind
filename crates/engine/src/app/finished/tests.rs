@@ -1,6 +1,5 @@
 use super::*;
 use crate::graph::{Starter, Waits};
-use std::path::Path;
 
 fn done() -> (Session, Facts) {
     let started_by = Some(Starter { id: "session:room".into(), title: "Room".into() });
@@ -45,15 +44,15 @@ fn a_finished_task_goes_and_every_reason_keeps_one() {
 
 #[test]
 fn the_time_begins_anew_after_a_break_or_a_new_line() {
-    let store = Store::open(Path::new(":memory:")).unwrap();
-    let long = |now: i64, last: i64| held_long(&store, "session:task", (now, last, 600)).unwrap();
+    let clock = std::cell::RefCell::new(Clock::default());
+    let long = |now: i64, last: i64| held_long(&mut clock.borrow_mut(), "session:task", (now, last, 600));
     let looks = |from: i64, to: i64, last: i64| (from..=to).step_by(60).map(|now| long(now, last)).collect::<Vec<_>>();
     assert_eq!(looks(1000, 1540, 0), [false; 10]);
     assert!(long(1600, 0), "ten minutes without a break");
     assert!(!long(1610, 1200), "it wrote a line since");
     assert_eq!(looks(1620, 1800, 1200), [false, false, false, true]);
-    assert!(!long(5000, 0), "AgentMind did not run, so nobody saw it hold");
-    forget(&store, "session:task").unwrap();
+    assert!(!long(5000, 0), "the computer slept, so nobody saw it hold");
+    clock.borrow_mut().clear(); // AgentMind started again.
     assert!(!long(5060, 0), "it did not hold in between");
     assert!(looks(5120, 5660, 0).ends_with(&[false, true]));
 }
@@ -107,13 +106,22 @@ fn a_task_whose_giver_went_on_goes_by_itself_and_a_new_tell_keeps_it() {
         app.agents.set_open(id, Default::default());
     }
     let archived = || app.overview().unwrap().marks.is_some_and(|marks| marks.archived.contains_key("session:task"));
-    let since = |first: i64| app.graph().unwrap().store().set_meta("finished:session:task", &format!("{first} {now}"));
+    let since = |first: i64| held(&app.finished).insert("session:task".into(), (first, now));
     let put = || app.put_away_finished().unwrap();
 
     app.mark("session:other", Marked::Name(None)).unwrap(); // Loads the marks.
+    since(now - 700);
+    put();
+    assert!(!archived(), "the window has not said yet what is pinned");
+    app.note_pins(&["session:task".into()]).unwrap();
+    since(now - 700);
+    put();
+    assert!(!archived(), "pinned");
+    app.note_pins(&[]).unwrap();
+    held(&app.finished).clear();
     put();
     assert!(!archived(), "it held for a moment only");
-    since(now - 700).unwrap();
+    since(now - 700);
     app.put_finished_away(false).unwrap();
     put();
     assert!(!archived(), "switched off");
@@ -124,11 +132,19 @@ fn a_task_whose_giver_went_on_goes_by_itself_and_a_new_tell_keeps_it() {
         .conn
         .execute("INSERT INTO follow_up(session, text, at) VALUES ('task', 'More', 0)", [])
         .unwrap();
-    since(now - 700).unwrap();
+    since(now - 700);
     put();
     assert!(!archived(), "a tell waits for it");
     app.graph().unwrap().store().conn.execute("DELETE FROM follow_up WHERE text = 'More'", []).unwrap();
-    since(now - 700).unwrap();
+    let went_on = "UPDATE edge SET dst = ?1 WHERE src = 'message:3'";
+    app.graph().unwrap().store().conn.execute(went_on, ["session:elsewhere"]).unwrap();
+    since(now - 700);
+    put();
+    assert!(!archived(), "the one that gave it did not go on");
+    let first = held(&app.finished).get("session:task").map(|(first, _)| *first);
+    assert!(first >= Some(now), "the time begins anew, so git is not asked again soon");
+    app.graph().unwrap().store().conn.execute(went_on, ["session:room"]).unwrap();
+    since(now - 700);
     put();
     assert!(archived());
     let log = app.log(&["session:task".into()]).unwrap().events;
@@ -146,7 +162,7 @@ fn a_task_whose_giver_went_on_goes_by_itself_and_a_new_tell_keeps_it() {
     app.team.marks.wake(|session| (crate::marks::last_did(&store, session).unwrap_or(0), false));
     drop(store);
     assert!(!archived(), "it came back");
-    since(now - 700).unwrap();
+    since(now - 700);
     put();
     assert!(!archived(), "it did something a moment ago");
     drop(app);

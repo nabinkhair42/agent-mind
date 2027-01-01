@@ -170,6 +170,8 @@ pub(super) fn deliver(agent: Agent, folders: &Folders, agents: &Agents, woken: &
 }
 
 const ANSWERS: Duration = Duration::from_secs(10);
+/// A look at the finished tasks reads the whole overview.
+const FINISHED: Duration = Duration::from_secs(60);
 
 /// `answered` says that a teammate who sent a follow-up here can hear more about it.
 pub(super) fn tend(
@@ -180,7 +182,7 @@ pub(super) fn tend(
     woken: &Receiver<()>,
 ) -> Res<()> {
     let store = Store::open(&folders.graph())?;
-    let mut looked: Option<Instant> = None;
+    let (mut looked, mut finished): (Option<Instant>, Option<Instant>) = (None, None);
     let mut wishes = Runs::default();
     let (mut seen, mut theirs, mut queue) = ((0, 0), messaging::FromTeammates::default(), Vec::new());
     loop {
@@ -202,10 +204,13 @@ pub(super) fn tend(
             looked = Some(Instant::now());
             messaging::note_answers(&store, works)?;
             messaging::tell_silent(&store, since.is_some(), |session| agents.does(&store, session))?;
-            agents.finished.get().inspect(|put_away| put_away());
         }
         if agents.caught_up() {
             wishes.look(&store, agents)?;
+        }
+        if agents.caught_up() && finished.is_none_or(|at| at.elapsed() > FINISHED) {
+            finished = Some(Instant::now());
+            agents.finished.get().inspect(|put_away| put_away());
         }
         let before = std::mem::replace(&mut *held(&agents.resumes), resumes.clone());
         if before != resumes {
