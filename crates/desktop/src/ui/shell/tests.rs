@@ -1217,3 +1217,21 @@ fn a_session_works_from_enter_on_until_the_turn_of_that_message_ends(cx: &mut Te
     });
     assert_eq!(says(cx).0, State::Ready, "as before, when it did not start");
 }
+
+#[gpui_kit::test]
+fn a_closed_menu_of_new_task_gives_the_keyboard_to_its_box(cx: &mut TestAppContext) {
+    let (shell, cx) = window("task-menus", 800., cx);
+    go(Go::NewTask, &shell, cx);
+    let on = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    shell.update_in(cx, |shell, window, cx| shell.task.update(cx, |task, cx| task.focus(window, cx)));
+    let its_box = on(cx);
+    // One without a field, and one with it.
+    for menu in ["Agent", "Project"] {
+        let button = cx.update(|window, _| window.find_all(menu).first().map(|button| button.bounds().center()));
+        cx.simulate_click(button.unwrap_or_else(|| panic!("no {menu}")), Modifiers::default());
+        cx.run_until_parked();
+        assert!(on(cx) != its_box, "{menu} is open");
+        press("escape", cx);
+        assert!(on(cx) == its_box, "{menu}");
+    }
+}

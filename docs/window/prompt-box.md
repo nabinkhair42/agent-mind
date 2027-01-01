@@ -74,7 +74,7 @@ One small button with the same words wherever only the program that has the sess
 ## New task
 
 - A page and not a dialog: "What needs doing?", the same box, and the project above it, with the device where there are several.
-- "Default" is the first choice for the model and the mode, and leaves it to the agent. The last choice is kept for each agent.
+- "Default" is the first choice for the model and the mode, and leaves it to the agent. The last choice is kept for each agent. When a menu closes, the keyboard is in the box, as in a session.
 - **A project that nobody chose is never guessed.** "Open folder…" takes any folder of this computer, and "No project" makes a new one ([decision 0032](../adr/0032-tasks-without-a-project.md)).
 - "Start as a new task" on a wish opens it here with its words, and new words go into it. It leaves its list once the new session runs.
 - A quiet line says "2 sessions work in this project now", except for a new worktree. It forbids nothing.

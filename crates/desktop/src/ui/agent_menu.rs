@@ -25,6 +25,8 @@ pub struct AgentMenu {
     /// The mode without checks, only for the next task with this agent on this computer.
     free: Option<(Key, String)>,
     accounts: Entity<Opener>,
+    /// The box of the task, which gets the keyboard when a menu closes.
+    back: FocusHandle,
 }
 
 type Key = (String, &'static str, Option<String>);
@@ -32,7 +34,7 @@ type Key = (String, &'static str, Option<String>);
 impl EventEmitter<Chosen> for AgentMenu {}
 
 impl AgentMenu {
-    pub fn new(shared: Shared, cx: &mut Context<Self>) -> Self {
+    pub fn new(shared: Shared, back: FocusHandle, cx: &mut Context<Self>) -> Self {
         let agent =
             Agent::named(&shared.last.borrow().agent).filter(|agent| STARTS.contains(agent)).unwrap_or(STARTS[0]);
         let mut this = Self {
@@ -45,6 +47,7 @@ impl AgentMenu {
             modes: cx.new(Opener::new),
             free: None,
             accounts: cx.new(Opener::new),
+            back,
         };
         this.read(cx);
         this
@@ -216,6 +219,7 @@ impl AgentMenu {
         let view = this.clone();
         Opens::new("agent", "Agent", this, rows, button)
             .opener(&menu.opener)
+            .back(Some(menu.back.clone()))
             .anchor(Anchor::BottomLeft)
             .aside()
             .on_open_change(move |open, _, cx| {
@@ -237,6 +241,7 @@ impl AgentMenu {
         Some(
             Opens::new("account", "Account", this, account_rows, button)
                 .opener(&menu.accounts)
+                .back(Some(menu.back.clone()))
                 .anchor(Anchor::BottomLeft)
                 .on_open_change(move |open, _, cx| {
                     if open {
@@ -253,7 +258,13 @@ impl AgentMenu {
         }
         let mode = menu.mode();
         let name = mode.as_ref().map_or("Default mode", |mode| &mode.name).to_string();
-        let shown = Shown { id: mode.as_ref().map(|mode| mode.id.as_str()), name, narrow, disabled, back: None };
+        let shown = Shown {
+            id: mode.as_ref().map(|mode| mode.id.as_str()),
+            name,
+            narrow,
+            disabled,
+            back: Some(menu.back.clone()),
+        };
         Some(model_menu::mode_button(&menu.modes, this, mode_rows, shown, cx))
     }
 }

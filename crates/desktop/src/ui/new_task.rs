@@ -88,20 +88,26 @@ impl EventEmitter<Ended> for NewTask {}
 
 impl NewTask {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let agent = cx.new(|cx| AgentMenu::new(shared.clone(), cx));
-        let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx));
-        let project =
-            cx.new(|cx| Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx).keeps(OPEN, cx));
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true)
+        });
+        let back = text.focus_handle(cx);
+        let agent = cx.new(|cx| AgentMenu::new(shared.clone(), back.clone(), cx));
+        let computer = cx.new(|cx| Picker::new("Device", None, Vec::new(), None, window, cx).back(back.clone()));
+        let project = cx.new(|cx| {
+            Picker::new("Project", Some("Find a project"), Vec::new(), None, window, cx)
+                .back(back.clone())
+                .keeps(OPEN, cx)
+        });
         let places = vec![
             Choice::new(FOLDER, "This folder", IconName::Folder),
             Choice::new(WORKTREE, "New worktree", assets::IconName::FolderGit2),
         ];
-        let place = cx.new(|cx| Picker::new("Work in", None, places, Some(FOLDER.into()), window, cx));
-        let start = cx.new(|cx| Picker::new("Begin at branch", Some("Find a branch"), Vec::new(), None, window, cx));
+        let place =
+            cx.new(|cx| Picker::new("Work in", None, places, Some(FOLDER.into()), window, cx).back(back.clone()));
+        let start =
+            cx.new(|cx| Picker::new("Begin at branch", Some("Find a branch"), Vec::new(), None, window, cx).back(back));
         let draft = shared.drafts().text(DRAFT).to_string();
-        let text = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Describe the task").submit_on_enter(true)
-        });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
         let (draft, _) = chooser.update(cx, |chooser, cx| chooser.show(&draft, cx));
         text.update(cx, |text, cx| text.set_value(draft, window, cx));
