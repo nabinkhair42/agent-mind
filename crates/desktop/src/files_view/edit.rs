@@ -89,6 +89,14 @@ pub fn renamed(at: &Root, from: &str, to: &str, cx: &mut App) {
     }
 }
 
+/// What is being changed at this path or below it, each with its path. A file that goes to the trash takes them along.
+pub fn under(at: &Root, path: &str, cx: &App) -> Vec<(Entity<Editing>, String)> {
+    let Some(edits) = cx.try_global::<Edits>() else { return Vec::new() };
+    let within = format!("{path}/");
+    let below = |one: &Editing| one.at == *at && (one.path == path || one.path.starts_with(&within));
+    edits.0.iter().filter(|one| below(one.read(cx))).map(|one| (one.clone(), one.read(cx).path.clone())).collect()
+}
+
 pub fn forget(editing: &Entity<Editing>, cx: &mut App) {
     cx.default_global::<Edits>().0.retain(|one| one != editing);
 }

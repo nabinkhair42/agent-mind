@@ -2,6 +2,7 @@
 //! stands for a click or a key of the person (ADR 0053).
 
 use super::FilesView;
+use super::edit;
 use super::name::What;
 use crate::ui::folder as places;
 use crate::ui::named::Wants;
@@ -161,6 +162,12 @@ impl FilesView {
         if folder {
             return self.ask_to_trash(path, window, cx);
         }
+        // What the person typed into the file and did not save would go with it, so it is asked for first.
+        if !self.unsaved_under(&path, cx).is_empty() {
+            let name = name_of(&path);
+            let about = format!("“{name}” goes to the {TRASH}. What you typed into it and did not save is lost.");
+            return self.asking_to_trash(path, format!("Move this file to the {TRASH}?"), about, window, cx);
+        }
         let (backend, session) = (self.shared.backend.clone(), self.session.clone());
         let asked = path.clone();
         let gone = cx.background_spawn(async move { backend.trash_file(&session, &asked) });
@@ -169,6 +176,13 @@ impl FilesView {
             let _ = this.update_in(cx, |this, window, cx| this.went(&path, gone, true, window, cx));
         })
         .detach();
+    }
+
+    /// The paths at this one or below it whose text is being changed in this window and is not saved.
+    fn unsaved_under(&self, path: &str, cx: &App) -> Vec<String> {
+        let Some(at) = self.at.clone() else { return Vec::new() };
+        let unsaved = edit::unsaved(cx);
+        edit::under(&at, path, cx).into_iter().filter(|(one, _)| unsaved.contains(one)).map(|(_, at)| at).collect()
     }
 
     /// The note says where it went. `tells` is false while a dialog is open, which says itself why it did not work.
@@ -184,6 +198,10 @@ impl FilesView {
             Ok(trash) => {
                 let name = name_of(path);
                 Toast::new("trash", Tone::Good, format!("{name} is in the {trash}")).show(window, cx);
+                // Nothing can be typed into a file that is gone, and nothing of it may be written back.
+                if let Some(at) = self.at.clone() {
+                    edit::under(&at, path, cx).iter().for_each(|(one, _)| edit::forget(one, cx));
+                }
                 self.forget(path, cx);
                 self.refresh(window, cx);
             }
@@ -226,8 +244,20 @@ impl FilesView {
                 return Toast::new("trash", Tone::Bad, "The folder cannot be read").about(why).show(window, cx);
             }
         };
-        let (about, title) = (holds(&name_of(&path), counted), format!("Move this folder to the {TRASH}?"));
-        let (this, gone) = (cx.weak_entity(), path.clone());
+        let about = holds(&name_of(&path), counted) + &also_lost(&self.unsaved_under(&path, cx));
+        self.asking_to_trash(path, format!("Move this folder to the {TRASH}?"), about, window, cx);
+    }
+
+    /// The question before something goes, and what it says. Only the person's answer sends it to the trash.
+    fn asking_to_trash(
+        &mut self,
+        path: String,
+        title: String,
+        about: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (this, gone) = (cx.weak_entity(), path);
         parts::asking_to_lose(title, about, format!("Move to {TRASH}")).open(window, cx, move |window, cx| {
             let gone = gone.clone();
             this.update(cx, |this, cx| {
@@ -303,6 +333,18 @@ impl FilesView {
 pub(super) fn in_tree(paths: &[String], folder: &str) -> bool {
     let within = format!("{folder}/");
     paths.iter().any(|path| path.starts_with(&within))
+}
+
+/// What is being changed in the window and is not saved, after what `holds` says. Nothing while there is none.
+fn also_lost(paths: &[String]) -> String {
+    match paths {
+        [] => String::new(),
+        [one] => format!(" What you typed into “{one}” and did not save is lost."),
+        many => {
+            let names = many.join(", ");
+            format!(" What you typed into {} files in it and did not save is lost: {names}.", many.len())
+        }
+    }
 }
 
 /// What goes to the trash with a folder, and where it lies then.
@@ -403,7 +445,12 @@ mod tests {
     }
 
     #[test]
-    fn what_goes_to_the_trash_with_a_folder_is_counted_in_its_own_words() {
+    fn what_the_trash_takes_along_is_said_before_it_goes() {
+        let lost = |paths: &[&str]| also_lost(&paths.iter().map(|path| (*path).to_string()).collect::<Vec<_>>());
+        assert_eq!(lost(&[]), "", "nothing is said while every text is saved");
+        assert_eq!(lost(&["docs/a.md"]), " What you typed into “docs/a.md” and did not save is lost.");
+        let two = lost(&["docs/a.md", "docs/b.md"]);
+        assert!(two.contains("2 files in it") && two.ends_with("docs/a.md, docs/b.md."), "{two}");
         let says = |files, more| holds("docs", Counted { files, more });
         assert_eq!(says(0, false), format!("“docs” is empty. You find it in the {TRASH}."));
         assert!(says(1, false).contains("the 1 file in it go"), "{}", says(1, false));
