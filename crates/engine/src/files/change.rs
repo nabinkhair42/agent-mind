@@ -111,11 +111,26 @@ pub fn trash(folder: &Path, path: &str) -> Result<&'static str, String> {
     }
     // Only the words of the system itself, because the other ones of `trash` name the whole path, which the device that
     // asks may not see. A file system of its own, a network share or a folder on Linux without a trash beside it ends here.
-    trash::delete(&place).map_err(|e| match e {
+    into_trash(&place).map_err(|e| match e {
         trash::Error::Os { description, .. } => format!("It could not go to the {TRASH}: {description}."),
         _ => format!("There is no {TRASH} for this place, so it is still where it was."),
     })?;
     Ok(TRASH)
+}
+
+/// On a Mac the crate asks Finder through `osascript` by default, and macOS would ask the person for the right to
+/// control Finder for it. `NSFileManager` needs no right of its own; in Finder "Put Back" can be missing then (ADR 0053).
+#[cfg(target_os = "macos")]
+fn into_trash(place: &Path) -> Result<(), trash::Error> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
+    let mut how = trash::TrashContext::default();
+    how.set_delete_method(DeleteMethod::NsFileManager);
+    how.delete(place)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn into_trash(place: &Path) -> Result<(), trash::Error> {
+    trash::delete(place)
 }
 
 pub fn edit(folder: &Path, path: &str) -> Result<Edit, String> {

@@ -299,17 +299,17 @@ pub(super) fn in_tree(paths: &[String], folder: &str) -> bool {
     paths.iter().any(|path| path.starts_with(&within))
 }
 
-/// What goes to the trash with a folder, and that it can come back.
+/// What goes to the trash with a folder, and where it lies then.
 fn holds(name: &str, counted: Counted) -> String {
     match (counted.files, counted.more) {
         (_, true) => {
             let most = words::number(MOST_COUNTED);
-            format!("“{name}” goes to the {TRASH} with more than {most} files. You can put them back from there.")
+            format!("“{name}” goes to the {TRASH} with more than {most} files. You find them there.")
         }
-        (0, _) => format!("“{name}” is empty. You can put it back from the {TRASH}."),
-        (1, _) => format!("“{name}” and the 1 file in it go to the {TRASH}. You can put them back from there."),
+        (0, _) => format!("“{name}” is empty. You find it in the {TRASH}."),
+        (1, _) => format!("“{name}” and the 1 file in it go to the {TRASH}. You find them there."),
         (files, _) => {
-            format!("“{name}” and the {files} files in it go to the {TRASH}. You can put them back from there.")
+            format!("“{name}” and the {files} files in it go to the {TRASH}. You find them there.")
         }
     }
 }
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn what_goes_to_the_trash_with_a_folder_is_counted_in_its_own_words() {
         let says = |files, more| holds("docs", Counted { files, more });
-        assert_eq!(says(0, false), format!("“docs” is empty. You can put it back from the {TRASH}."));
+        assert_eq!(says(0, false), format!("“docs” is empty. You find it in the {TRASH}."));
         assert!(says(1, false).contains("the 1 file in it go"), "{}", says(1, false));
         assert!(says(3, false).contains("the 3 files in it go"), "{}", says(3, false));
         assert!(says(MOST_COUNTED, true).contains("more than 10,000 files"), "{}", says(MOST_COUNTED, true));
