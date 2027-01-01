@@ -148,6 +148,20 @@ fn cut(store: &Store, homes: &Homes, message: &Message, text: &str, choice: &Cho
                 choice,
             );
         }
+        Agent::Kiro if crate::acp::takes(&message.path) => {
+            // Kiro keeps the whole turn of the prompt it forks at, so a question would come with its answer.
+            if ends == Ends::With && message.who == "user" {
+                return Err("Kiro can go on after an answer, not after a question.".into());
+            }
+            let folder = known_project(store, &message.cwd)?;
+            let Some(at) = kiro_prompt(message)? else {
+                return start_in(store, homes, agent, &folder, account.as_ref(), text, choice);
+            };
+            let path = Path::new(&message.path);
+            let (own, home) = (accounts::own(&homes.data, path)?, accounts::home(&homes.data, path));
+            let whose = accounts::Whose { own: own.as_deref(), home: home.as_deref() };
+            return crate::acp::branch(&homes.data, &folder, whose, message.session, &at, text, choice);
+        }
         _ => return Err("AgentMind cannot do this with a session of this agent.".into()),
     };
     goes_on_in(store, agent, copy, transcript, text, choice)
@@ -188,6 +202,20 @@ pub(crate) fn whole(
         (copy, Some(transcript))
     };
     goes_on_in(store, agent, copy, transcript, text, choice)
+}
+
+/// Of the last prompt before the message: Kiro forks at the id of its row, which it named `userMessageId` when it was
+/// sent (from Kiro Crew's tests, never seen). None before the first prompt.
+fn kiro_prompt(message: &Message) -> Res<Option<String>> {
+    let start: u64 = message.key.split_once('.').and_then(|(start, _)| start.parse().ok()).ok_or(GONE)?;
+    let mut last = None;
+    for line in std::io::BufReader::new(File::open(&message.path)?.take(start)).split(b'\n') {
+        let row: Value = serde_json::from_slice(&line?).unwrap_or_default();
+        if row["payload"]["type"] == "user" {
+            last = Some(row["id"].as_str().filter(|id| !id.is_empty()).ok_or(GONE)?.to_owned());
+        }
+    }
+    Ok(last)
 }
 
 fn row(message: &Message, path: &Path) -> Res<(u64, Value)> {
@@ -367,4 +395,36 @@ fn codex_copied(homes: &Homes, session: &str, path: &str, cut: Value) -> Res<(St
         accounts::go_on_with(&homes.data, &copy, account.as_ref().map(|account| &*account.id), None)?;
     }
     Ok((copy, transcript))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kiro_forks_at_the_prompt_before_the_message() {
+        let path = std::env::temp_dir().join(format!("agentmind-cut-kiro-{}.jsonl", std::process::id()));
+        let rows = [
+            json!({"id": "p1", "payload": {"type": "user", "content": "One"}}),
+            json!({"id": "p1", "payload": {"type": "assistant", "content": "First."}}),
+            json!({"id": "p2", "payload": {"type": "user", "content": "Two"}}),
+        ];
+        let lines: Vec<String> = rows.iter().map(|row| format!("{row}\n")).collect();
+        std::fs::write(&path, lines.concat()).unwrap();
+        let at = |n: usize| {
+            let key = format!("{}.0", lines[..n].concat().len());
+            let message = Message {
+                session: "sess_a",
+                key: &key,
+                node: 0,
+                who: String::new(),
+                at: String::new(),
+                path: path.to_string_lossy().into(),
+                cwd: String::new(),
+            };
+            kiro_prompt(&message).unwrap()
+        };
+        assert_eq!([at(0), at(1), at(2)], [None, Some("p1".into()), Some("p1".into())]);
+        let _ = std::fs::remove_file(path);
+    }
 }

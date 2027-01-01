@@ -29,4 +29,4 @@ What holds for Copilot in the terminal, Cursor, Antigravity, Kiro and Grok Build
 - A finished session does not say its mode. Without a choice it goes on as the server opens it.
 - `session/options` for agents with `sessionCapabilities.options` is not used yet.
 
-A fork is offered where the server said `sessionCapabilities.fork` when it ran last. Cutting at a message is [a draft](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md#the-fork-point) of the protocol.
+A fork is offered where the server said `sessionCapabilities.fork` when it ran last. Cutting at a message is [a draft](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md#the-fork-point) of the protocol. Kiro cuts with its own `_meta.kiro.messageId`, see [its page](kiro.md#sessions).

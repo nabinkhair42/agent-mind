@@ -27,6 +27,7 @@ What Kiro does that our code cannot tell you. AgentMind runs `kiro-cli acp --age
 
 - Those of version 3 go on. **Kiro loads a session that is open elsewhere all the same**, so AgentMind looks for `session-leases/<id>.lease` first (seen with 3.14.0, not documented).
 - **`autopilot` is on in every new session: tools run without a question.** AgentMind turns it off after each opening, and sends nothing when that fails.
+- **A branch and an edit are `session/fork` with `_meta.kiro.messageId`**, the `userMessageId` that Kiro gave a prompt. The copy keeps that prompt's whole turn ([T3 Code's recording](https://github.com/pingdotgg/t3code/tree/main/apps/server/testkit/fixtures/kiro_fork_from_turn)). AgentMind takes the `id` of the prompt's row in the transcript, which Kiro Crew's tests call the same id. Never tried. An edit of the first prompt begins a new session.
 - "Send now" is `_session/steer`.
 - `-32000` also means other errors. `data.errorType` says which, such as `MonthlyLimitError`.
 - "Always" [is saved as a rule](https://kiro.dev/docs/cli/v3/acp-migration/), so it is never sent.

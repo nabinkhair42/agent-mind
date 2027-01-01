@@ -43,8 +43,8 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | [Says whose login it has](#whose-login-it-is) | yes | the address | each service | no²⁵ | the user name | yes | only whether | the address | version 2 | no |
 | Another provider goes on with its chat | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | It goes on with the chat of another provider | yes | yes | yes | yes | yes²³ | yes | yes | yes | yes | no¹ |
-| Fork | yes | yes | while it is open | while it is open | no¹² | no¹² | yes | no¹² | no¹² | no¹ |
-| Edit a message, branch at an answer | yes | yes | yes | while it is open | no¹² | no¹² | no¹² | no¹² | no¹² | no¹ |
+| Fork | yes | yes | while it is open | while it is open | no¹² | no¹² | yes | version 3 | no¹² | no¹ |
+| Edit a message, branch at an answer | yes | yes | yes | while it is open | no¹² | no¹² | no¹² | version 3³⁴ | no¹² | no¹ |
 
 ## See
 
@@ -158,3 +158,4 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ³¹ A control room can start work within the scope the person gave it. Other sessions need permission to start without asking.
 - ³² “Default” is a mode of the agent. The first row leaves the choice to the agent.
 - ³³ Codex takes a mode only before a turn. To OpenCode and VS Code AgentMind gives it with the next message. Over the protocol most servers turn the checks off only when they start, so the mode without checks comes with the next message, and so does the way back. Claude Code takes it only at a start too, but there AgentMind answers for the person.
+- ³⁴ Kiro copies up to the end of a prompt's turn. So a branch at an answer keeps the rest of its turn, and none begins at a question. That Kiro forks at the id of the prompt's row in its transcript comes from [Kiro Crew](https://github.com/kirodotdev/KiroCrew/tree/9700c37443b53ca9f913ddb15cedd02fc9efd279) alone and was never tried.

@@ -39,7 +39,8 @@ const REASON: Duration = Duration::from_secs(3);
 pub enum Opens<'a> {
     New,
     Old(&'a str),
-    Copy(&'a str),
+    /// With the id of a prompt where the agent names its own, as Kiro does: the copy ends with that prompt's turn.
+    Copy(&'a str, Option<&'a str>),
 }
 
 pub struct Session {
@@ -69,7 +70,7 @@ impl Session {
         if provider.agent == Agent::Copilot && whose.own.is_some() && !accounts::signed_in(provider.agent, whose.own)? {
             return Err(SIGNED_OUT.into());
         }
-        if let Opens::Old(session) | Opens::Copy(session) = what {
+        if let Opens::Old(session) | Opens::Copy(session, _) = what {
             accounts::lend(provider.agent, whose, session)?;
         }
         let (asker, key) = (notes(data).join("askers").join(local::uuid()?), runs::fresh()?);
@@ -115,7 +116,7 @@ impl Session {
         let (from, what) = match opens {
             Opens::New => (None, "start"),
             Opens::Old(old) => (Some(old), "open this session"),
-            Opens::Copy(old) => (Some(old), "copy this session"),
+            Opens::Copy(old, _) => (Some(old), "copy this session"),
         };
         let old = if let Opens::Old(old) = opens { Some(old) } else { None };
         let why = |failed| self.provider.why(failed, what);
@@ -137,8 +138,11 @@ impl Session {
         let loads = !preset.is_null() && self.provider.agent == Agent::Kiro;
         let method = match opens {
             Opens::New => "session/new",
-            Opens::Copy(_) if can["sessionCapabilities"]["fork"].is_object() => "session/fork",
-            Opens::Copy(_) => return Err(format!("This {} cannot copy a session.", self.provider.name).into()),
+            Opens::Copy(_, Some(_)) if can["sessionCapabilities"]["fork"]["_meta"]["kiro"]["messageId"] != true => {
+                return Err(format!("This {} cannot copy a session up to a message.", self.provider.name).into());
+            }
+            Opens::Copy(..) if can["sessionCapabilities"]["fork"].is_object() => "session/fork",
+            Opens::Copy(..) => return Err(format!("This {} cannot copy a session.", self.provider.name).into()),
             Opens::Old(_) if !loads && can["sessionCapabilities"]["resume"].is_object() => "session/resume",
             Opens::Old(_) if can["loadSession"] == true => "session/load",
             Opens::Old(_) => {
@@ -163,6 +167,9 @@ impl Session {
         }
         if !preset.is_null() {
             params["_meta"] = preset;
+        }
+        if let Opens::Copy(_, Some(at)) = opens {
+            params["_meta"]["kiro"]["messageId"] = at.into();
         }
         let opened = self.link.call(method, params, SLOW).map_err(why)?;
         let mut now = held(&self.now);

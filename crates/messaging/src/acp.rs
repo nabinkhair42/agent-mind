@@ -65,15 +65,34 @@ pub(crate) fn start(
     text: &str,
     choice: &Choice,
 ) -> Res<String> {
+    let opens = from.map_or(Opens::New, |from| Opens::Copy(from, None));
+    started(data, agent, folder, whose, opens, text, choice)
+}
+
+/// A copy of a session of Kiro that ends with the turn of the prompt that Kiro named `at`.
+pub(crate) fn branch(
+    data: &Path,
+    folder: &Path,
+    whose: Whose,
+    from: &str,
+    at: &str,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
+    started(data, Agent::Kiro, folder, whose, Opens::Copy(from, Some(at)), text, choice)
+}
+
+fn started(
+    data: &Path,
+    agent: Agent,
+    folder: &Path,
+    whose: Whose,
+    opens: Opens,
+    text: &str,
+    choice: &Choice,
+) -> Res<String> {
     let provider = provider(agent).ok_or("AgentMind cannot start this agent.")?;
-    let session = Session::open(
-        data,
-        provider,
-        folder,
-        whose,
-        from.map_or(Opens::New, Opens::Copy),
-        free::frees(choice) && provider.opens_free(),
-    )?;
+    let session = Session::open(data, provider, folder, whose, opens, free::frees(choice) && provider.opens_free())?;
     let begun = begin(data, &session).and_then(|()| {
         remember(data, agent, whose.own, &session.models());
         // The copy of Grok Build lies beside the first one.
