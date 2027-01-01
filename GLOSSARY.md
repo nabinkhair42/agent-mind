@@ -187,6 +187,9 @@ _Avoid_: Background, blank area
 **Terminal**: The person's own shell in the folder of a session. No agent uses it.
 _Avoid_: Console
 
+**Status bar**: The thin row at the bottom of the window, a beta that is off until the person switches it on. All of it has a place elsewhere.
+_Avoid_: Footer, toolbar
+
 ## The team of people
 
 **Computer**: A machine that runs agents and AgentMind. The window calls it a device.

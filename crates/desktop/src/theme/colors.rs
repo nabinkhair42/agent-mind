@@ -5,6 +5,8 @@ use gpui_kit::{Hsla, SharedString, black, white};
 
 /// In the light and the dark look.
 const AMBER: [u32; 2] = [0xb26a00, 0xe0a030];
+/// The same as text, which needs more contrast on the light grey of the sidebar.
+const AMBER_TEXT: [u32; 2] = [0x945800, 0xe0a030];
 const MERGED: [u32; 2] = [0x7a3fd1, 0xb795f5];
 /// From these percentages on, a context window that fills up stands out, and one that is almost full.
 const FILLS_UP: i64 = 70;
@@ -158,6 +160,11 @@ pub fn merged(theme: &Theme) -> Hsla {
 
 pub fn fullness(full: i64, theme: &Theme) -> Hsla {
     fills(full, FILLS_UP, theme)
+}
+
+/// A limit that has little left, as text.
+pub fn low(theme: &Theme) -> Hsla {
+    gpui_kit::rgb(AMBER_TEXT[theme.is_dark() as usize]).into()
 }
 
 pub fn filling(used: i64, theme: &Theme) -> Hsla {

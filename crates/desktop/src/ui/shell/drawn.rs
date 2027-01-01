@@ -197,6 +197,10 @@ impl Render for Shell {
         let toggle = self.toggle(beside || over, cx);
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
         let [at_left, _] = window_buttons(window, cx);
+        // Below everything, and drawn from its own picture, so a number that changes draws nothing else.
+        let status = self.shared.layout.get().status_bar.then(|| {
+            div().absolute().bottom_0().left_0().w_full().h(theme::STATUS_BAR).child(still(&self.status, window))
+        });
         let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
         div()
             .id("shell")
@@ -247,6 +251,7 @@ impl Render for Shell {
             .size_full()
             .bg(cx.theme().title_bar)
             .text_color(cx.theme().foreground)
+            .when(status.is_some(), |d| d.pb(theme::STATUS_BAR))
             .map(|d| {
                 let page =
                     v_flex().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(page)).children(stale);
@@ -272,8 +277,10 @@ impl Render for Shell {
                     resize_handle("sidebar-edge", Axis::Horizontal).on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge));
                 let handle =
                     handle.on_double_click(cx.listener(|this, _, window, cx| this.widen(theme::SIDEBAR, window, cx)));
-                d.child(div().absolute().top_0().left(self.shared.sidebar() - px(1.)).h_full().w_0().child(handle))
+                let edge = div().absolute().top_0().left(self.shared.sidebar() - px(1.)).w_0().child(handle);
+                d.child(if status.is_some() { edge.bottom(theme::STATUS_BAR) } else { edge.h_full() })
             })
+            .children(status)
             .child(h_flex().absolute().top_0().left_0().occlude().children(at_left))
             .child(crate::ui::popup::place(cx))
             .child(toggle.absolute().top((theme::HEADER - theme::TOGGLE) / 2.).left(toggle_at(window, cx)))

@@ -71,6 +71,8 @@ pub struct Agents {
     parts: Mutex<Vec<Running>>,
     doing: Mutex<HashMap<String, Doing>>,
     awake: AtomicBool,
+    /// The computer is kept awake now.
+    holds: AtomicBool,
     /// None when the person does not want that.
     after_reset: Mutex<Option<i64>>,
     /// The wishes that a person edits now, or starts as a new task. The list waits for them meanwhile.
@@ -320,6 +322,14 @@ impl Agents {
 
     pub fn stays_awake(&self) -> bool {
         self.awake.load(Ordering::Relaxed)
+    }
+
+    pub fn holds_awake(&self) -> bool {
+        self.holds.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn held_awake(&self, holds: bool) {
+        self.holds.store(holds, Ordering::Relaxed);
     }
 
     pub fn stay_awake(&self, on: bool) {

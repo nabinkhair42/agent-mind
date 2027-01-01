@@ -62,6 +62,9 @@ pub const INDENT: Pixels = px(31.);
 pub const INDENT_BELOW: Pixels = px(47.);
 pub const FADE: Pixels = px(24.);
 pub const FOOTER: Pixels = px(52.);
+/// The status bar at the bottom of the window, and a part in it.
+pub const STATUS_BAR: Pixels = px(28.);
+pub const STATUS_PART: Pixels = px(20.);
 pub const ICON: Pixels = px(16.);
 pub const LOGO: Pixels = px(36.);
 /// Centers the Mac's window buttons in the top row.

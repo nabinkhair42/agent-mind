@@ -49,13 +49,36 @@ pub fn span(minutes: i64) -> String {
 /// "62% used, new at 14:05", "31% used, new on Friday".
 pub fn used(span: &Span, now: i64) -> String {
     let Some(used) = span.used else { return "Began anew, not known yet".into() };
-    let new = span.until.as_ref().map(|(until, at)| match until - now {
-        // The clock is enough: it does not come twice before that.
-        0..DAY => format!(", new at {}", at.split_once(' ').map_or("", |(_, clock)| clock)),
-        left if left < 6 * DAY => format!(", new on {}", super::moment(at).split(',').next().unwrap_or_default()),
-        _ => format!(", new on {}", time(at.split(' ').next().unwrap_or_default(), "")),
+    let new = span.until.as_ref().map(|until| {
+        let (on, when) = renews(until, now);
+        format!(", new {on} {when}")
     });
     format!("{used}% used{}", new.unwrap_or_default())
+}
+
+/// "until 14:05", "until Friday": when a limit that is used up begins anew.
+pub fn until(until: &(i64, String), now: i64) -> String {
+    format!("until {}", renews(until, now).1)
+}
+
+/// "38% left, new at 14:05": the limit that is nearest to its end, as the status bar says it.
+pub fn left_in(span: &Span, now: i64) -> Option<String> {
+    let used = span.used?;
+    let new = span.until.as_ref().map(|until| {
+        let (on, when) = renews(until, now);
+        format!(", new {on} {when}")
+    });
+    Some(format!("{}% left{}", (100 - used).max(0), new.unwrap_or_default()))
+}
+
+/// The word before the time, and the time.
+fn renews((until, at): &(i64, String), now: i64) -> (&'static str, String) {
+    match until - now {
+        // The clock is enough: it does not come twice before that.
+        0..DAY => ("at", at.split_once(' ').map_or("", |(_, clock)| clock).into()),
+        left if left < 6 * DAY => ("on", super::moment(at).split(',').next().unwrap_or_default().into()),
+        _ => ("on", time(at.split(' ').next().unwrap_or_default(), "")),
+    }
 }
 
 /// "3 h ago". None while the numbers are fresh, and when nothing was told: then `at` is 0.

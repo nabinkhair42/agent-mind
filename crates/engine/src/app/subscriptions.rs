@@ -128,6 +128,12 @@ impl App {
         usage::answered(&mut self.graph()?.adder().conn, agent, account, &answer).map_err(text)
     }
 
+    /// What the last overview knew of the limits of this computer and the connected ones that are online. Asks nobody and
+    /// reads no file, so the window's thread can call it.
+    pub fn known_left(&self) -> Vec<Allowance> {
+        held(&self.left).values().flatten().cloned().collect()
+    }
+
     /// By the number of the computer, as in `usage`.
     pub fn subscriptions(&self) -> Reply<Vec<(i64, Allowance)>> {
         let store = self.graph()?.adder();

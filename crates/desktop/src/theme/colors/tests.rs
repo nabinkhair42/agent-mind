@@ -52,6 +52,9 @@ fn text_can_be_read_wherever_it_stands() {
         // A red row of a menu, and its light.
         let light = format!("{}{:02x}", c.danger, (RED_LIGHT * 255.).round() as u8);
         pairs.extend([(&*merged, c.raised, clear), (c.danger, c.raised, &light)]);
+        // The status bar.
+        let low = format!("#{:06x}", AMBER_TEXT[(look == "dark") as usize]);
+        pairs.extend([clear, c.hover].map(|state| (&*low, c.side, state)));
         for (text, below, state) in pairs {
             let found = contrast(parse(text), over(parse(state), parse(below)));
             assert!(found >= 4.5, "{look}: {text} on {below} with {state} is {found:.2}");

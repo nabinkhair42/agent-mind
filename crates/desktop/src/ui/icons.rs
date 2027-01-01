@@ -36,6 +36,7 @@ gpui_kit::assets::icon_assets!(
         CircleDashed,
         CircleDot,
         Code,
+        Coffee,
         Columns2,
         Cpu,
         ClipboardPaste,

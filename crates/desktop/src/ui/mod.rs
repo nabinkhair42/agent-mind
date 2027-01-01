@@ -37,6 +37,7 @@ mod shell;
 pub mod shortcuts;
 pub mod sidebar;
 mod small;
+mod status_bar;
 pub mod talks;
 pub mod terminal;
 pub mod transcript;

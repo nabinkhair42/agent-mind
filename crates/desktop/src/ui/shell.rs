@@ -17,6 +17,7 @@ use super::session_menu::Asked;
 use super::session_view::SessionView;
 use super::settings::{Page, Settings};
 use super::sidebar::{Go, Sidebar};
+use super::status_bar::StatusBar;
 use super::update_window::UpdateWindow;
 use super::{OpenSession, Shared, folded, notify, now};
 use crate::theme;
@@ -26,6 +27,7 @@ use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
 use agentmind_desktop::layout::{Look, Place, WhereLeft};
+use agentmind_desktop::status::{self, Facts};
 use agentmind_desktop::task::STARTS;
 use agentmind_desktop::words;
 use gpui_kit::component::dialog::DialogEntrance;
@@ -78,6 +80,7 @@ pub struct Shell {
     /// None for the board of all.
     project: Option<String>,
     sidebar: Entity<Sidebar>,
+    status: Entity<StatusBar>,
     /// The sidebar lies over the page, because the window is too narrow for both.
     over: bool,
     toggle: FocusHandle,
@@ -140,6 +143,7 @@ impl Shell {
         let results = cx.new(|_| Results::new(shared.clone()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCHES));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
+        let status = cx.new(|_| StatusBar::default());
         let task = cx.new(|cx| TaskPage::new(shared.clone(), window, cx));
         let beside = cx.new(|cx| SessionView::for_task(shared.clone(), task.clone(), window, cx));
         let mut watch = vec![
@@ -163,6 +167,7 @@ impl Shell {
             cx.subscribe_in(&board, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, asked: &Asked, window, cx| this.asked(asked, window, cx)),
             cx.subscribe_in(&sidebar, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
+            cx.subscribe_in(&status, window, |this, _, go: &Go, window, cx| this.go(go.clone(), window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.find(cx),
                 InputEvent::PressEnter { .. } => this.results.update(cx, |r, cx| r.open(None, window, cx)),
@@ -192,6 +197,7 @@ impl Shell {
             writing: false,
             project: None,
             sidebar,
+            status,
             over: false,
             toggle: cx.focus_handle(),
             board,
@@ -320,6 +326,7 @@ impl Shell {
                         .act("Show", show)
                         .show(window, cx);
                 }
+                this.tell_status(cx);
                 cx.notify();
             }),
         ]
@@ -473,7 +480,26 @@ impl Shell {
             self.task.update(cx, |task, cx| task.refresh(window, cx));
         }
         self.arrive(window, cx);
+        self.tell_status(cx);
         cx.notify();
+    }
+
+    /// Nothing while it is off. All of it is in memory, so this asks nobody and reads no file.
+    fn tell_status(&self, cx: &mut Context<Self>) {
+        if !self.shared.layout.get().status_bar {
+            return;
+        }
+        let backend = &self.shared.backend;
+        let of = |column| self.listed.iter().filter(move |s| Column::of(s) == column);
+        let facts = Facts {
+            left: status::left(&backend.known_left(), now()),
+            need: of(Column::NeedsYou).map(|s| (s.id.clone(), s.title.clone())).collect(),
+            working: of(Column::Working).count(),
+            devices: backend.computers().into_iter().skip(1).map(|device| (device.name, device.online)).collect(),
+            awake: backend.holds_awake(),
+            update: self.shared.updates.read(cx).waiting().map(Into::into),
+        };
+        self.status.update(cx, |bar, cx| bar.take(facts, cx));
     }
 
     fn with_panel(&self) -> Option<&Entity<SessionView>> {

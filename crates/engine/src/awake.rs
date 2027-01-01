@@ -21,6 +21,7 @@ pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
         let needed = agents.stays_awake() && worked.is_some_and(|at: Instant| at.elapsed() < AFTER);
         if needed != held.is_some() {
             held = needed.then(Hold::new);
+            agents.held_awake(needed);
         }
         if !wait(woken, LOOK) {
             return Ok(());

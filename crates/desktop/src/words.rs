@@ -14,7 +14,7 @@ pub use queue::{
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, local, moment, thinking, time, time_short, took, worked};
-pub use usage::{as_of, left, money, money_short, no_tokens, nothing_left, span, told, used};
+pub use usage::{as_of, left, left_in, money, money_short, no_tokens, nothing_left, span, told, until, used};
 
 use crate::app::{
     Login, Mode, OUT, Part, Plan, Tokens, Who, Whose, Window, always_checks, hide, is_less, no_answer, shown_path,

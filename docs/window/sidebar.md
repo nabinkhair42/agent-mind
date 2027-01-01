@@ -70,3 +70,13 @@ One menu, below its title, on a right click and by keyboard: Rename, Pin, Move t
 - **Quit needs Cmd+Q or Ctrl+Q twice within three seconds**, because the agents that AgentMind runs end with it. Quit in a menu quits at once.
 - The menus are the menu bar on a Mac, a row beside the mark on Windows, and none on Linux, because each desktop does it in its own way. A name says what a click does: "Hide Sidebar" or "Show Sidebar".
 - On Linux the desktop says at which side the window's buttons stand. Where it draws a title bar of its own, the app draws none.
+
+## Status bar
+
+A beta (issue 131), so that the owner can compare the window with and without it: "Status bar (beta)" in Settings, General, and "Show Status Bar (Beta)" in the View menu. It is off at first and kept on this device. Off, nothing changes and nothing is gathered for it.
+
+- One row of 28 below sidebar, page and right panel, in the grey of the sidebar with a line above, small text in the grey of the sidebar's labels. Nothing in it is needed to work: each part has a place elsewhere, a click goes there, and its words stand in its tooltip.
+- **At the left, what is left**: for each provider that says it, today Claude Code and Codex, its mark and what is left in the window of the account with the least left that is nearest to its end, as Usage says it. Below 20 % amber, and at 0 "until 14:05". The tooltip has every account with when it begins anew, and how old the numbers are from 15 minutes on. A provider that says nothing is not there, never 0 or 100. A click opens Usage.
+- **At the right**: "2 need you" with the blue dot, which opens the session when it is one and else the board; "3 working" with our mark, which opens the board; the connected devices online, which open Devices; a cup while AgentMind keeps this computer awake, which opens General; and "Restart to update" while a version is ready, which opens [the window for updates](settings.md#the-window-for-updates).
+- Each part stands there only when it has something to say. A narrow window drops them from the least important on: first the cup, then devices, working and the limits from the last, so the update and "need you" stay longest.
+- It asks nobody and reads no file: it shows what the window read anyway, and the limits that the engine keeps from its last reading. It draws from its own picture, so a number that changes draws nothing else.

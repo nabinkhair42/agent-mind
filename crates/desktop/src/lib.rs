@@ -22,6 +22,7 @@ pub mod ran;
 pub mod receiver;
 pub mod settings;
 pub mod sidebar;
+pub mod status;
 pub mod talk;
 pub mod task;
 pub mod tree;

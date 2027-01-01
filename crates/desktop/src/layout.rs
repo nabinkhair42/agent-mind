@@ -140,6 +140,8 @@ pub struct Layout {
     pub put_away: bool,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
+    /// The status bar at the bottom of the window, a beta (issue 131).
+    pub status_bar: bool,
     /// None until the window was moved or got another size.
     pub window: Option<Place>,
 }
@@ -169,6 +171,7 @@ impl Default for Layout {
             at_once: 4,
             put_away: true,
             cost: false,
+            status_bar: false,
             window: None,
         }
     }

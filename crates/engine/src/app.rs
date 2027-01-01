@@ -466,6 +466,11 @@ impl App {
         self.agents.stay_awake(on);
     }
 
+    /// AgentMind keeps this computer awake now.
+    pub fn holds_awake(&self) -> bool {
+        self.agents.holds_awake()
+    }
+
     /// Since when the person wants that sessions go on by themselves when they have credit again, in seconds since
     /// 1970.
     pub fn go_on_after_reset(&self, since: Option<i64>) {
