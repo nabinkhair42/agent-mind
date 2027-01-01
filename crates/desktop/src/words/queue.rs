@@ -458,6 +458,17 @@ fn busy(session: &Session) -> Option<String> {
     }
 }
 
+/// Whether new words of the person go to the agent now, and into no turn that runs. They end a pause, but not one for
+/// credit.
+pub fn goes_at_once(session: &Session) -> bool {
+    matches!(session.state, State::Ready | State::Failed | State::Closed)
+        && (!session.is_closed() || session.goes_on)
+        && session.queued == 0
+        && !session.comes()
+        && busy(session).is_none()
+        && lacks(session).is_none()
+}
+
 /// Why the queue of a session waits although nothing runs there, and what ends that.
 fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
     let who = who(session);

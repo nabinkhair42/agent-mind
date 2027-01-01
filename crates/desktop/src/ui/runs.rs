@@ -54,6 +54,8 @@ enum Step {
     /// For a moment it is in sight without the pointer.
     Sent {
         now: bool,
+        /// The row of the queue says for what.
+        waits: bool,
     },
     Refused,
 }
@@ -139,22 +141,25 @@ impl Shared {
         let (shared, backend) = (self.clone(), self.backend.clone());
         cx.spawn(async move |cx| {
             let (to, printed) = (id.clone(), output.clone());
-            let joins = {
+            let (joins, goes) = {
                 let sessions = shared.sessions.borrow();
-                sessions.iter().find(|s| s.id == id).is_some_and(|s| keeper::can(s, Turn::Open).now.yes())
+                let session = sessions.iter().find(|s| s.id == id);
+                session.map_or((false, false), |s| (keeper::can(s, Turn::Open).now.yes(), words::goes_at_once(s)))
             };
             let sent = cx
                 .background_spawn(async move {
                     let queued = backend.send(&to, &ran::message(&command, &printed), &Choice::default())?;
                     // It is safe in the queue. When the turn has just ended, it waits like any other.
-                    if joins && let Err(why) = backend.send_now(&to, queued) {
-                        eprintln!("agentmind: a follow-up waits: {why}");
-                    }
-                    Ok::<_, String>(())
+                    let joined = joins
+                        && backend
+                            .send_now(&to, queued)
+                            .inspect_err(|why| eprintln!("agentmind: a follow-up waits: {why}"))
+                            .is_ok();
+                    Ok::<_, String>(joined || goes)
                 })
                 .await;
             let step = match sent {
-                Ok(()) => Step::Sent { now: true },
+                Ok(sent) => Step::Sent { now: true, waits: !sent },
                 Err(why) => {
                     let why = format!("The output was not sent. {}", words::plainly(&why));
                     shared.drafts().trouble(&id, why);
@@ -165,8 +170,8 @@ impl Shared {
             cx.background_executor().timer(SEEN).await;
             // It covers the end of a long line.
             cx.update(|cx| {
-                if matches!(shared.runs.read(cx).all.get(&block), Some(Run { step: Step::Sent { .. }, .. })) {
-                    shared.step(block, Step::Sent { now: false }, cx);
+                if let Some(Run { step: Step::Sent { waits, .. }, .. }) = shared.runs.read(cx).all.get(&block) {
+                    shared.step(block, Step::Sent { now: false, waits: *waits }, cx);
                 }
             });
         })
@@ -182,6 +187,7 @@ pub fn sign(shared: &Shared, block: Block, run: impl Fn(&mut App) + 'static, cx:
     let agent = known.and_then(|run| run.agent);
     let sends = agent.is_some() && matches!(step, Some(Step::Runs { .. } | Step::Ended(_)));
     let says = match (step, agent) {
+        (Some(Step::Sent { waits: true, .. }), _) => Some("Waits in the queue".into()),
         (Some(Step::Sent { .. }), Some(agent)) => Some(format!("Sent to {agent}")),
         (Some(Step::Refused), _) => Some("This shell takes only one line at a time".into()),
         _ => None,
@@ -203,12 +209,13 @@ pub fn sign(shared: &Shared, block: Block, run: impl Fn(&mut App) + 'static, cx:
         button.tooltip(NAME).accessibility_label(NAME).on_click(move |_, _, cx| run(cx)).into_any_element()
     };
     let row = h_flex().gap(theme::TIGHT).when_some(says, |d, says| d.child(says)).children(send).child(icon);
-    (row, step.is_some_and(|step| !matches!(step, Step::Sent { now: false })))
+    (row, step.is_some_and(|step| !matches!(step, Step::Sent { now: false, .. })))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmind_desktop::graph::State;
     use core::prelude::v1::test;
 
     #[gpui_kit::test]
@@ -240,6 +247,21 @@ mod tests {
         let cline = Session { agent: Some(agentmind_desktop::graph::Agent::Cline), ..session.clone() };
         assert_eq!(step(&cline, true, ended(), cx), "ended");
         assert_eq!(step(&session, true, Became::Gone, cx), "none");
+        let mut sent = |now: Session| {
+            *shared.sessions.borrow_mut() = vec![std::sync::Arc::new(now.clone())];
+            step(&now, true, ended(), cx);
+            cx.run_until_parked();
+            cx.update(|cx| match shared.runs.read(cx).all.get(&block).map(|run| &run.step) {
+                Some(Step::Sent { now: true, waits }) => !waits,
+                _ => panic!("it was not sent"),
+            })
+        };
+        let works = Session { state: State::Working, ..session.clone() };
+        assert!(!sent(works.clone()), "the turn that runs cannot take it");
+        assert!(sent(Session { joins: true, ..works }));
+        let rests = Session { state: State::Ready, ..session };
+        assert!(!sent(Session { queued: 1, ..rests.clone() }), "another one goes first");
+        assert!(sent(rests));
         cx.run_until_parked();
         let _ = std::fs::remove_dir_all(data); // Windows does not delete an open file.
     }
