@@ -163,18 +163,21 @@ kbd + kbd { margin-left: 2px }
    them the real window on a grid with a few pixels of the app's accents in its corners. */
 .hero { position: relative; padding: 0 }
 .hero-top { display: grid; grid-template-columns: 1fr 1fr }
-.hero-name { display: flex; flex-direction: column; justify-content: center; padding: 56px 40px }
-.hero-side { display: flex; flex-direction: column; justify-content: center; padding: 56px 40px; border-left: 1px solid var(--border) }
+.hero-name { display: flex; flex-direction: column; justify-content: center; padding: 32px 40px }
+.hero-side { display: flex; flex-direction: column; justify-content: center; padding: 32px 40px; border-left: 1px solid var(--border) }
 .eyebrow { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font: 400 14px/21px var(--mono); letter-spacing: .07em; text-transform: uppercase }
 .caret { width: 10px; height: 18px; background: var(--ring) }
 .hero h1 { margin-top: 16px; font-size: 56px; line-height: 1.1; font-weight: 440 }
-.hero .lead { max-width: 480px; margin: 0 0 24px; font-size: 16px; line-height: 24px; letter-spacing: .015em }
+.hero .lead { max-width: 480px; margin: 0 0 20px; font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .hero .button.lg { height: 48px; padding-inline: 20px }
-.hero-shot { position: relative; height: 600px; margin: 0; overflow: hidden; border-top: 1px solid var(--border) }
+.hero-shot { position: relative; height: 660px; margin: 0; overflow: hidden; border-top: 1px solid var(--border) }
 /* The squares of a grid over the blue, drawn after it in the cascade so both show. */
 .hero-shot::before { content: ''; position: absolute; inset: 0; background: linear-gradient(#ffffff1a 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, #ffffff1a 1px, transparent 1px) 0 0 / 32px 32px; pointer-events: none }
 .hero-shot .rim, .pixels { z-index: 1 }
-.hero-shot .rim { position: absolute; top: 72px; left: 50%; width: min(80%, 900px); translate: -50% 0 }
+.hero-shot .rim { position: absolute; top: 80px; left: 50%; width: min(88%, 1000px); translate: -50% 0 }
+/* The first-launch steps come only after a click on Download; here they push the picture down then, instead of keeping room free. */
+.hero .room { display: none }
+.hero .needs { margin-top: 12px }
 .pixels { position: absolute; top: 24px; width: 12px; height: 12px }
 .pixels.left { left: 24px; background: #1f5fd0; box-shadow: 12px 0 #6f48c7, 0 12px #077774 }
 .pixels.right { right: 24px; background: #a74604; box-shadow: -12px 0 #6f48c7, 0 12px #1f5fd0 }
@@ -281,8 +284,9 @@ kbd + kbd { margin-left: 2px }
   .top nav a:not(:last-child) { display: none }
   .hero-top, .feature, .feature.flip, .words, .faq { grid-template-columns: 1fr }
   .hero-side { padding-top: 0; border-left: 0 }
-  .hero-name { padding-bottom: 32px }
-  .hero-shot { height: 52vw }
+  .hero-name { padding-bottom: 16px }
+  .hero-shot { height: 58vw }
+  .hero-shot .rim { top: 56px }
   .slide { flex-basis: 86%; height: 500px; padding: 28px 24px 0 }
   .slide .rim { top: 196px; left: 24px }
   .track::before, .track::after { flex-basis: 7% }
@@ -295,10 +299,10 @@ kbd + kbd { margin-left: 2px }
   .top .wrap { gap: 12px }
   .top nav { display: none }
   .hero-name, .hero-side { padding-inline: 16px }
-  .hero-name { padding-top: 40px }
-  .hero-side { padding-bottom: 36px }
-  .hero-shot { height: 280px }
-  .hero-shot .rim { top: 40px; width: 92% }
+  .hero-name { padding-top: 32px }
+  .hero-side { padding-bottom: 28px }
+  .hero-shot { height: 220px }
+  .hero-shot .rim { top: 48px; width: 92% }
   .pixels { display: none }
   .scene .rim, .feature.flip .rim { top: 20px; right: 20px; width: 170% }
   .carousel-head { padding-inline: 16px }
