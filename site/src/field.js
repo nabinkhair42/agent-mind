@@ -1,9 +1,10 @@
-// The letters of each `.noise` block light up where the pointer goes, and fall from there like rain.
+// The letters of each `.noise` block fall like rain all the time, and light up and fall from wherever the pointer goes.
 // A canvas draws them over the block; without JavaScript, or with less motion, the block stays as the page wrote it.
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#+=<>-/$';
 const LIT = 700; // ms a letter stays lit
 const LINE = 16; // px, the line height of `.noise`
 const RAIN = 70; // ms between two drops while the pointer moves
+const SHOWER = 220; // ms between two drops that fall by themselves, over all blocks on the screen
 const letter = () => LETTERS[Math.floor(Math.random() * LETTERS.length)];
 
 export function fields(blocks) {
@@ -28,6 +29,12 @@ export function fields(blocks) {
     pointer = event;
     frame ||= requestAnimationFrame(tick);
   }, { passive: true });
+  setInterval(() => {
+    const seen = all.filter((one) => one.seen());
+    if (!seen.length || document.hidden) return;
+    seen[Math.floor(Math.random() * seen.length)].shower(performance.now());
+    frame ||= requestAnimationFrame(tick);
+  }, SHOWER);
   const redraw = () => all.forEach((one) => one.draw(performance.now()));
   addEventListener('resize', () => all.forEach((one) => one.size()));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redraw);
@@ -109,6 +116,18 @@ function field(block) {
     return Boolean(lit.size || drops.length);
   }
 
+  // A drop that starts by itself, somewhere in the upper half of the block.
+  function shower(now) {
+    const row = Math.floor(Math.random() * lines.length * 0.5);
+    const column = Math.floor(Math.random() * (lines[row]?.length || 1));
+    drops.push({ column, row, at: now, speed: 0.012 + Math.random() * 0.012 });
+  }
+
+  function seen() {
+    const box = block.getBoundingClientRect();
+    return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+  }
+
   size();
-  return { step, size, draw };
+  return { step, size, draw, shower, seen };
 }

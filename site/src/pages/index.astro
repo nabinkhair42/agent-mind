@@ -2,19 +2,6 @@
 import Page from '../layouts/Page.astro';
 import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
-import { logo } from '../layouts/links.js';
-const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
-const mark = (agent) => icons[`../agents/${agent}.svg`];
-// The nine agents in the Dock, each on a tile in about the colors of its own app icon.
-const dock = [
-  ['claude', '#d97757', '#fff'], ['codex', '#fff', '#111'], ['githubcopilot', '#0d1117', '#fff'], ['cursor', '#0b0b0b', '#fff'],
-  ['opencode', '#1c1c1c', '#fff'], ['antigravity', '#fff', '#1a73e8'], ['kiro', '#7b3ff2', '#fff'], ['grok', '#000', '#fff'], ['cline', '#fff', '#111'],
-];
-const cards = [
-  ['task', 'Start a task', 'Pick a folder and an agent, on this computer or on another one of the team.'],
-  ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
-  ['search', 'Find anything', 'Search sessions, messages, commits and files from one box.'],
-];
 // Each point of a story has one picture of the app, cut at an edge of the window where its part is (width and height at 1x).
 const talk = [
   ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question, and why it asks the session that fixed the cart.', 704, 700],
@@ -26,11 +13,14 @@ const lead = [
   ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, and what it checked.', 864, 600],
   ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done.', 323, 900],
 ];
-// The cards of what else it does, from the features the control room names as the exceptional ones: a color of the app,
-// its piece of a picture (width and height at 1x), what it does in one sentence.
+// The cards of what else it does, each with a real picture of the app: a color of the app, its piece of a picture
+// (width and height at 1x), and what it does in one sentence. More come as the control room makes their pictures.
 const slides = [
-  ['blue', 'devices', 680, 500, 'All your computers, one window', 'See, answer and start sessions on your other computer, on the same board as this one.', 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
+  ['blue', 'waits', 680, 500, 'Know which agent waits for you', 'Needs you comes first on the board, for the nine agents on every connected computer.', 'The column Needs you on the board: one session asks a question, one wants to run npm test.'],
+  ['orange', 'devices', 680, 500, 'All your computers, one window', 'See, answer and start sessions on your other computer, on the same board as this one.', 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
   ['teal', 'answer', 780, 430, 'Say yes from any connected computer', 'When an agent needs your permission, answer from the computer you are at.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
+  ['violet', 'did', 680, 430, 'See what the agents did', 'Every step with its time, every file it read or changed, and what it found.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
+  ['pink', 'changes', 580, 480, 'Changes at a glance', 'Each card says how many files changed, and the session shows every change and commit.', 'Cards on the board of AgentMind; Update payments changed one file, one line added and one removed.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, directly and encrypted.'],
@@ -40,7 +30,6 @@ const questions = [
   ['Why does my Mac refuse to open it?', 'The app has no certificate from Apple. Open it once, then go to System Settings > Privacy & Security > Open Anyway.'],
 ];
 const chevron = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-const files = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg>';
 // A picture of the app with made-up sessions, in the visitor's look: public/pictures/<name>-<look>[-2x].webp.
 const shot = (name, width) => ({
   dark: `/pictures/${name}-dark.webp ${width}w, /pictures/${name}-dark-2x.webp ${width * 2}w`,
@@ -78,40 +67,7 @@ const description = 'See and lead the coding agents on all your computers. They 
     </figure>
   </section>
 
-  <section class="section why" id="why">
-    <div class="head">
-      <h2 class="big">Nine agents. <span class="now">One board.</span></h2>
-      <p>Each agent lives in its own app or terminal, with its own account, sometimes on another computer. You go looking for the one that waits for you, and carry what one learned to the next by hand.</p>
-    </div>
-    <div class="desk">
-      <i class="cursor" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 2.5v17.2l4.6-4.3 3 6.9 2.9-1.2-3-6.8 6.3-.4z" /></svg></i>
-      <div class="rim window">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset={board.dark} sizes="(min-width: 1168px) 900px, 86vw" />
-          <img src={board.src} srcset={board.light} sizes="(min-width: 1168px) 900px, 86vw" width="1440" height="900" loading="lazy" decoding="async" alt="The board of AgentMind with made-up sessions: Needs you, Working, Ready and Finished, from Ana’s Mac and Ben’s PC." />
-        </picture>
-      </div>
-      <div class="dock" aria-hidden="true">
-        <span class="app system"><b>&gt;_</b></span>
-        {dock.map(([agent, tile, ink], index) => <span class="app agent" style={`--i:${index}; --d:${Math.abs(index - 4)}; --tile:${tile}; --ink:${ink}`} set:html={mark(agent)} />)}
-        <span class="app mind"><svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d={logo} /></svg></span>
-        <span class="app files" set:html={files} />
-      </div>
-    </div>
-    <p class="after">Claude Code, Codex, GitHub Copilot, Cursor, OpenCode, Antigravity, Kiro, Grok Build and Cline, on one board. Your agents and accounts stay yours.</p>
-  </section>
 
-  <section class="section" id="how">
-    <h2 class="title">How AgentMind works</h2>
-    <div class="cards">
-      {cards.map(([keys, title, text]) => (
-        <article>
-          <h3>{title}</h3>
-          <p set:html={text} />
-        </article>
-      ))}
-    </div>
-  </section>
 
   <section class="section story" id="sample">
     <div class="head">

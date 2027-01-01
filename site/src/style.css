@@ -156,22 +156,25 @@ kbd + kbd { margin-left: 2px }
 .home main > * + * { border-top: 1px solid var(--border) }
 .home main > .shot { border-top: 0 }
 .head h2, .title { font-size: 34px; line-height: 1.3; font-weight: 460 }
-.head h2 + p { max-width: 576px; margin-top: 16px; color: var(--muted-foreground); font-size: 18px; line-height: 27px; letter-spacing: .01em }
+.head h2 + p { max-width: 576px; margin-top: 12px; color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .big, .head .big { font-size: 48px; line-height: 1.18; font-weight: 440 }
 
 /* Start, laid out as GitHub's Copilot page: the name on the left, the sentence and the download on the right, and below
    them the real window on a grid with a few pixels of the app's accents in its corners. */
 .hero { position: relative; padding: 0 }
 .hero-top { display: grid; grid-template-columns: 1fr 1fr }
-.hero-name { display: flex; flex-direction: column; justify-content: center; padding: 96px 40px }
-.hero-side { display: flex; flex-direction: column; justify-content: center; padding: 96px 40px; border-left: 1px solid var(--border) }
+.hero-name { display: flex; flex-direction: column; justify-content: center; padding: 56px 40px }
+.hero-side { display: flex; flex-direction: column; justify-content: center; padding: 56px 40px; border-left: 1px solid var(--border) }
 .eyebrow { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font: 400 14px/21px var(--mono); letter-spacing: .07em; text-transform: uppercase }
 .caret { width: 10px; height: 18px; background: var(--ring) }
 .hero h1 { margin-top: 16px; font-size: 56px; line-height: 1.1; font-weight: 440 }
-.hero .lead { max-width: 480px; margin: 0 0 28px; font-size: 18px; line-height: 27px; letter-spacing: .01em }
+.hero .lead { max-width: 480px; margin: 0 0 24px; font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .hero .button.lg { height: 48px; padding-inline: 20px }
-.hero-shot { position: relative; height: 640px; margin: 0; overflow: hidden; border-top: 1px solid var(--border); background: linear-gradient(var(--border) 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, var(--border) 1px, transparent 1px) 0 0 / 32px 32px }
-.hero-shot .rim { position: absolute; top: 96px; left: 50%; width: min(80%, 900px); translate: -50% 0 }
+.hero-shot { position: relative; height: 600px; margin: 0; overflow: hidden; border-top: 1px solid var(--border) }
+/* The squares of a grid over the blue, drawn after it in the cascade so both show. */
+.hero-shot::before { content: ''; position: absolute; inset: 0; background: linear-gradient(#ffffff1a 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, #ffffff1a 1px, transparent 1px) 0 0 / 32px 32px; pointer-events: none }
+.hero-shot .rim, .pixels { z-index: 1 }
+.hero-shot .rim { position: absolute; top: 72px; left: 50%; width: min(80%, 900px); translate: -50% 0 }
 .pixels { position: absolute; top: 24px; width: 12px; height: 12px }
 .pixels.left { left: 24px; background: #1f5fd0; box-shadow: 12px 0 #6f48c7, 0 12px #077774 }
 .pixels.right { right: 24px; background: #a74604; box-shadow: -12px 0 #6f48c7, 0 12px #1f5fd0 }
@@ -180,94 +183,12 @@ kbd + kbd { margin-left: 2px }
 .gutter + .gutter { left: 100%; right: auto }
 
 /* The desktop of the Mac, in the blue of the app; the other scenes take other accents of the app (accents.rs). */
-.desk, .scene.blue { background: radial-gradient(90% 120% at 15% 0%, #6ea0ff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #1a52b5 0%, #0000 60%), linear-gradient(150deg, #123b8c, #1f5fd0 50%, #0c2560) }
+.hero-shot, .scene.blue { background: radial-gradient(90% 120% at 15% 0%, #6ea0ff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #1a52b5 0%, #0000 60%), linear-gradient(150deg, #123b8c, #1f5fd0 50%, #0c2560) }
 .scene.violet { background: radial-gradient(90% 120% at 15% 0%, #b79cff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #603ead 0%, #0000 60%), linear-gradient(150deg, #3f2585, #6f48c7 50%, #2a1760) }
 .scene.teal { background: radial-gradient(90% 120% at 15% 0%, #4fd6d2 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #076765 0%, #0000 60%), linear-gradient(150deg, #04504e, #077774 50%, #023836) }
 /* A window on it: the glass edge of a Mac window around a picture of the app. */
 .rim { padding: 4px; border: .5px solid #ffffff80; border-radius: 16px; background: #ffffff4d; backdrop-filter: blur(24px); box-shadow: 0 1px 2px #0003, 0 6px 8px -4px #0003, 0 30px 60px -20px #0006 }
 .rim img { display: block; width: 100%; height: auto; border-radius: 12px }
-
-/* Why: the Dock of nine agent apps, which make room for AgentMind, whose window opens, closes, and it all begins again. */
-.why .head { text-align: center }
-.why .head > * { margin-inline: auto }
-.why .now { color: var(--ring) }
-.desk { position: relative; height: 640px; margin-top: 40px; overflow: hidden; border-radius: var(--radius-xl) }
-.desk .window { position: absolute; top: 40px; left: 50%; width: min(86%, 900px); translate: -50% 0; transform-origin: 50% 100%; opacity: 0 }
-.dock { --size: 56px; --gap: 4px; position: absolute; bottom: 18px; left: 50%; z-index: 1; display: flex; align-items: flex-end; translate: -50% 0; padding: 8px 4px; border: 1px solid #ffffff59; border-radius: 22px; background: #ffffff38; backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 10px 30px -10px #00000066 }
-.app { position: relative; display: grid; width: var(--size); height: var(--size); flex: none; margin-inline: var(--gap); place-items: center; border-radius: 23%; background: var(--tile, #1c1c1c); color: var(--ink, #fff); box-shadow: inset 0 0 0 .5px #0000001f, 0 2px 4px #0000002e }
-.app svg { width: 54%; height: 54% }
-.app.system { background: linear-gradient(#3a3a3a, #121212); color: #e6e6e6; font: 600 17px var(--mono) }
-.app.files { background: linear-gradient(#7fb2ff, #3b7de8); color: #fff }
-.app.mind { width: 0; margin-inline: 0; scale: 0; opacity: 0; background: linear-gradient(#2f2f2f, #111); color: #fff }
-.after { margin-top: 20px; color: var(--muted-foreground); font-size: 14px; line-height: 21px; letter-spacing: .015em; text-align: center }
-/* A running app has a dot below its icon in the Dock. */
-.app::after { content: ''; position: absolute; bottom: -6px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #ffffffd9 }
-.mind::after { opacity: 0 }
-/* The pointer, drawn as the Mac's arrow. The desk is its container, so the pointer finds the Dock in cqw and cqh. */
-.desk { container-type: size }
-.cursor { position: absolute; top: 0; left: 0; z-index: 3; width: 24px; height: 24px; translate: calc(50cqw - 330px) calc(100cqh - 64px); pointer-events: none; filter: drop-shadow(0 1px 2px #0006) }
-.cursor svg { display: block; width: 100%; height: 100%; fill: #111; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round }
-
-/* Fourteen seconds, as a Mac does it. The pointer runs along the Dock and the icons grow under it; the nine leave from the
-   middle out and the row closes; AgentMind lands; the pointer clicks it, it bounces while it starts and gets its dot; its
-   window comes up as a Mac window does, and the pointer goes to what needs you. Then the window goes and it begins again. */
-@media (prefers-reduced-motion: no-preference) {
-  .agent { animation: peek 14s var(--ease-inout) calc(140ms + var(--i) * 80ms) infinite, leave 14s linear calc(var(--d) * 45ms) infinite }
-  .mind { animation: land 14s linear infinite, bounce 14s linear infinite }
-  .mind::after { animation: running 14s linear infinite }
-  .desk .window { animation: open 14s linear infinite }
-  .cursor { animation: pointer 14s linear infinite }
-}
-@keyframes peek { 0%, 100% { translate: 0; scale: 1 } 1.5% { translate: 0 -12px; scale: 1.28 } 3.5% { translate: 0; scale: 1 } }
-@keyframes leave {
-  0%, 8% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-travel) }
-  12% { transform: translate(calc((var(--i) - 4) * 30px), calc(-60px - var(--d) * 8px)) scale(.6); filter: blur(6px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-inout) }
-  14.5%, 91% { transform: scale(.6); filter: blur(6px); opacity: 0; width: 0; margin-inline: 0; animation-timing-function: var(--ease-inout) }
-  93% { transform: scale(.6); filter: blur(6px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-out) }
-  97%, 100% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap) }
-}
-@keyframes land {
-  0%, 14% { width: 0; margin-inline: 0; scale: 0; opacity: 0; animation-timing-function: var(--ease-pop) }
-  18%, 89% { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1; filter: none; animation-timing-function: var(--ease-inout) }
-  19.6% { filter: none } 20% { filter: brightness(.6) } 20.6% { filter: none }
-  92%, 100% { width: 0; margin-inline: 0; scale: 0; opacity: 0 }
-}
-/* The bounce of an app that starts: up, down, a lower one, down. */
-@keyframes bounce {
-  0%, 21% { translate: 0; animation-timing-function: cubic-bezier(.3, 0, .5, 1) }
-  22.5% { translate: 0 -26px; animation-timing-function: cubic-bezier(.5, 0, .7, 1) }
-  24% { translate: 0; animation-timing-function: cubic-bezier(.3, 0, .5, 1) }
-  25.2% { translate: 0 -12px; animation-timing-function: cubic-bezier(.5, 0, .7, 1) }
-  26.4%, 100% { translate: 0 }
-}
-@keyframes running { 0%, 21%, 89%, 100% { opacity: 0 } 22%, 88% { opacity: 1 } }
-/* A Mac window comes up quickly from a little smaller, and goes the same way. */
-@keyframes open {
-  0%, 26.5% { opacity: 0; transform: translateY(10px) scale(.95); animation-timing-function: var(--ease-out) }
-  28.5%, 85% { opacity: 1; transform: none; animation-timing-function: var(--ease-inout) }
-  87%, 100% { opacity: 0; transform: scale(.98) }
-}
-@keyframes pointer {
-  0%, 1% { translate: calc(50cqw - 330px) calc(100cqh - 64px); scale: 1; animation-timing-function: linear }
-  7.5%, 13% { translate: calc(50cqw + 330px) calc(100cqh - 64px); animation-timing-function: var(--ease-inout) }
-  19% { translate: calc(50cqw - 4px) calc(100cqh - 58px); scale: 1 }
-  19.8% { scale: .85 } 20.6% { scale: 1 }
-  28% { translate: calc(50cqw - 4px) calc(100cqh - 58px); animation-timing-function: var(--ease-inout) }
-  34%, 84% { translate: calc(50cqw - min(24cqw, 250px)) calc(40px + min(16cqw, 160px)); animation-timing-function: var(--ease-inout) }
-  94%, 100% { translate: calc(50cqw - 330px) calc(100cqh - 64px) }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent, .cursor { display: none }
-  .mind { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1 }
-  .mind::after { opacity: 1 }
-  .desk .window { opacity: 1 }
-}
-
-/* How it works: three short columns of words. */
-.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 32px }
-.cards article { padding-top: 20px; border-top: 1px solid var(--border) }
-.cards h3 { font-size: 20px; line-height: 26px; font-weight: 400 }
-.cards p { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .015em }
 
 /* A scene and its points, as the pages of the product show them: the window starts 40 px in and runs off two edges. */
 .feature { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px 48px; align-items: center; margin-top: 40px }
@@ -278,10 +199,10 @@ kbd + kbd { margin-left: 2px }
 /* Here the part that tells the story is on the right of the window, so the window holds to the right and runs off left and bottom. */
 .scene .rim { position: absolute; top: 40px; right: 40px; width: 150% }
 .feature.flip .rim { width: 125% }
-@media (prefers-color-scheme: dark) { .scene::before, .desk::before { content: ''; position: absolute; inset: 0; background: #0000004d; pointer-events: none } }
+@media (prefers-color-scheme: dark) { .scene::before, .hero-shot::after { content: ''; position: absolute; inset: 0; background: #0000004d; pointer-events: none } }
 .points { display: grid; gap: 28px; padding: 0; list-style: none }
-.points h3 { font-size: 22px; line-height: 30.8px; font-weight: 480 }
-.points p { margin-top: 8px; color: var(--muted-foreground); font-size: 18px; line-height: 27px; letter-spacing: .01em }
+.points h3 { font-size: 18px; line-height: 27px; font-weight: 480 }
+.points p { margin-top: 6px; color: var(--muted-foreground); font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
 
 /* A story: a click on the title of a point shows its picture, and that title is underlined in the accent. Nothing moves. */
 .story .scene { aspect-ratio: 16 / 11 }
@@ -297,7 +218,7 @@ kbd + kbd { margin-left: 2px }
 .carousel { padding-block: 80px 0 }
 .carousel-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 0 40px 32px }
 .carousel-head h2 { font-size: 34px; line-height: 1.3; font-weight: 460 }
-.carousel-head p { margin-top: 8px; color: var(--muted-foreground); font-size: 18px; line-height: 27px; letter-spacing: .01em }
+.carousel-head p { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .arrows { display: flex; gap: 8px }
 .track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-block: 1px solid var(--border) }
 .track::-webkit-scrollbar { display: none }
@@ -311,20 +232,21 @@ kbd + kbd { margin-left: 2px }
 .slide.teal { --tone: #3b7f76 }
 .slide.violet { --tone: #6654aa }
 .slide.orange { --tone: #9c5d35 }
-.slide h3 { font-size: 22px; line-height: 30.8px; font-weight: 480 }
-.slide p { max-width: 46ch; margin-top: 12px; color: #ffffffe0; font-size: 18px; line-height: 27px; letter-spacing: .01em }
-.slide .rim { position: absolute; top: 184px; left: 44px; width: max(100%, 560px); border-color: #ffffff4d; background: #ffffff1f }
+.slide.pink { --tone: #9a4a72 }
+.slide h3 { font-size: 18px; line-height: 27px; font-weight: 480 }
+.slide p { max-width: 46ch; margin-top: 8px; color: #ffffffe0; font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
+.slide .rim { position: absolute; top: 160px; left: 44px; width: max(100%, 560px); border-color: #ffffff4d; background: #ffffff1f }
 
 /* Worktrees: the title and its sentence side by side. */
 .words { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 64px; align-items: end }
-.words p { color: var(--muted-foreground); font-size: 18px; line-height: 27px; letter-spacing: .01em }
+.words p { color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .015em }
 
 /* Accordion (shadcn): a chevron that turns, and an answer that opens to its height. */
 .faq { display: grid; grid-template-columns: 395px 1fr; gap: 64px; padding-block: 96px }
 .faq h2 { white-space: nowrap }
 .faq details { border-bottom: 1px solid var(--border) }
 .faq details:last-child { border-bottom: 0 }
-.faq summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-inline: -8px; padding: 16px 8px; border-radius: var(--radius-md); font-size: 18px; line-height: 27px; font-weight: 480; cursor: pointer; list-style: none }
+.faq summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-inline: -8px; padding: 16px 8px; border-radius: var(--radius-md); font-size: 16px; line-height: 24px; font-weight: 480; cursor: pointer; list-style: none }
 .faq summary::-webkit-details-marker { display: none }
 @media (hover: hover) { .faq summary:hover { text-decoration: underline } }
 .faq summary:focus-visible { outline: none; box-shadow: var(--focus) }
@@ -332,7 +254,7 @@ kbd + kbd { margin-left: 2px }
 .faq [open] summary svg { rotate: 180deg }
 .faq details::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size 200ms var(--ease-out), opacity 200ms var(--ease-out), content-visibility 200ms allow-discrete }
 .faq details[open]::details-content { block-size: auto; opacity: 1 }
-.faq details p { padding-bottom: 16px; color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .011em }
+.faq details p { padding-bottom: 16px; color: var(--muted-foreground); font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
 
 /* The end */
 .end { display: grid; grid-template-columns: 1fr auto; gap: 24px 32px; align-items: center; padding: 56px 40px }
@@ -363,28 +285,20 @@ kbd + kbd { margin-left: 2px }
   .feature.flip .scene { order: 0 }
   .faq { gap: 32px }
   .faq h2 { white-space: normal }
-  .desk { height: 52vw }
 }
 @media (max-width: 760px) {
   .top .wrap, .bottom .wrap, .section, .hero, .end, .text main { padding-inline: 16px }
   .top .wrap { gap: 12px }
   .top nav { display: none }
   .hero-name, .hero-side { padding-inline: 16px }
-  .hero-name { padding-top: 56px }
-  .hero-side { padding-bottom: 48px }
+  .hero-name { padding-top: 40px }
+  .hero-side { padding-bottom: 36px }
   .hero-shot { height: 280px }
   .hero-shot .rim { top: 40px; width: 92% }
   .pixels { display: none }
-  .cards { grid-template-columns: 1fr }
-  .desk { height: 300px }
-  .desk .window { top: 20px; width: 92% }
-  .dock { --size: 21px; --gap: 2px; bottom: 10px; padding: 5px 2px }
-  .app { border-radius: 6px }
-  .app.system { font-size: 8px }
   .scene .rim, .feature.flip .rim { top: 20px; right: 20px; width: 170% }
   .story .scene .rim, .story .feature.flip .rim { top: 16px; left: 16px; width: calc(100% - 32px) }
   .carousel-head { padding-inline: 16px }
-  .cursor { display: none }
   .hero h1 { font-size: 40px }
   .head h2, .title, .end h2, .carousel-head h2 { font-size: 28px }
   .big, .head .big { font-size: 36px }
