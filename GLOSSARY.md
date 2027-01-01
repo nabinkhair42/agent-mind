@@ -358,6 +358,10 @@ What one source said about one session, and when.
 What AgentMind did for each session on this computer and what came of it, without any words of the conversation. Its page is called Diagnostics.
 _Avoid_: History, telemetry, audit log
 
+**Stamp**:
+When a file was last changed and how large it was then. A save writes only while the file still has the stamp it was opened with, and otherwise asks the person.
+_Avoid_: Version, hash, etag, revision
+
 **Secret filter**:
 The step that removes keys, tokens and passwords from text before it enters the knowledge graph or leaves the computer.
 _Avoid_: Redaction, sanitizer, scrubber

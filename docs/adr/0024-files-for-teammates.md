@@ -2,7 +2,7 @@
 
 > Replaced by [decision 0045](0045-one-kind-of-connected-device.md): every connected device opens all files below the folder of a session, with the values of those that can hold keys covered.
 
-Until now a teammate's computer got only the files that a session changed, and all others only on the person's own devices. The owner decided on 27 December 2026 that teammates may see any file of a project. So the tab Files and the files that a conversation names now open for them too, to read only.
+Until now a teammate's computer got only the files that a session changed, and all others only on the person's own devices. The owner decided on 27 December 2026 that teammates may see any file of a project. So the tab Files and the files that a conversation names now open for them too. They were to read only until [decision 0053](0053-files-can-be-changed.md).
 
 ## What a teammate gets
 
