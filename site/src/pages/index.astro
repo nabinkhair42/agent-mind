@@ -2,39 +2,57 @@
 import Page from '../layouts/Page.astro';
 import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
-// Each point of a story shows one real window of the app, 1120 by 900 of its 1440 by 900 at 1x: from its left edge,
-// or from its right edge where the point is about the panel on the right.
-const talk = [
-  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: it asks the session that fixed the cart instead of guessing, and the answer comes back as a message.', 'left'],
-  ['The answer comes back', 'Fix cart rounding gets the question as a message, answers it from its own work, and the answer goes back by itself.', 'Fix cart rounding in AgentMind: the message from Update payments and its answer.', 'left'],
-  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: its question and the answer of Fix cart rounding.', 'right'],
-];
+// The four uses of the vision, in the owner's order: one thought behind them, nobody explains the same thing twice.
+// A use shows one real window of the app, 1120 by 900 of its 1440 by 900 at 1x, from its left edge or from its right
+// edge where the point is about the panel on the right. With steps, a click on a point shows its own window.
 const lead = [
   ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: it splits the work between Claude Code and Codex.', 'left'],
   ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The board of AgentMind: Get the spring release ready says the search is done and waits for the checkout.', 'left'],
   ['Its tasks show each part', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done.', 'right'],
 ];
+const talk = [
+  ['Name the session that knows', 'Write @ and its name in your message, or let your agent find it. It asks with agentmind ask, also when that session runs on another computer.', 'Update payments in AgentMind: it asks the session that fixed the cart instead of guessing, and the answer comes back as a message.', 'left'],
+  ['The answer comes back', 'Fix cart rounding gets the question as a message, answers it from its own work, and the answer goes back by itself.', 'Fix cart rounding in AgentMind: the message from Update payments and its answer.', 'left'],
+  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: its question and the answer of Fix cart rounding.', 'right'],
+];
+const uses = [
+  { id: 'control', kicker: '01 Control room', title: 'One session leads the others', color: 'violet', name: 'lead', steps: lead,
+    text: 'For whoever runs everything in one place. It keeps the goals, starts a task session for each piece and hears what each one did, so the work does not fill up its own conversation.' },
+  { id: 'ask', kicker: '02 Agents ask each other', title: 'Ask the session that knows', color: 'blue', name: 'ask', steps: talk, flip: true,
+    text: 'For whoever starts a new session for each task. Name the session that already knows, and your agent asks it through AgentMind, so you don’t explain it again.' },
+  { id: 'accounts', kicker: '03 All accounts and agents', title: 'Another account or agent, the same conversation', color: 'teal', name: 'accounts', side: 'left',
+    text: 'When credit ends, or whenever you want, the work goes on without explaining it again.',
+    alt: 'The agent menu at the prompt box of AgentMind: Claude Code and Codex, and the models of Claude Code.',
+    points: [
+      ['Another account', 'Add more logins of Claude Code, Codex, Copilot in a terminal or Grok Build. The same session goes on under another one, with its history and its queue.'],
+      ['Another agent', 'Pick another agent in the prompt box, and it goes on in the same chat with a shortened quote of it. Eight of the nine agents can take over.'],
+      ['You decide when', 'AgentMind never switches by itself. When credit ends, the queue waits, and Continue goes on once you have signed in to another account.'],
+    ] },
+  { id: 'team', kicker: '04 The whole team', title: 'Your whole team in one place', color: 'orange', name: 'team', side: 'right', flip: true,
+    text: 'Work on different parts of one project, and still learn what the others did and why, without asking a person.',
+    alt: 'The board of AgentMind with sessions from Ana’s Mac and Ben’s PC, working, ready and finished.',
+    points: [
+      ['Connect your computers', 'With a six-digit code on the same network, or an invite from far away. They connect directly and encrypted.'],
+      ['Every session on one board', 'The sessions of your teammates stand beside yours, with the name of their computer.'],
+      ['Learn from their sessions', 'Open one and read what it did, or let your agent ask it why.'],
+    ] },
+];
 // The cards of what else it does, each with a real picture of the app: a color of the app, its piece of a picture
 // (width and height at 1x, all in the shape 1.36), and what it does in one sentence.
 const slides = [
   ['blue', 'waits', 680, 500, 'Know which agent waits for you', 'Needs you comes first on the board, for the nine agents on every connected computer.', 'The column Needs you on the board: one session asks a question, one wants to run npm test.'],
-  ['violet', 'switch', 680, 500, 'Switch the agent, keep the conversation', 'Start with Claude Code and let Codex go on in the same chat. Eight of the nine agents can take over.', 'The agent menu at the prompt box of AgentMind: Claude Code and Codex, and the models of Claude Code.'],
-  ['orange', 'devices', 800, 588, 'All your computers, one window', 'Connect your other computers under Settings > Devices, and their sessions stand on the same board as yours.', 'Settings > Devices in AgentMind: Ana’s Mac and Ben’s PC, online and synced a minute ago.'],
   ['teal', 'answer', 760, 559, 'Say yes from any connected computer', 'When an agent needs your permission, answer from the computer you are at.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
   ['pink', 'wishes', 680, 500, 'A wish list for each session', 'Write down what comes next. When a turn ends well, the session takes the top wish by itself.', 'The tab Wishes of a session in AgentMind: three wishes, and the next one starts when this turn ends.'],
-  ['blue', 'queue', 750, 551, 'Line up what comes next', 'While the agent works, Enter puts your message in line for when it is done. Cmd+Enter sends it at once.', 'Two follow-ups in line below a working session in AgentMind, waiting until Claude is done.'],
-  ['violet', 'did', 680, 500, 'See what the agents did', 'Every step with its time, every file it read or changed, and what it found.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
-  ['teal', 'changes', 680, 500, 'Changes at a glance', 'Every file an agent changed, as a diff beside the conversation, also compared with any branch.', 'The tab Changes in AgentMind: three changed files with their diffs.'],
-  ['orange', 'search', 750, 551, 'Find any session', 'One search finds sessions, files and what was said in them.', 'Search in AgentMind for cart: two sessions, a file and the messages that name it.'],
-];
-const worktree = [
-  ['A copy for each task', 'Choose New worktree in New task, and the agent works on a new branch in its own folder.'],
-  ['Two agents, one project', 'Each changes only its own copy, never the files of the other or yours.'],
-  ['Bring the work back', 'A click brings its work into your project as changes that you have not committed yet, all of it or nothing.'],
+  ['violet', 'queue', 750, 551, 'Line up what comes next', 'While the agent works, Enter puts your message in line for when it is done. Cmd+Enter sends it at once.', 'Two follow-ups in line below a working session in AgentMind, waiting until Claude is done.'],
+  ['orange', 'did', 680, 500, 'See what the agents did', 'Every step with its time, every file it read or changed, and what it found.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
+  ['blue', 'changes', 680, 500, 'Changes at a glance', 'Every file an agent changed, as a diff beside the conversation, also compared with any branch.', 'The tab Changes in AgentMind: three changed files with their diffs.'],
+  ['teal', 'search', 750, 551, 'Find any session', 'One search finds sessions, files and what was said in them.', 'Search in AgentMind for cart: two sessions, a file and the messages that name it.'],
+  ['pink', 'worktree-card', 750, 551, 'A worktree for each task', 'Choose New worktree in New task, and the agent works on its own branch in its own folder. A click brings the work back.', 'New task in AgentMind on Ana’s Mac in acme/shop, with New worktree chosen from the branch main.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, directly and encrypted.'],
   ['Does AgentMind replace my agents?', 'No. It runs no model and no agent of its own. Your agents and accounts stay as they are; AgentMind is one place for all of them.'],
+  ['Who can see my sessions?', 'Only the computers that you connect, and whoever uses them. A connected computer can do everything on yours, so connect only people you trust.'],
   ['Which agents does it read?', 'Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline. Cline is only shown; the others take messages too.'],
   ['What does it cost?', 'Nothing. AgentMind is free and open source, under the MIT license, and has no account.'],
   ['Why does my Mac refuse to open it?', 'The app has no certificate from Apple. Open it once, then go to System Settings > Privacy & Security > Open Anyway.'],
@@ -51,14 +69,14 @@ const board = {
   light: '/pictures/board-light-1440.webp 1440w, /pictures/board-light-2880.webp 2880w',
   src: '/pictures/board-light-1440.webp',
 };
-const description = 'See and lead the coding agents on all your computers. They ask each other, hand over work and share one memory.';
+const description = 'Each new session starts at zero. AgentMind makes your coding agents a team: what one session knows, the others can ask, across your accounts, agents and the computers of your team.';
 ---
-<Page kind="home" title="AgentMind – Every agent. One team." description={description}>
+<Page kind="home" title="AgentMind – Explain it once. Your coding agents as one team." description={description}>
   <section class="hero">
     <pre class="noise gutter" aria-hidden="true">{noise(3, 24, 22)}</pre><pre class="noise gutter" aria-hidden="true">{noise(7, 24, 22)}</pre>
     <div class="hero-top">
       <div class="hero-name">
-        <p class="eyebrow">Every agent. One team.<i class="caret" aria-hidden="true"></i></p>
+        <p class="eyebrow">Explain it once.<i class="caret" aria-hidden="true"></i></p>
         <h1>AgentMind</h1>
       </div>
       <div class="hero-side">
@@ -77,29 +95,39 @@ const description = 'See and lead the coding agents on all your computers. They 
     </figure>
   </section>
 
-
-
-  <section class="section story" id="sample">
-    <div class="head">
-      <h2>An agent asks another</h2>
-      <p>Update payments has to match what the cart sends. Instead of guessing, it asks the session that fixed the cart.</p>
-    </div>
-    <div class="feature">
-      <figure class="scene blue">
-        {talk.map(([title, text, alt, side], index) => (
-          <div class={`rim step ${side}`} data-n={index + 1} hidden={index > 0}>
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/ask-${index + 1}-dark.webp, /pictures/ask-${index + 1}-dark-2x.webp 2x`} />
-              <img src={`/pictures/ask-${index + 1}-light.webp`} srcset={`/pictures/ask-${index + 1}-light-2x.webp 2x`} width="1120" height="900" loading="lazy" decoding="async" alt={alt} />
-            </picture>
-          </div>
-        ))}
-      </figure>
-      <ul class="points">
-        {talk.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}><span class="wipe" data-text={title}>{title}</span></button></h3><p>{text}</p></li>)}
-      </ul>
-    </div>
-  </section>
+  {uses.map((use) => (
+    <section class={`section use${use.steps ? ' story' : ''}`} id={use.id}>
+      <div class="head">
+        <p class="kicker">{use.kicker}</p>
+        <h2>{use.title}</h2>
+        <p>{use.text}</p>
+      </div>
+      <div class={`feature${use.flip ? ' flip' : ''}`}>
+        <figure class={`scene ${use.color}`}>
+          {use.steps ? use.steps.map(([title, text, alt, side], index) => (
+            <div class={`rim step ${side}`} data-n={index + 1} hidden={index > 0}>
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset={`/pictures/${use.name}-${index + 1}-dark.webp, /pictures/${use.name}-${index + 1}-dark-2x.webp 2x`} />
+                <img src={`/pictures/${use.name}-${index + 1}-light.webp`} srcset={`/pictures/${use.name}-${index + 1}-light-2x.webp 2x`} width="1120" height="900" loading="lazy" decoding="async" alt={alt} />
+              </picture>
+            </div>
+          )) : (
+            <div class={`rim ${use.side}`}>
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset={`/pictures/${use.name}-dark.webp, /pictures/${use.name}-dark-2x.webp 2x`} />
+                <img src={`/pictures/${use.name}-light.webp`} srcset={`/pictures/${use.name}-light-2x.webp 2x`} width="1120" height="900" loading="lazy" decoding="async" alt={use.alt} />
+              </picture>
+            </div>
+          )}
+        </figure>
+        <ul class="points">
+          {use.steps
+            ? use.steps.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}><span class="wipe" data-text={title}>{title}</span></button></h3><p>{text}</p></li>)
+            : use.points.map(([title, text]) => <li><h3>{title}</h3><p>{text}</p></li>)}
+        </ul>
+      </div>
+    </section>
+  ))}
 
   <section class="carousel" id="more" aria-labelledby="more-title">
     <div class="carousel-head">
@@ -125,48 +153,6 @@ const description = 'See and lead the coding agents on all your computers. They 
           </div>
         </article>
       ))}
-    </div>
-  </section>
-
-  <section class="section story" id="control">
-    <div class="head">
-      <h2>One session leads the others</h2>
-      <p>Get the spring release ready gives the checkout to Claude Code and the search to Codex, checks their work, and tells you when to decide.</p>
-    </div>
-    <div class="feature flip">
-      <figure class="scene violet">
-        {lead.map(([title, text, alt, side], index) => (
-          <div class={`rim step ${side}`} data-n={index + 1} hidden={index > 0}>
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/lead-${index + 1}-dark.webp, /pictures/lead-${index + 1}-dark-2x.webp 2x`} />
-              <img src={`/pictures/lead-${index + 1}-light.webp`} srcset={`/pictures/lead-${index + 1}-light-2x.webp 2x`} width="1120" height="900" loading="lazy" decoding="async" alt={alt} />
-            </picture>
-          </div>
-        ))}
-      </figure>
-      <ul class="points">
-        {lead.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}><span class="wipe" data-text={title}>{title}</span></button></h3><p>{text}</p></li>)}
-      </ul>
-    </div>
-  </section>
-
-  <section class="section story" id="worktrees">
-    <div class="head">
-      <h2>One project, two agents at once</h2>
-      <p>Start a task in a new worktree, and each agent works in its own copy of the project.</p>
-    </div>
-    <div class="feature">
-      <figure class="scene teal">
-        <div class="rim">
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="/pictures/worktree-dark.webp, /pictures/worktree-dark-2x.webp 2x" />
-            <img src="/pictures/worktree-light.webp" srcset="/pictures/worktree-light-2x.webp 2x" width="1120" height="900" loading="lazy" decoding="async" alt="New task in AgentMind on Ana’s Mac in acme/shop, with New worktree chosen from the branch main." />
-          </picture>
-        </div>
-      </figure>
-      <ul class="points">
-        {worktree.map(([title, text]) => <li><h3>{title}</h3><p>{text}</p></li>)}
-      </ul>
     </div>
   </section>
 
