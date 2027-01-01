@@ -1,5 +1,5 @@
 use super::{direct, open, session, until, work};
-use agentmind_engine::app::{Choice, Link, Pictured, Way, What};
+use agentmind_engine::app::{Choice, Link, Pictured, Saved, Way, What};
 use agentmind_engine::graph::Place;
 use agentmind_engine::pictures::{self, Picture};
 use std::fs;
@@ -152,4 +152,64 @@ pub fn files_open(root: &Path) {
     assert_eq!(ana.app.open_file(&there, "cart.rs", file.stamp).unwrap().what, What::Same);
     let picture = ana.app.open_file(&there, "shop.png", None).unwrap();
     assert_eq!((picture.what, &picture.bytes[..]), (What::Picture, png));
+}
+
+/// Only what crosses the connection. That the writing itself is right is in `files::change` of the engine, and the trash of
+/// the system is never called here, because it would put a made-up file into the person's own Trash.
+pub fn files_change(root: &Path) {
+    println!("Files of a session on another device change:");
+    let network = direct();
+    let (ana, ben) = (open(root, "ana", &network), open(root, "ben", &network));
+    let (shop, there) = (root.join("shop"), format!("session:@1/{}", session(2)));
+    fs::create_dir_all(shop.join(".git")).unwrap();
+    fs::write(shop.join(".git/HEAD"), "made up").unwrap();
+    fs::write(shop.join("cart.rs"), "let total = 1;\n").unwrap();
+    fs::write(shop.join(".env"), "KEY=made-up\n").unwrap();
+    fs::write(root.join("outside.rs"), "made up").unwrap();
+    let at = serde_json::to_string(&shop).unwrap();
+    work(&root.join("draft"), 2, 1);
+    let written = fs::read_to_string(root.join("draft/projects/shop").join(format!("{}.jsonl", session(2)))).unwrap();
+    let project = ben.folders.claude.join("projects/shop");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join(format!("{}.jsonl", session(2))), written.replace("\"/made/up\"", &at)).unwrap();
+    ben.join(&ana.invite().unwrap()).unwrap();
+    until("both are online", 20, || {
+        ana.link() == Some(Link::Online) && ana.app.takes_files(&there).is_ok() && ana.sees(2, 0)
+    });
+
+    assert_eq!(ana.app.make_folder(&there, "docs/deep"), Ok(()));
+    assert_eq!(ana.app.make_file(&there, "docs/deep/guide.md"), Ok(()));
+    assert!(shop.join("docs/deep/guide.md").is_file());
+    assert!(ana.app.make_file(&there, "docs/deep/guide.md").unwrap_err().contains("already"));
+    assert_eq!(ana.app.move_file(&there, "docs/deep/guide.md", "docs/guide.md"), Ok(()));
+    assert!(shop.join("docs/guide.md").is_file() && !shop.join("docs/deep/guide.md").exists());
+
+    let open = ana.app.edit_file(&there, "cart.rs").unwrap();
+    assert_eq!(open.text, "let total = 1;\n");
+    let saved = ana.app.save_file(&there, "cart.rs", "let total = 2;\n", open.stamp).unwrap();
+    assert_eq!(fs::read_to_string(shop.join("cart.rs")).unwrap(), "let total = 2;\n");
+    // The agent writes while the person types, and nothing of theirs goes over it.
+    fs::write(shop.join("cart.rs"), "let total = 3;\n").unwrap();
+    assert_eq!(ana.app.save_file(&there, "cart.rs", "mine\n", open.stamp), Ok(Saved::Changed));
+    assert_eq!(ana.app.save_file(&there, "cart.rs", "mine\n", stamp(&saved)), Ok(Saved::Changed));
+    assert_eq!(fs::read_to_string(shop.join("cart.rs")).unwrap(), "let total = 3;\n");
+
+    // The values of a file that can hold keys never leave the device that has it.
+    assert!(ana.app.edit_file(&there, ".env").unwrap_err().contains("can hold keys"));
+    assert_eq!(fs::read_to_string(shop.join(".env")).unwrap(), "KEY=made-up\n");
+    for not in ["../outside.rs", ".git/HEAD", &root.join("outside.rs").to_string_lossy()] {
+        assert!(ana.app.edit_file(&there, not).is_err(), "{not}");
+        assert!(ana.app.make_file(&there, not).is_err(), "{not}");
+        assert!(ana.app.trash_file(&there, not).is_err(), "{not}");
+        assert!(ana.app.move_file(&there, "cart.rs", not).is_err(), "{not}");
+    }
+    assert_eq!(fs::read_to_string(root.join("outside.rs")).unwrap(), "made up");
+    assert_eq!(fs::read_to_string(shop.join(".git/HEAD")).unwrap(), "made up");
+}
+
+fn stamp(saved: &Saved) -> (std::time::SystemTime, u64) {
+    match saved {
+        Saved::Done(stamp) => *stamp,
+        Saved::Changed => panic!("it was saved"),
+    }
 }
