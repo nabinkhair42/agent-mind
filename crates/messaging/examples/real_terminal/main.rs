@@ -273,7 +273,7 @@ fn sends(lab: &mut Lab) {
     lab.begins("ASKS made up");
     let asked = lab.asked();
     let id = lab.sends("made up now");
-    send_now(&lab.store, &lab.id, id).unwrap();
+    send_now(&lab.store, &lab.homes, &lab.id, id).unwrap();
     lab.answers(&asked.id, &Answer::Allow);
     lab.until("one that is sent now arrives", |lab| lab.status() == "sent");
 }

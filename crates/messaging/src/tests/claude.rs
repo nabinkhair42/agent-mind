@@ -66,7 +66,7 @@ fn a_running_claude_turn_gets_only_what_is_meant_for_it() {
     }
     assert!(next(true).is_none(), "both wait for the end of the turn");
     let two = queued(&store, "a").unwrap()[1].id;
-    send_now(&store, "a", two).unwrap();
+    send_now(&store, &Homes::default(), "a", two).unwrap();
     let now = next(true).unwrap();
     assert_eq!((now["text"].as_str(), now["now"].as_bool()), (Some("two"), Some(true)));
     let two = || queued(&store, "a").unwrap()[1].clone();

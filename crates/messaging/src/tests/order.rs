@@ -138,13 +138,13 @@ fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
     let ids = ["one", "two", "three", "four"].map(|text| enqueue(&store, "a", text).unwrap());
     assert_eq!(deliver(&store, true, true), None, "nobody asked for it");
     assert_eq!(deliver(&store, false, true), Some((ids[0], false)));
-    send_now(&store, "a", ids[0]).unwrap(); // It has left already, and does not go twice.
-    send_now(&store, "a", ids[2]).unwrap();
+    send_now(&store, &Homes::default(), "a", ids[0]).unwrap(); // It has left already, and does not go twice.
+    send_now(&store, &Homes::default(), "a", ids[2]).unwrap();
     assert_eq!(deliver(&store, true, false), None, "its agent cannot do that");
     assert_eq!((deliver(&store, true, true), deliver(&store, true, true)), (Some((ids[2], true)), None));
     assert_eq!(given(&store), [Given::NotStarted, Given::Now]);
 
-    send_now(&store, "a", ids[3]).unwrap();
+    send_now(&store, &Homes::default(), "a", ids[3]).unwrap();
     ["one", "three"].iter().for_each(|text| arrive(&store, "a", text));
     confirm(&store).unwrap();
     assert_eq!((deliver(&store, false, true), given(&store)), (Some((ids[3], false)), vec![Given::NotStarted]));
@@ -154,9 +154,9 @@ fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
     let theirs = enqueue_from(&store, "a", &sam("Sam"), "hi", &Choice::default()).unwrap();
     let command = enqueue_command(&store, "a", "/compact", &Choice::default()).unwrap();
     for id in [command, 99] {
-        assert!(send_now(&store, "a", id).is_err());
+        assert!(send_now(&store, &Homes::default(), "a", id).is_err());
     }
-    send_now(&store, "a", theirs).unwrap(); // It counts as typed here.
+    send_now(&store, &Homes::default(), "a", theirs).unwrap(); // It counts as typed here.
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn send_now_stands_while_the_one_before_it_has_not_started_yet() {
     enqueue(&store, "a", "one").unwrap();
     assert_eq!(deliver_to(&store, &[live("a", None)], send).unwrap(), 1);
     let two = enqueue(&store, "a", "two").unwrap();
-    send_now(&store, "a", two).unwrap();
+    send_now(&store, &Homes::default(), "a", two).unwrap();
     // Its agent took "one" but does not say that it is busy yet, so nothing can be claimed in between.
     assert_eq!(deliver_to(&store, &[live("a", None)], send).unwrap(), 0);
     let busy = LiveSession { joins: true, ..live("a", Some(true)) };

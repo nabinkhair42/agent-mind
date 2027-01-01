@@ -179,11 +179,23 @@ pub fn as_before(session: &Session, picked: Picked, models: Vec<Model>) -> Reply
     picked.unusable(&Ok(models)).map_or(Ok(picked), |notice| Err(notice.whole))
 }
 
-/// Whether a text with this choice can go into the running turn. A mode counts from the next turn on, and Codex keeps the
-/// model of the turn too.
-pub fn joins(session: &Session, choice: &Choice) -> bool {
-    *choice == Choice::default()
-        || choice.mode.is_none() && matches!(session.agent, Some(Agent::Claude | Agent::OpenCode))
+/// What of the choice would change something for the running turn, which is in this `mode`. The engine compares the same
+/// when a text goes, see `send_now` in agentmind-messaging.
+pub fn changes(session: &Session, choice: &Choice, mode: Option<&str>) -> Choice {
+    let new = |chosen: &Option<String>, now: Option<&str>| chosen.clone().filter(|chosen| now != Some(chosen));
+    Choice {
+        model: new(&choice.model, session.model_id.as_deref()),
+        effort: new(&choice.effort, session.effort.as_deref()),
+        mode: new(&choice.mode, mode),
+    }
+}
+
+/// Whether a text with this choice can go into the running turn. Another mode counts from the next turn on, and Codex keeps
+/// the model of the turn too.
+pub fn joins(session: &Session, choice: &Choice, mode: Option<&str>) -> bool {
+    let changes = changes(session, choice, mode);
+    changes == Choice::default()
+        || changes.mode.is_none() && matches!(session.agent, Some(Agent::Claude | Agent::OpenCode))
 }
 
 pub fn works_with(session: &Session, models: &[Model]) -> Picked {

@@ -223,10 +223,12 @@ fn a_task_and_what_follows_it(lab: &mut Lab, project: &Path) {
     enqueue(&lab.store, &id, "waits").unwrap();
     assert_eq!(lab.deliver(), 1);
     assert_eq!(lab.live(&id).unwrap().busy, Some(true));
-    enqueue(&lab.store, &id, "into it").unwrap();
+    // A mode that the turn has already changes nothing, so the words go into it all the same.
+    let now = session_modes(&lab.store, &lab.homes, &id).unwrap().now.unwrap().id;
+    enqueue_with(&lab.store, &id, "into it", &Choice { mode: Some(now), ..Choice::default() }).unwrap();
     enqueue(&lab.store, &id, "after it").unwrap();
     assert_eq!(lab.deliver(), 0);
-    send_now(&lab.store, &id, queued(&lab.store, &id).unwrap()[2].id).unwrap();
+    send_now(&lab.store, &lab.homes, &id, queued(&lab.store, &id).unwrap()[2].id).unwrap();
     assert_eq!(lab.deliver(), 1);
     let read = |lab: &Lab| queued(&lab.store, &id).unwrap()[2].status == "sent";
     lab.until(&id, |_| read(lab));
@@ -642,7 +644,7 @@ fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {
     assert!(turn_model(&lab.store, &lab.homes, &id, &model("big")).unwrap());
     // Claude Code can take longer than ten seconds to check one.
     let next = enqueue_with(&lab.store, &id, "with another", &model("slow")).unwrap();
-    send_now(&lab.store, &id, next).unwrap();
+    send_now(&lab.store, &lab.homes, &id, next).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.until(&id, |_| lab.last(&id) == "sent");
     let got = lab.read("got");

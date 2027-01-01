@@ -452,6 +452,7 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
         given: q.given,
         hidden,
         editable,
+        choice: q.choice,
         to,
         at: q.at,
         until: q.until,

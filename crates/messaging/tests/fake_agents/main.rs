@@ -444,7 +444,7 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
 
     let now = |text: &str| {
         let row = enqueue(&store, id, text).unwrap();
-        send_now(&store, id, row).unwrap();
+        send_now(&store, &homes, id, row).unwrap();
         deliver()
     };
     store

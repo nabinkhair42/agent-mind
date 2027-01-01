@@ -334,10 +334,14 @@ fn sessions_run_over_the_protocol() {
         let turn = wait_for("it names its turn", || {
             page.try_iter().find_map(|did| if let Did::Turn(turn) = did { Some(turn) } else { None })
         });
-        let later = enqueue(&store, session, "later").unwrap();
+        // A mode that the turn has already changes nothing, so the words go into it all the same.
+        let now = session_modes(&store, &homes, session).unwrap().now.map(|mode| mode.id);
+        let same = Choice { mode: now, ..Choice::default() };
+        assert!(same.mode.is_some() || !matches!(agent, Agent::Kiro | Agent::Copilot), "{agent:?}");
+        let later = enqueue_with(&store, session, "later", &same).unwrap();
         if matches!(agent, Agent::Kiro | Agent::Copilot | Agent::Grok) {
             assert!(live_sessions(&store, &homes, agent).unwrap()[0].joins);
-            send_now(&store, session, later).unwrap();
+            send_now(&store, &homes, session, later).unwrap();
             deliver(&store, &homes, agent).unwrap();
             // Grok says a moment after it took it that it has read it. Meanwhile the rounds go on.
             wait_for("it has read it", || {

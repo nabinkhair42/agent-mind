@@ -50,7 +50,7 @@ fn a_session_gives_another_one_work_as_itself() {
     assert!(one.text.starts_with("Sent through AgentMind, not typed by this computer's user. "), "{}", one.text);
     assert!(one.text.contains(FOR_AGENT), "{}", one.text);
     assert!(claude_next(&store, "b", false).unwrap().is_none(), "only the person ends a pause");
-    assert!(send_now(&store, "b", one.id).is_err(), "it needs no button");
+    assert!(send_now(&store, &Homes::default(), "b", one.id).is_err(), "it needs no button");
     assert!(reword(&store, "b", one.id, &one.text, "mine now", false).is_err());
     turns::go_on(&store.conn, "b").unwrap();
     let next = claude_next(&store, "b", false).unwrap().unwrap();
@@ -579,7 +579,7 @@ fn what_an_agent_writes_goes_into_the_running_turn_or_stands_first() {
     assert_eq!(goes(live(true, false, None)), None, "its agent cannot do that");
     assert_eq!(goes(live(true, true, Some("asks"))), None, "it waits for its person");
     let now = enqueue(&store, "b", "now").unwrap();
-    send_now(&store, "b", now).unwrap();
+    send_now(&store, &Homes::default(), "b", now).unwrap();
     assert_eq!(goes(live(true, true, None)), Some((now, true)), "the person's own words first");
     assert_eq!(goes(live(true, true, None)), Some((one, true)));
     assert_eq!(goes(live(false, false, None)), Some((two, false)), "it was the first in the queue");

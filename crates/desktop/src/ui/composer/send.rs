@@ -4,7 +4,7 @@ use agentmind_desktop::app::{Choice, Followup, from_computer, is_elsewhere};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
-use agentmind_desktop::{queue, task, wishes, words};
+use agentmind_desktop::{task, wishes, words};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
@@ -200,7 +200,8 @@ impl Composer {
         };
         // A command is a turn of its own.
         let joins = joins && !starts && !text.trim_start().starts_with('/');
-        let into = |s: &Arc<Session>| keeper::can(s, Turn::Open).now.yes() && task::joins(s, &choice);
+        let mode = self.mode_now();
+        let into = |s: &Arc<Session>| keeper::can(s, Turn::Open).now.yes() && task::joins(s, &choice, mode.as_deref());
         let now = joins && self.session.as_ref().is_some_and(into);
         self.leave(id, Next { text, named, now, choice }, window, cx);
     }
@@ -225,7 +226,8 @@ impl Composer {
         if !self.chooser.read(cx).whole(cx).trim().is_empty() {
             return self.send(true, window, cx);
         }
-        let next = self.queue.iter().find(|f| queue::joins(f)).map(|f| f.id).filter(|_| !self.is_busy());
+        let next =
+            self.queue.iter().find(|f| self.goes_now(f) == Some(Ok(()))).map(|f| f.id).filter(|_| !self.is_busy());
         if let Some(next) = next {
             self.send_now(next, window, cx);
         }

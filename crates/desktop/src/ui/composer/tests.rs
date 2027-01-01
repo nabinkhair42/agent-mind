@@ -2,7 +2,7 @@ mod before;
 
 use super::*;
 use crate::ui::icons;
-use agentmind_desktop::app::{Blocked, Login, Who};
+use agentmind_desktop::app::{Blocked, Choice, Login, Mode, Modes, Who};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{AskedQuestion, Kind, State};
 use agentmind_desktop::layout::Layout;
@@ -356,6 +356,78 @@ fn enter_puts_a_message_into_the_queue_and_the_other_key_into_the_turn(cx: &mut 
             composer.shared.drafts().came_back("session:a", String::new());
             composer.shared.drafts().write("session:a", String::new());
         }
+    });
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn only_what_the_running_turn_takes_has_send_now_and_the_rest_says_why(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-takes-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let mode = |id: &str, name: &str| Mode { id: id.into(), name: name.into(), ..Mode::default() };
+    let waits = |id: i64, mode: &str| Followup {
+        id,
+        text: format!("text {id}"),
+        editable: true,
+        at: Some(now()),
+        choice: Choice { mode: Some(mode.into()), ..Choice::default() },
+        ..Followup::default()
+    };
+    composer.update(cx, |composer, cx| {
+        let works = Session {
+            state: State::Working,
+            joins: true,
+            agent: Some(Agent::Codex),
+            ..Session::clone(composer.session.as_ref().unwrap())
+        };
+        composer.session = Some(Arc::new(works));
+        let (full, read) = (mode("full-access", "Full access"), mode("read-only", "Read only"));
+        composer.modes = Some(Modes { now: Some(full.clone()), all: vec![read, full], ..Modes::default() });
+        composer.queue = vec![waits(7, "read-only"), waits(8, "full-access")];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (buttons, words) = cx.update(|window, _| {
+        let words =
+            window.find_all("held").iter().filter_map(|held| Some(held.label()?.to_string())).collect::<Vec<_>>();
+        (window.find_all("send-now").len(), words)
+    });
+    assert_eq!(buttons, 1, "the other one would be refused: {words:?}");
+    composer.update_in(cx, |composer, window, cx| {
+        let starts = composer.goes_now(&composer.queue[0]).unwrap().unwrap_err();
+        assert_eq!(starts.short, "Starts with Read only");
+        assert!(composer.goes_now(&composer.queue[1]) == Some(Ok(())));
+        // From an empty box the key takes the first one that can go.
+        composer.send_other(window, cx);
+        assert_eq!(composer.pressed, 8);
+    });
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn the_mode_is_asked_for_again_with_each_read_of_the_record_until_that_shows_it(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-late-mode-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    composer.update_in(cx, |composer, window, cx| {
+        let full = Mode { id: "full-access".into(), ..Mode::default() };
+        let choice = Choice { mode: Some(full.id.clone()), ..Choice::default() };
+        let record = |last: i64| vec![(3, Arc::<str>::from("hello")), (last, "before".into())];
+        // `record` says how far it was read when the modes were asked for.
+        let asked = |composer: &mut Composer, last: i64, cx: &mut Context<Composer>| {
+            composer.arrange(Some(&record(last)), cx);
+            composer.record.1
+        };
+        composer.shared.drafts().choose_mode("session:a", full.clone());
+        assert_eq!(asked(composer, 4, cx), None, "nothing went out with it");
+        composer.shared.drafts().leave("session:a", "go".into(), Vec::new(), false, choice, now());
+        composer.shared.drafts().queued("session:a", 7, "go");
+        let known = composer.shared.drafts().known("session:a");
+        let sending = Followup { id: 7, text: "go".into(), sending: true, at: Some(now()), ..Followup::default() };
+        composer.show_queue((vec![sending], Vec::new()), known, "", window, cx);
+        assert_eq!([asked(composer, 4, cx), asked(composer, 5, cx)], [Some(4), Some(5)]);
+        assert_eq!(composer.mode_now().as_deref(), Some("full-access"), "the turn began with it");
+        composer.shared.drafts().is_in("session:a", Some(&full), false);
+        assert_eq!(asked(composer, 6, cx), Some(5), "the record shows it");
     });
     let _ = std::fs::remove_dir_all(data);
 }

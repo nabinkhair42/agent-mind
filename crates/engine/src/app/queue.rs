@@ -179,7 +179,9 @@ impl App {
     /// The agent reads it after its present step, and nothing is cut off. When the turn has ended meanwhile it goes as
     /// a normal one. Either way it goes once.
     pub fn send_now(&self, session: &str, id: i64) -> Reply<()> {
-        messaging::send_now(&self.graph()?.store(), bare(session), id).map_err(text)?;
+        // Its own connection, because the agent can be asked for its mode.
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        messaging::send_now(&store, &self.folders.homes(), bare(session), id).map_err(text)?;
         let there = messaging::now_there(&self.graph()?.store(), id).map_err(text)?;
         if let Some((request, (computer, _))) = there.zip(self.elsewhere(session)?) {
             let asked = self.team.ask(&computer, async |team| team.send_now(&computer, &request).await);

@@ -68,7 +68,27 @@ fn a_chosen_model_goes_into_the_running_turn_only_where_the_agent_can_change_it(
         "it is always the next"
     );
     let plan = Choice { model: Some("opus".into()), mode: Some("plan".into()), ..Choice::default() };
-    assert!(!joins(&works(Agent::Claude, true), &plan) && joins(&works(Agent::Codex, true), &Choice::default()));
+    assert!(!joins(&works(Agent::Claude, true), &plan, None));
+    assert!(joins(&works(Agent::Codex, true), &Choice::default(), None));
+}
+
+#[test]
+fn what_the_running_turn_has_already_is_no_change() {
+    let works = |agent| Session {
+        agent: Some(agent),
+        model_id: Some("gpt-6-sol".into()),
+        effort: Some("high".into()),
+        ..crate::kept::tests::session("a", 1, State::Working)
+    };
+    let choice =
+        |model: Option<&str>, mode: &str| Choice { mode: Some(mode.into()), ..Choice::new(model, Some("high")) };
+    let (same, other) = (choice(Some("gpt-6-sol"), "plan"), choice(Some("gpt-6-luna"), "plan"));
+    for (agent, takes) in [(Agent::Codex, false), (Agent::Kiro, false), (Agent::Claude, true)] {
+        let joins = |choice, mode| joins(&works(agent), choice, mode);
+        assert!(joins(&same, Some("plan")), "{agent:?}");
+        assert!(!joins(&same, Some("auto")) && !joins(&same, None), "{agent:?}, nobody knows the mode");
+        assert_eq!(joins(&other, Some("plan")), takes, "{agent:?}, another model");
+    }
 }
 
 #[test]

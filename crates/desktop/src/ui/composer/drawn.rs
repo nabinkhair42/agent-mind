@@ -425,7 +425,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(session) = self.session.clone() else { return div().into_any_element() };
-        let mode = self.mode().or_else(|| self.modes.as_ref()?.now.clone());
+        let mode = self.mode_next();
         // The mode says what the session may do, also when the person has just chosen another.
         let session = if mode.is_some() && session.rights.is_some() {
             Arc::new(Session { rights: None, ..(*session).clone() })

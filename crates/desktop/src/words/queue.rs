@@ -1,12 +1,13 @@
 use super::time::clock;
 use super::{asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
-    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given,
+    ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given, Mode,
     REFUSED, Way, no_answer, unsure,
 };
 use crate::graph::{Agent, Coming, Kind, Paused, Permission, Removed, Rights, Session, State};
 use crate::keeper::{self, Able, Can, Turn, takes_nothing};
 use crate::task::joins;
+use agentmind_engine::models;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum AddOn {
@@ -330,7 +331,7 @@ pub fn before_next(
 /// the next message. `ours` is a session that AgentMind runs.
 pub fn model_holds(session: &Session, ours: bool) -> Option<&'static str> {
     let chosen = Choice { model: Some(String::new()), ..Choice::default() };
-    session.works().then(|| match can(session).now.yes() && joins(session, &chosen) {
+    session.works().then(|| match can(session).now.yes() && joins(session, &chosen, None) {
         true if ours || session.agent == Some(Agent::OpenCode) => "Holds from the next step on",
         // The add-on gets it with a message.
         true => "Holds from the next step on, with your next message",
@@ -343,6 +344,22 @@ pub fn mode_holds(session: &Session, at_once: bool) -> Option<&'static str> {
 }
 
 const NEXT: &str = "Holds from your next message on";
+
+/// In place of whose work it waits for: a follow-up that `changes` something cannot go into the running turn. `modes` are
+/// those of the session, for their names.
+pub fn starts_with(changes: &Choice, modes: &[Mode], session: &Session) -> Notice {
+    let mode = changes.mode.as_ref().map(|id| {
+        modes.iter().find(|mode| mode.id == *id).map_or("another mode".to_string(), |mode| mode.name.clone())
+    });
+    let others = [changes.model.as_deref().map(models::name), changes.effort.as_deref().map(super::effort)];
+    let what = mode.into_iter().chain(others.into_iter().flatten()).collect::<Vec<_>>().join(" · ");
+    let short = format!("Starts with {what}");
+    Notice {
+        whole: format!("{short} when {} is done. The running turn keeps its own", who(session)),
+        short,
+        step: None,
+    }
+}
 
 /// A failed one says itself what happened.
 pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice> {

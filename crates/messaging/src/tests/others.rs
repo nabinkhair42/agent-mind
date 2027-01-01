@@ -156,8 +156,8 @@ fn words_from_a_connected_device_go_into_a_running_turn() {
     let agents = from(&pc, &told, Choice::default());
     let one = from(&pc, "from my own", Choice::default());
     let two = from(&pc, "and more", Choice::default());
-    assert!(send_now_from(&store, one, "sam").is_err(), "only the device that sent it");
-    [one, two].iter().for_each(|id| send_now_from(&store, *id, "pc").unwrap());
+    assert!(send_now_from(&store, &Homes::default(), one, "sam").is_err(), "only the device that sent it");
+    [one, two].iter().for_each(|id| send_now_from(&store, &Homes::default(), *id, "pc").unwrap());
     let went = next().unwrap();
     assert_eq!((&went["id"], &went["now"], &went["asUser"]), (&one.into(), &true.into(), &true.into()));
     claude_done(&store, one, "sent", "").unwrap();

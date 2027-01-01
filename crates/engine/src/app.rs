@@ -55,7 +55,7 @@ use crate::team::Others;
 use agentmind::background::Tasks;
 pub use agentmind::mcp::QUOTES;
 pub use agentmind::models::{Choice, Model, Pick, is_surely, is_used, same};
-pub use agentmind::modes::{Mode, Modes, unchecked};
+pub use agentmind::modes::{Mode, Modes, known, unchecked};
 
 /// The mode that goes along when a session goes on with `to`: what it has, as it is called there (issue 100). None
 /// where nobody knows, and then the agent decides.
@@ -147,6 +147,8 @@ pub struct Followup {
     pub hidden: bool,
     /// This person wrote it, it waits here, and nothing in it is hidden.
     pub editable: bool,
+    /// The model and the mode that it starts with, where one was chosen for it.
+    pub choice: Choice,
     /// The computer it is for, when that is not this one.
     pub to: Option<(String, Way)>,
     /// When it was written, in seconds since 1970. None when nobody noted it.
