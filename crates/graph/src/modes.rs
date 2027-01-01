@@ -139,6 +139,8 @@ pub fn like(from: Agent, id: &str, to: Agent) -> Option<Mode> {
     }
     let (_, _, kind) = KINDS.iter().find(|(agent, one, _)| *agent == from && *one == id)?;
     let tries: &[Kind] = match kind {
+        // Only VS Code offers Autopilot. A new Copilot session can start in the terminal.
+        Kind::Auto if to == Copilot => &[Kind::Asks],
         Kind::Reads => &[Kind::Reads],
         Kind::Asks => &[Kind::Asks, Kind::Reads],
         other => &[*other, Kind::Asks, Kind::Reads],

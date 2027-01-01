@@ -95,7 +95,7 @@ pub fn modes(
             ..Item::default()
         })
     };
-    let first = free.map(|about| row(None, "Default", &about));
+    let first = free.map(|decides| row(None, &decides, ""));
     let (last, usual): (Vec<&Mode>, Vec<&Mode>) = all.iter().partition(|mode| mode.is_unchecked());
     let of = |mode: &&Mode| row(Some(mode), &mode.name, &mode.about);
     let mut rows: Vec<Row> = first.into_iter().chain(usual.iter().map(of)).collect();

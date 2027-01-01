@@ -15,6 +15,18 @@ use agentmind::{attached, pictures};
 use rusqlite::params;
 
 #[test]
+fn auto_switches_to_a_mode_that_copilot_offers_in_the_terminal() {
+    use Agent::{Antigravity, Claude, Codex, Copilot};
+
+    let offered = start_modes(Copilot);
+    for (agent, id) in [(Claude, "auto"), (Codex, "approve-for-me"), (Antigravity, "auto")] {
+        let mode = agentmind::modes::like(agent, id, Copilot).unwrap();
+        assert_eq!(mode.id, "interactive");
+        assert!(offered.contains(&mode));
+    }
+}
+
+#[test]
 fn a_follow_up_keeps_the_model_that_was_chosen_for_it() {
     let mut store = Store::open(Path::new(":memory:")).unwrap();
     store.update_team(&["1".into()], &[]).unwrap();

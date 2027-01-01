@@ -41,7 +41,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Several accounts, and the same session goes on | yes | yes | no¹¹ | no¹¹ | yes | no¹¹ | no¹¹ | no¹¹ | yes | no¹ |
 | [Says whose login it has](#whose-login-it-is) | yes | the address | each service | no²⁵ | the user name | yes | only whether | the address | version 2 | no |
 | Another provider goes on with its chat | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| It goes on with the chat of another provider | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| It goes on with the chat of another provider | yes | yes | yes | yes | yes²³ | yes | yes | yes | yes | no¹ |
 | Fork | yes | yes | while it is open | while it is open | no¹² | no¹² | yes | no¹² | no¹² | no¹ |
 | Edit a message, branch at an answer | yes | yes | yes | while it is open | no¹² | no¹² | no¹² | no¹² | no¹² | no¹ |
 
@@ -141,6 +141,7 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead, and the Side chat says that it cannot.
 - ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
 - ²² In the tab only. Nobody hears when one ends, so the card says nothing.
+- ²³ Auto becomes Interactive. Copilot in a terminal would allow everything in Autopilot.
 - ²⁴ Only Claude's app has cards of its own. For the others the card is the question of `agentmind start` or `start_session`, for ten minutes. A session in a window of its own needs our MCP server, or a command that says which session calls.
 - ²⁵ Its agent host says the GitHub user name in an answer that can also hold the password of a proxy. AgentMind [does not ask it yet](copilot.md#in-vs-code).
 - ²⁶ No mark of it is known. The page of each provider says how far anybody looked. One that began through AgentMind stands there with every provider.
