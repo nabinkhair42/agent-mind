@@ -156,8 +156,25 @@ pub struct Pending {
     /// The agent session that wrote it, as `Followup::by` has it: then it is no bubble of the person but the quiet line
     /// that the record will have, from the first moment (issue 118).
     pub by: Option<String>,
+    /// Set once such a message really waits, or failed: then the line offers what the tray would have. None while it is
+    /// on its way, which is over within `SOON` for almost all of them.
+    pub waits: Option<Waiting>,
     /// `2026-01-31 14:05` in local time, as the record has it. Empty while that is not known.
     pub local: String,
+}
+
+/// What the person can do about a message of another agent session that they have to get out of the way. Its words and
+/// its buttons are those that its row on the tray had, because the person must never lose the way out (issue 118).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Waiting {
+    /// Its row in the queue.
+    pub id: i64,
+    /// Why it waits, or why it did not go. `Composer::arrange` fills it in the words of the tray.
+    pub says: String,
+    pub failed: bool,
+    /// Nobody is handing it over, so it can still be taken away. There is no "Send now" beside it: such words go into
+    /// the turn that runs by themselves, and `messaging::send_now` takes only what the person wrote.
+    pub removable: bool,
 }
 
 impl Pending {
@@ -546,6 +563,7 @@ impl Drafts {
             at: s.at,
             goes_on: s.start.as_ref().filter(|(another, _)| !same(another)).map(|(another, _)| another.agent),
             by: s.by.clone(),
+            waits: None,
             local: String::new(),
         };
         let others = |s: &Sent| s.start.as_ref().is_some_and(|(another, _)| !same(another));
@@ -567,10 +585,17 @@ impl Drafts {
                 continue;
             }
             // Words of an agent are in no queue of the person: they never go to the tray and send nothing there. That a
-            // step takes long is no news about them either, only that they failed (issue 118).
+            // step takes long is no news about them either (issue 118).
             if sent.by.is_some() {
                 sent.near = true;
-                said.push(Pending { says: q.failed.clone().unwrap_or_default(), ..pending(sent, taken) });
+                let late = q.failed.is_some() || !taken && now - sent.at >= SOON;
+                let waits = late.then(|| Waiting {
+                    id: q.id,
+                    failed: q.failed.is_some(),
+                    removable: !q.sending,
+                    ..Waiting::default()
+                });
+                said.push(Pending { waits, ..pending(sent, taken) });
                 continue;
             }
             // What the agent asks first can keep it for long.

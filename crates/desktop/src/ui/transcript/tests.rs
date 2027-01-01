@@ -2,6 +2,7 @@ use super::rows::{Rows, came_back, copied, opened, read_back, renewed, rows, und
 use super::*;
 use crate::ui::files::ShowChanged;
 use agentmind_desktop::app::{Output, Steps};
+use agentmind_desktop::drafts::Waiting;
 use agentmind_desktop::graph::{Agent, Doing, Kind, Page, State, Step};
 use agentmind_desktop::live::{Live, Now};
 use core::prelude::v1::test;
@@ -998,4 +999,43 @@ fn words_of_another_agent_are_a_quiet_line_before_the_record_has_them(cx: &mut T
     view.update(cx, |view, cx| view.follow(vec![sent(None)], (None, None), cx));
     cx.run_until_parked();
     assert_eq!(said(cx), "You, 14:05", "what the person writes stays their own bubble");
+}
+
+/// Issue 118: the person never loses the way out. While such a message really waits or failed, its own line says why
+/// and has the buttons that its row on the tray would have had.
+#[gpui_kit::test]
+fn the_line_of_a_message_that_waits_says_why_and_offers_the_way_out(cx: &mut TestAppContext) {
+    let (view, cx) = window("waits", Live::default(), cx);
+    let sent = |waits: Option<Waiting>| Pending {
+        key: -1,
+        text: "Take the other folder.".into(),
+        by: Some("Fix the cart (session:c-1) in shop".into()),
+        waits,
+        taken: true,
+        at: 60,
+        local: "2026-01-31 14:05".into(),
+        ..Pending::default()
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let of = |name: &'static str| (name, !window.find_all(name).is_empty());
+            ["why", "told-again", "told-remove"].map(of)
+        })
+    };
+    let waits = |failed, removable| Some(Waiting { id: 3, says: "The session is closed.".into(), failed, removable });
+    let follow = |waits, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.follow(vec![sent(waits)], (None, None), cx));
+        cx.run_until_parked();
+    };
+    // On its way: nothing of it, because that is no news.
+    follow(None, cx);
+    assert_eq!(shown(cx), [("why", false), ("told-again", false), ("told-remove", false)]);
+    follow(waits(false, true), cx);
+    assert_eq!(shown(cx), [("why", true), ("told-again", false), ("told-remove", true)]);
+    follow(waits(true, true), cx);
+    assert_eq!(shown(cx), [("why", true), ("told-again", true), ("told-remove", true)], "it failed");
+    // Somebody is handing it over, so it can no longer be taken away.
+    follow(waits(false, false), cx);
+    assert_eq!(shown(cx), [("why", true), ("told-again", false), ("told-remove", false)]);
 }

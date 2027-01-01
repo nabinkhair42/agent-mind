@@ -1,11 +1,13 @@
 use super::done::{done, to_session};
 use super::prose::text_of;
 use super::rows::{Row, Told, copied, live};
-use super::{ENDS, ShowBackground, Tail, Transcript, actions, left_at};
+use super::{ENDS, OfTold, ShowBackground, Tail, Transcript, actions, left_at};
 use crate::theme;
 use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret, talks};
 use agentmind_desktop::talk;
+use agentmind_desktop::words;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -40,6 +42,9 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
     let button =
         button.accessibility_label(format!("Message from {title}: {}", told.words)).aria_expanded(open).child(words);
     let button = button.on_click(move |_, _, cx| page.update(cx, |this, cx| this.unfold_message(key, cx)));
+    // Before the record has it and while nothing keeps it, its agent reads it between two of its own steps.
+    let on_its_way = key < 0 && told.waits.is_none();
+    let button = button.when(on_its_way, |button| button.tooltip(words::READS_IT));
     let moment = row.moment.clone();
     let time =
         div().id(("told-at", key as u64)).flex_none().text_size(theme::SMALL).text_color(quiet).child(row.time.clone());
@@ -50,6 +55,8 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .h(theme::STEP)
         .gap(theme::APART)
         .child(div().flex().flex_1().min_w_0().child(button))
+        .children(why(told, cx))
+        .children(way_out(told, view, cx))
         .children(talks::of_message(view, told.number.as_deref(), told.by.as_deref(), row.key, cx))
         .child(time);
     let whole = open.then(|| {
@@ -64,6 +71,43 @@ fn letter(rows: &[Row], ix: usize, told: &Told, view: &Entity<Transcript>, cx: &
         .justify_center()
         .child(said.w_full().max_w(theme::MEASURE).pb(below).gap(theme::TIGHT).child(line).children(whole))
         .into_any_element()
+}
+
+/// Why a message of another agent still waits or did not go, in the words of the tray. A long reason would push the
+/// line out of its place, so all of it is under the pointer (issue 118).
+fn why(told: &Told, cx: &App) -> Option<impl IntoElement + use<>> {
+    let waits = told.waits.as_ref().filter(|waits| !waits.says.is_empty())?;
+    let color = if waits.failed { theme::danger(cx.theme()) } else { cx.theme().muted_foreground };
+    let says = SharedString::from(waits.says.clone());
+    let words = says.clone();
+    let line = div().id("why").role(Role::Status).test_support();
+    let line = line.flex_none().max_w(relative(0.35)).truncate().text_size(theme::SMALL).text_color(color);
+    Some(line.child(says).tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)))
+}
+
+/// What the person can do about it, as its row on the tray would have offered: nothing of an agent ever stands there,
+/// and they must never lose the way out (issue 118).
+fn way_out(told: &Told, view: &Entity<Transcript>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let waits = told.waits.as_ref()?;
+    let quiet = cx.theme().muted_foreground;
+    let act = |name: &'static str, icon: assets::IconName, words: &'static str, of: OfTold| {
+        let page = view.clone();
+        Button::new(name)
+            .ghost()
+            .size(theme::WIDE)
+            .p_0()
+            .icon(Icon::new(icon).with_size(theme::SMALL_ICON).text_color(quiet))
+            .accessibility_label(words)
+            .tooltip(words)
+            .on_click(move |_, _, cx| page.update(cx, |_, cx| cx.emit(of.clone())))
+    };
+    let id = waits.id;
+    let again = waits.failed.then(|| act("told-again", assets::IconName::RefreshCw, "Send again", OfTold::Again(id)));
+    let remove = waits.removable.then(|| {
+        let away = act("told-remove", assets::IconName::Trash, "Remove the message", OfTold::Remove(id));
+        parts::takes_away(away, cx)
+    });
+    Some(h_flex().flex_none().gap(theme::TIGHT).children(again).children(remove))
 }
 
 fn between(first: bool, second: bool) -> Pixels {

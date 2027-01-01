@@ -13,7 +13,7 @@ use crate::pictures::{cleaned, noted, split};
 use agentmind_engine::{Folders, attached};
 pub use before::before;
 use choices::{Chosen, ChosenMode};
-pub use sent::{Another, Known, LONGER, Look, Next, PATIENCE, Pending, shown};
+pub use sent::{Another, Known, LONGER, Look, Next, PATIENCE, Pending, Waiting, shown};
 use sent::{Sent, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

@@ -482,6 +482,10 @@ pub fn trust_there(why: &str, device: &str, then: &str) -> Option<String> {
     })
 }
 
+/// What becomes of a message that goes into the turn that runs: on the button that sends one now, and on the line of one
+/// that another agent session already sent (issue 118).
+pub const READS_IT: &str = "The agent reads it after this step";
+
 pub fn waits(followup: &Followup, session: &Session, today: &str) -> String {
     let (who, online) = (who(session), session.state != State::Elsewhere);
     let says = match (followup.given, &followup.to) {

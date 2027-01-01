@@ -421,6 +421,15 @@ impl Composer {
         };
         let (tray, mut pending) = self.shared.drafts().look(&look);
         pending.iter_mut().for_each(|p| p.local = self.shared.local(p.at));
+        // Words of an agent are in no queue of the person, so the way out stands in their own line, in the words that
+        // their row on the tray used to have (issue 118).
+        for waits in pending.iter_mut().filter_map(|p| p.waits.as_mut()) {
+            let Some(row) = self.all.iter().find(|q| q.id == waits.id) else { continue };
+            waits.says = match &row.failed {
+                Some(why) => self.refusal(why),
+                None => self.seen().map_or_else(String::new, |session| words::waits(row, &session, &self.today)),
+            };
+        }
         self.shared.share_picks();
         // The mode is asked for when the session begins to work, and some agents write it down only seconds later.
         let record = (session.at, asked.and_then(|asked| Some(asked.last()?.0)));

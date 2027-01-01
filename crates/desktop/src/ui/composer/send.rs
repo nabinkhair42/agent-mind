@@ -1,4 +1,5 @@
 use super::{Composer, Did, small_button};
+use crate::ui::transcript::OfTold;
 use crate::ui::{Shared, now, parts};
 use agentmind_desktop::app::{Choice, Followup, from_computer, is_elsewhere};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
@@ -352,6 +353,15 @@ impl Composer {
         let backend = self.shared.backend.clone();
         self.hand_over("Your follow-ups still wait.", window, cx, move || backend.go_on(&id), |_, _, _| {}, |_| {});
         self.pressed = 0;
+    }
+
+    /// What the person chose in the line of a message that another agent sent. Such a message is in no queue of theirs,
+    /// so its line offers what its row on the tray would have (issue 118).
+    pub fn of_told(&mut self, of: &OfTold, window: &mut Window, cx: &mut Context<Self>) {
+        match *of {
+            OfTold::Again(id) => self.send_again(id, window, cx),
+            OfTold::Remove(id) => self.ask_to_remove(id, window, cx),
+        }
     }
 
     pub(super) fn ask_to_remove(&self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {

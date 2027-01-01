@@ -42,6 +42,14 @@ impl Row<'_> {
 }
 
 impl Composer {
+    /// Why a message did not go, as the tray says it. The line of one that another agent sent says the same (issue 118).
+    pub(super) fn refusal(&self, why: &str) -> String {
+        let open = self.session.as_ref().and_then(|session| words::elsewhere(why, session));
+        let device = self.session.as_ref().and_then(|session| session.computer.as_deref());
+        let there = device.and_then(|device| words::trust_there(why, device, "send this again"));
+        open.unwrap_or_else(|| words::refusal(there.as_deref().unwrap_or(why)))
+    }
+
     fn row(&self, ix: usize) -> Row<'_> {
         let followup = &self.queue[ix];
         let (id, edited) = (followup.id, self.edited() == Some(followup.id));
@@ -154,12 +162,7 @@ impl Composer {
                 .h(theme::CODE_LINE)
                 .child(Icon::new(assets::IconName::Image).with_size(theme::SMALL_ICON).text_color(quiet))
         });
-        let refusal = followup.failed.as_deref().map(|why| {
-            let open = self.session.as_ref().and_then(|session| words::elsewhere(why, session));
-            let device = self.session.as_ref().and_then(|session| session.computer.as_deref());
-            let there = device.and_then(|device| words::trust_there(why, device, "send this again"));
-            open.unwrap_or_else(|| words::refusal(there.as_deref().unwrap_or(why)))
-        });
+        let refusal = followup.failed.as_deref().map(|why| self.refusal(why));
         let label = {
             let from = followup.from.as_ref().map_or(String::new(), |name| format!(" from {name}"));
             let with = if picture && said != "Picture" { "Picture, " } else { "" };
@@ -330,7 +333,7 @@ impl Composer {
         let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id))
             .disabled(self.is_busy() && !self.runs(id));
         let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
-        let words = "The agent reads it after this step";
+        let words = words::READS_IT;
         Some(if first {
             parts::keyed(button, words, &SendNow, cx).into_any_element()
         } else {

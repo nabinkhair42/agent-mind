@@ -823,3 +823,33 @@ fn one_that_surely_cannot_start_is_not_sent_and_the_tray_says_why(cx: &mut TestA
     });
     let _ = std::fs::remove_dir_all(data);
 }
+
+/// Issue 118: words of an agent are in no queue of the person, and their line says why they wait, or why they did not
+/// go, in the words that their row on the tray used to have.
+#[gpui_kit::test]
+fn the_line_of_a_message_of_an_agent_says_what_its_row_on_the_tray_said(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-told-{}", std::process::id()));
+    let works = Session { state: State::Working, joins: true, agent: Some(Agent::Claude), ..Session::default() };
+    let (composer, cx) = resting(&data, works, cx);
+    let told = |id: i64, failed: Option<&str>| Followup {
+        id,
+        text: format!("text {id}"),
+        from: Some("Fix the cart (session)".into()),
+        by: Some("Fix the cart (session:c-1) in shop".into()),
+        failed: failed.map(String::from),
+        at: Some(now() - 60),
+        ..Followup::default()
+    };
+    let waits = composer.update(cx, |composer, cx| {
+        composer.all = vec![told(7, None), told(8, Some("The agent said no answer."))];
+        let pending = composer.arrange(Some(&[]), cx);
+        pending.into_iter().filter_map(|p| p.waits).map(|w| (w.says, w.failed, w.removable)).collect::<Vec<_>>()
+    });
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    let (first, second) = (&waits[0], &waits[1]);
+    assert!(first.0.contains("Claude"), "it says who holds it up: {first:?}");
+    assert_eq!((first.1, first.2), (false, true), "and it can be taken away");
+    let said = "Not delivered. The agent said no answer.";
+    assert_eq!((second.0.as_str(), second.1, second.2), (said, true, true), "in the words of the tray");
+    let _ = std::fs::remove_dir_all(data);
+}

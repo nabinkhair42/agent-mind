@@ -5,7 +5,7 @@ use crate::ui::files::Whose;
 use crate::ui::live::Following;
 use crate::ui::{Backend, secret};
 use agentmind_desktop::app::{Mark, Output, QUOTES, Steps, clip, hide, own_words, sender, shown_path, teller, writer};
-use agentmind_desktop::drafts::plain;
+use agentmind_desktop::drafts::{Waiting, plain};
 use agentmind_desktop::graph::{Agent, Kind, Page, Step};
 use agentmind_desktop::live::{Now, Todo, todo};
 use agentmind_desktop::pictures::split;
@@ -54,6 +54,8 @@ pub struct Told {
     /// The number of the exchange, as in `ask:57`.
     pub(super) number: Option<String>,
     pub(super) words: SharedString,
+    /// Set while the message still waits or failed, and then the line says why and offers the way out (issue 118).
+    pub(super) waits: Option<Waiting>,
 }
 
 impl Row {
@@ -174,7 +176,7 @@ pub(super) fn live(
 
 /// The quiet line of a message that another agent session wrote, from the name above it: in the record, and from
 /// `Followup::by` while the record does not have it yet (issue 118). None when a person wrote it.
-pub(super) fn told(name: &str, words: &str) -> Option<Told> {
+pub(super) fn told(name: &str, words: &str, waits: Option<Waiting>) -> Option<Told> {
     let (title, by) = teller(name)?;
     let words = words.replace("**", "").replace('`', "");
     let words = clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), 200);
@@ -183,6 +185,7 @@ pub(super) fn told(name: &str, words: &str) -> Option<Told> {
         by: by.map(String::from),
         number: Mark::of(name).map(|(_, mark)| mark.id),
         words: shown_path(&words).into(),
+        waits,
     })
 }
 
@@ -199,7 +202,7 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
     for m in page.messages {
         let you = m.who == "user";
         let sent = you.then(|| writer(&m.body)).and_then(|(name, words)| Some((name?, words)));
-        let told = sent.and_then(|(name, words)| told(name, words));
+        let told = sent.and_then(|(name, words)| told(name, words, None));
         let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
         let (pictures, words) = if you { split(body) } else { (0, body) };
         let agent = words::agent(m.agent);

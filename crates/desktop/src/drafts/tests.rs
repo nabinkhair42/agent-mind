@@ -838,14 +838,43 @@ fn words_of_another_agent_never_stand_on_the_tray() {
 
     // One that failed says so where it stands, and needs nothing of the person: its sender hears it.
     let mut failed = Drafts::default();
-    let why = "The session is closed.";
-    let row = Followup { failed: Some(why.into()), ..told(3, said[0]) };
-    let (session, none) = (session("s", 0, State::Working), asked(&[]));
-    let known = failed.known("s");
-    let look = Look { session: &session, sent: &SENT, queue: &[row], known, asked: Some(&none), today: "", now: 0 };
-    let (tray, pending) = failed.look(&look);
-    assert_eq!(tray.len(), 0, "{tray:?}");
-    assert_eq!(pending.iter().map(|p| (p.text.as_str(), p.says.as_str())).collect::<Vec<_>>(), [(said[0], why)]);
+    let row = Followup { failed: Some("The session is closed.".into()), ..told(3, said[0]) };
+    assert_eq!(at(&mut failed, State::Working, &[row], &[], 0), texts(&[], &said));
+}
+
+/// Issue 118: the person never loses the way out. A message of an agent that really waits, or that failed, offers in
+/// its own line what its row on the tray would have offered.
+#[test]
+fn a_message_of_an_agent_that_waits_offers_the_way_out_in_its_line() {
+    let told = |id: i64, text: &str| Followup {
+        from: Some("Fix the cart (session)".into()),
+        by: Some("Fix the cart (session:c-1) in shop".into()),
+        editable: false,
+        ..row(id, text)
+    };
+    let waiting = |drafts: &mut Drafts, queue: &[Followup], now| {
+        let (session, none) = (session("s", 0, State::Working), asked(&[]));
+        let known = drafts.known("s");
+        let look = Look { session: &session, sent: &SENT, queue, known, asked: Some(&none), today: "", now };
+        let (tray, pending) = drafts.look(&look);
+        assert!(tray.is_empty(), "{tray:?}");
+        pending.into_iter().map(|p| p.waits).collect::<Vec<_>>()
+    };
+    let waits = |id: i64, failed, removable| Some(Waiting { id, failed, removable, ..Waiting::default() });
+
+    // Almost all are handed over within ten seconds, and until then its way is no news.
+    let mut drafts = Drafts::default();
+    let one = [told(3, "take the other folder")];
+    assert_eq!(waiting(&mut drafts, &one, 9), [None]);
+    assert_eq!(waiting(&mut drafts, &one, 10), [waits(3, false, true)], "nobody took it");
+    let sending = [Followup { sending: true, ..told(3, "take the other folder") }];
+    assert_eq!(waiting(&mut drafts, &sending, 11), [None], "it is being handed over");
+    let has_it = [Followup { sending: true, given: Some(Given::NotStarted), ..told(3, "take the other folder") }];
+    assert_eq!(waiting(&mut drafts, &has_it, 12), [None], "the agent has it");
+
+    let mut failed = Drafts::default();
+    let gone = [Followup { failed: Some("The session is closed.".into()), ..told(3, "and the docs") }];
+    assert_eq!(waiting(&mut failed, &gone, 0), [waits(3, true, true)], "at once, and it can go again");
 }
 
 /// Issue 118: a message of an agent is in no queue of the person, so it does not send their words to the tray.

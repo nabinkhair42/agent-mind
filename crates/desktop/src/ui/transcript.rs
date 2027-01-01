@@ -62,6 +62,14 @@ pub struct Moved;
 
 pub struct ShowBackground;
 
+/// What the person chose in the line of a message that another agent session sent. Its words are in no queue of theirs,
+/// so the way out is in the line itself, with the numbers of the row in the queue (issue 118).
+#[derive(Clone, PartialEq, Debug)]
+pub enum OfTold {
+    Again(i64),
+    Remove(i64),
+}
+
 /// The person wants to run what stands in a block of code.
 pub struct RunBlock(pub Block, pub String);
 
@@ -176,6 +184,7 @@ impl EventEmitter<RunBlock> for Transcript {}
 impl EventEmitter<Asked> for Transcript {}
 impl EventEmitter<Edited> for Transcript {}
 impl EventEmitter<ShowTalk> for Transcript {}
+impl EventEmitter<OfTold> for Transcript {}
 
 /// What the person sent last, for the time of the turn that it begins. An agent can need a while to start, and its stream and its
 /// record say later times, each another one.
@@ -363,7 +372,7 @@ impl Transcript {
                 key: p.key,
                 you: true,
                 // What another agent session wrote is the same quiet line from the first moment on (issue 118).
-                told: p.by.as_deref().and_then(|name| told(name, words)),
+                told: p.by.as_deref().and_then(|name| told(name, words, p.waits.clone())),
                 from: p.by.as_deref().map(|name| sender(name).into()),
                 time: p.local.split_once(' ').map_or("", |(_, time)| time).into(),
                 moment: words::moment(&p.local).into(),
