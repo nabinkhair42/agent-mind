@@ -364,7 +364,7 @@ impl Handler for Here {
                 what: Offered { folders, projects, agents, again, whose, copies, stuck, worktrees },
             });
         }
-        let Offered { folders, projects, agents, again, whose, copies, mut stuck, worktrees } =
+        let Offered { folders, projects, agents, again, whose, mut copies, mut stuck, worktrees } =
             offer.as_ref().map(|offer| offer.what.clone()).unwrap_or_default();
         let goes_on: Vec<String> = messaging::facts::FIRST
             .into_iter()
@@ -385,6 +385,18 @@ impl Handler for Here {
                     || self.agents.goes_on(agent) == Some(Ok(true))
             }
         };
+        // VS Code copies only what is open, which changes without the graph.
+        for open in &sessions {
+            let Some(agent) =
+                Agent::named(&open.agent).filter(|agent| messaging::facts::copies_there(*agent, true).is_none())
+            else {
+                continue;
+            };
+            let can = messaging::copies(&store, &self.folders.homes(), agent, &open.session, true).unwrap_or_default();
+            if can && !copies.contains(&open.session) {
+                copies.push(open.session.clone());
+            }
+        }
         // Whether VS Code wrote one, only its own device can see.
         if self.agents.goes_on(Agent::Copilot) == Some(Ok(false)) {
             let terminal = again.iter().filter(|one| one.agent == Agent::Copilot && !one.vscode);

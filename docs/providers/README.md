@@ -81,6 +81,8 @@ The terminal and Run belong to a project or a folder, so they work with every pr
 
 A task for another device can start with every agent that is installed there, also before its first session there. An AgentMind before 0.9.2 over there takes Claude Code and Codex only after that.
 
+Fork, editing a message and a branch at an answer work the same on a session of another device, except that Copilot in VS Code can only be forked from there, and that only with 0.9.2 on its device.
+
 The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
 
 ## Skills

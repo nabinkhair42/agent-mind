@@ -205,6 +205,24 @@ fn a_device_without_the_copilot_command_says_so_of_the_sessions_of_the_terminal(
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Issue 125: only the list of the finished ones went there.
+#[test]
+fn an_open_copilot_session_of_vs_code_can_be_forked_from_another_device() {
+    let root = std::env::temp_dir().join(format!("agentmind-fork-there-{}", std::process::id()));
+    let agents = Arc::new(Agents::default());
+    let here = here(&agents);
+    copilots(&root, &here);
+    let copies = || sync::Handler::live(&here).copies;
+    assert!(copies().is_empty(), "VS Code makes the copy, and only of one that is open");
+    let open =
+        |session: &str| sync::LiveSession { agent: "copilot".into(), session: session.into(), ..Default::default() };
+    agents.set_open("session:editor", open("editor"));
+    assert_eq!(copies(), ["editor"]);
+    agents.set_open("session:terminal", open("terminal"));
+    assert!(copies().is_empty(), "the terminal has no way to copy one");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Two finished ones, of which VS Code wrote the second.
 fn copilots(root: &Path, here: &Here) {
     for (session, about) in [("terminal", ""), ("editor", "client_name: vscode-agent-host\n")] {
