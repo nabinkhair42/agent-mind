@@ -14,7 +14,7 @@ use drawn::{message, shape, tail};
 pub use prose::prose;
 use read::{READ_AT, Ready};
 pub use rows::{Done, NOT_BACK_YET, NOT_YET, Row, Shown, What, row, steps};
-use rows::{goes_on, shown};
+use rows::{goes_on, shown, told};
 pub use suggested::facts;
 
 use super::files::{PictureRead, Spot};
@@ -25,6 +25,7 @@ use super::session_menu::Asked;
 use super::talks::{ShowTalk, Talks};
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
+use agentmind_desktop::app::sender;
 use agentmind_desktop::drafts::{LONGER, Pending, plain};
 use agentmind_desktop::graph::{Blocked, Permission, Place, Session, State};
 use agentmind_desktop::marks::Seen;
@@ -361,6 +362,9 @@ impl Transcript {
             let message = Row {
                 key: p.key,
                 you: true,
+                // What another agent session wrote is the same quiet line from the first moment on (issue 118).
+                told: p.by.as_deref().and_then(|name| told(name, words)),
+                from: p.by.as_deref().map(|name| sender(name).into()),
                 time: p.local.split_once(' ').map_or("", |(_, time)| time).into(),
                 moment: words::moment(&p.local).into(),
                 body: shown(words, &skills),

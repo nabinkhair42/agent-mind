@@ -968,3 +968,34 @@ fn the_buttons_of_a_message_stand_still_when_its_pencil_comes_or_goes(cx: &mut T
     view.update(cx, |view, cx| view.follow(vec![next], (None, None), cx));
     assert_eq!(stand(cx), (copy, 0), "from Enter on, and not only once the other session is there");
 }
+
+/// Issue 118: what another agent session wrote is the quiet line of the record from the first moment, and no bubble of
+/// the person, so nothing changes when the record has it.
+#[gpui_kit::test]
+fn words_of_another_agent_are_a_quiet_line_before_the_record_has_them(cx: &mut TestAppContext) {
+    let (view, cx) = window("told", Live::default(), cx);
+    let sent = |by: Option<&str>| Pending {
+        key: -1,
+        text: "Take the other folder.".into(),
+        by: by.map(String::from),
+        taken: true,
+        at: 60,
+        local: "2026-01-31 14:05".into(),
+        ..Pending::default()
+    };
+    let said = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let said = window.find_all("said");
+            let labels = said.iter().filter_map(|said| said.label().map(|label| label.to_string()));
+            // The last one: the messages of the record stand above it.
+            labels.last().unwrap_or_default()
+        })
+    };
+    view.update(cx, |view, cx| view.follow(vec![sent(Some("Fix the cart (session:c-1) in shop"))], (None, None), cx));
+    cx.run_until_parked();
+    assert_eq!(said(cx), "Fix the cart, 14:05");
+    view.update(cx, |view, cx| view.follow(vec![sent(None)], (None, None), cx));
+    cx.run_until_parked();
+    assert_eq!(said(cx), "You, 14:05", "what the person writes stays their own bubble");
+}

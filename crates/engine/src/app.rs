@@ -135,6 +135,10 @@ pub struct Followup {
     pub text: String,
     /// The teammate or the other agent session.
     pub from: Option<String>,
+    /// The agent session that wrote it, as the name stands above the message in the record, so that the window reads the
+    /// title and the id from it with `team::teller` and the exchange with `team::Mark::of`. None when this person or a
+    /// teammate wrote it. What AgentMind itself writes to an agent has it too (ADR 0036).
+    pub by: Option<String>,
     /// Why it was not delivered; none while it waits.
     pub failed: Option<String>,
     /// It may have arrived all the same, so the person looks into the session before sending it again.

@@ -50,6 +50,8 @@ pub(super) struct Sent {
     gone: Option<i64>,
     /// It begins the session of somebody else, who goes on with the work. So it is for no queue.
     pub(super) start: Option<(Another, Start)>,
+    /// The agent session that wrote it, as `Followup::by` has it. None for the person's own words (issue 118).
+    by: Option<String>,
 }
 
 /// Who goes on with the work of a session: another agent, or the same one with another account.
@@ -151,6 +153,9 @@ pub struct Pending {
     pub at: i64,
     /// The agent that goes on with the conversation from this message on.
     pub goes_on: Option<Agent>,
+    /// The agent session that wrote it, as `Followup::by` has it: then it is no bubble of the person but the quiet line
+    /// that the record will have, from the first moment (issue 118).
+    pub by: Option<String>,
     /// `2026-01-31 14:05` in local time, as the record has it. Empty while that is not known.
     pub local: String,
 }
@@ -415,13 +420,14 @@ impl Drafts {
     }
 
     /// On the tray while it waits for something or needs the person, and in the conversation from the moment on that
-    /// the agent takes it. Never in both, and never nowhere.
+    /// the agent takes it. Never in both, and never nowhere. What another agent session wrote is in the conversation
+    /// from the first moment and never on the tray, which belongs to the person (issue 118).
     pub fn look(&mut self, look: &Look) -> (Vec<Followup>, Vec<Pending>) {
         let Look { session, queue, known, now, .. } = *look;
         let edited = self.edits.get(&session.id).map(|edit| edit.followup);
         let row = |id: Option<i64>| queue.iter().find(|q| Some(q.id) == id);
         let list = self.sent.entry(session.id.clone()).or_default();
-        for q in queue.iter().filter(|q| q.from.is_none() && q.failed.is_none()) {
+        for q in queue.iter().filter(|q| q.by.is_some() || q.from.is_none() && q.failed.is_none()) {
             if let Some(sent) = list.iter_mut().find(|s| s.id == Some(q.id)) {
                 if sent.shown != q.text {
                     (sent.shown, sent.plain) = (q.text.clone(), plain(&q.text));
@@ -429,15 +435,18 @@ impl Drafts {
                 continue;
             }
             let words = plain(&q.text);
-            if list.iter().any(|s| s.unqueued() && s.plain == words) {
-                continue;
-            }
-            // With another account the session can stay the same, and the engine puts the text that begins it into its
-            // queue, before or after `move_to`, which gives it an id below zero. It stays the one message.
-            let began = |s: &Sent| s.start.is_some() && s.id.is_none_or(|id| id < 0);
-            if let Some(sent) = list.iter_mut().find(|s| began(s) && !s.failed() && s.plain == words) {
-                (sent.id, sent.near) = (Some(q.id), true);
-                continue;
+            // The words of an agent are nobody's draft and begin no session, so they are only ever their own row.
+            if q.by.is_none() {
+                if list.iter().any(|s| s.unqueued() && s.plain == words) {
+                    continue;
+                }
+                // With another account the session can stay the same, and the engine puts the text that begins it into its
+                // queue, before or after `move_to`, which gives it an id below zero. It stays the one message.
+                let began = |s: &Sent| s.start.is_some() && s.id.is_none_or(|id| id < 0);
+                if let Some(sent) = list.iter_mut().find(|s| began(s) && !s.failed() && s.plain == words) {
+                    (sent.id, sent.near) = (Some(q.id), true);
+                    continue;
+                }
             }
             self.count += 1;
             let at = q.at.unwrap_or(0);
@@ -449,12 +458,13 @@ impl Drafts {
                 plain: words,
                 choice: q.choice.clone(),
                 at,
+                by: q.by.clone(),
                 ..Sent::default()
             });
         }
-        // What failed needs the person, and stands on the tray.
+        // What failed needs the person, and stands on the tray. What an agent wrote says it quietly where it stands.
         list.retain(|s| {
-            let failed = row(s.id).is_some_and(|q| q.failed.is_some());
+            let failed = s.by.is_none() && row(s.id).is_some_and(|q| q.failed.is_some());
             if failed
                 && s.turned
                 && self.turned.get(&session.id).is_some_and(|(mode, _)| s.choice.mode.as_ref() == Some(mode))
@@ -507,7 +517,7 @@ impl Drafts {
                 ours.extend(sent.seen.map(|(_, key)| key));
             }
         }
-        for sent in list.iter_mut().filter(|s| !s.turned) {
+        for sent in list.iter_mut().filter(|s| !s.turned && s.by.is_none()) {
             sent.turned = sent.gone.is_some() || row(sent.id).is_some_and(|q| q.sending);
             if let Some(mode) = sent.choice.mode.clone().filter(|_| sent.turned) {
                 self.turned.insert(session.id.clone(), (mode, now));
@@ -535,6 +545,7 @@ impl Drafts {
             begins: s.begins,
             at: s.at,
             goes_on: s.start.as_ref().filter(|(another, _)| !same(another)).map(|(another, _)| another.agent),
+            by: s.by.clone(),
             local: String::new(),
         };
         let others = |s: &Sent| s.start.as_ref().is_some_and(|(another, _)| !same(another));
@@ -553,6 +564,13 @@ impl Drafts {
             };
             let taken = q.given.is_some() || (q.sending && session.state != State::Elsewhere);
             if sent.seen.is_some() {
+                continue;
+            }
+            // Words of an agent are in no queue of the person: they never go to the tray and send nothing there. That a
+            // step takes long is no news about them either, only that they failed (issue 118).
+            if sent.by.is_some() {
+                sent.near = true;
+                said.push(Pending { says: q.failed.clone().unwrap_or_default(), ..pending(sent, taken) });
                 continue;
             }
             // What the agent asks first can keep it for long.

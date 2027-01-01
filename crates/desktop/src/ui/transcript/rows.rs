@@ -172,6 +172,20 @@ pub(super) fn live(
     )
 }
 
+/// The quiet line of a message that another agent session wrote, from the name above it: in the record, and from
+/// `Followup::by` while the record does not have it yet (issue 118). None when a person wrote it.
+pub(super) fn told(name: &str, words: &str) -> Option<Told> {
+    let (title, by) = teller(name)?;
+    let words = words.replace("**", "").replace('`', "");
+    let words = clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), 200);
+    Some(Told {
+        title: shown_path(&hide(title)).into(),
+        by: by.map(String::from),
+        number: Mark::of(name).map(|(_, mark)| mark.id),
+        words: shown_path(&words).into(),
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Rows {
     pub(super) rows: Vec<Row>,
@@ -185,17 +199,7 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
     for m in page.messages {
         let you = m.who == "user";
         let sent = you.then(|| writer(&m.body)).and_then(|(name, words)| Some((name?, words)));
-        let told = sent.and_then(|(name, words)| {
-            let (title, by) = teller(name)?;
-            let words = words.replace("**", "").replace('`', "");
-            let words = clip(&words.split_whitespace().collect::<Vec<_>>().join(" "), 200);
-            Some(Told {
-                title: shown_path(&hide(title)).into(),
-                by: by.map(String::from),
-                number: Mark::of(name).map(|(_, mark)| mark.id),
-                words: shown_path(&words).into(),
-            })
-        });
+        let told = sent.and_then(|(name, words)| told(name, words));
         let (from, body) = sent.map_or((None, m.body.as_str()), |(name, words)| (Some(sender(name).into()), words));
         let (pictures, words) = if you { split(body) } else { (0, body) };
         let agent = words::agent(m.agent);

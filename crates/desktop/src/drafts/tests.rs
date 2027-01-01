@@ -815,3 +815,41 @@ fn under_another_account_the_text_stands_once_also_when_its_row_and_record_come_
     let again = says(&mut drafts, &[row(8, "go on")], &[(4, "go on")], 5);
     assert_eq!(again, (1, vec![]), "the same words once more are another message, on the tray while the agent works");
 }
+
+/// Issue 118: the tray belongs to the person. What another agent session wrote never stands on it, whatever its state:
+/// in four days 212 of 220 such messages were handed over within ten seconds, and the agent reads them between two of
+/// its steps.
+#[test]
+fn words_of_another_agent_never_stand_on_the_tray() {
+    let told = |id: i64, text: &str| Followup {
+        from: Some("Fix the cart (session)".into()),
+        by: Some("Fix the cart (session:c-1) in the project shop".into()),
+        editable: false,
+        ..row(id, text)
+    };
+    let mut drafts = Drafts::default();
+    let has_it = Followup { sending: true, given: Some(Given::NotStarted), ..told(3, "take the other folder") };
+    let said = ["take the other folder"];
+    assert_eq!(at(&mut drafts, State::Working, &[has_it], &[], 0), texts(&[], &said), "the agent has it");
+    let mut waits = Drafts::default();
+    assert_eq!(at(&mut waits, State::Working, &[told(3, said[0])], &[], 0), texts(&[], &said), "on its way");
+    // Once the record has it, the quiet line of the record stands there instead.
+    assert_eq!(at(&mut waits, State::Working, &[], &[(4, said[0])], 11), texts(&[], &[]), "never twice");
+}
+
+/// Issue 118: a message of an agent is in no queue of the person, so it does not send their words to the tray.
+#[test]
+fn the_words_of_the_person_stay_in_the_conversation_behind_those_of_an_agent() {
+    let told = Followup {
+        from: Some("Fix the cart (session)".into()),
+        by: Some("Fix the cart (session:c-1) in the project shop".into()),
+        editable: false,
+        ..row(3, "take the other folder")
+    };
+    let mut drafts = Drafts::default();
+    drafts.leave("s", "and test it".into(), Vec::new(), false, Choice::default(), 0);
+    drafts.queued("s", 7, "and test it");
+    let queue = [told, row(7, "and test it")];
+    let said = ["take the other folder", "and test it"];
+    assert_eq!(at(&mut drafts, State::Ready, &queue, &[], 0), texts(&[], &said));
+}
