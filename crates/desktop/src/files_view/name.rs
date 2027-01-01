@@ -271,7 +271,7 @@ impl Rows {
     }
 
     /// The field in the row of the tree, with the reason below it.
-    pub(super) fn field(&self, cx: &mut Context<ListState<Self>>) -> Option<Div> {
+    pub(super) fn field(&self, cx: &mut Context<ListState<Self>>) -> Option<impl IntoElement + use<>> {
         let naming = self.naming.as_ref()?;
         let depth = match &naming.what {
             What::New { within, .. } if within.is_empty() => 0,
@@ -291,11 +291,14 @@ impl Rows {
             .text_size(theme::BODY)
             .aria_label("Name")
             .disabled(naming.saving);
-        // The thin ring of the other fields of the app. It lies over the row, so the name does not move for it.
+        // The thin ring of the other fields of the app. It lies over the row, so the name does not move for it, and
+        // inside it, which cuts off what stands out: the field is higher than the row.
         let ring = div()
+            .id("name-ring")
+            .test_support()
             .absolute()
-            .top_0()
-            .bottom_0()
+            .top(theme::TIGHT / 2.)
+            .bottom(theme::TIGHT / 2.)
             .left(-theme::TIGHT)
             .right(-theme::TIGHT)
             .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
@@ -305,6 +308,7 @@ impl Rows {
         let spot = self.spot.clone();
         let within = h_flex()
             .relative()
+            .h_full()
             .flex_1()
             .min_w_0()
             .gap(theme::CLOSE)
@@ -315,6 +319,8 @@ impl Rows {
             .child(div().flex_1().min_w_0().child(field));
         let row = h_flex().w_full().min_w_0().h(theme::FILE_ROW).pl(theme::APART * depth as f32).child(within);
         let whole = div()
+            .id("name-row")
+            .test_support()
             .relative()
             .w_full()
             .px(theme::CLOSE)
@@ -457,6 +463,46 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(cx.update(|_, cx| edit::find(&at, "plan.txt", cx)).is_some(), "and under its new name");
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    /// A row of the list is cut off at its own edges: the ring stands inside it, so that all four of its edges are seen.
+    #[gpui_kit::test]
+    fn the_ring_of_the_field_is_whole_inside_its_row(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        let root = std::env::temp_dir().join(format!("agentmind-ring-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "made up\n").unwrap();
+        let shared = Shared::made_up(root.join("data"), cx);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.width = px(900.); // It is measured with the next frame, which never comes in a test.
+            view.show(Some(super::super::Root::Here(folder.clone())), "made-up-session", window, cx);
+            view.refresh(window, cx);
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |view, window, cx| {
+            view.cannot_write = None;
+            view.begin(What::Rename { path: "notes.txt".into() }, window, cx);
+        });
+        cx.run_until_parked();
+        let (ring, row) = cx.update(|window, cx| {
+            window.render_frame(cx);
+            (window.find("name-ring").bounds(), window.find("name-row").bounds())
+        });
+        assert_eq!(row.size.height, theme::FILE_ROW);
+        assert!(ring.top() > row.top() && ring.bottom() < row.bottom(), "{ring:?} in {row:?}");
+        assert_eq!(ring.center().y, row.center().y, "the name stays in the middle of the row");
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }
 
