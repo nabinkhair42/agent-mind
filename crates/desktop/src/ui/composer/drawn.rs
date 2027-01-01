@@ -70,8 +70,8 @@ impl Composer {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Did::Attached(line.clone()))))
                     .into_any_element()
             }
-            // Another account of the same agent: a running program keeps its login.
-            Step::Stop if self.other().is_some_and(|other| self.is_own(&other)) => {
+            // Another account of the same agent, whose running program keeps its login, and another agent (issue 130).
+            Step::Stop if self.other().is_some() => {
                 let name = if self.is_switching() { "Switching" } else { "Switch now" };
                 small_button("switch-now", name, cx)
                     .disabled(self.is_switching() || self.turn.is_none())

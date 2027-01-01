@@ -282,21 +282,22 @@ impl Composer {
         self.ask_other(cx);
     }
 
-    /// Stops the turn, and then the chosen account goes on with the session by itself, see `switched`. Only on a click: it
+    /// Stops the turn, and then the chosen one goes on with the session by itself, see `switched`. Only on a click: it
     /// stops work.
     pub(super) fn switch_now(&mut self, cx: &mut Context<Self>) {
-        self.goes_on_as = self.other().filter(|other| self.is_own(other));
+        self.goes_on_as = self.other();
         self.stop(cx);
     }
 
-    /// Once the stopped turn is over, with the word that a cut-off session goes on with. Not when the person has chosen
-    /// otherwise since. What waits and what is in the box stay, as with any other start of that account.
+    /// Once the stopped turn is over, with the word that a cut-off session goes on with. Nothing goes out where the turn
+    /// left nothing to go on with, because it ended by itself before the stop reached it or ran on to its end: then the
+    /// chosen one only stays chosen for the next message (issue 130). Not when the person has chosen otherwise since.
+    /// What waits and what is in the box stay, as with any other start of that one.
     pub(super) fn switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.as_ref().is_none_or(|session| words::at_work(session).is_some()) {
-            return;
-        }
+        let Some(session) = self.session.clone().filter(|session| words::at_work(session).is_none()) else { return };
         let Some(next) = self.goes_on_as.take() else { return };
-        if self.other().as_ref() == Some(&next) && self.starting().is_none() {
+        // A stop, an error and used-up credit each leave the work unfinished. Nothing says so when the turn ended well.
+        if session.paused.is_some() && self.other().as_ref() == Some(&next) && self.starting().is_none() {
             self.begin(next, CONTINUE.into(), Vec::new(), window, cx);
         }
     }

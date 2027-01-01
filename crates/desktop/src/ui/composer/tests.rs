@@ -976,6 +976,51 @@ fn a_chosen_model_and_account_show_at_once_and_say_when_a_running_turn_takes_the
 }
 
 #[gpui_kit::test]
+fn switch_now_goes_on_only_where_the_stopped_turn_left_something(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-switch-left-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let work = agentmind::accounts::add(&data, Agent::Claude).unwrap().id;
+    is_of(&data, Agent::Claude, &work, "Ana Lee");
+    let session = Session { agent: Some(Agent::Claude), account: Some(Login::default()), ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    // Whether the chosen one got "Continue" once the turn was over, with what `paused` says about its end.
+    let switch = |chosen: &dyn Fn(&mut Composer, &mut Context<Composer>),
+                  paused: Option<Paused>,
+                  composer: &mut Composer,
+                  window: &mut Window,
+                  cx: &mut Context<Composer>| {
+        let rests = Session { paused: None, ..Session::clone(composer.session.as_ref().unwrap()) };
+        let working = Arc::new(Session { state: State::Working, ..rests.clone() });
+        composer.show(working.clone(), window, cx);
+        chosen(composer, cx);
+        composer.asking_other = Task::ready(());
+        composer.switch_now(cx);
+        assert!(composer.is_switching());
+        composer.show(Arc::new(Session { paused, ..rests }), window, cx);
+        composer.starting().is_some()
+    };
+    let account = |composer: &mut Composer, cx: &mut Context<Composer>| composer.switch_to(Some(work.clone()), cx);
+    let agent = |composer: &mut Composer, cx: &mut Context<Composer>| composer.switch_agent(Agent::Codex, cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.seen = true; // Somebody looks at the page, so no toast says that nothing started.
+        assert!(!switch(&account, None, composer, window, cx), "the turn had ended well by itself");
+        assert!(!composer.is_switching(), "nothing waits for it any more");
+        assert_eq!(composer.other().and_then(|other| other.account), Some(work.clone()), "it stays chosen");
+        assert!(switch(&account, Some(Paused::Stopped), composer, window, cx), "the turn was cut off");
+    });
+    // Without a session of its own nothing starts, and who was chosen still is.
+    cx.run_until_parked();
+    // The same for another agent, which goes on in a session of its own.
+    composer.update_in(cx, |composer, window, cx| {
+        assert!(composer.starting().is_none(), "the start is over");
+        assert!(!switch(&agent, None, composer, window, cx), "the turn had ended well by itself");
+        assert_eq!(composer.other().map(|other| other.agent), Some(Agent::Codex), "it stays chosen");
+        assert!(switch(&agent, Some(Paused::Error), composer, window, cx), "the turn ended with an error");
+    });
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
 fn switch_now_waits_for_the_stopped_turn_and_never_goes_against_a_later_choice(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-switch-now-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
