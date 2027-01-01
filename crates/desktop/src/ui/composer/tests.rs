@@ -761,6 +761,14 @@ fn from_the_choice_on_the_box_is_that_of_the_next_agent_and_nothing_changes_its_
     assert_eq!(composer.read_with(cx, |composer, _| composer.seen().unwrap().agent), Some(Agent::Claude));
     let menus = cx.update(|_, cx| [choice::model_rows(&composer, cx), choice::mode_rows(&composer, cx)]);
     assert!(menus.iter().all(|rows| matches!(rows.as_slice(), [crate::ui::popup::Row::Line(_)])));
+    composer.update(cx, |composer, cx| {
+        composer.queue = vec![Followup { id: 1, text: "Then this".into(), editable: true, ..Followup::default() }];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let row = cx.update(|window, _| window.find_all("text")[0].label().unwrap().to_string());
+    assert!(row.starts_with("Waits until Claude is done"), "and not until the agent before is: {row}");
+    composer.update(cx, |composer, _| composer.queue.clear());
 
     composer.update_in(cx, |composer, window, cx| {
         composer.shared.drafts().move_to("session:a", "session:b");
