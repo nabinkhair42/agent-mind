@@ -1,0 +1,19 @@
+---
+import Page from '../../layouts/Page.astro';
+import { render } from 'astro:content';
+import { releases, day } from '../../layouts/releases.js';
+export async function getStaticPaths() {
+  return (await releases()).map((release) => ({ params: { slug: release.id }, props: { release } }));
+}
+const { release } = Astro.props;
+const { id, data } = release;
+const { Content } = await render(release);
+---
+<Page title={`${data.title} – AgentMind ${id}`} description={data.summary}>
+  <a class="back" href="/changelog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span class="wipe" data-text="Changelog">Changelog</span></a>
+  <p class="when"><time datetime={data.date}>{day(data.date)}</time><span>{id}</span></p>
+  <h1>{data.title}</h1>
+  <p class="summary">{data.summary}</p>
+  {data.cover && <img class="cover" src={data.cover} alt={data.coverAlt ?? ''} />}
+  <div class="release"><Content /></div>
+</Page>

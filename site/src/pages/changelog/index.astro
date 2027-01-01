@@ -1,0 +1,22 @@
+---
+import Page from '../../layouts/Page.astro';
+import { releases, day } from '../../layouts/releases.js';
+const list = await releases();
+---
+<Page title="Changelog – AgentMind" description="What changed in each version of AgentMind, newest first.">
+  <h1>Changelog</h1>
+  <p>What changed in each version of AgentMind, newest first.</p>
+  <ol class="timeline">
+    {list.map(({ id, data }) => (
+      <li id={id}>
+        <p class="when"><time datetime={data.date}>{day(data.date)}</time><span>{id}</span></p>
+        <div>
+          <h2><a href={`/changelog/${id}`}>{data.title}</a></h2>
+          <p>{data.summary}</p>
+          {data.cover && <a class="cover" href={`/changelog/${id}`} tabindex="-1" aria-hidden="true"><img src={data.cover} alt="" loading="lazy" decoding="async" /></a>}
+          <a class="more" href={`/changelog/${id}`}><span class="wipe" data-text="Read more">Read more</span><span class="sr"> about version {id}</span></a>
+        </div>
+      </li>
+    ))}
+  </ol>
+</Page>
