@@ -332,7 +332,9 @@ pub(super) fn deliver_to(
     for session in live.iter().filter(|s| s.can_send) {
         let next = match session.busy {
             _ if free(store, session)? => claim(store, &session.session)?,
-            Some(true) if session.joins && session.needs_you.is_none() => claim_now(store, &session.session)?,
+            Some(true) if session.joins && session.needs_you.is_none() => {
+                claim_now(store, &session.session, claude::lent(&session.session))?
+            }
             _ => None,
         };
         let Some(followup) = next else { continue };
@@ -340,7 +342,7 @@ pub(super) fn deliver_to(
         // A panic must not keep the follow-ups to other agents waiting.
         let result = catch_unwind(AssertUnwindSafe(|| send(session, &followup))).unwrap_or_else(|_| Err(UNSURE.into()));
         let sure = |e: &Error| {
-            !matches!(e, Error::LastTurnFailed | Error::OtherAccount | Error::CutOff | Error::IdTaken)
+            !matches!(e, Error::LastTurnFailed | Error::OtherAccount | Error::CutOff | Error::Later | Error::IdTaken)
                 && !unsure(&e.to_string())
         };
         if let Err(e) = &result
@@ -361,7 +363,7 @@ pub(super) fn deliver_to(
                 change(store, &session.session, |db| turns::stops(db, &session.session, Why::Error))?;
                 "waiting".into()
             }
-            Err(Error::OtherAccount | Error::CutOff) => "waiting".into(),
+            Err(Error::OtherAccount | Error::CutOff | Error::Later) => "waiting".into(),
             Err(e) => format!("failed: {e}"),
         };
         if matches!(result, Err(Error::IdTaken)) {
@@ -549,9 +551,12 @@ pub(super) fn claim(store: &Store, session: &str) -> Res<Option<Claimed>> {
     Ok(next.map(|next| Claimed { now: false, ..next }))
 }
 
-/// It does not wait for the one that began the turn.
-fn claim_now(store: &Store, session: &str) -> Res<Option<Claimed>> {
-    take(store, session, &next_now(), "'sending'", "1")
+/// It does not wait for the one that began the turn. `mine`: only what the person wrote.
+fn claim_now(store: &Store, session: &str, mine: bool) -> Res<Option<Claimed>> {
+    let next = next_now();
+    let next =
+        if mine { format!("SELECT id FROM ({next}) JOIN follow_up USING (id) WHERE told IS NULL") } else { next };
+    take(store, session, &next, "'sending'", "1")
 }
 
 fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {

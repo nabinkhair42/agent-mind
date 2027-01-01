@@ -51,7 +51,7 @@ pub(crate) fn act(
                 return Err(messaging::NOT_FREED.into());
             }
             let at = now();
-            if !messaging::turn_to(session, &mode.id).map_err(text)? {
+            if !messaging::turn_to(session, &mode.id, None).map_err(text)? {
                 return Err(with_work("mode"));
             }
             messaging::note_mode(&held(store), session, by, &mode.id, at).map_err(text)?;

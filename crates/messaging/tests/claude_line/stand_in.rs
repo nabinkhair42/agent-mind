@@ -125,6 +125,15 @@ pub fn claude(args: &[String]) {
                 model = got["request"]["model"].as_str().unwrap_or_default().into();
                 done(json!({}));
             }
+            ("control_request", "set_permission_mode")
+                if got["request"]["mode"] == "bypassPermissions"
+                    && after("--permission-mode").as_deref() != Some("bypassPermissions") =>
+            {
+                let why = "It was not started with bypassPermissions.";
+                say(
+                    json!({ "type": "control_response", "response": { "subtype": "error", "request_id": got["request_id"], "error": why } }),
+                );
+            }
             ("control_request", "set_permission_mode") => {
                 mode = got["request"]["mode"].as_str().unwrap().into();
                 done(json!({ "mode": mode }));
@@ -174,6 +183,8 @@ pub fn claude(args: &[String]) {
                     json!({ "type": "system", "subtype": "status", "status": "requesting", "user_message_uuids": [got["uuid"]] }),
                 );
                 turn = Some(json!(text));
+                // What another session wrote has words of AgentMind around it.
+                let word = text.lines().find(|line| ["ask", "waits"].contains(line)).unwrap_or(&text);
                 // Claude Code writes them down and gives them back only with the first piece of an answer.
                 match text.as_str() {
                     "silent" | "stubborn" | "hush" => continue,
@@ -198,7 +209,7 @@ pub fn claude(args: &[String]) {
                     let part = json!([{ "type": "tool_use", "id": "tool-1", "name": name, "input": input }]);
                     say(json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": part } }));
                 };
-                match text.as_str() {
+                match word {
                     "waits" => {}
                     "crash" => exit(1),
                     "runs" => uses("Bash", json!({ "command": "npm test" })),

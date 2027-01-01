@@ -44,6 +44,7 @@ pub struct Now {
     /// So that no turn of an earlier program has the same name.
     name: String,
     pub turn: Option<String>,
+    pub began: Instant,
     turns: u64,
     prompts: Vec<Prompt>,
     /// For the case that nobody may answer them.
@@ -67,6 +68,13 @@ pub struct Now {
     pub mode: Option<String>,
     /// Claude Code takes the mode without checks only at a start, so until then AgentMind says yes for the person.
     pub free: bool,
+    /// While a turn on somebody else's words has the mode that the person chose in it: the one from before.
+    pub lent: Option<String>,
+    /// The last of them. Claude Code is asked for it once more with the next message, because nobody waits for its yes at
+    /// the end of a turn.
+    pub before: Option<String>,
+    /// The mode without checks is for the next words of the person too.
+    pub stays: bool,
     /// They turned the checks on again in a program that began without.
     pub checked: bool,
     pub commands: Vec<Command>,
@@ -92,6 +100,7 @@ impl Now {
         Self {
             name,
             turn: None,
+            began: Instant::now(),
             turns: 0,
             prompts: Vec::new(),
             words: String::new(),
@@ -109,6 +118,9 @@ impl Now {
             answered: false,
             mode: None,
             free: false,
+            lent: None,
+            before: None,
+            stays: false,
             checked: false,
             commands: Vec::new(),
             listed: Value::Null,
@@ -309,6 +321,7 @@ impl Now {
         self.turns += 1;
         let name = format!("{}-{}", self.name, self.turns);
         self.turn = Some(name.clone());
+        self.began = Instant::now();
         (self.stops, self.answered, self.step, self.told) = (false, false, 0, Told::default());
         self.words.clear();
         self.denied.clear();

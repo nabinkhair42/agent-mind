@@ -274,6 +274,8 @@ pub fn hold(store: &Store, session: &str, id: i64, held: bool) -> Res<()> {
     if changed == 0 && held { Err(TOO_LATE.into()) } else { Ok(()) }
 }
 
+pub(super) const KEEPS: &str = "The running turn keeps its model and its mode.";
+
 const TOO_LATE: &str = "It is being sent or was sent already.";
 
 /// In seconds. So long the record of an agent can lack the model that its turn began with.
@@ -330,7 +332,7 @@ pub fn send_now(store: &Store, homes: &Homes, session: &str, id: i64) -> Res<()>
         && choice != Choice::default()
         && changes(store, homes, session, &choice)? != Choice::default()
     {
-        return Err("The running turn keeps its model and its mode.".into());
+        return Err(KEEPS.into());
     }
     change(store, session, |db| {
         let sql = "UPDATE follow_up SET now = 1, held = NULL WHERE id = ?1 AND (status = 'waiting' OR computer IS NOT NULL AND status IN ('sending', 'there'))";

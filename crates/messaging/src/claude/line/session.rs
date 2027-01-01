@@ -3,7 +3,7 @@
 use super::now::{Note, Now};
 use crate::accounts;
 use crate::agents::{QUICK, SLOW, collect, note_commands, read};
-use crate::claude::{MODE, refused, wake};
+use crate::claude::{ASKS, MODE, refused, wake};
 use crate::delivery::{Sent, UNSURE};
 use crate::line::{Line, Timed};
 use crate::pipe::Pipe;
@@ -14,13 +14,14 @@ use agentmind::models::Choice;
 use agentmind::modes::BYPASS;
 use agentmind::secrets::clean;
 use agentmind::store::{Store, clip, held};
+use agentmind::team::NOT_TYPED;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
 /// The same while the person can still allow what auto mode blocked: only the program knows it.
@@ -166,6 +167,10 @@ impl Session {
         if let Some(answer) = now.hear(row) {
             self.pipe.write(&answer);
         }
+        // Not only once it is idle: what waits in it can begin before that.
+        if row["type"] == "result" || now.turn.is_none() {
+            self.take_back(&mut now);
+        }
         if std::mem::take(&mut now.relisted)
             && let Err(e) = note_commands(&self.data, &self.id, &now.listed())
         {
@@ -190,8 +195,12 @@ impl Session {
     fn ask(&self, request: Value, limit: Duration) -> Result<Value, String> {
         let (tell, told) = channel();
         let id = self.request(request, Some(tell)).ok_or_else(String::new)?;
+        self.answer(&id, &told, limit)
+    }
+
+    fn answer(&self, id: &str, told: &Receiver<Result<Value, String>>, limit: Duration) -> Result<Value, String> {
         let answer = told.recv_timeout(limit);
-        held(&self.waiting).remove(&id);
+        held(&self.waiting).remove(id);
         answer.unwrap_or_else(|e| {
             Err(if e == RecvTimeoutError::Timeout { "It did not answer.".into() } else { String::new() })
         })
@@ -234,7 +243,7 @@ impl Session {
             .effort
             .as_ref()
             .map(|effort| json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": effort } }));
-        let mode = choice.mode.as_ref().map(|mode| json!({ "subtype": "set_permission_mode", "mode": mode }));
+        let mode = choice.mode.as_deref().map(sets);
         for change in [model, effort, mode].into_iter().flatten() {
             let mode = change["mode"].as_str().map(String::from);
             // Claude Code itself takes up to 15 seconds to check a model (code.claude.com/docs/en/errors).
@@ -242,7 +251,7 @@ impl Session {
                 if why.is_empty() {
                     return ENDED.into(); // It could not be asked.
                 }
-                format!("Claude Code did not take this choice, so nothing was sent. {}", clip(&clean(&why), 300)).into()
+                format!("Claude Code did not take this choice. {}", clip(&clean(&why), 300)).into()
             })?;
             if mode.is_some() {
                 let mut now = held(&self.now);
@@ -265,8 +274,11 @@ impl Session {
         }
         {
             let mut now = held(&self.now);
+            if into && now.lent.is_some() && text.starts_with(NOT_TYPED) {
+                return Err(Error::Later);
+            }
             now.prompted(&id, key, text);
-            now.last = std::time::Instant::now();
+            now.last = Instant::now();
             if !self.pipe.write(&row) {
                 return Err(ENDED.into());
             }
@@ -278,23 +290,92 @@ impl Session {
         if now.gone && now.waits(&id) { Err(UNSURE.into()) } else { Ok(()) }
     }
 
-    /// For the turn that runs and all after it.
-    pub fn turn_to(&self, mode: &str) -> Res<()> {
+    /// For the turn that runs and all after it. `clicked` is when the person chose it, and None for an agent. False where
+    /// the next message of the person has to bring it: this program works on somebody else's words.
+    pub fn turn_to(&self, mode: &str, clicked: Option<Instant>) -> Res<bool> {
         if self.rights.reader.is_some() {
-            return Err("It works on somebody else's words.".into());
+            return self.lend(mode, clicked.ok_or("It works on somebody else's words.")?).map(|()| false);
         }
         if mode == BYPASS && !self.rights.free {
             free::note(&self.data, &self.id, true)?;
-            let given = held(&self.now).freed();
-            return if given.iter().all(|given| self.pipe.write(given)) { Ok(()) } else { Err(ENDED.into()) };
+            self.give(&held(&self.now).freed())?;
+            return Ok(true);
         }
         self.choose(&Choice { mode: Some(mode.into()), ..Choice::default() })?;
-        free::note(&self.data, &self.id, mode == BYPASS)
+        free::note(&self.data, &self.id, mode == BYPASS).map(|()| true)
     }
 
+    /// Only for the turn that the person saw when they clicked (ADR 0016).
+    fn lend(&self, mode: &str, clicked: Instant) -> Res<()> {
+        let (tell, told) = channel();
+        let asked = {
+            let mut now = held(&self.now);
+            if now.turn.is_none() || now.began > clicked {
+                return Ok(());
+            }
+            let before = now.mode.clone().unwrap_or(ASKS.into());
+            now.lent.get_or_insert(before);
+            if mode == BYPASS {
+                return self.give(&now.freed());
+            }
+            // Still under the lock, so that `take_back` comes after it.
+            self.request(sets(mode), Some(tell)).ok_or(ENDED)?
+        };
+        self.answer(&asked, &told, SLOW)
+            .map_err(|why| format!("Claude Code did not take this mode. {}", clip(&clean(&why), 300)))?;
+        let mut now = held(&self.now);
+        if now.lent.is_some() {
+            (now.free, now.mode) = (false, Some(mode.into()));
+            if std::mem::take(&mut now.stays) {
+                free::note(&self.data, &self.id, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn take_back(&self, now: &mut Now) {
+        let Some(before) = now.lent.take() else { return };
+        now.free = false;
+        self.request(sets(&before), None);
+        // Newer than its last prompt, as in `close`.
+        if std::mem::take(&mut now.stays)
+            && let Err(e) = free::note(&self.data, &self.id, true)
+        {
+            eprintln!("agentmind: the mode of a session was not noted: {e}");
+        }
+        now.mode = Some(before.clone());
+        now.before = Some(before);
+    }
+
+    fn give(&self, answers: &[Value]) -> Res<()> {
+        if answers.iter().all(|given| self.pipe.write(given)) { Ok(()) } else { Err(ENDED.into()) }
+    }
+
+    /// Whether the turn that runs has a mode only for itself.
+    pub fn lent(&self) -> bool {
+        held(&self.now).lent.is_some()
+    }
+
+    /// Whether a mode that the person chooses now would hold only until the turn ends.
+    pub fn lends(&self) -> bool {
+        self.rights.reader.is_some() && held(&self.now).turn.is_some()
+    }
+
+    /// The mode for whatever comes next, once a turn had another for itself.
+    pub fn before(&self) -> Option<String> {
+        held(&self.now).before.clone()
+    }
+
+    /// The person wrote into a turn that has the mode without checks for itself, so their next words go in it too.
+    pub fn stays_free(&self) {
+        let mut now = held(&self.now);
+        now.stays = now.lent.is_some();
+    }
+
+    /// Not for a turn that has it only for itself: the words of others wait for its end.
     pub fn free(&self) -> bool {
         let now = held(&self.now);
-        now.free || self.rights.free && !now.checked
+        now.free && now.lent.is_none() || self.rights.free && !now.checked
     }
 
     pub fn mode(&self) -> Option<String> {
@@ -321,7 +402,7 @@ impl Session {
     pub fn awaits(&self) {
         let mut now = held(&self.now);
         if !now.busy() {
-            now.last = std::time::Instant::now();
+            now.last = Instant::now();
         }
     }
 
@@ -452,9 +533,11 @@ impl Line for Session {
     }
 
     fn close(&self) -> bool {
-        if held(&self.now).free
-            && let Err(e) = free::note(&self.data, &self.id, true)
-        {
+        let free = {
+            let now = held(&self.now);
+            now.free && (now.lent.is_none() || now.stays)
+        };
+        if free && let Err(e) = free::note(&self.data, &self.id, true) {
             // Newer than its last prompt, so the next start knows it.
             eprintln!("agentmind: the mode of a session was not noted: {e}");
         }
@@ -462,6 +545,10 @@ impl Line for Session {
         drop(self.wait(REASON, |now| now.gone)); // Until its last rows are read.
         ended
     }
+}
+
+fn sets(mode: &str) -> Value {
+    json!({ "subtype": "set_permission_mode", "mode": mode })
 }
 
 pub fn in_mode(mode: &str) -> [String; 2] {

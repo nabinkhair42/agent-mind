@@ -187,6 +187,8 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_question_and_its_answer(&mut lab);
     a_mode_with_checks_ends_the_one_without(&mut lab);
     a_control_room_leads_one_without_checks(&mut lab);
+    a_mode_for_the_words_of_another_session_ends_with_their_turn(&mut lab);
+    a_person_writes_into_a_turn_that_they_gave_a_mode(&mut lab);
     what_auto_mode_blocked_can_be_allowed_once(&mut lab);
     a_model_reaches_the_running_turn_and_the_next_program(&mut lab);
     a_stop_is_checked(&mut lab);
@@ -531,13 +533,13 @@ fn a_question_and_its_answer(lab: &mut Lab) {
     enqueue(&lab.store, &id, "ask").unwrap();
     assert_eq!(lab.deliver(), 1);
     lab.until(&id, |live| live.is_some_and(|live| live.needs_you.is_some())).unwrap();
-    assert!(turn_to(&id, "bypassPermissions").unwrap());
+    assert!(turn_to(&id, "bypassPermissions", Some(Instant::now())).unwrap());
     lab.rests(&id);
     enqueue(&lab.store, &id, "the next one").unwrap();
     assert_eq!(lab.deliver(), 1);
     assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
     lab.rests(&id);
-    assert!(!turn_to("99999999-0000-4000-8000-00000000abcd", "plan").unwrap(), "it does not run");
+    assert!(!turn_to("99999999-0000-4000-8000-00000000abcd", "plan", Some(Instant::now())).unwrap(), "it does not run");
 }
 
 fn what_auto_mode_blocked_can_be_allowed_once(lab: &mut Lab) {
@@ -577,7 +579,7 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue(&lab.store, &id, "ask").unwrap();
     assert_eq!(lab.deliver(), 1);
     asks(lab, &id);
-    assert!(turn_to(&id, "bypassPermissions").unwrap());
+    assert!(turn_to(&id, "bypassPermissions", Some(Instant::now())).unwrap());
     lab.rests(&id);
     enqueue_with(&lab.store, &id, "ask", &mode("default")).unwrap();
     assert_eq!(lab.deliver(), 1);
@@ -588,7 +590,7 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue_with(&lab.store, &id, "one", &mode("bypassPermissions")).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
-    assert!(turn_to(&id, "default").unwrap());
+    assert!(turn_to(&id, "default", Some(Instant::now())).unwrap());
     lab.says(&id, "two");
     assert!(!lab.homes.data.join("free").join(&id).exists(), "nothing turned it on again");
     lab.look(&id);
@@ -597,6 +599,84 @@ fn a_mode_with_checks_ends_the_one_without(lab: &mut Lab) {
     enqueue_from(&lab.store, &id, &sam, "from Sam", &Choice::default()).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
+}
+
+/// The words of another session wait for the end of a turn that the person gave a mode, and run as before.
+fn a_mode_for_the_words_of_another_session_ends_with_their_turn(lab: &mut Lab) {
+    let (other, id) = (lab.finished(&[]), lab.finished(&[]));
+    let gives = |lab: &Lab, words: &str| tell(&lab.store, &lab.homes, Some(&other), "shop", &id, words, false).unwrap();
+    let asks = |lab: &Lab| lab.until(&id, |live| live.is_some_and(|live| live.needs_you.is_some()));
+    let now = |lab: &Lab| {
+        let modes = session_modes(&lab.store, &lab.homes, &id).unwrap();
+        (modes.now.unwrap().id, modes.for_turn)
+    };
+    let early = Instant::now();
+    gives(lab, "ask");
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    asks(lab);
+    let starts = lab.starts();
+    assert_eq!(now(lab), ("acceptEdits".into(), true));
+    assert!(turn_to(&id, "bypassPermissions", None).is_err(), "only a person does it");
+    assert!(!turn_to(&id, "bypassPermissions", Some(early)).unwrap());
+    assert!(asks(lab).is_some(), "they had not seen this turn");
+    assert!(!turn_to(&id, "bypassPermissions", Some(Instant::now())).unwrap(), "their next message brings it too");
+    lab.rests(&id);
+    assert_eq!(lab.read("decided").lines().last(), Some("\"allow\""), "what was asked already got its yes");
+    assert!(!lab.homes.data.join("free").join(&id).exists());
+    assert_eq!(now(lab), ("acceptEdits".into(), false));
+
+    gives(lab, "ask");
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    asks(lab);
+    assert_eq!((lab.starts(), now(lab)), (starts, ("acceptEdits".into(), true)), "the same program asks again");
+    let before = lab.read("got").lines().count();
+    assert!(!turn_to(&id, "bypassPermissions", Some(early)).unwrap() && asks(lab).is_some(), "an old click");
+    for mode in ["plan", "default"] {
+        assert!(!turn_to(&id, mode, Some(Instant::now())).unwrap());
+        assert_eq!(now(lab), (mode.into(), true));
+    }
+    gives(lab, "waits");
+    assert_eq!((lab.deliver(), lab.last(&id).as_str()), (0, "waiting"), "it is not for that mode");
+    permit_the_open_one(lab, &id);
+    lab.rests(&id);
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.turn(&id);
+    assert_eq!((lab.starts(), now(lab)), (starts, ("acceptEdits".into(), true)));
+    let with = lab.read("with");
+    assert!(with.lines().last().unwrap().contains(r#""mode":"acceptEdits""#), "{with}");
+    let got = lab.read("got");
+    let modes: Vec<&str> =
+        got.lines().skip(before).filter_map(|row| row.split(r#""mode":""#).nth(1)?.split('"').next()).collect();
+    assert_eq!(modes, ["plan", "default", "acceptEdits", "acceptEdits"], "it has to say yes to the last one");
+    stop(&lab.store, &lab.homes, &id, &lab.turn(&id)).unwrap();
+}
+
+fn permit_the_open_one(lab: &Lab, id: &str) {
+    let heard = lab.hears(id, |did| matches!(did, Did::Wants(_)));
+    let Some(Did::Wants(asked)) = heard.last() else { panic!("{heard:?}") };
+    permit(&lab.store, &lab.homes, id, &asked.id, &Answer::Allow).unwrap();
+}
+
+fn a_person_writes_into_a_turn_that_they_gave_a_mode(lab: &mut Lab) {
+    let (other, id) = (lab.finished(&[]), lab.finished(&[]));
+    let free = Choice { mode: Some("bypassPermissions".into()), ..Choice::default() };
+    tell(&lab.store, &lab.homes, Some(&other), "shop", &id, "waits", false).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    let turn = lab.turn(&id);
+    std::thread::sleep(Duration::from_millis(1100)); // What is compared has only seconds.
+    let mine = enqueue_with(&lab.store, &id, "mine", &free).unwrap();
+    assert!(send_now(&lab.store, &lab.homes, &id, mine).is_err());
+    turn_to(&id, "bypassPermissions", Some(Instant::now())).unwrap();
+    send_now(&lab.store, &lab.homes, &id, mine).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.until(&id, |_| lab.last(&id) == "sent");
+    let modes = session_modes(&lab.store, &lab.homes, &id).unwrap();
+    assert_eq!((modes.now.unwrap().id.as_str(), modes.note.as_str()), ("bypassPermissions", ""));
+    stop(&lab.store, &lab.homes, &id, &turn).unwrap();
+    let modes = session_modes(&lab.store, &lab.homes, &id).unwrap();
+    assert_eq!(modes.now.unwrap().id, "bypassPermissions", "they wrote with it, so their next words go in it too");
+    lab.says(&id, "next");
+    assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
 }
 
 fn a_control_room_leads_one_without_checks(lab: &mut Lab) {

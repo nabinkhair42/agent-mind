@@ -36,8 +36,9 @@ fn modes_now(store: &Store, homes: &Homes, session: &str) -> Res<Modes> {
     };
     match agent {
         Agent::Claude => {
-            let at_once = line::ours(session).is_some();
-            Ok(Modes { at_once, ..claude::choices(&homes.data, session, path) })
+            let ours = claude::line::ours(session);
+            let for_turn = ours.as_ref().is_some_and(|ours| ours.lends());
+            Ok(Modes { at_once: ours.is_some(), for_turn, ..claude::choices(&homes.data, session, path) })
         }
         Agent::Codex => {
             let place = homes.codex_of(&path.to_string_lossy())?;

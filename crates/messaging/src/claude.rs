@@ -422,13 +422,16 @@ fn can_start(data: &Path, session: &str, transcript: &Path) -> Res<()> {
 
 pub fn choices(data: &Path, session: &str, transcript: &Path) -> modes::Modes {
     let (all, last) = (modes::offered(Agent::Claude), modes(transcript).unwrap_or_default());
-    let runs = line::ours(session).and_then(|session| session.mode());
-    let now = runs.as_deref().or(last.last().map(|mode| mode.name.as_str()));
+    // One that rests after somebody else's words does not take the person's.
+    let runs = line::ours(session).filter(|session| session.rights.reader.is_none() || session.busy());
+    let runs = runs.and_then(|session| session.mode());
+    let free = runs.is_none() && goes_on_in(data, session, &last) == BYPASS;
+    let now = if free { Some(BYPASS) } else { runs.as_deref().or(last.last().map(|mode| mode.name.as_str())) };
     let known = |id: Option<&str>| id.and_then(|id| modes::known(Agent::Claude, id));
     let given = free::since(data, session);
     match can_start(data, session, transcript) {
         Ok(()) => {
-            let off = !is_free(session)
+            let off = now != Some(BYPASS)
                 && given.is_some_and(|since| {
                     last.iter().find(|mode| mode.prompt && mode.at >= since).is_some_and(|mode| mode.name != BYPASS)
                 });
@@ -522,7 +525,14 @@ fn go_on_by(
     offered(text, || runs.as_ref().map_or_else(known, |session| session.commands()))?;
     let (text, pictures) = with_pictures(data, text, sender)?;
     if let Some(session) = runs.as_ref().filter(|session| followup.now && session.busy()) {
-        session.choose(choice)?;
+        // The person can have chosen another since `send_now` compared them.
+        if session.mode().is_some_and(|now| choice.mode.as_ref().is_some_and(|mode| *mode != now)) {
+            return Err(crate::queue::KEEPS.into());
+        }
+        session.choose(&Choice { mode: None, ..choice.clone() })?;
+        if free::frees(choice) {
+            session.stays_free();
+        }
         return session.say(&text, &pictures, &followup.key, true);
     }
     let transcript = PathBuf::from(source(store, id)?.unwrap_or_default().0);
@@ -577,7 +587,7 @@ fn go_on_by(
     }
     let session = match runs {
         Some(session) => {
-            session.choose(choice)?;
+            session.choose(&Choice { mode: choice.mode.clone().or_else(|| session.before()), ..choice.clone() })?;
             session
         }
         None => {
@@ -632,17 +642,22 @@ fn goes_on_in<'a>(data: &Path, session: &str, modes: &'a [mode::Mode]) -> &'a st
     if since.zip(last).is_some_and(|(since, last)| since > last.at) { BYPASS } else { mode(modes, runs != Some(false)) }
 }
 
-/// False when AgentMind runs none, and then the next message does it.
-pub(crate) fn turn_to(session: &str, mode: &str) -> Res<bool> {
+/// False when the next message has to do it, see `Session::turn_to`.
+pub(crate) fn turn_to(session: &str, mode: &str, clicked: Option<Instant>) -> Res<bool> {
     let Some(session) = line::ours(session) else { return Ok(false) };
     modes::check(Agent::Claude, Some(mode))?;
-    session.turn_to(mode).map(|()| true)
+    session.turn_to(mode, clicked)
 }
 
 /// From the next step of the turn that runs. False when AgentMind runs none, and then the next message does it.
 pub(crate) fn turn_model(session: &str, choice: &Choice) -> Res<bool> {
     let runs = line::ours(session).filter(|session| session.busy());
     runs.map_or(Ok(false), |session| session.choose(choice).map(|()| true))
+}
+
+/// Whether the words of other sessions wait for the end of its turn.
+pub(crate) fn lent(session: &str) -> bool {
+    line::ours(session).is_some_and(|session| session.lent())
 }
 
 pub(crate) fn is_free(session: &str) -> bool {

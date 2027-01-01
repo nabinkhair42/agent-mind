@@ -281,14 +281,17 @@ fn sessions_run_over_the_protocol() {
             Agent::Antigravity | Agent::Grok => "default",
             _ => mode,
         };
-        assert!(turn_to(session, other).unwrap());
+        assert!(turn_to(session, other, Some(Instant::now())).unwrap());
         let modes = session_modes(&store, &homes, session).unwrap();
         assert_eq!(modes.now.unwrap().id, other);
         if agent == Agent::Grok {
             let names: Vec<_> = modes.all.iter().map(|mode| mode.name.as_str()).collect();
             assert_eq!(names, ["Agent", "Plan", "Ask", "Night shift", "Always approve"]);
-            assert!(turn_to(session, "night-shift").unwrap() && turn_to(session, "all-of-it").is_err());
-            assert!(!turn_to(session, "always-approve").unwrap(), "only with the next message");
+            assert!(
+                turn_to(session, "night-shift", Some(Instant::now())).unwrap()
+                    && turn_to(session, "all-of-it", Some(Instant::now())).is_err()
+            );
+            assert!(!turn_to(session, "always-approve", Some(Instant::now())).unwrap(), "only with the next message");
             assert_eq!(has(name, "session/set_mode night-shift"), 1);
         }
         assert!(live_sessions(&store, &homes, agent).unwrap()[0].needs_you.is_some());

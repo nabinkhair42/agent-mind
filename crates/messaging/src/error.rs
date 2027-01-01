@@ -21,6 +21,9 @@ pub enum Error {
     /// OpenCode's server ended in the middle of a turn, and nobody has told the person yet. Nothing was sent.
     #[error("OpenCode's background server ended in the middle of a turn.")]
     CutOff,
+    /// The person gave the turn that runs a mode that is not for the words of others. Nothing was sent.
+    #[error("It waits for the end of the turn.")]
+    Later,
     #[error("{0} does not say who is signed in.")]
     Unsaid(&'static str),
     /// The person removed its account from AgentMind. With another one nothing may be sent.

@@ -27,6 +27,8 @@ pub struct Modes {
     pub note: String,
     /// One that is chosen holds at once, and not only with the next message.
     pub at_once: bool,
+    /// The same, but only until the turn that runs ends: another session's message began it.
+    pub for_turn: bool,
 }
 
 struct Row {
@@ -224,6 +226,7 @@ impl Modes {
             all: self.all.into_iter().filter_map(mode).take(50).collect(),
             note: short(&self.note),
             at_once: self.at_once,
+            for_turn: self.for_turn,
         }
     }
 }
@@ -316,10 +319,17 @@ mod tests {
             all: vec![mode("a b", "Odd"), mode("plan", "")],
             note: "Open there".into(),
             at_once: true,
+            for_turn: true,
         };
         assert_eq!(
             said.from_there(str::to_string),
-            Modes { now: None, all: vec![mode("plan", "plan")], note: "Open there".into(), at_once: true }
+            Modes {
+                now: None,
+                all: vec![mode("plan", "plan")],
+                note: "Open there".into(),
+                at_once: true,
+                for_turn: true
+            }
         );
     }
 }

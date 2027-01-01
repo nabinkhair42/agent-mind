@@ -10,7 +10,7 @@ use agentmind_messaging as messaging;
 use agentmind_sync::{self as sync, Error, Near};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 
 /// Another device never gets this row.
@@ -162,9 +162,12 @@ impl Choices {
     ) -> i64 {
         let turned = held(&self.all).here.iter().any(|one| one.turned && one.session == session && one.pick.is(&pick));
         let at = self.choose(session, pick.clone(), on, ago, from);
+        let clicked = Instant::now().checked_sub(Duration::from_millis(ago));
         if on || turned {
             let (choices, folders, session) = (self.clone(), folders.clone(), session.to_string());
-            std::thread::spawn(move || choices.turn(&session, &pick, on, |pick| turn_to(&folders, &session, pick)));
+            std::thread::spawn(move || {
+                choices.turn(&session, &pick, on, |pick| turn_to(&folders, &session, pick, clicked))
+            });
         }
         at
     }
@@ -311,9 +314,9 @@ impl Choices {
     }
 }
 
-fn turn_to(folders: &Folders, session: &str, pick: Option<&Pick>) -> messaging::Res<bool> {
+fn turn_to(folders: &Folders, session: &str, pick: Option<&Pick>, clicked: Option<Instant>) -> messaging::Res<bool> {
     if let Some(Pick::Mode(mode)) = pick {
-        return messaging::turn_to(session, &mode.id);
+        return messaging::turn_to(session, &mode.id, clicked);
     }
     let store = Store::open(&folders.graph())?;
     let choice = pick.map_or_else(|| messaging::last_used(&store, session), |pick| Ok(pick.choice()))?;

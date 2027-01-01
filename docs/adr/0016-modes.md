@@ -15,7 +15,17 @@ The prompt box offers the modes that an agent takes from outside, under the agen
 
 **Added on 28 December 2026.** A mode that waits for the next message shows on all devices of the same person ([decision 0031](0031-one-choice-on-all-devices.md)). One without checks was still turned on after a question, on the device where the person chose it. On the others it stands in red, a click on another mode takes it back, and it does not outlast a restart of the device with the session.
 
+**Changed on 2 January 2027.** A click of the person counts at once also in a turn that another session's message began (issue 126). Until then that turn kept the mode that asks, while the window said "Holds at once": the owner stood before one question after the other with Bypass permissions in red, and had to stop the turn. The click is a yes of the person, who sees what runs. It is for that turn alone:
+
+- **Only a click does it**, here or on another own device. `agentmind mode`, also of the control room, is refused in such a turn as before. A click from before the turn began does nothing in it, because the person had not seen it.
+- **What is asked at that moment gets its yes**, but never a question to the person.
+- **At the end of the turn the mode from before is back**, in the same program. The next message of another session asks again. The next message of the person goes in the mode that they chose.
+- **Words of other sessions wait for the end of the turn**, in every chosen mode, also those of the control room and answers. They would else run in a mode that was not meant for them.
+- When the person writes into that turn in the mode without checks, their next words go in it too, as after any message with it.
+
 ## Considered options
+
+- **The turn of another session takes the mode for the whole session:** rejected. The next words of any agent would then be refused, or run without anybody looking, after a click that was about one turn.
 
 - **A teammate may choose a stricter mode:** rejected. What is stricter cannot always be told. In Codex a mode takes the place of the person's own permission profile, so even Read only can open a file that the profile denied.
 - **One list of modes for all agents:** rejected. "Plan" does not mean the same in Claude Code and in Copilot, and a translation would promise something that the agent does not do.
@@ -28,4 +38,4 @@ The prompt box offers the modes that an agent takes from outside, under the agen
 - When the person takes "My device" back, a follow-up with a mode that still waits is refused.
 - A follow-up without a mode does the same as before, and so does a task.
 - A person who chooses a mode for a Codex session with a profile of their own loses that profile in this session.
-- A mode that comes with a message never goes into a running turn. One that the person chooses while AgentMind runs the session counts at once, since 28 December 2026, for Claude Code, and since 29 December for those of the Agent Client Protocol where the mode has checks: the owner had turned on Bypass permissions, and Claude went on asking. AgentMind then answers for them, but never a question.
+- A mode that comes with a message never goes into a running turn. One that the person chooses while AgentMind runs the session counts at once, since 28 December 2026, for Claude Code, and since 29 December for those of the Agent Client Protocol where the mode has checks: the owner had turned on Bypass permissions, and Claude went on asking. AgentMind then answers for them, but never a question. For a turn that another session's message began see the change of 2 January 2027.

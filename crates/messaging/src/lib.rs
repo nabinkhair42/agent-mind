@@ -418,11 +418,12 @@ fn ends(store: &Store, session: &str, runs: impl Fn() -> Res<bool>) -> Res<bool>
     }
 }
 
-/// Gives a session of this computer another mode while it works. False when that is not possible, and then the next message
-/// does it. Only for the person of this computer. Can take half a minute.
-pub fn turn_to(session: &str, mode: &str) -> Res<bool> {
+/// Gives a session of this computer another mode while it works. False when the next message has to bring it: that is not
+/// possible, or another session's words began the turn, which has it only for itself. `clicked` is when the person of this
+/// computer chose it, and None for a control room, which changes no such turn. Can take half a minute.
+pub fn turn_to(session: &str, mode: &str, clicked: Option<Instant>) -> Res<bool> {
     check_session(session)?;
-    Ok(claude::turn_to(session, mode)? || acp::turn_to(session, mode)?)
+    Ok(claude::turn_to(session, mode, clicked)? || acp::turn_to(session, mode)?)
 }
 
 /// The same for the model and the effort, from the next step of the turn that runs. Can take half a minute.
