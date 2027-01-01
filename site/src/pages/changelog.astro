@@ -1,0 +1,10 @@
+---
+import Page from '../layouts/Page.astro';
+// The notes of each version as the app shows them under What is new; add the new version on top when it is released.
+import { Content } from '../changelog.md';
+---
+<Page title="Changelog – AgentMind" description="What changed in each version of AgentMind.">
+  <h1>Changelog</h1>
+  <p>What changed in each version of AgentMind, newest first.</p>
+  <div class="log"><Content /></div>
+</Page>
