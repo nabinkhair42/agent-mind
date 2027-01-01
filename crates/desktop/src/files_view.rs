@@ -25,6 +25,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, h_flex, v
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use list::Rows;
+use moving::Taken;
 use player::Player;
 use read::{Body, Lines, Shown, go_to};
 use std::sync::Arc;
@@ -45,6 +46,9 @@ pub struct FilesView {
     listed: Option<Result<(), SharedString>>,
     /// Why nothing of this session can be written, from the last list. The rows that write are dimmed with it.
     cannot_write: Option<SharedString>,
+    /// The same for copying, which an AgentMind on another device learned later.
+    cannot_copy: Option<SharedString>,
+    taken: Option<Taken>,
     /// Folders that the person made: git names no folder that holds no file, so the tree keeps them until a file is in
     /// one of them.
     made: Vec<String>,
@@ -131,6 +135,8 @@ impl FilesView {
             list: Self::new_list(window, cx),
             listed: None,
             cannot_write: None,
+            cannot_copy: None,
+            taken: None,
             made: Vec::new(),
             coming: None,
             opens: Task::ready(()),
@@ -244,7 +250,8 @@ impl FilesView {
         self.asked = None;
         self.list = Self::new_list(window, cx);
         self.listed = None;
-        (self.cannot_write, self.made, self.coming) = (None, Vec::new(), None);
+        (self.cannot_write, self.cannot_copy, self.taken) = (None, None, None);
+        (self.made, self.coming) = (Vec::new(), None);
         self.list_task = Task::ready(());
         self.listing = false;
         self.full = false;
@@ -317,7 +324,8 @@ impl FilesView {
             let list = async move {
                 // Here it touches nothing, and for a session elsewhere it reads the table of devices, so not on the
                 // window's thread.
-                let cannot = backend.writes_files(&session).err().map(SharedString::from);
+                let why = |can: Result<(), String>| can.err().map(SharedString::from);
+                let cannot = (why(backend.writes_files(&session)), why(backend.copies_files(&session)));
                 let mut paths = at.list(&backend)?;
                 let ignored = at.ignored(&backend, &open).unwrap_or_else(|_| before.ignored.clone());
                 // A folder that the person made and that holds no file yet is named by nobody else.
@@ -335,7 +343,7 @@ impl FilesView {
                 match list {
                     Ok((tree, cannot, made)) => {
                         this.listed = Some(Ok(()));
-                        (this.cannot_write, this.made) = (cannot, made);
+                        ((this.cannot_write, this.cannot_copy), this.made) = (cannot, made);
                         if let Some((full, tree)) = tree {
                             this.full = full;
                             this.change_rows(window, cx, |rows, cx| {

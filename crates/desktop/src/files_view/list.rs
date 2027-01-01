@@ -14,7 +14,9 @@ use agentmind_desktop::files::{Root, kind};
 use agentmind_desktop::tree::{Tree, above};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{self, Copy, Cut, DeleteToBeginningOfLine, DeleteToPreviousWordStart, Paste};
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{
@@ -158,6 +160,25 @@ impl FilesView {
                 v_flex()
                     .size_full()
                     .key_context("FileTree")
+                    // The field of the filter has the keyboard while nobody types in it, and would take these keys.
+                    .capture_action(cx.listener(|this, _: &Copy, window, cx| this.take_chosen(false, window, cx)))
+                    .capture_action(cx.listener(|this, _: &Cut, window, cx| this.take_chosen(true, window, cx)))
+                    .capture_action(cx.listener(|this, _: &Paste, window, cx| this.paste_at_chosen(window, cx)))
+                    .capture_action(cx.listener(|this, _: &input::Delete, window, cx| this.trash_by_key(window, cx)))
+                    // Cmd+Backspace in a field on a Mac, and Ctrl+Backspace elsewhere.
+                    .capture_action(
+                        cx.listener(|this, _: &DeleteToBeginningOfLine, window, cx| this.trash_by_key(window, cx)),
+                    )
+                    .capture_action(cx.listener(|this, _: &DeleteToPreviousWordStart, window, cx| {
+                        if cfg!(not(target_os = "macos")) {
+                            this.trash_by_key(window, cx);
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &Cancel, _, cx| {
+                        if this.let_go(cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_chosen(window, cx)))
                     .on_action(cx.listener(|this, _: &Delete, window, cx| this.trash_chosen(window, cx)))
                     .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.menu_of_chosen(window, cx)))
@@ -185,6 +206,8 @@ pub(super) struct Rows {
     pub(super) naming: Option<Naming>,
     /// The folder that what is dragged would go into, empty for the top one.
     pub(super) over: Option<String>,
+    /// What was cut, which is dimmed with all below it until it is pasted.
+    pub(super) cut: Option<String>,
     /// Where the row that the keyboard is on was drawn, for a menu that a key opens.
     chosen: Rc<Cell<Bounds<Pixels>>>,
     /// Where the field of a name was drawn, for the reason below it.
@@ -350,12 +373,10 @@ impl ListDelegate for Rows {
             return self.fill(cx);
         }
         self.fill(cx).detach();
-        // The kit chooses the first row after this, which in the tree is a folder that nobody chose.
+        // The kit chooses the first row after this, which in the tree is one that nobody chose.
         cx.spawn_in(window, async move |list, cx| {
             let _ = list.update_in(cx, |list, window, cx| {
-                let rows = list.delegate();
-                let at = rows.marked.as_ref().and_then(|open| rows.place(open));
-                list.set_selected_index(at, window, cx);
+                list.set_selected_index(None, window, cx);
             });
         })
     }
@@ -396,6 +417,7 @@ impl ListDelegate for Rows {
             return Some(item.child(self.field(cx)?));
         }
         let takes = cx.has_active_drag() && self.over.as_ref() == Some(&node.path);
+        let cut = self.cut.as_ref().is_some_and(|cut| after(&node.path, cut, "").is_some());
         let (path, folder) = (node.path.clone(), node.folder());
         let content = h_flex()
             .id("file")
@@ -405,6 +427,7 @@ impl ListDelegate for Rows {
             .h(theme::FILE_ROW)
             .min_w_0()
             .gap(theme::CLOSE)
+            .when(cut, |d| d.opacity(0.5))
             .pr(theme::CLOSE)
             .pl(theme::CLOSE + if flat { px(0.) } else { theme::APART * node.depth as f32 })
             .children(takes.then(|| ring(cx)))
@@ -479,6 +502,36 @@ impl FilesView {
             return Toast::new("files", Tone::Bad, "This session cannot be changed").about(why).show(window, cx);
         }
         self.trash(path, of == Of::Folder, window, cx);
+    }
+
+    /// Whether the keys mean the rows, and not a name or a filter that is being typed.
+    fn keys_mean_rows(&self, cx: &App) -> bool {
+        let rows = self.list.0.read(cx).delegate();
+        rows.naming.is_none() && !rows.filtered()
+    }
+
+    /// Only for a row that the person chose since they typed: who empties the filter with these keys and presses once
+    /// more must not lose the file that is open.
+    fn trash_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keys_mean_rows(cx) && self.list.0.read(cx).delegate().selected.is_some() {
+            cx.stop_propagation();
+            self.trash_chosen(window, cx);
+        }
+    }
+
+    fn take_chosen(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, path, _)) = self.chosen(cx).filter(|_| self.keys_mean_rows(cx)) else { return };
+        cx.stop_propagation();
+        self.take(path, cut, window, cx);
+    }
+
+    fn paste_at_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.keys_mean_rows(cx) || !self.holds_taken(cx) {
+            return;
+        }
+        cx.stop_propagation();
+        let (of, path) = self.chosen(cx).map_or((Of::Ground, String::new()), |(of, path, _)| (of, path));
+        self.paste(of, &path, window, cx);
     }
 
     /// The menu key and Ctrl+Enter open the menu of that row where it stands.

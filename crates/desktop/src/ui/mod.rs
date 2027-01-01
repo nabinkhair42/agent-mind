@@ -58,6 +58,7 @@ use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{Accent, LastTask, Layout, Look, Shortcuts, WhereLeft};
 use agentmind_desktop::task::next_agents;
 use agentmind_desktop::working::Working;
+use gpui_kit::component::input::{Copy, Cut, Paste};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
@@ -148,6 +149,9 @@ fn bind_others(cx: &mut App) {
         key("f2", Box::new(Rename), Some("FileTree")),
         key("delete", Box::new(Delete), Some("FileTree")),
         key("secondary-backspace", Box::new(Delete), Some("FileTree")),
+        key("secondary-x", Box::new(Cut), Some("FileTree")),
+        key("secondary-c", Box::new(Copy), Some("FileTree")),
+        key("secondary-v", Box::new(Paste), Some("FileTree")),
         key("secondary-/", Box::new(menu::Shortcuts), None),
         key("secondary-q", Box::new(Quit), None),
         // The later one wins for the key. The menu shows the key of the first one, and quits at once.

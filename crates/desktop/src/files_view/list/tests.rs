@@ -176,3 +176,97 @@ fn a_row_is_dragged_into_a_folder_and_undo_brings_it_back(cx: &mut TestAppContex
     assert!(shop.join("only.md").is_file() && !shop.join("src/only.md").exists());
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
+
+/// With the keys of the app.
+fn with_keys(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| crate::ui::bind_keys(Default::default(), cx));
+}
+
+#[gpui_kit::test]
+fn the_keys_cut_copy_and_paste_the_chosen_row(cx: &mut TestAppContext) {
+    let root = folder("paste");
+    let (files, cx) = with_files(&root, &["src/cart.rs", "docs/plan.md"], cx);
+    with_keys(cx);
+    let shop = root.join("shop");
+    let at = |path: &str, keys: &str, cx: &mut VisualTestContext| {
+        files.update_in(cx, |files, window, cx| {
+            files.browse(window, cx);
+            files.point_at(path, window, cx);
+        });
+        drawn(cx);
+        cx.update(|window, cx| window.press(keys, cx));
+        drawn(cx);
+    };
+    let (cut, copy, paste) =
+        if cfg!(target_os = "macos") { ("cmd-x", "cmd-c", "cmd-v") } else { ("ctrl-x", "ctrl-c", "ctrl-v") };
+    at("src/cart.rs", copy, cx);
+    let text = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(text, Some(shop.join("src/cart.rs").to_string_lossy().into_owned()), "as Copy path");
+    at("docs", paste, cx);
+    assert!(shop.join("docs/cart.rs").is_file());
+    assert_eq!(chosen(&files, cx).as_deref(), Some("docs/cart.rs"));
+    at("docs/plan.md", paste, cx);
+    assert!(shop.join("docs/cart copy.rs").is_file(), "beside a file, under a free name");
+    // A folder on itself goes beside itself.
+    at("docs", copy, cx);
+    at("docs", paste, cx);
+    assert!(shop.join("docs copy/plan.md").is_file());
+
+    let is_cut = |cx: &mut VisualTestContext| files.read_with(cx, |f, cx| f.list.0.read(cx).delegate().cut.clone());
+    at("src/cart.rs", cut, cx);
+    assert_eq!(is_cut(cx).as_deref(), Some("src/cart.rs"));
+    assert!(shop.join("src/cart.rs").is_file(), "nothing moves before Paste");
+    cx.update(|window, cx| window.press("escape", cx));
+    assert!(is_cut(cx).is_none() && files.read_with(cx, |files, _| files.in_place() && files.taken.is_none()));
+    at("docs copy/plan.md", cut, cx);
+    at("src", paste, cx);
+    assert!(shop.join("src/plan.md").is_file() && !shop.join("docs copy/plan.md").exists() && is_cut(cx).is_none());
+
+    // What came into the clipboard since belongs to the field of the filter.
+    at("src/cart.rs", copy, cx);
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("plan".into())));
+    at("docs", paste, cx);
+    assert!(files.read_with(cx, |files, cx| files.list.0.read(cx).delegate().filtered()));
+    assert!(!shop.join("docs/cart copy 2.rs").exists());
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
+
+#[gpui_kit::test]
+fn the_keys_for_the_trash_mean_the_chosen_row_while_nothing_is_typed(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt as _;
+    let root = folder("trash-key");
+    let (files, cx) = with_files(&root, &["src/cart.rs"], cx);
+    with_keys(cx);
+    let backspace = if cfg!(target_os = "macos") { "cmd-backspace" } else { "ctrl-backspace" };
+    for (nr, key) in ["delete", backspace].into_iter().enumerate() {
+        files.update_in(cx, |files, window, cx| {
+            files.browse(window, cx);
+            files.point_at("src/cart.rs", window, cx);
+            // So that the key only says why, because a test never calls the trash of the system.
+            files.cannot_write = Some("made up".into());
+        });
+        drawn(cx);
+        let toasts = |cx: &mut VisualTestContext| cx.update(|window, cx| window.notifications(cx).len());
+        assert_eq!(toasts(cx), 0, "{nr}");
+        cx.update(|window, cx| window.press(key, cx));
+        cx.run_until_parked();
+        assert_eq!(toasts(cx), 1, "{key}");
+        cx.update(|window, cx| Toast::close(&"files".into(), window, cx));
+        drawn(cx);
+    }
+    // Who empties the filter with these keys and presses once more loses nothing.
+    files.update_in(cx, |files, window, cx| files.open("src/cart.rs".into(), None, window, cx));
+    drawn(cx);
+    files.update_in(cx, |files, window, cx| files.browse(window, cx));
+    drawn(cx);
+    cx.update(|window, cx| window.input("x", cx));
+    drawn(cx);
+    for _ in 0..3 {
+        cx.update(|window, cx| window.press(backspace, cx));
+        drawn(cx);
+    }
+    assert!(!files.read_with(cx, |files, cx| files.list.0.read(cx).delegate().filtered()));
+    assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 0);
+    assert!(root.join("shop/src/cart.rs").is_file());
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}

@@ -14,6 +14,7 @@ use agentmind_desktop::files::{Root, TRASH};
 use agentmind_desktop::tree::Node;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::input::{Copy, Cut, Paste};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -95,6 +96,29 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
         }
     });
     rows.push(Row::Item(off(reveal, away)));
+    rows.push(line.clone());
+    let copies = this.cannot_copy.clone();
+    if of != Of::Ground {
+        for (name, icon, cut, why) in [("Cut", Lucide::Scissors, true, &writes), ("Copy", Lucide::Copy, false, &copies)]
+        {
+            let taken = at.clone();
+            let item = does(view, name, icon, move |this, window, cx| this.take(taken.clone(), cut, window, cx));
+            let keys = if cut { parts::keys(&Cut, cx) } else { parts::keys(&Copy, cx) };
+            rows.push(Row::Item(Item { keys, ..off(item, why.clone()) }));
+        }
+    }
+    let onto = at.clone();
+    let paste = does(view, "Paste", Lucide::ClipboardPaste, move |this, window, cx| {
+        this.paste(of, &onto, window, cx);
+    });
+    rows.push(Row::Item(Item { keys: parts::keys(&Paste, cx), ..off(paste, this.refuses_paste()) }));
+    if of == Of::File {
+        let twice = at.clone();
+        let item = does(view, "Duplicate", Lucide::CopyPlus, move |this, window, cx| {
+            this.copy(twice.clone(), folder_at(Of::File, &twice).into(), window, cx);
+        });
+        rows.push(Row::Item(off(item, copies)));
+    }
     rows.push(line.clone());
     let copied = at.clone();
     let whole = does(view, "Copy path", IconName::Copy, move |this, _, cx| {
@@ -441,6 +465,10 @@ mod tests {
                 "Add to message",
                 "Open in your usual app",
                 &format!("Reveal in {}", places::FILES),
+                "Cut",
+                "Copy",
+                "(Paste)",
+                "Duplicate",
                 "Copy path",
                 "Copy relative path",
                 "Rename",
@@ -462,7 +490,12 @@ mod tests {
         view.update_in(cx, |view, _, _| view.at = Some(Root::There(view.shared.backend.clone(), "there".into())));
         let away = names(&view, Of::File, "src/cart.rs", cx);
         let dimmed: Vec<&String> = away.iter().filter(|name| name.starts_with('(')).collect();
-        assert_eq!(dimmed, ["(Open in your usual app)", &format!("(Reveal in {})", places::FILES), "(Copy path)"]);
+        let reveal = format!("(Reveal in {})", places::FILES);
+        assert_eq!(dimmed, ["(Open in your usual app)", &reveal, "(Paste)", "(Copy path)"]);
+        // An older AgentMind there changes files and does not copy them yet.
+        view.update_in(cx, |view, _, _| view.cannot_copy = Some("made up".into()));
+        let older = names(&view, Of::File, "src/cart.rs", cx);
+        assert!(["Cut", "(Copy)", "(Duplicate)"].iter().all(|name| older.contains(&(*name).to_string())), "{older:?}");
         assert!(away.contains(&"Copy relative path".to_string()), "that path is the same on every device");
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }

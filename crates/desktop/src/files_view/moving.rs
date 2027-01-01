@@ -1,4 +1,5 @@
-//! What goes into another folder of the tree, by the person's own hand and with the same border as a new name.
+//! What goes into another folder of the tree, by dragging or with Cut, Copy and Paste, and only by the person's own hand
+//! (ADR 0053).
 
 use super::FilesView;
 use super::edit;
@@ -46,6 +47,14 @@ impl Render for Dragged {
         // Beside the pointer, which would hide the name.
         div().pl(self.at.x + theme::NEAR).pt(self.at.y).child(held)
     }
+}
+
+/// What Cut or Copy took, for Paste in the folder of the same session.
+pub(super) struct Taken {
+    path: String,
+    cut: bool,
+    /// What the clipboard of the system got with it. Once it holds something else, the keys for Paste mean that.
+    text: Option<String>,
 }
 
 /// The folder that something lies in, empty for the top one.
@@ -171,6 +180,90 @@ impl FilesView {
         .detach();
     }
 
+    pub(super) fn take(&mut self, path: String, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = if cut { self.refuses_writing() } else { self.cannot_copy.clone() } {
+            return Toast::new("files", Tone::Bad, "This session cannot be changed").about(why).show(window, cx);
+        }
+        let text = self.whole(&path).map(|place| place.to_string_lossy().into_owned());
+        if let Some(text) = text.clone() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        self.taken = Some(Taken { path, cut, text });
+        self.dim_cut(cx);
+        // So that the keys for Paste and Escape come here, also after the menu.
+        self.list.0.update(cx, |list, cx| list.focus(window, cx));
+    }
+
+    fn dim_cut(&mut self, cx: &mut Context<Self>) {
+        let cut = self.taken.as_ref().filter(|taken| taken.cut).map(|taken| taken.path.clone());
+        self.list.0.update(cx, |list, cx| {
+            list.delegate_mut().cut = cut;
+            cx.notify();
+        });
+    }
+
+    /// Escape. False when nothing was cut.
+    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) -> bool {
+        let cut = self.taken.take_if(|taken| taken.cut).is_some();
+        self.dim_cut(cx);
+        cut
+    }
+
+    /// Why nothing can be pasted now.
+    pub(super) fn refuses_paste(&self) -> Option<SharedString> {
+        match &self.taken {
+            None => Some("Nothing was cut or copied here.".into()),
+            Some(taken) if taken.cut => self.refuses_writing(),
+            Some(_) => self.cannot_copy.clone(),
+        }
+    }
+
+    /// Whether the keys for Paste mean what was taken here, and not a text from elsewhere.
+    pub(super) fn holds_taken(&self, cx: &App) -> bool {
+        let now = || cx.read_from_clipboard().and_then(|item| item.text());
+        self.taken.as_ref().is_some_and(|taken| taken.text.is_none() || taken.text == now())
+    }
+
+    /// Into the folder of this row, or beside its file.
+    pub(super) fn paste(&mut self, of: Of, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Taken { path: from, cut, .. }) = &self.taken else { return };
+        let (from, cut) = (from.clone(), *cut);
+        // A folder that is pasted on itself goes beside itself.
+        let into = if from == path { parent(path) } else { folder_at(of, path) };
+        if !cut {
+            return self.copy(from, into.into(), window, cx);
+        }
+        self.let_go(cx);
+        if parent(&from) != into {
+            let to = join(into, &name_of(&from));
+            self.carry(from, to, window, cx);
+        }
+    }
+
+    pub(super) fn copy(&mut self, from: String, into: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, session) = (self.shared.backend.clone(), self.session.clone());
+        let (asked, name) = (session.clone(), name_of(&from));
+        let folder = self.list.0.read(cx).delegate().tree.nodes.iter().any(|node| node.path == from && node.folder());
+        let copied = cx.background_spawn(async move { backend.copy_file(&asked, &from, &into) });
+        cx.spawn_in(window, async move |this, cx| {
+            let copied = copied.await;
+            let _ = this.update_in(cx, |this, window, cx| match copied {
+                Ok(_) if this.session != session => {}
+                Ok(path) => {
+                    if folder {
+                        this.keep_made(path.clone());
+                    }
+                    this.refresh(window, cx);
+                    this.point_at(&path, window, cx);
+                }
+                Err(why) => {
+                    Toast::new("files", Tone::Bad, format!("{name} was not copied")).about(why).show(window, cx)
+                }
+            });
+        })
+        .detach();
+    }
+
     /// After something moved or has another name: what is typed into it, the open page and the tree follow.
     pub(super) fn moved(
         &mut self,
@@ -185,6 +278,12 @@ impl FilesView {
             return;
         }
         self.list.0.update(cx, |list, _| list.delegate_mut().moved(from, to));
+        if let Some(taken) = &mut self.taken
+            && let Some(now) = edit::after(&taken.path, from, to)
+        {
+            taken.path = now;
+        }
+        self.dim_cut(cx);
         for made in &mut self.made {
             if let Some(now) = edit::after(made, from, to) {
                 *made = now;
