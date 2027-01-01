@@ -7,7 +7,7 @@ You lead several agents at once: Claude Code in a terminal, Codex in its app, on
 ![The board, and at the left the sessions that one session leads. All names and texts are made up.](docs/board.png)
 
 - **Agents:** Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline. [What works with which, and why not](docs/providers/README.md)
-- **Yours stay yours:** AgentMind runs no model and has no accounts. It works with the agents, logins and sessions that you have already.
+- **Yours stay yours:** AgentMind runs no model and has no accounts. It works with the agents, logins and sessions that you have already, and asks for each agent before it reads its sessions.
 - **Team:** computers connect directly and encrypted, with a six-digit code on the same network or an invite from far away. No server of ours is in between.
 - **Memory:** what was said, changed and committed goes into a knowledge graph on your computer, which agents can ask.
 
@@ -15,7 +15,7 @@ It is a native app in Rust, free, under the MIT license.
 
 ## Install
 
-Take the file for your system from [the newest release](https://github.com/nabinkhair42/agent-mind/releases/latest). `<version>` is its number, such as 0.9.0.
+Take the file for your system from [the newest release](https://github.com/nabinkhair42/agent-mind/releases/latest). `<version>` is its number, such as 0.9.1.
 
 | System | File |
 |---|---|
