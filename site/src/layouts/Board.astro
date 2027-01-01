@@ -87,7 +87,7 @@ const finished = [
     --quiet: light-dark(#626262, #a3a6a8); --blue: light-dark(#1450d8, #629fff);
     display: grid; grid-template-columns: 216px 1fr; height: 640px; overflow: hidden; border-radius: 14px;
     background: var(--canvas); color: var(--ink); font-size: 13px; line-height: 1.45; text-align: left;
-    box-shadow: 0 0 0 1px light-dark(#0000001a, #ffffff1f), 0 24px 60px -20px light-dark(#0000002e, #000000);
+    border: 1px solid light-dark(#00000021, #ffffff1f); /* A shadow would be cut off by the fade. */
     -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); /* What is scrolled away fades, as in the app. */
   }
   .app :global(svg) { flex: none; width: 14px; height: 14px }
