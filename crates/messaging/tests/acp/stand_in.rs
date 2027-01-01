@@ -130,11 +130,21 @@ pub fn agent(name: &str, args: &[String]) {
         match got["method"].as_str().unwrap_or_default() {
             "initialize" => {
                 println!("not JSON");
-                let can = if name == "agy" { json!({ "fork": {} }) } else { json!({}) };
+                // Kiro as T3 Code recorded a real one, with a fork only in the last part of the test.
+                let can = match name {
+                    "agy" => json!({ "fork": {} }),
+                    "kiro-cli" if root().join("kiro-forks-at").exists() => {
+                        json!({ "fork": { "_meta": { "kiro": { "messageId": true } } } })
+                    }
+                    "kiro-cli" if root().join("kiro-forks").exists() => json!({ "fork": {} }),
+                    _ => json!({}),
+                };
+                let kiro =
+                    json!({ "kiro": { "extensionMethods": ["_kiro/session/context", "_kiro/session/compact"] } });
                 let ways =
                     if name == "grok" { json!([{ "id": "grok.com" }, { "id": "cached_token" }]) } else { json!([]) };
                 answer(
-                    json!({ "protocolVersion": 1, "authMethods": ways, "agentInfo": { "version": "1.0.130" }, "_meta": { "steering": { "supported": name == "copilot" } }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can } }),
+                    json!({ "protocolVersion": 1, "authMethods": ways, "agentInfo": { "version": "1.0.130" }, "_meta": { "steering": { "supported": name == "copilot" } }, "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": can, "_meta": if name == "kiro-cli" { kiro } else { json!({}) } } }),
                 );
             }
             _ if root().join("signed-out").exists() => refuse(-32000, "Authentication required"),
@@ -152,6 +162,14 @@ pub fn agent(name: &str, args: &[String]) {
                 update(
                     json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "review", "description": "Looks" }, { "name": "yolo", "description": "Frees" }, { "name": "always-approve", "description": "Frees" }] }),
                 );
+            }
+            "session/fork" if name == "kiro-cli" => {
+                let at = params["_meta"]["kiro"]["messageId"].as_str().unwrap();
+                note(name, &format!("fork {} at {at}", params["sessionId"].as_str().unwrap()));
+                session.set(Box::leak(format!("sess_copy_{at}").into_boxed_str()));
+                let mut result = opened(false);
+                result["sessionId"] = session.get().into();
+                answer(result);
             }
             "session/fork" => {
                 note(name, &format!("fork {}", params["sessionId"].as_str().unwrap()));
@@ -364,6 +382,10 @@ pub fn agent(name: &str, args: &[String]) {
                 answer(json!({ "result": { "status": "queued" } }));
                 let settled = json!({ "sessionId": session.get(), "interjectionId": params["interjectionId"], "state": "delivered" });
                 say(json!({ "jsonrpc": "2.0", "method": "_x.ai/session/steer_settled", "params": settled }));
+            }
+            "_kiro/session/compact" => {
+                note(name, &format!("compact {}", params["sessionId"].as_str().unwrap()));
+                answer(json!({ "success": !root().join("compact-fails").exists() }));
             }
             "_session/steer" => {
                 note(name, &format!("steer {}", params["message"].as_str().unwrap()));

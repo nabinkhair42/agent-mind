@@ -352,9 +352,6 @@ impl Session {
             return Ok(false);
         }
         offered(text, || now.commands.clone())?;
-        if now.compacts && command(text).is_some_and(|(name, _)| name == COMPACT) {
-            return Err("Kiro compacts only between two turns. Send /compact after this one.".into());
-        }
         match now.steers {
             Steers::No => Err(format!("{} takes nothing into a running turn.", self.provider.name).into()),
             Steers::Prompts => self.prompt(&mut now, text, pictures, key, true).map(|_| true),

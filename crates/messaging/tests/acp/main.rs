@@ -248,13 +248,16 @@ fn sessions_run_over_the_protocol() {
         next();
         assert_eq!(
             commands(&homes, agent, session).iter().map(|command| command.name.as_str()).collect::<Vec<_>>(),
-            ["review"],
+            if agent == Agent::Kiro { &["review", "compact"][..] } else { &["review"] },
             "not one that frees it"
         );
         enqueue_command(&store, session, "/review", &none).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert_eq!((status(session).as_str(), has(name, "prompt /review"), runs(name)), ("sent", 1, 1));
         next();
+        if agent == Agent::Kiro {
+            kiro_compacts(&store, &homes, session, &status, &|row| has(name, row), &next);
+        }
         enqueue(&store, session, "refuse").unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert!(status(session).starts_with("failed: ") && status(session).ends_with("made up"), "{}", status(session));
@@ -354,6 +357,12 @@ fn sessions_run_over_the_protocol() {
             });
             assert_eq!(has(name, "steer later"), 1, "it goes only once");
             enqueue(&store, session, "later").unwrap();
+        }
+        if agent == Agent::Kiro {
+            let now = enqueue_command(&store, session, "/compact", &none).unwrap();
+            let said = send_now(&store, &homes, session, now).unwrap_err().to_string();
+            assert!(said.contains("cannot go into the running one") && has(name, "compact sess_kiro") == 2, "{said}");
+            agentmind_messaging::remove(&store, session, now).unwrap();
         }
         stop(&store, &homes, session, "acp-0").unwrap();
         assert!(live_sessions(&store, &homes, agent).unwrap()[0].busy == Some(true), "only the turn that was named");
@@ -594,6 +603,9 @@ fn sessions_run_over_the_protocol() {
         a_session_comes_here_once_its_own_program_ends(&store, &homes, *agent, session, &|| runs(name));
     }
 
+    kiro_branches(&store, &homes, &root, &project, &|row| has("kiro-cli", row));
+    end_ours();
+
     // Cursor writes nothing down, so AgentMind does, and reads it like the others.
     let written = transcripts(&[(Agent::Cursor, &root.join("cursor"))]);
     let [(agent, path)] = &written[..] else { panic!("{written:?}") };
@@ -637,6 +649,98 @@ fn sessions_run_over_the_protocol() {
 
 /// Of a device that is not connected any more: what comes from there has the narrower rights of ADR 0003. One that is connected
 /// has those of the session (ADR 0045).
+/// As T3 Code's recording with a real Kiro: its own request, never the words as chat.
+fn kiro_compacts(
+    store: &Store,
+    homes: &Homes,
+    session: &str,
+    status: &dyn Fn(&str) -> String,
+    has: &dyn Fn(&str) -> usize,
+    next: &dyn Fn() -> agentmind_messaging::LiveSession,
+) {
+    let asked = format!("compact {session}");
+    let send = |text: &str| {
+        enqueue_command(store, session, text, &Choice::default()).unwrap();
+        deliver(store, homes, Agent::Kiro).unwrap();
+        status(session)
+    };
+    assert_eq!((send("/compact").as_str(), has(&asked), has("prompt /compact")), ("sent", 1, 0));
+    next();
+    let said = send("/compact keep the names");
+    assert!(said.ends_with("Kiro takes nothing after /compact, so nothing was sent."), "{said}");
+    assert_eq!((has(&asked), has("prompt /compact keep the names")), (1, 0));
+    go_on(store, session).unwrap();
+    fs::write(root().join("compact-fails"), "").unwrap();
+    let said = send("/compact");
+    fs::remove_file(root().join("compact-fails")).unwrap();
+    assert!(said.ends_with("Kiro did not compact the conversation."), "{said}");
+    assert_eq!((has(&asked), has("prompt /compact")), (2, 0));
+    // The queue goes on as after any failed message.
+    go_on(store, session).unwrap();
+    enqueue(store, session, "after").unwrap();
+    deliver(store, homes, Agent::Kiro).unwrap();
+    assert_eq!((status(session).as_str(), has("prompt after")), ("sent", 1));
+    next();
+}
+
+/// A branch and an edit with Kiro's own copy up to a prompt, as T3 Code's recording `kiro_fork_from_turn` has it.
+fn kiro_branches(store: &Store, homes: &Homes, root: &Path, project: &Path, has: &dyn Fn(&str) -> usize) {
+    let folder = root.join("home/.kiro/sessions/0a/sess_old");
+    let log = folder.join("messages.jsonl");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("session.json"), json!({ "title": "Cart", "workspacePaths": [project] }).to_string())
+        .unwrap();
+    let row = |second: u8, id: &str, kind: &str, text: &str| {
+        let at = format!("2026-01-02T03:04:{second:02}.000Z");
+        json!({ "id": id, "timestamp": at, "payload": { "type": kind, "content": text, "operationType": (kind == "assistant").then_some("Say") } })
+    };
+    let rows = [
+        row(1, "p1", "user", "One"),
+        row(2, "p1", "assistant", "First."),
+        row(3, "p2", "user", "Two"),
+        row(4, "p2", "assistant", "Second."),
+    ];
+    fs::write(&log, rows.map(|row| format!("{row}\n")).concat()).unwrap();
+    let mut read = Store::open(&root.join("graph.db")).unwrap();
+    Ingester::new().file(&mut read, Agent::Kiro, &log).unwrap();
+    let said = |body: &str| -> String {
+        let id: String = store
+            .conn
+            .query_row(
+                "SELECT id FROM node WHERE kind = 'message' AND body = ?1 AND id LIKE 'message:sess_old:%'",
+                [body],
+                |r| r.get(0),
+            )
+            .unwrap();
+        id.rsplit(':').next().unwrap().into()
+    };
+    let before = fs::read(&log).unwrap();
+
+    fs::write(root.join("kiro-forks"), "").unwrap();
+    let why = agentmind_messaging::fork_at(store, homes, "sess_old", &said("Second."), "another way").unwrap_err();
+    assert_eq!(why.to_string(), "This Kiro cannot copy a session up to a message.");
+    assert_eq!((has("fork sess_old at p2"), has("prompt another way")), (0, 0), "nothing was sent");
+    fs::remove_file(root.join("kiro-forks")).unwrap();
+
+    fs::write(root.join("kiro-forks-at"), "").unwrap();
+    let why = agentmind_messaging::fork_at(store, homes, "sess_old", &said("Two"), "x").unwrap_err();
+    assert_eq!(why.to_string(), "Kiro can go on after an answer, not after a question.");
+    let copy = agentmind_messaging::fork_at(store, homes, "sess_old", &said("Second."), "another way").unwrap();
+    assert_eq!((copy.as_str(), has("fork sess_old at p2"), has("prompt another way")), ("sess_copy_p2", 1, 1));
+    let copy = agentmind_messaging::edit(store, homes, "sess_old", &said("Two"), "Three", &Choice::default()).unwrap();
+    assert_eq!((copy.as_str(), has("fork sess_old at p1"), has("prompt Three")), ("sess_copy_p1", 1, 1));
+    let forks =
+        fs::read_to_string(root.join("kiro-cli")).unwrap().lines().filter(|row| row.starts_with("fork ")).count();
+    assert_eq!(forks, 2, "each once");
+    let askers = fs::read_to_string(root.join("askers")).unwrap();
+    assert!(
+        askers.contains("sess_copy_p2 ") && askers.contains("sess_copy_p1 ") && !askers.contains("sess_old"),
+        "the words go into the copies"
+    );
+    assert_eq!(fs::read(&log).unwrap(), before, "the session stays as it is");
+    fs::remove_file(root.join("kiro-forks-at")).unwrap();
+}
+
 fn from_stranger(store: &Store, session: &str, sender: &Peer, text: &str) {
     let member = "INSERT INTO computer(id) VALUES (?1) ON CONFLICT DO NOTHING";
     store.conn.execute(member, [&sender.id]).unwrap();
