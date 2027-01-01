@@ -211,6 +211,7 @@ kbd + kbd { margin-left: 2px }
 /* The scenes of the stories lie on one calm color each, as the pages of the product show their windows. */
 .scene.blue { background: #3d5b98 }
 .scene.violet { background: #5a4c98 }
+.scene.teal { background: #3b7f76 }
 /* A window on it: the glass edge of a Mac window around a picture of the app. */
 .rim { padding: 4px; border: .5px solid #ffffff80; border-radius: 16px; background: #ffffff4d; backdrop-filter: blur(24px); box-shadow: 0 1px 2px #0003, 0 6px 8px -4px #0003, 0 30px 60px -20px #0006 }
 .rim img { display: block; width: 100%; height: auto; border-radius: 12px }
@@ -263,8 +264,6 @@ kbd + kbd { margin-left: 2px }
 .slide .rim { position: absolute; top: 160px; left: 44px; width: max(100%, 560px); border-color: #ffffff4d; background: #ffffff1f }
 
 /* Worktrees: the title and its sentence side by side. */
-.words { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 64px; align-items: end }
-.words p { color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .015em }
 
 /* Accordion (shadcn): a chevron that turns, and an answer that opens to its height. */
 .faq { display: grid; grid-template-columns: 395px 1fr; gap: 64px; padding-block: 96px }
@@ -320,7 +319,7 @@ kbd + kbd { margin-left: 2px }
 .text strong { color: var(--foreground); font-weight: 500 }
 
 @media (max-width: 1040px) {
-  .hero-top, .feature, .feature.flip, .words, .faq { grid-template-columns: 1fr }
+  .hero-top, .feature, .feature.flip, .faq { grid-template-columns: 1fr }
   .hero-side { padding-top: 0; border-left: 0 }
   .hero-name { padding-bottom: 16px }
   .hero-shot { height: 58vw }
