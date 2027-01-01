@@ -763,6 +763,75 @@ impl Store {
             .filter(|states| !states.open.contains_key(node))
             .and_then(|mut states| states.blocked.remove(node)))
     }
+
+    /// The work that other sessions gave the session `session`, by the graph's id without `session:`, each by its first
+    /// message.
+    pub fn work_given(&self, session: &str) -> Result<Vec<Given>> {
+        if !self.conn.table_exists(None, "follow_up")? {
+            return Ok(Vec::new());
+        }
+        let sql =
+            "SELECT id, told, back, sender IS NOT NULL FROM follow_up WHERE session = ?1 AND told LIKE 'session:%'
+                     AND coalesce(thread, 'tell:' || id) = 'tell:' || id AND (mark IS NULL OR mark LIKE '%tell:%'
+                     AND mark NOT LIKE 'answers %' AND mark NOT LIKE 'end of %')";
+        let rows: Vec<(i64, String, Option<i64>, bool)> = self
+            .conn
+            .prepare_cached(sql)?
+            .query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_>>()?;
+        // A report waits in the queue of the giver until it goes, and several of them go as one message.
+        let report = "SELECT max(claimed_at) FROM follow_up WHERE session = substr(?1, 9) AND told LIKE 'tell:%'
+                        AND mark LIKE 'end of %' AND status = 'sent' AND claimed_at >= ?2";
+        let mut all = Vec::new();
+        for (id, by, back, away) in rows {
+            let (state, why, ended) = self.work_state(&format!("{TELL}{id}"))?;
+            let handed = match (ended, back) {
+                _ if away => None,
+                (Some(ended), Some(0)) => Some(ended),
+                (Some(ended), None) => self.conn.prepare_cached(report)?.query_row(params![by, ended], |r| r.get(0))?,
+                _ => None,
+            };
+            all.push(Given { state, guessed: why == SEEMS, handed, by });
+        }
+        Ok(all)
+    }
+
+    /// Whether a person wrote in the session `node` themselves, in AgentMind or where it is open. None when that cannot
+    /// be known now: its transcript cannot be read, or grew since the reader took it in.
+    pub fn person_wrote(&self, node: &str) -> Result<Option<bool>> {
+        let Some(path) = steps::transcript(&self.conn, node)?.0 else { return Ok(None) };
+        if !Path::new(&path).exists() || self.unread(node)? {
+            return Ok(None);
+        }
+        let queued = "SELECT 1 FROM follow_up WHERE session = substr(?1, 9) AND told IS NULL";
+        let typed = "SELECT 1 FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in'
+                       AND n.label = 'user' AND substr(n.body, 1, length(?2)) <> ?2";
+        Ok(Some(
+            self.conn.table_exists(None, "follow_up")? && self.conn.prepare_cached(queued)?.exists([node])?
+                || self.conn.prepare_cached(typed)?.exists([node, NOT_TYPED])?,
+        ))
+    }
+
+    /// Whether the session `node` said something after `at`, in seconds since 1970.
+    pub fn said_since(&self, node: &str, at: i64) -> Result<bool> {
+        let sql = "SELECT 1 FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'assistant'
+                     AND e.at > strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'unixepoch')";
+        self.conn.prepare_cached(sql)?.exists(params![node, at])
+    }
+}
+
+/// One piece of work that another session gave, see `Store::work_given`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Given {
+    /// As `Store::read` says it, such as "Answered".
+    pub state: &'static str,
+    /// Its end was only guessed from the quiet.
+    pub guessed: bool,
+    /// When the giver got its end, in seconds since 1970. When it wanted none, the end itself. None while it did not, and
+    /// for work from another device, whose giver this device cannot see.
+    pub handed: Option<i64>,
+    /// The giver, with `session:`.
+    pub by: String,
 }
 
 /// Whether a command that the agent began in the background since `since`, in seconds since 1970, still runs. Only

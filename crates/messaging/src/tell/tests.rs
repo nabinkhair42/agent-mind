@@ -6,7 +6,7 @@ use crate::{
 };
 use agentmind::models::Choice;
 use agentmind::store::{States, put_edge, put_node};
-use agentmind::team::{FOR_AGENT, Peer};
+use agentmind::team::{FOR_AGENT, NOT_TYPED, Peer};
 use agentmind::turns::{self, Why};
 use std::path::Path;
 
@@ -894,4 +894,77 @@ fn a_failed_message_of_an_agent_stops_nothing_of_the_person() {
     let next = crate::delivery::claim(&store, "b").unwrap().map(|one| one.id);
     assert_eq!(next, Some(mine), "the words of the person go on");
     assert!(!turns::paused(&store.conn).unwrap().contains_key("b"), "and nothing of theirs stands still");
+}
+
+/// Issue 119: what decides whether a finished task goes to the archive by itself.
+#[test]
+fn work_that_a_session_got_says_when_its_giver_had_the_end() {
+    let store = told_sessions(&["a", "b"]);
+    store.conn.execute_batch(crate::SCHEMA).unwrap();
+    let work = |back: Option<i64>| {
+        let sql = "INSERT INTO follow_up(session, text, told, status, back, at) VALUES ('b', '', 'session:a', 'sent', ?1, unixepoch() - 600)";
+        store.conn.execute(sql, [back]).unwrap();
+        let id = store.conn.last_insert_rowid();
+        store.conn.execute("UPDATE follow_up SET mark = 'tell:' || id WHERE id = ?1", [id]).unwrap();
+        said_in(&store, "b", "user", &format!("{NOT_TYPED}Task from \"Work a, tell:{id}\""), 500);
+        id
+    };
+    let ends = |id: i64, state: &str, ago: i64| {
+        let ended = format!("{state}\n{}\n", back_then(&store, ago));
+        store.conn.execute("UPDATE follow_up SET ended = ?2 WHERE id = ?1", (id, ended)).unwrap();
+    };
+    let given = || store.work_given("b").unwrap().into_iter().map(|one| (one.state, one.handed)).collect::<Vec<_>>();
+    let at = |ago: i64| store.conn.query_row("SELECT unixepoch() - ?1", [ago], |r| r.get::<_, i64>(0)).unwrap();
+
+    assert!(given().is_empty());
+    let quiet = work(Some(0));
+    assert_eq!(given()[0].0, "Working");
+    ends(quiet, "Answered", 400);
+    assert_eq!(given(), [("Answered", Some(at(400)))], "it wanted no report");
+    let heard = work(Some(1));
+    ends(heard, "Answered", 300);
+    assert_eq!(given()[1], ("Answered", None), "its report was not written yet");
+    store.conn.execute("UPDATE follow_up SET back = NULL WHERE id = ?1", [heard]).unwrap();
+    let report = "INSERT INTO follow_up(session, text, told, thread, mark, status, claimed_at, at) VALUES ('a', '', 'tell:1', 'tell:1', 'end of tell:1 (1)', ?1, unixepoch() - 200, unixepoch())";
+    store.conn.execute(report, ["waiting"]).unwrap();
+    assert_eq!(given()[1], ("Answered", None), "its report waits in the queue");
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE session = 'a'", []).unwrap();
+    assert_eq!(given()[1], ("Answered", Some(at(200))), "both ends went in one message");
+    let stopped = work(Some(0));
+    ends(stopped, "Stopped", 100);
+    assert_eq!(given()[2], ("Stopped", Some(at(100))));
+
+    assert!(!store.said_since("session:a", at(200)).unwrap());
+    said_in(&store, "a", "assistant", "Next", 50);
+    assert!(store.said_since("session:a", at(200)).unwrap() && !store.said_since("session:a", at(10)).unwrap());
+}
+
+#[test]
+fn only_words_of_a_person_make_a_session_theirs() {
+    let dir = std::env::temp_dir().join(format!("agentmind-wrote-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let transcript = dir.join("b.jsonl");
+    let store = told_sessions(&[]);
+    let sql =
+        "INSERT INTO source(path, offset, session, cwd, title, custom_title, size) VALUES (?1, 0, 'b', '/w', '', 0, 4)";
+    store.conn.execute(sql, [transcript.to_str().unwrap()]).unwrap();
+    let tx = store.conn.unchecked_transaction().unwrap();
+    put_node(&tx, "session:b", "session", "B", "", "2026-01-01T00:00:00Z").unwrap();
+    tx.commit().unwrap();
+    let wrote = || store.person_wrote("session:b").unwrap();
+
+    assert_eq!(wrote(), None, "its transcript cannot be read");
+    std::fs::write(&transcript, "made").unwrap();
+    said_in(&store, "b", "user", &format!("{NOT_TYPED}Task from \"Work a\""), 50);
+    assert_eq!(wrote(), Some(false));
+    std::fs::write(&transcript, "made up").unwrap();
+    assert_eq!(wrote(), None, "the reader has not taken in what it wrote last");
+    store.conn.execute("UPDATE source SET size = 7", []).unwrap();
+    said_in(&store, "b", "user", "Also the footer", 40);
+    assert_eq!(wrote(), Some(true), "typed where it is open");
+    store.conn.execute("DELETE FROM edge WHERE dst = 'session:b'", []).unwrap();
+    assert_eq!(wrote(), Some(false));
+    enqueue(&store, "b", "From the window").unwrap();
+    assert_eq!(wrote(), Some(true), "written in AgentMind");
+    std::fs::remove_dir_all(dir).unwrap();
 }
