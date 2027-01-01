@@ -40,3 +40,7 @@ A second account is another folder in `GROK_HOME`. `GROK_AUTH` and `XAI_API_KEY`
 - Version 1 has one row for each turn, not for each answer. The numbers are those of that turn and include its sub-agents, whose own transcripts are therefore not counted. A fork repeats turns with the same `promptId`, which is the key.
 - `costUsdTicks` is its own cost, 10,000,000,000 for a dollar. Version 2 writes none, and its models have no price in our table.
 - Version 2 has one entry for each turn in `usage.json`, those of sub-agents too.
+
+## Skills
+
+- **Skills are not documented by its maker.** AgentMind takes `.grok/skills` and `.agents/skills` as its own, as guides of others say, and the [note with the path](README.md#skills) works anyway.

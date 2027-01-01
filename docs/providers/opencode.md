@@ -66,3 +66,7 @@ OpenCode saves [several logins](https://opencode.ai/docs/cli/providers/) for eac
 - A fork copies messages under new ids but with their times, which are the key.
 - Its provider `claude-agent` runs Claude Code, whose transcript has the same numbers, so it is left out.
 - The window size comes from the server, for an open session only.
+
+## Skills
+
+- OpenCode loads a skill with its own tool when the model decides, so a skill that it reads goes with the [note](README.md#skills) "Use it", not as a `/command`.
