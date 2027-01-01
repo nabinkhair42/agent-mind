@@ -97,6 +97,9 @@ pub struct Session {
     /// For another session, or that one for it.
     pub waits: Option<Waits>,
     pub queued: usize,
+    /// Another every time that a row of the queue comes, goes or changes its state. No card shows it: `queued` counts
+    /// the rows of the person alone, and the page reads its detail again only when the session changed (issue 118).
+    pub queue_sign: u64,
     pub failed: Option<String>,
     /// The follow-up that failed, or else the next one to be delivered.
     pub followup: Option<String>,

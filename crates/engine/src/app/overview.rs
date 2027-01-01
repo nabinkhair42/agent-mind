@@ -16,6 +16,7 @@ use agentmind::turns::{self, Rights};
 use agentmind_messaging::{self as messaging, Approval, Blocked, facts::GoesOn};
 use agentmind_sync::{Began, Link, LiveSession, Near, Wants};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -239,14 +240,27 @@ pub(super) fn show_waits(sessions: &mut [Session], mut waiting: Vec<Waiting>) {
     }
 }
 
-/// Only what the person and their teammates wrote: words of an agent are in no queue of theirs, so the board and the
-/// sidebar never count them and never say that one of them failed (issue 118).
+/// Only what the person and their teammates wrote is counted: words of an agent are in no queue of theirs, so the board
+/// and the sidebar never count them and never say that one of them failed. The sign tells the page all the same that
+/// the queue changed, because otherwise nothing of such a row would reach it (issue 118).
 pub(super) fn show_queue(session: &mut Session, queue: &[Followup]) {
+    session.queue_sign = sign(queue);
     let queue: Vec<&Followup> = queue.iter().filter(|q| q.by.is_none()).collect();
     session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
     session.failed = queue.last().and_then(|q| q.failed.clone());
     let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
     session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
+}
+
+/// Every row with what a person can see of its state. The words themselves are in the detail, which the page reads again
+/// once this is another one.
+fn sign(queue: &[Followup]) -> u64 {
+    let mut sign = std::hash::DefaultHasher::new();
+    for q in queue {
+        let now = q.given.map(|given| given == messaging::Given::Now);
+        (q.id, q.failed.as_deref(), q.sending, now, q.text.len()).hash(&mut sign);
+    }
+    sign.finish()
 }
 
 /// Its session is named as the graph here knows it, and so `App::answer_approval` finds the device.

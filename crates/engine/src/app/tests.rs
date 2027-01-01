@@ -426,3 +426,31 @@ fn what_an_agent_wrote_is_in_no_queue_of_the_person() {
     let failed = Followup { failed: Some("The session is closed.".into()), ..told(3, "and the docs") };
     assert_eq!(shown(&[mine, failed]), (1, Some("and test it".into()), None), "nothing of theirs failed");
 }
+
+/// Issue 118: the page reads its detail again only when the session changed, and no count says that a row of an agent
+/// came, failed or went. A sign that no card shows says it instead.
+#[test]
+fn a_row_that_an_agent_wrote_still_tells_the_page_that_the_queue_changed() {
+    use crate::graph::Session;
+    let told = |id: i64, failed: Option<&str>| Followup {
+        id,
+        text: format!("text {id}"),
+        from: Some("Fix the cart (session)".into()),
+        by: Some("Fix the cart (session:c-1) in shop".into()),
+        failed: failed.map(String::from),
+        ..Followup::default()
+    };
+    let shown = |queue: &[Followup]| {
+        let mut session = Session::default();
+        show_queue(&mut session, queue);
+        session
+    };
+    let waits = shown(&[told(7, None)]);
+    let none = shown(&[]);
+    assert_eq!((waits.queued, none.queued), (0, 0), "no card counts them");
+    assert_ne!(waits, none, "one came");
+    assert_ne!(waits, shown(&[told(7, Some("The session is closed."))]), "it failed");
+    assert_ne!(waits, shown(&[Followup { sending: true, ..told(7, None) }]), "somebody is handing it over");
+    assert_ne!(waits, shown(&[told(7, None), told(8, None)]), "another one came");
+    assert_eq!(waits, shown(&[told(7, None)]), "and nothing else moves the page");
+}
