@@ -25,14 +25,17 @@ gpui_kit::assets::icon_assets!(
         ArchiveRestore,
         ArrowLeftRight,
         ArrowUpRight,
+        AtSign,
         BookOpen,
         Bot,
         Brain,
         ChartColumn,
         ChevronsDownUp,
+        ChevronsUpDown,
         CircleArrowDown,
         CircleDashed,
         CircleDot,
+        Code,
         Columns2,
         Cpu,
         ClipboardPaste,
@@ -47,10 +50,12 @@ gpui_kit::assets::icon_assets!(
         FileCode,
         FileMusic,
         FilePlay,
+        FilePlus,
         FileText,
         FolderDown,
         FolderGit2,
         FolderInput,
+        FolderPlus,
         FolderX,
         Gauge,
         Layers,
@@ -78,6 +83,7 @@ gpui_kit::assets::icon_assets!(
         Monitor,
         Paperclip,
         Pause,
+        PenLine,
         Pencil,
         Pin,
         PinOff,
@@ -248,8 +254,16 @@ mod tests {
     fn every_icon_that_the_window_names_is_in_the_program() {
         let mut all = String::new();
         sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        // A file names the set under another word: `use gpui_kit::assets::IconName as Lucide;`.
+        let mut words = vec!["IconName::".to_string()];
+        for after in all.split("IconName as ").skip(1) {
+            let word: String = after.chars().take_while(char::is_ascii_alphanumeric).collect();
+            if !word.is_empty() {
+                words.push(format!("{word}::"));
+            }
+        }
         let mut missing = Vec::new();
-        for after in all.split("IconName::").skip(1) {
+        for after in words.iter().flat_map(|word| all.split(word.as_str()).skip(1)) {
             let name: String = after.chars().take_while(char::is_ascii_alphanumeric).collect();
             if name.is_empty() {
                 continue; // The line above.
