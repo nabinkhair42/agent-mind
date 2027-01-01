@@ -29,7 +29,7 @@ const githubMark = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.5
       <div class="wrap">
         <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
         <nav aria-label="Main">
-          {[['/privacy', 'Privacy'], ['/changelog', 'Changelog']].map(([href, name]) => <a href={href}><span class="wipe" data-text={name}>{name}</span></a>)}
+          {[['/about', 'About'], ['/changelog', 'Changelog'], ['/privacy', 'Privacy']].map(([href, name]) => <a href={href}><span class="wipe" data-text={name}>{name}</span></a>)}
         </nav>
         <a class="button secondary sm star" href={github}><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d={githubMark}></path></svg>Star<span class="sr"> AgentMind on GitHub</span>{starCount !== undefined && <span class="count"><span class="sr">, it has </span>{short(starCount)}<span class="sr"> {starCount === 1 ? 'star' : 'stars'}</span></span>}</a>
       </div>
@@ -39,7 +39,7 @@ const githubMark = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.5
       <div class="wrap">
         <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
         <nav aria-label="Footer">
-          {[['/#more', 'Features'], ['/#faq', 'FAQ'], ['/changelog', 'Changelog'], ['/privacy', 'Privacy'], [`${github}/blob/main/LICENSE`, 'MIT license'], [github, 'GitHub']].map(([href, name]) => <a href={href} data-dialog={name === 'MIT license' ? 'license' : undefined}><span class="wipe" data-text={name}>{name}</span></a>)}
+          {[['/#more', 'Features'], ['/#faq', 'FAQ'], ['/about', 'About'], ['/changelog', 'Changelog'], ['/privacy', 'Privacy'], [`${github}/blob/main/LICENSE`, 'MIT license'], [github, 'GitHub']].map(([href, name]) => <a href={href} data-dialog={name === 'MIT license' ? 'license' : undefined}><span class="wipe" data-text={name}>{name}</span></a>)}
         </nav>
       </div>
     </footer>

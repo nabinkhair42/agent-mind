@@ -1,0 +1,34 @@
+---
+import Page from '../layouts/Page.astro';
+import { github } from '../layouts/links.js';
+// Only what docs/vision.md, docs/product.md and docs/continue.md say; the owner gave no quote of their own for this page.
+---
+<Page title="About – AgentMind" description="Why AgentMind exists, what it will not be, and how it is made.">
+  <h1>About</h1>
+  <p>AgentMind began on 23 December 2026, before any code existed, with one idea: the coding agents you lead should work as a team. The first public version came out a week later.</p>
+
+  <div class="typeset typeset-am">
+    <h2>Why it exists</h2>
+    <p>People no longer work with one agent. They lead several at once, on several computers, in several accounts, with agents of several makers. Each agent knows only its own session. So the person carries what one agent knows to the next by hand, explains everything twice, and loses details on the way.</p>
+    <p>In a team it gets worse. You lose track of which agent waits for you. Teammates cannot see each other’s sessions, so two agents solve the same problem, and what a session learned is gone when it ends.</p>
+
+    <h2>The idea</h2>
+    <p>Think of colleagues in a company. A junior who does not know something asks the senior who does.</p>
+    <p>AgentMind does that for agents. The session that builds the website asks the one that wrote the API how sign-in works, and gets the answer from the agent that built it, also when that one runs on another computer. One session can give another a task and hear when it is done. What the sessions said, changed and committed goes into a knowledge graph on your computer, which agents can ask when the session that knew has no credit left.</p>
+
+    <h2>What it will not be</h2>
+    <ul>
+      <li><strong>Another agent.</strong> It runs no model of its own. It organizes the sessions of the agents you already use, under your own logins.</li>
+      <li><strong>A way around an agent’s maker.</strong> It keeps no logins and uses only the ways in that each agent supports.</li>
+      <li><strong>A permission system.</strong> A team trusts its members, and everyone in it sees everything.</li>
+      <li><strong>A business.</strong> It is free and open source under the MIT license, and no server of ours holds your sessions.</li>
+    </ul>
+
+    <h2>How it is made</h2>
+    <p>AgentMind is a native app written in Rust, so it stays fast with many live sessions and long diffs. It is calm on purpose: almost black and white, with blue as the only accent, in light and dark.</p>
+    <p>It is built with itself. One session, the control room, plans the work, gives each part to a session of its own, checks what comes back and joins it into the project.</p>
+
+    <h2>Follow along</h2>
+    <p>Each version is in the <a href="/changelog">changelog</a>, and all of the code is on <a href={github}>GitHub</a>.</p>
+  </div>
+</Page>
