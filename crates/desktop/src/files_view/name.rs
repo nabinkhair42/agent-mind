@@ -93,16 +93,10 @@ impl FilesView {
     }
 
     pub(super) fn leave_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.list.0.read(cx).delegate().naming.as_ref().is_none_or(|naming| naming.saving) {
+        let left = self.list.0.update(cx, |list, cx| Rows::leave(list, window, cx));
+        if !left {
             return cx.propagate();
         }
-        self.list.0.update(cx, |list, cx| {
-            let rows = list.delegate_mut();
-            rows.name(None);
-            rows.fill(cx).detach();
-            cx.notify();
-        });
-        self.list.0.update(cx, |list, cx| list.focus(window, cx));
         cx.notify();
     }
 
@@ -242,6 +236,21 @@ impl Rows {
         self.naming = naming;
     }
 
+    /// The field goes and the list takes the keys again. False while nothing is written there, or while the name is
+    /// going to the disk. It takes the list itself, because Escape is heard inside the list's own update, and reading
+    /// the list from the view there would end the program.
+    pub(super) fn leave(list: &mut ListState<Self>, window: &mut Window, cx: &mut Context<ListState<Self>>) -> bool {
+        if list.delegate().naming.as_ref().is_none_or(|naming| naming.saving) {
+            return false;
+        }
+        let rows = list.delegate_mut();
+        rows.name(None);
+        rows.fill(cx).detach();
+        list.focus(window, cx);
+        cx.notify();
+        true
+    }
+
     /// Why this name cannot be taken, by what the tree knows. The engine refuses the rest with its own reason.
     pub(super) fn why_not(&self, name: &str) -> Option<SharedString> {
         why_not(&self.tree, &self.naming.as_ref()?.what, name)
@@ -295,8 +304,9 @@ impl Rows {
             .px(theme::CLOSE)
             .key_context("Editing")
             .on_action(cx.listener(|list, _: &StopEditing, window, cx| {
-                let Some(view) = list.delegate().view.clone() else { return };
-                let _ = view.update(cx, |this, cx| this.leave_name(window, cx));
+                if !Rows::leave(list, window, cx) {
+                    cx.propagate();
+                }
             }))
             .child(row)
             .children(why);
@@ -307,7 +317,12 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::Shared;
+    use crate::ui::links::Rich;
+    use crate::ui::transcript::Transcript;
+    // The kit has a `test` of its own.
     use core::prelude::v1::test;
+    use gpui_kit::{KeyBinding, ListAlignment, TestAppContext, VisualTestContext, px};
 
     fn tree() -> Tree {
         let paths = ["src/cart.rs", "README.md"].map(String::from).to_vec();
@@ -332,6 +347,47 @@ mod tests {
         let root = What::New { within: String::new(), folder: true };
         assert_eq!(says(&root, "README.md").as_deref(), Some("There is already something with that name."));
         assert_eq!(says(&root, "docs"), None);
+    }
+
+    /// The field hears Escape inside the list's own update, where reading the list from the view ended the program.
+    #[gpui_kit::test]
+    fn escape_leaves_the_field_and_writes_nothing(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-escape-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "made up\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+            cx.bind_keys([KeyBinding::new("escape", StopEditing, Some("Editing"))]);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.width = px(900.); // It is measured with the next frame, which never comes in a test.
+            view.show(Some(super::super::Root::Here(folder.clone())), "made-up-session", window, cx);
+            view.refresh(window, cx);
+        });
+        cx.run_until_parked();
+        let named = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| view.list.0.read(cx).delegate().naming.is_some())
+        };
+        view.update_in(cx, |view, window, cx| {
+            // The made-up session is in no record, so nothing says that this device cannot write.
+            view.cannot_write = None;
+            view.begin(What::Rename { path: "notes.txt".into() }, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(named(cx), "the name stands in the row of the tree");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!named(cx), "Escape leaves the field");
+        assert!(folder.join("notes.txt").is_file(), "and nothing was written");
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }
 
     #[test]
