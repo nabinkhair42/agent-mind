@@ -8,6 +8,8 @@ Changed on 29 December 2026: a Claude Code session goes on with another account 
 
 Changed on 30 December 2026: an account has the name and the address of its login, also the one that was there before. The person gives it no name any more, because the owner wants the same name everywhere. A name from version 0.8.7 stays in the files and is never shown.
 
+Changed on 2 January 2027: New task proposes the account with the most left when the one chosen last has less than a tenth left, and says so below the box (issue 134). This is no switch by itself: nothing starts before Enter, a click takes the other one, and a running session keeps its account.
+
 ## How it behaves
 
 - **AgentMind knows an id, the agent and the folder,** in `accounts.json` of its data folder. Never a login, a token or a password. It never opens a login file. The provider's own program signs in, in a terminal in Settings.
