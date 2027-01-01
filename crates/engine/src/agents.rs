@@ -430,8 +430,7 @@ fn followup(q: messaging::Queued, names: &HashMap<i64, (String, String)>) -> Opt
     let failed = q.status.strip_prefix("failed").map(|why| secrets::clean(why.trim_start_matches(':').trim()));
     let (from, words) = q.from().map_or((None, q.text.as_str()), |(name, words)| (Some(sender(name)), words));
     // Only a session has an id or is named as one: a teammate's message stays the person's (ADR 0036, issue 118).
-    let by =
-        q.from().map(|(name, _)| name).filter(|name| teller(name).is_some()).map(|name| secrets::clean(name).into());
+    let by = q.from().map(|(name, _)| name).filter(|name| teller(name).is_some()).map(secrets::clean);
     // The lines of its pictures stay for the person who edits it, and the window shows none of them.
     let text = pictures::cleaned(words);
     let (unsure, hidden) = (failed.as_deref().is_some_and(messaging::unsure), pictures::hides(words));

@@ -73,7 +73,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 ### Agents and other sessions
 
 - [Ask a session](adr/0012-ask-a-session.md): it answers itself when it is open, or a copy of it does, or the graph.
-- [Two sessions talk](adr/0036-two-sessions-talk.md): both can ask back and answer, also late and between devices. The tab Talks shows it on both sides.
+- [Two sessions talk](adr/0036-two-sessions-talk.md): both can ask back and answer, also late and between devices. The tab Talks shows it on both sides. What one of them writes is one quiet line in the conversation from the first moment, never a row on the person's tray, and it counts in no queue of theirs and stops nothing of it (issue 118). *The line that says why one really waits, its menu and the count in the session panel are not there yet.*
 - Side chat: a person asks a session on the side, also with `/btw`, and a copy answers. It takes pictures and text files. *Tried with stand-ins only.*
 - Read a session for free, and find one by what a person calls it.
 - Give a session work with `agentmind tell`, and hear by itself, once each, that it needs its person and its whole end. It goes into the running turn where the agent can take it. When the account is known to be at its limit it sends nothing, and says until when. A session without checks hears the answers to what it began, and takes no work of another agent ([decision 0050](adr/0050-a-session-without-checks-hears-what-it-began.md)), unless the person named it with @ in a message to that agent ([decision 0052](adr/0052-a-session-named-with-at.md); not yet for a session on another device, the first message of New task or a wish). *Not tried with a real limit.*

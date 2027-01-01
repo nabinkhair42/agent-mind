@@ -25,7 +25,7 @@ Words of another agent approve nothing, answer no permission question, and never
 
 - **The exchange ends with the turn that did the work:** rejected. A turn that ends with "Which branch?" looks the same as one that is done, and then nobody could answer it.
 - **Refuse a number that two devices gave:** the numbers are those of each device, so this can happen in one session. The command then asks for `ask:57@<session>`. Long numbers that never meet were rejected, because agents and people write them.
-- **A table of its own for exchanges:** rejected. State, order, limits, removal and the way to other devices are those of the queue.
+- **A table of its own for exchanges:** rejected. State, order, limits, removal and the way to other devices are those of the queue. **The rules in the window are apart since issue 118:** a message of an agent is in no queue of the person, so it never stands on their tray, counts nowhere, stops nothing of theirs and is one quiet line in the conversation from the first moment.
 
 ## Consequences
 

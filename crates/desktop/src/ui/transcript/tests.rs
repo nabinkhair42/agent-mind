@@ -987,9 +987,9 @@ fn words_of_another_agent_are_a_quiet_line_before_the_record_has_them(cx: &mut T
         cx.update(|window, cx| {
             window.render_frame(cx);
             let said = window.find_all("said");
-            let labels = said.iter().filter_map(|said| said.label().map(|label| label.to_string()));
+            let mut labels = said.iter().filter_map(|said| said.label().map(|label| label.to_string()));
             // The last one: the messages of the record stand above it.
-            labels.last().unwrap_or_default()
+            labels.next_back().unwrap_or_default()
         })
     };
     view.update(cx, |view, cx| view.follow(vec![sent(Some("Fix the cart (session:c-1) in shop"))], (None, None), cx));
