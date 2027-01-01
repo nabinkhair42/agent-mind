@@ -197,7 +197,8 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
     }
     // Cline runs none of our commands and takes no messages.
     if session.agent.is_some_and(|agent| agent != Agent::Cline) {
-        rows.push(match item(What::Lead, None, None) {
+        let why = (session.in_vscode && session.lead.is_none()).then_some("VS Code does not say which session calls");
+        rows.push(match item(What::Lead, None, why) {
             Row::Item(item) if session.lead.is_some() => Row::Item(Item { name: words::LEADS_NO_MORE.into(), ..item }),
             row => row,
         });

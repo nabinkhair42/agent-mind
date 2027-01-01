@@ -19,9 +19,6 @@ use std::sync::Arc;
 const ADD: &str = "Add account";
 const ABOUT: &str = "It starts without your settings, skills and MCP servers.";
 
-/// Behind it for Copilot, whose sessions in the editor have the login of that.
-const IN_VSCODE: &str = "VS Code keeps a login of its own.";
-
 /// None is the usual account, as in `Login`.
 type Id = Option<String>;
 
@@ -110,7 +107,7 @@ impl Accounts {
         let (accounts, view) = (this.read(cx), this.clone());
         let agent = accounts.agent;
         let (name, one) = (words::agent(Some(agent)).unwrap_or_default(), words::one_account(agent));
-        let more = if agent == Agent::Copilot { format!("{ABOUT} {IN_VSCODE}") } else { ABOUT.into() };
+        let more = if agent == Agent::Copilot { format!("{ABOUT} {}", words::IN_VSCODE) } else { ABOUT.into() };
         let tip = one.clone().unwrap_or_else(|| format!("{ADD}. {more}"));
         let button = parts::untold(("add-account", agent as u64), IconName::Plus, format!("{ADD} for {name}. {tip}"))
             .size(theme::SMALL_BUTTON)

@@ -144,6 +144,13 @@ impl App {
                     session.copies = messaging::copies(&store, &homes, agent, &bare, open.is_some()).map_err(text)?;
                 }
             }
+            if session.agent == Some(Agent::Copilot) {
+                session.in_vscode = match open {
+                    Some(open) => !open.ours,
+                    None if session.computer.is_none() => !messaging::says_who(&store, &bare).map_err(text)?,
+                    None => false,
+                };
+            }
             let queue = queues.remove(&session.id).unwrap_or_default();
             let about = About {
                 open,

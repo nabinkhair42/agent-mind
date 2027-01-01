@@ -139,11 +139,11 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ¹⁸ Only Claude Code and Codex tell it.
 - ¹⁹ In sessions that AgentMind runs, through our MCP server. OpenCode, Copilot in VS Code and every session in a window of its own need the server set up by the person, or the text behind a `#`.
 - ²⁰ Such a copy must use no tool and leave nothing behind, and no public way offers that. For another session the knowledge graph answers instead. Side chat suggests a follow-up only where one can go.
-- ²¹ VS Code tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
+- ²¹ The control room is dimmed for VS Code. It tells neither a command nor our MCP server which session calls. The same holds for Copilot, Antigravity, Kiro and Grok Build in a window of their own. A session without a key of AgentMind is asked for [in the window](../between-sessions.md#which-session-calls) before it leads.
 - ²² In the tab only. Nobody hears when one ends, so the card says nothing.
 - ²³ Auto becomes Interactive. Copilot in a terminal would allow everything in Autopilot.
 - ²⁴ Only Claude's app has cards of its own. For the others the card is the question of `agentmind start` or `start_session`, for ten minutes. A session in a window of its own needs our MCP server, or a command that says which session calls.
-- ²⁵ Its agent host says the GitHub user name in an answer that can also hold the password of a proxy. AgentMind [does not ask it yet](copilot.md#in-vs-code).
+- ²⁵ VS Code has its own login. Its agent host says the GitHub user name in an answer that can also hold the password of a proxy. AgentMind [does not ask it yet](copilot.md#in-vs-code).
 - ²⁶ No mark of it is known. The page of each provider says how far anybody looked. One that began through AgentMind stands there with every provider.
 - ²⁷ Its transcript does not say it the same way, so its turn decides, and where it writes no end the time without a sign: then the task "seems done". Claude Code's sub-agents in the background are not counted either.
 - ²⁸ The program of a Claude Code session starts when the person begins to write ([agents.md](../agents.md#ready-before-enter)). Codex is there in half a second, and while its program waits no other one may open the session. OpenCode's server and VS Code's host belong to the person, and a service that AgentMind starts stays. `session/load` of the protocol tells the whole conversation again, some agents ask for a login at the start, and little was tried with real ones.

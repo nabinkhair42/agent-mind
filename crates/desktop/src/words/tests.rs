@@ -410,6 +410,7 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
 fn a_stop_that_changed_nothing_says_what_else_can_be_done() {
     let session = |still: &str| Session {
         agent: Some(Agent::Copilot),
+        in_vscode: true,
         still: Some(still.into()),
         ..crate::kept::tests::session("a", 0, State::Working)
     };
@@ -592,7 +593,15 @@ fn a_session_says_whose_account_it_has_or_why_nobody_can_tell() {
     for (usual, several) in [(None, false), (Some(&ana), true)] {
         assert_eq!(account(&there, usual, several).0, "Account known only on Studio");
     }
-    assert_eq!(account(&claude, Some(&of(Whose::NotAsked)), false).0, "Account not looked up yet");
+    let unknown = of(Whose::NotAsked);
+    assert_eq!(account(&claude, Some(&unknown), false).1.as_deref(), Some("See Providers in Settings."));
+    assert!(account(&there, Some(&unknown), false).1.unwrap().contains("on that device"));
+    let editor = Session { agent: Some(Agent::Copilot), in_vscode: true, ..own };
+    assert_eq!(account(&editor, Some(&ana), true), (IN_VSCODE.into(), None));
+    let terminal = Session { in_vscode: false, ..editor.clone() };
+    assert_eq!(account(&terminal, Some(&ana), true).0, "Ana Lee");
+    assert_eq!(place(&editor), "VS Code");
+    assert_eq!(place(&terminal), "GitHub Copilot");
     assert_eq!(account(&kiro, Some(&of(Whose::Unsaid)), false), (UNSAID.into(), one_account(Agent::Kiro)));
 }
 

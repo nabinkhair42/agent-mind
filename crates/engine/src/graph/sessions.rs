@@ -116,6 +116,8 @@ pub struct Session {
     pub goes_on: bool,
     /// The same, but only VS Code can do it, and it is closed. A follow-up waits until it is open.
     pub needs_app: bool,
+    /// Copilot in VS Code has its own login and cannot say which session gave an order.
+    pub in_vscode: bool,
     /// A new session can begin as a copy of it, on its device.
     pub copies: bool,
     /// The agents that can go on with its work on its other device, while that is online. Empty for one of this device.

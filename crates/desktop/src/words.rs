@@ -85,9 +85,14 @@ pub fn no_instructions(agent: Agent) -> String {
     format!("Your personal instructions from ~/.{} do not go along.", agent.name())
 }
 
+pub const IN_VSCODE: &str = "VS Code keeps a login of its own.";
+
 /// Whose account a session has, or why nobody can say, and what else there is to know. `usual` is the login that its agent
 /// has anyway. `several`: the agent has more of them. Both are of the device with the session.
 pub fn account(session: &Session, usual: Option<&Login>, several: bool) -> (String, Option<String>) {
+    if session.in_vscode {
+        return (IN_VSCODE.into(), None);
+    }
     let login = match &session.account {
         None if session.computer.is_some() && (several || usual.is_none()) => {
             return (format!("Account known only on {}", computer(session).unwrap_or_default()), None);
@@ -97,7 +102,8 @@ pub fn account(session: &Session, usual: Option<&Login>, several: bool) -> (Stri
     };
     match login {
         Some(login) if login.whose == Whose::NotAsked => {
-            ("Account not looked up yet".into(), Some("Providers in Settings shows it on that device.".into()))
+            let where_to = if session.computer.is_some() { " on that device" } else { "" };
+            ("Account not looked up yet".into(), Some(format!("See Providers in Settings{where_to}.")))
         }
         login => (login.map_or(UNSAID.into(), whose), session.agent.and_then(one_account)),
     }
@@ -346,7 +352,7 @@ fn program(session: &Session) -> &'static str {
 
 /// Where one finds an open session of it.
 fn place(session: &Session) -> &'static str {
-    if session.agent == Some(Agent::Copilot) { "VS Code" } else { program(session) }
+    if session.in_vscode { "VS Code" } else { program(session) }
 }
 
 /// " on Ben's Mac". Empty for this computer.

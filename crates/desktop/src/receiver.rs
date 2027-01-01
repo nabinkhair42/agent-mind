@@ -77,7 +77,14 @@ pub fn begun(session: &Session, another: &Another, login: Option<Login>) -> Sess
         _ => (None, None),
     };
     let account = if there { session.account.clone().or(login) } else { login };
-    Session { agent: Some(another.agent), account, model, effort, ..session.clone() }
+    Session {
+        agent: Some(another.agent),
+        account,
+        model,
+        effort,
+        in_vscode: there && session.in_vscode,
+        ..session.clone()
+    }
 }
 
 /// Such a page while the other one starts. It takes what the person writes next, which waits for the turn that begins, and nothing

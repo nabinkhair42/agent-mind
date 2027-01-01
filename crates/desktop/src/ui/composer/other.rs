@@ -58,7 +58,11 @@ impl Composer {
     pub(super) fn ask_whose(&self, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().filter(|session| session.computer.is_none()) else { return };
         let own = || Some((session.agent?, session.account.as_ref().and_then(|login| login.id.clone())));
-        let next = self.other().map(|other| (other.agent, other.account)).or_else(own);
+        let other = self.other();
+        if session.in_vscode && other.is_none() {
+            return;
+        }
+        let next = other.map(|other| (other.agent, other.account)).or_else(own);
         let new = self.shared.other_accounts(session).into_iter().map(|other| other.login);
         let new =
             new.filter(|login| login.whose == Whose::NotAsked).filter_map(|login| Some((session.agent?, login.id)));
@@ -390,6 +394,7 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     });
     let login = match &other {
         Some(other) => whose(other.agent, other.account.as_deref()),
+        None if session.in_vscode => Some(words::IN_VSCODE.into()),
         // Of an account that was removed nobody knows whose it was.
         None => session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
     };

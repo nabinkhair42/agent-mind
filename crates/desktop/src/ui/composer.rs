@@ -308,7 +308,11 @@ impl Composer {
 
     /// Which other account has something left can have changed since somebody asked.
     fn ask_accounts(&self, cx: &mut Context<Self>) {
-        if self.session.as_ref().is_none_or(|session| self.shared.other_accounts(session).is_empty()) {
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|session| session.in_vscode || self.shared.other_accounts(session).is_empty())
+        {
             return;
         }
         let backend = self.shared.backend.clone();
