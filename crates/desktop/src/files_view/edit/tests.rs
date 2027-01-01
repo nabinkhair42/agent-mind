@@ -311,3 +311,16 @@ fn save_writes_the_text_before_leaving(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(root.join("shop/notes.txt")).unwrap(), "mine\n");
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[gpui_kit::test]
+fn what_was_typed_follows_a_rename_of_the_file_or_of_a_folder_above_it(cx: &mut TestAppContext) {
+    let root = folder("renamed");
+    let (editing, cx) = opened(&root, cx);
+    let shop = Root::Here(root.join("shop"));
+    cx.update(|_, cx| renamed(&shop, "note", "x", cx));
+    assert_eq!(editing.read_with(cx, |editing, _| editing.path.clone()), "notes.txt", "only a whole name");
+    cx.update(|_, cx| renamed(&shop, "notes.txt", "docs/notes.txt", cx));
+    cx.update(|_, cx| renamed(&shop, "docs", "papers", cx));
+    assert!(cx.update(|_, cx| find(&shop, "papers/notes.txt", cx)).is_some_and(|found| found == editing));
+    let _ = std::fs::remove_dir_all(root);
+}
