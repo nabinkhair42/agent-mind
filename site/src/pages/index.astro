@@ -2,25 +2,24 @@
 import Page from '../layouts/Page.astro';
 import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
-// Each point of a story has one picture of the app, cut at an edge of the window where its part is (width and height at 1x).
+// Each point of a story has one scene: real screenshots of the app laid out as windows, 760 by 600 at 1x, with nothing drawn on them.
 const talk = [
-  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question, and why it asks the session that fixed the cart.', 704, 700],
-  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', 'Update payments in AgentMind: the message from Fix cart rounding, and what it did with it.', 704, 520],
-  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: its question and the answer of Fix cart rounding.', 483, 900],
+  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question, and why it asks the session that fixed the cart.', 760, 600],
+  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', 'Update payments in AgentMind: the message from Fix cart rounding, and what it did with it.', 760, 600],
+  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: its question and the answer of Fix cart rounding.', 760, 600],
 ];
 const lead = [
-  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: it splits the work between Claude Code and Codex.', 864, 750],
-  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, and what it checked.', 864, 600],
-  ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done.', 323, 900],
+  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: it splits the work between Claude Code and Codex.', 760, 600],
+  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, and what it checked.', 760, 600],
+  ['Its tasks show each part', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done.', 760, 600],
 ];
 // The cards of what else it does, each with a real picture of the app: a color of the app, its piece of a picture
 // (width and height at 1x), and what it does in one sentence. More come as the control room makes their pictures.
 const slides = [
   ['blue', 'waits', 680, 500, 'Know which agent waits for you', 'Needs you comes first on the board, for the nine agents on every connected computer.', 'The column Needs you on the board: one session asks a question, one wants to run npm test.'],
   ['orange', 'devices', 680, 500, 'All your computers, one window', 'See, answer and start sessions on your other computer, on the same board as this one.', 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
-  ['teal', 'answer', 780, 430, 'Say yes from any connected computer', 'When an agent needs your permission, answer from the computer you are at.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
-  ['violet', 'did', 680, 430, 'See what the agents did', 'Every step with its time, every file it read or changed, and what it found.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
-  ['pink', 'changes', 580, 480, 'Changes at a glance', 'Each card says how many files changed, and the session shows every change and commit.', 'Cards on the board of AgentMind; Update payments changed one file, one line added and one removed.'],
+  ['teal', 'answer', 760, 559, 'Say yes from any connected computer', 'When an agent needs your permission, answer from the computer you are at.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
+  ['violet', 'did', 680, 500, 'See what the agents did', 'Every step with its time, every file it read or changed, and what it found.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, directly and encrypted.'],
@@ -76,17 +75,17 @@ const description = 'See and lead the coding agents on all your computers. They 
     </div>
     <div class="feature">
       <figure class="scene blue">
-        <div class="rim">
+        <div class="stage">
           {talk.map(([title, text, alt, width, height], index) => (
             <picture class="step" data-n={index + 1} hidden={index > 0}>
-              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/ask-${index + 1}-dark.webp ${width}w, /pictures/ask-${index + 1}-dark-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" />
-              <img src={`/pictures/ask-${index + 1}-light.webp`} srcset={`/pictures/ask-${index + 1}-light.webp ${width}w, /pictures/ask-${index + 1}-light-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
+              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/ask-${index + 1}-dark.webp ${width}w, /pictures/ask-${index + 1}-dark-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 720px, 92vw" />
+              <img src={`/pictures/ask-${index + 1}-light.webp`} srcset={`/pictures/ask-${index + 1}-light.webp ${width}w, /pictures/ask-${index + 1}-light-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 720px, 92vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
             </picture>
           ))}
         </div>
       </figure>
       <ul class="points">
-        {talk.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}>{title}</button></h3><p>{text}</p></li>)}
+        {talk.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}><span class="wipe" data-text={title}>{title}</span></button></h3><p>{text}</p></li>)}
       </ul>
     </div>
   </section>
@@ -125,17 +124,17 @@ const description = 'See and lead the coding agents on all your computers. They 
     </div>
     <div class="feature flip">
       <figure class="scene violet">
-        <div class="rim">
+        <div class="stage">
           {lead.map(([title, text, alt, width, height], index) => (
             <picture class="step" data-n={index + 1} hidden={index > 0}>
-              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/lead-${index + 1}-dark.webp ${width}w, /pictures/lead-${index + 1}-dark-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" />
-              <img src={`/pictures/lead-${index + 1}-light.webp`} srcset={`/pictures/lead-${index + 1}-light.webp ${width}w, /pictures/lead-${index + 1}-light-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 640px, 90vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
+              <source media="(prefers-color-scheme: dark)" srcset={`/pictures/lead-${index + 1}-dark.webp ${width}w, /pictures/lead-${index + 1}-dark-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 720px, 92vw" />
+              <img src={`/pictures/lead-${index + 1}-light.webp`} srcset={`/pictures/lead-${index + 1}-light.webp ${width}w, /pictures/lead-${index + 1}-light-2x.webp ${width * 2}w`} sizes="(min-width: 1168px) 720px, 92vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
             </picture>
           ))}
         </div>
       </figure>
       <ul class="points">
-        {lead.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}>{title}</button></h3><p>{text}</p></li>)}
+        {lead.map(([title, text], index) => <li><h3><button class="pick" type="button" data-n={index + 1} aria-pressed={String(index === 0)}><span class="wipe" data-text={title}>{title}</span></button></h3><p>{text}</p></li>)}
       </ul>
     </div>
   </section>
