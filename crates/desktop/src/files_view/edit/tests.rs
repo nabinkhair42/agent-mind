@@ -4,6 +4,8 @@ use crate::ui::links::Rich;
 use crate::ui::transcript::Transcript;
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -239,4 +241,73 @@ fn the_editor_puts_numbers_and_text_where_the_reading_view_has_them(cx: &mut Tes
     // The window rounds a row to whole pixels. The app's 12.5 make 20 exactly, and the kit's theme in a test 20.8.
     assert!(row.is_some_and(|row| (row - wanted.1).abs() < px(0.5)), "{row:?}");
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
+
+/// With the dialog layer of the kit, which the questions of the app need.
+fn asked_in_a_window<'a>(
+    root: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Editing>, &'a mut VisualTestContext) {
+    let shared = made_up(root, cx);
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let page = cx.new(|_| Page);
+        gpui_kit::component::Root::new(page, window, cx)
+    });
+    let place = (Root::Here(root.join("shop")), "session:a".to_string(), shared.backend.clone());
+    let begun = cx.update(|window, cx| begin(place, "notes.txt".into(), "text".into(), (1, false, false), window, cx));
+    cx.run_until_parked();
+    drop(begun);
+    let editing = cx.update(|_, cx| find(&Root::Here(root.join("shop")), "notes.txt", cx)).unwrap();
+    typed(&editing, "mine\n", cx);
+    (editing, cx)
+}
+
+fn press_button(id: &str, cx: &mut VisualTestContext) {
+    for _ in 0..10 {
+        cx.update(|window, cx| window.press("tab", cx));
+        cx.run_until_parked();
+        let on = cx.update(|window, _| {
+            window
+                .find_all(SharedString::from(id.to_string()))
+                .iter()
+                .any(|found| found.try_focused() == Ok(Some(true)))
+        });
+        if on {
+            cx.update(|window, cx| window.press("enter", cx));
+            return cx.run_until_parked();
+        }
+    }
+    panic!("Tab never comes to {id}");
+}
+
+fn ask_now(done: &std::rc::Rc<std::cell::Cell<bool>>, cx: &mut VisualTestContext) {
+    let done = done.clone();
+    cx.update(|window, cx| ask(unsaved(cx), window, cx, move |_, _| done.set(true)));
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+}
+
+#[gpui_kit::test]
+fn dont_save_lets_the_text_go(cx: &mut TestAppContext) {
+    let root = folder("ask");
+    let (_, cx) = asked_in_a_window(&root, cx);
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    ask_now(&done, cx);
+    press_button("also", cx);
+    assert!(done.get() && cx.update(|_, cx| unsaved(cx).is_empty()));
+    assert_eq!(std::fs::read_to_string(root.join("shop/notes.txt")).unwrap(), "one\ntwo\n");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[gpui_kit::test]
+fn save_writes_the_text_before_leaving(cx: &mut TestAppContext) {
+    let root = folder("ask-save");
+    let (_, cx) = asked_in_a_window(&root, cx);
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    ask_now(&done, cx);
+    press_button("yes", cx);
+    assert!(done.get() && cx.update(|_, cx| unsaved(cx).is_empty()));
+    assert_eq!(std::fs::read_to_string(root.join("shop/notes.txt")).unwrap(), "mine\n");
+    let _ = std::fs::remove_dir_all(root);
 }

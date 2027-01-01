@@ -5,7 +5,7 @@ use super::FilesView;
 use super::read::{Body, Shown};
 use crate::theme;
 use crate::ui::StopEditing;
-use crate::ui::parts::{self, Tone};
+use crate::ui::parts::{self, Tone, asking};
 use agentmind_desktop::app::{App as Backend, Edit, Saved, Stamp};
 use agentmind_desktop::files::Root;
 use gpui_kit::component::button::Button;
@@ -14,6 +14,7 @@ use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, R
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
+use std::rc::Rc;
 use std::sync::Arc;
 
 actions!(files_edit, [EditFile, SaveFile]);
@@ -239,32 +240,43 @@ fn differs(editor: &Entity<EditorState>, base: &str, cx: &App) -> bool {
     text.len() != base.len() || text != base
 }
 
-/// What the person answers about changes that are not saved.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Leave {
-    Save,
-    Lose,
-    Stay,
-}
-
-/// Asks before changes are left: with Escape, when the window closes, and before quitting. Nothing is asked without
-/// them.
-pub fn ask(editing: &[Entity<Editing>], window: &mut Window, cx: &mut App) -> Task<Leave> {
+/// Asks before changes are left: with Escape, when the window closes, and before quitting. `done` runs after they were
+/// saved or the person let them go, and at once without any.
+pub fn ask(
+    editing: Vec<Entity<Editing>>,
+    window: &mut Window,
+    cx: &mut App,
+    done: impl Fn(&mut Window, &mut App) + 'static,
+) {
     if editing.is_empty() {
-        return Task::ready(Leave::Lose);
+        return done(window, cx);
     }
     let names: Vec<String> = editing.iter().map(|one| one.read(cx).path.clone()).collect();
     let title = match &names[..] {
         [one] => format!("Save the changes to {}?", one.rsplit('/').next().unwrap_or(one)),
         _ => format!("Save the changes to {} files?", names.len()),
     };
-    let detail = (names.len() > 1).then(|| names.join("\n"));
-    let answer = window.prompt(PromptLevel::Warning, &title, detail.as_deref(), &["Save", "Don't Save", "Cancel"], cx);
-    cx.spawn(async move |_| match answer.await {
-        Ok(0) => Leave::Save,
-        Ok(1) => Leave::Lose,
-        _ => Leave::Stay,
-    })
+    let about = if names.len() > 1 { names.join(", ") } else { "Else what you typed is lost.".into() };
+    let (done, lost, lose) = (Rc::new(done), editing.clone(), Rc::new(editing));
+    let (after, lost_done) = (done.clone(), done.clone());
+    asking(title, about, "Save")
+        .also("Don't Save", move |window, cx| {
+            lost.iter().for_each(|one| forget(one, cx));
+            lost_done(window, cx);
+        })
+        .open(window, cx, move |window, cx| {
+            let saved = save_all(lose.to_vec(), cx);
+            let after = after.clone();
+            window.spawn(cx, async move |cx| {
+                if !saved.await {
+                    return Err(
+                        "The agent changed a file meanwhile, or it could not be written. Its line says why.".into()
+                    );
+                }
+                let _ = cx.update(|window, cx| window.defer(cx, move |window, cx| after(window, cx)));
+                Ok(())
+            })
+        });
 }
 
 /// Saves them all. True when each was written. One that the agent changed meanwhile stays, with its line.
@@ -283,56 +295,27 @@ pub fn save_all(editing: Vec<Entity<Editing>>, cx: &mut App) -> Task<bool> {
     })
 }
 
-/// Before the window closes. The kit asks this on each try, so the question is answered later and the window closed
+/// Before the window closes. The system asks this on each try, so the question is answered later and the window closed
 /// then.
 pub fn guard_window(window: &mut Window, cx: &mut App) {
     window.on_window_should_close(cx, |window, cx| {
         let unsaved = unsaved(cx);
-        if unsaved.is_empty() {
+        let none = unsaved.is_empty();
+        ask(unsaved, window, cx, move |window, cx| {
             cx.set_global(Edits::default());
-            return true;
-        }
-        let answer = ask(&unsaved, window, cx);
-        window
-            .spawn(cx, async move |cx| {
-                let leave = match answer.await {
-                    Leave::Stay => return,
-                    Leave::Save => cx.update(|_, cx| save_all(unsaved, cx)).ok(),
-                    Leave::Lose => None,
-                };
-                if let Some(saved) = leave
-                    && !saved.await
-                {
-                    return;
-                }
-                let _ = cx.update(|window, cx| {
-                    cx.set_global(Edits::default());
-                    window.remove_window();
-                });
-            })
-            .detach();
-        false
+            if !none {
+                window.remove_window();
+            }
+        });
+        none
     });
 }
 
-/// Before quitting, from the menu or its keys.
+/// Before quitting, from the menu, its keys or the tray.
 pub fn quit(cx: &mut App) {
     let unsaved = unsaved(cx);
     let Some(window) = cx.windows().first().copied().filter(|_| !unsaved.is_empty()) else { return cx.quit() };
-    let _ = window.update(cx, |_, window, cx| {
-        let answer = ask(&unsaved, window, cx);
-        cx.spawn(async move |cx| {
-            let saved = match answer.await {
-                Leave::Stay => return,
-                Leave::Save => cx.update(|cx| save_all(unsaved, cx)),
-                Leave::Lose => Task::ready(true),
-            };
-            if saved.await {
-                cx.update(|cx| cx.quit());
-            }
-        })
-        .detach();
-    });
+    let _ = window.update(cx, |_, window, cx| ask(unsaved, window, cx, |_, cx| cx.quit()));
 }
 
 #[cfg(test)]
@@ -433,20 +416,11 @@ impl FilesView {
     /// Escape. Changes that are not saved are asked about first.
     pub(super) fn stop_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editor(cx).cloned() else { return };
-        let answer = ask(&unsaved(cx).into_iter().filter(|one| *one == editing).collect::<Vec<_>>(), window, cx);
-        self.beginning = cx.spawn_in(window, async move |this, cx| {
-            let leave = match answer.await {
-                Leave::Stay => return,
-                Leave::Save => Some(editing.update(cx, |editing, cx| editing.save(false, cx))),
-                Leave::Lose => None,
-            };
-            if let Some(saved) = leave
-                && !saved.await
-            {
-                return;
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                forget(&editing, cx);
+        let asked = unsaved(cx).into_iter().filter(|one| *one == editing).collect();
+        let view = cx.weak_entity();
+        ask(asked, window, cx, move |window, cx| {
+            forget(&editing, cx);
+            let _ = view.update(cx, |this, cx| {
                 this.follow_edit(cx);
                 // It shows what was written.
                 this.read(window, cx);
