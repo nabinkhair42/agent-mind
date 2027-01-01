@@ -2,6 +2,7 @@
 import '../style.css';
 import { github } from './links.js';
 const { title, description, kind = 'text' } = Astro.props;
+const logo = 'M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z';
 ---
 <!doctype html>
 <html lang="en">
@@ -18,22 +19,31 @@ const { title, description, kind = 'text' } = Astro.props;
   </head>
   <body class={kind}>
     <header class="top">
-      <a href="/" class="logo">
-        <svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"></path></svg>AgentMind
-      </a>
-      <nav aria-label="Main"><a href={github}>GitHub</a></nav>
+      <div class="wrap">
+        <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
+        <nav aria-label="Main">
+          <a href="/#features">Features</a>
+          <a href="/#team">Team</a>
+          <a href="/#start">How it starts</a>
+        </nav>
+        <a class="small" href={github}>GitHub</a>
+      </div>
     </header>
     <main><slot /></main>
     <footer class="bottom">
-      <span>AgentMind is free and open source, under the MIT license.</span>
-      <nav aria-label="Footer">
-        <a href={github}>GitHub</a>
-        <a href="/privacy">Privacy</a>
-      </nav>
+      <div class="wrap">
+        <a href="/" class="logo" aria-label="AgentMind"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg></a>
+        <nav aria-label="Footer">
+          <div><b>Product</b><a href="/#features">Features</a><a href="/#team">Team</a><a href="/#start">How it starts</a></div>
+          <div><b>Project</b><a href={github}>GitHub</a><a href={`${github}/releases`}>Releases</a><a href={`${github}/blob/main/LICENSE`}>License</a></div>
+          <div><b>Legal</b><a href="/privacy">Privacy</a></div>
+        </nav>
+        <p>AgentMind is free and open source, under the MIT license.</p>
+      </div>
     </footer>
     {kind === 'home' && <script>
       import { download } from '../download.js';
-      for (const button of document.querySelectorAll('.get')) download(button, button.parentElement.querySelector('.next'));
+      for (const button of document.querySelectorAll('.get')) download(button, button.closest('.download').querySelector('.next'));
     </script>}
   </body>
 </html>

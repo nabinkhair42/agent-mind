@@ -8,10 +8,13 @@ const mac = `${release}/AgentMind-mac-arm64.dmg`;
 const windows = `${release}/AgentMind-windows-x64-setup.exe`;
 ---
 <div class="download">
-  <a class="button get" href={install} data-mac={mac} data-windows={windows}>
-    {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
-    <span>Download</span>
-  </a>
+  <div class="actions">
+    <a class="button get" href={install} data-mac={mac} data-windows={windows}>
+      {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
+      <span>Download</span>
+    </a>
+    <slot />
+  </div>
   <div class="needs">
     <p data-os="mac">For Macs with an Apple chip. Also for <a href={windows}>Windows</a> and <a href={install}>Linux</a>.</p>
     <p data-os="windows">For Windows 10 or 11, 64 bit. Also for <a href={mac}>Mac</a> and <a href={install}>Linux</a>.</p>

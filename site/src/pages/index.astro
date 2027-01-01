@@ -2,209 +2,274 @@
 import Page from '../layouts/Page.astro';
 import Board from '../layouts/Board.astro';
 import Download from '../layouts/Download.astro';
+import { github } from '../layouts/links.js';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
 const icon = (name) => icons[`../agents/${name}.svg`];
 const agents = Object.entries({
   claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
   antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
 });
+const mark = '<svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>';
 const description = 'See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.';
 ---
 <Page kind="home" title="AgentMind – Every agent. One team." description={description}>
-  <section class="hero">
+  <section class="hero wrap">
     <h1>Every agent.<br />One team.</h1>
-    <div>
-      <p class="lead">{description}</p>
+    <p class="lead">{description}</p>
+    <Download><a class="ghost" href={github}>View on GitHub</a></Download>
+  </section>
+
+  <div class="frame" aria-hidden="true">
+    <i></i><i></i><i></i><i></i>
+    <div class="inner"><Board /></div>
+  </div>
+
+  <ul class="agents wrap" aria-label="Works with">
+    {agents.map(([file, name]) => <li><Fragment set:html={icon(file)} />{name}</li>)}
+  </ul>
+
+  <section class="section wrap" id="features">
+    <div class="head">
+      <h2>Built for many agents at once</h2>
+      <p>AgentMind runs no agent of its own. It brings together the sessions you already have.</p>
+    </div>
+    <div class="bento">
+      <article class="card half">
+        <h3>One board for every session</h3>
+        <p>Needs you, Working, Ready and Finished, from every computer.</p>
+        <div class="art" aria-hidden="true" inert>
+          <div class="mini">
+            <p class="col">Needs you <span>2</span></p>
+            <div class="tray"><p class="meta"><Fragment set:html={icon('claude')} />acme/shop<span>Ana’s Mac</span></p><div class="face"><b>Fix rounding in the cart total</b><span>Do you want me to correct the old orders too?</span></div><p class="dot">Asks a question</p></div>
+            <div class="tray"><p class="meta"><Fragment set:html={icon('codex')} />acme/api<span>Ben’s PC</span></p><div class="face"><b>Update the payment library</b><span>Wants to run cargo update</span></div><p class="dot">Needs your permission</p></div>
+          </div>
+        </div>
+      </article>
+      <article class="card half">
+        <h3>Agents ask each other</h3>
+        <p>The session that did the work answers, also on another computer.</p>
+        <div class="art" aria-hidden="true" inert>
+          <div class="talk">
+            <p class="asked"><Fragment set:html={icon('codex')} />Asked <b>Move the checkout</b> on Studio PC</p>
+            <p class="q">What did we ship today?</p>
+            <p class="a">The new payment form is live on checkout. The old one stays behind a switch until Friday.</p>
+          </div>
+        </div>
+      </article>
+      <article class="card third">
+        <h3>Any agent you use</h3>
+        <p>Claude Code, Codex, Cursor and six more.</p>
+        <div class="art center" aria-hidden="true" inert>
+          <div class="menu">
+            {agents.slice(0, 5).map(([file, name], n) => <p class={n === 0 ? 'on' : undefined}><Fragment set:html={icon(file)} />{name}</p>)}
+          </div>
+          <p class="chip"><Fragment set:html={icon('claude')} />Claude Code<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg></p>
+        </div>
+      </article>
+      <article class="card wide">
+        <h3>Answer from anywhere</h3>
+        <p>Your message waits in the queue and goes when the session is free.</p>
+        <div class="art center" aria-hidden="true" inert>
+          <div class="box">
+            <p class="queued"><span>Correct the old orders too</span><em>Waits until Claude is done</em><b>Send now</b></p>
+            <p class="field">Write a follow-up</p>
+            <p class="tools"><Fragment set:html={icon('claude')} />Claude Code<span class="send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></span></p>
+          </div>
+        </div>
+      </article>
+    </div>
+    <ul class="small-points">
+      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="8" cy="12" r="2"/><path d="M5.5 5.5 7 10.5M10.5 5.5 9 10.5M6 4h4"/></svg><h3>One memory</h3><p>Sessions, commits and files in one graph, for you and your agents.</p></li>
+      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><h3>Secrets filtered</h3><p>Keys it recognizes are removed before text is stored or shared.</p></li>
+      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></svg><h3>Mac, Windows, Linux</h3><p>One app, the same on each of them.</p></li>
+    </ul>
+  </section>
+
+  <section class="section band" id="team">
+    <div class="wrap">
+      <p class="eyebrow">Team</p>
+      <div class="head">
+        <h2>Your computers, one team</h2>
+        <p>Connect your computers and your teammates’. Every session shows on each.</p>
+      </div>
+      <div class="bento">
+        <article class="card third">
+          <h3>Connect with a code</h3>
+          <p>Six digits on one network, or an invite. Always encrypted.</p>
+          <div class="art center" aria-hidden="true" inert>
+            <p class="code"><span>4</span><span>8</span><span>2</span><span>9</span><span>1</span><span>3</span></p>
+          </div>
+        </article>
+        <article class="card third">
+          <h3>Send to any computer</h3>
+          <p>A follow-up runs on the computer of its session.</p>
+          <div class="art" aria-hidden="true" inert>
+            <ul class="devices">
+              <li><b>Ana’s Mac</b><span>This device</span></li>
+              <li><b>Ben’s PC</b><span class="online">Online</span></li>
+              <li><b>Studio PC</b><span class="online">Online</span></li>
+            </ul>
+          </div>
+        </article>
+        <article class="card third">
+          <h3>A control room</h3>
+          <p>One session leads the others and hands out the work.</p>
+          <div class="art" aria-hidden="true" inert>
+            <ul class="tasks">
+              <li><Fragment set:html={mark} />Write the release notes<span>Working</span></li>
+              <li><Fragment set:html={icon('codex')} />Move the checkout<span>Ready</span></li>
+              <li><Fragment set:html={icon('cursor')} />Speed up search<span>Waits</span></li>
+            </ul>
+          </div>
+        </article>
+        <article class="card third">
+          <h3>Private by default</h3>
+          <p>No account, no usage data. Sessions stay on your computers.</p>
+          <div class="art center" aria-hidden="true" inert>
+            <p class="seal"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg></p>
+          </div>
+        </article>
+        <article class="card wide shotcard">
+          <h3>Read every session</h3>
+          <p>Steps, changes and commits, as they happen.</p>
+          <picture class="shot">
+            <source media="(prefers-color-scheme: dark)" srcset="/pictures/session-dark-1440.webp 1440w, /pictures/session-dark-2880.webp 2880w" sizes="(max-width: 760px) 100vw, 640px" />
+            <img src="/pictures/session-light-1440.webp" srcset="/pictures/session-light-1440.webp 1440w, /pictures/session-light-2880.webp 2880w" sizes="(max-width: 760px) 100vw, 640px" width="1440" height="900" loading="lazy" decoding="async" alt="A session in AgentMind: the agent’s answer with two tables, a list and a piece of SQL, and a box to write a follow-up." />
+          </picture>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section wrap steps3" id="start">
+    <p class="eyebrow">How it starts</p>
+    <h2>Three steps to one team</h2>
+    <p class="sub">A few minutes, and every session is in one place.</p>
+    <ol>
+      <li><span>1</span><h3>Download</h3><p>Install AgentMind on your computer.</p></li>
+      <li><span>2</span><h3>Choose your agents</h3><p>Say which agents it may read. Their sessions appear.</p></li>
+      <li><span>3</span><h3>Connect the others</h3><p>Add your other computers with a code.</p></li>
+    </ol>
+  </section>
+
+  <section class="cta">
+    <div class="wrap">
+      <h2>Lead them all from one place</h2>
+      <p class="sub">Free and open source, under the MIT license.</p>
       <Download />
     </div>
-  </section>
-
-  <figure class="board">
-    <Board />
-    <figcaption>
-      <span id="works">Works with</span>
-      <ul class="agents" aria-labelledby="works">
-        {agents.map(([file, name]) => <li><Fragment set:html={icon(file)} />{name}</li>)}
-      </ul>
-    </figcaption>
-  </figure>
-
-  <section class="part">
-    <div class="words">
-      <h2>Answer from anywhere</h2>
-      <p>Reply to any session on any of your computers. It waits its turn.</p>
-    </div>
-    <div class="stage" aria-hidden="true" inert>
-      <div class="chat">
-        <p class="who"><Fragment set:html={icon('claude')} />Fix rounding in the cart total<span>Ana’s Mac</span></p>
-        <p class="said">Prices are now rounded once, on the total. The test with 3 × 0.10 passes.</p>
-        <p class="working"><svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>Working · 40 s</p>
-        <div class="box">
-          <p class="queued"><span>Correct the old orders too</span><em>Waits until Claude is done</em><b>Send now</b></p>
-          <p class="field">Write a follow-up</p>
-          <p class="tools"><Fragment set:html={icon('claude')} />Claude Code<span class="send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></span></p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="part">
-    <div class="words">
-      <h2>Agents ask each other</h2>
-      <p>The agent that did the work answers. You stop carrying context by hand.</p>
-    </div>
-    <div class="stage" aria-hidden="true" inert>
-      <div class="chat">
-        <p class="who"><Fragment set:html={icon('claude')} />Write the release notes<span>Ana’s Mac</span></p>
-        <div class="talk">
-          <p class="asked"><Fragment set:html={icon('codex')} />Asked <b>Move the checkout to the new form</b> on Studio PC</p>
-          <p class="q">What did we ship today?</p>
-          <p class="a">The new payment form is live on checkout. The old one stays behind a switch until Friday, and the card test passes on both.</p>
-        </div>
-        <p class="said">The notes now start with the new payment form, and say that the old one goes away on Friday.</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="part wide">
-    <div class="words">
-      <h2>Read every session</h2>
-      <p>Steps, changes and commits, as they happen.</p>
-    </div>
-    <picture class="shot">
-      <source media="(prefers-color-scheme: dark)" srcset="/pictures/session-dark-1440.webp 1440w, /pictures/session-dark-2880.webp 2880w" sizes="(max-width: 1360px) calc(100vw - 48px), 1312px" />
-      <img src="/pictures/session-light-1440.webp" srcset="/pictures/session-light-1440.webp 1440w, /pictures/session-light-2880.webp 2880w" sizes="(max-width: 1360px) calc(100vw - 48px), 1312px" width="1440" height="900" loading="lazy" decoding="async" alt="A session in AgentMind: the agent’s answer with two tables, a list and a piece of SQL, and a box to write a follow-up." />
-    </picture>
-  </section>
-
-  <section class="part">
-    <div class="words">
-      <h2>Your computers, one team</h2>
-      <p>Connect with a six-digit code or an invite. Always encrypted. No account, no server of ours.</p>
-    </div>
-    <div class="stage" aria-hidden="true" inert>
-      <div class="devices">
-        <p class="code"><span>4</span><span>8</span><span>2</span><span>9</span><span>1</span><span>3</span></p>
-        <p class="hint">Type this code on the other computer.</p>
-        <ul>
-          <li><b>Ana’s Mac</b><span>This device</span></li>
-          <li><b>Ben’s PC</b><span class="online">Online</span></li>
-          <li><b>Studio PC</b><span class="online">Online</span></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="again">
-    <h2>Lead them all from one place.</h2>
-    <p class="facts">Free and open source. No account. Your sessions stay on your computers. <a href="/privacy">Privacy</a></p>
-    <Download />
   </section>
 </Page>
 
 <style>
-  .hero { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 28px clamp(32px, 6vw, 96px); align-items: start; padding: clamp(40px, 6vw, 88px) 0 clamp(16px, 2vw, 32px) }
-  h1 { font-size: clamp(48px, 7.4vw, 104px); line-height: .98; letter-spacing: -.05em }
-  .hero > div { margin-top: clamp(0px, 1.4vw, 20px) }
-  .lead { max-width: 34ch; color: var(--quiet); font-size: clamp(19px, 1.7vw, 23px); line-height: 1.4; text-wrap: pretty }
-  .hero :global(.download) { margin-top: 28px }
+  .hero { display: grid; justify-items: center; padding: 120px 0 56px; text-align: center }
+  h1 { font-size: clamp(42px, 6vw, 64px); line-height: 1.05; letter-spacing: -.045em }
+  .lead { max-width: 34em; margin-top: 20px; color: var(--quiet); font-size: clamp(17px, 1.6vw, 20px); line-height: 1.45; text-wrap: balance }
+  .hero :global(.download) { justify-items: center; margin-top: 32px }
+  .hero :global(.actions) { justify-content: center }
 
-  .board { margin: 0 calc(var(--gutter) * -.5) }
-  figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 20px; margin: 20px calc(var(--gutter) * .5) 0; color: var(--quiet); font-size: 15px }
-  .agents { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0; list-style: none; color: var(--ink) }
-  .agents li { display: inline-flex; align-items: center; gap: 7px }
-  .agents :global(svg) { width: 16px; height: 16px; color: var(--quiet) }
+  /* The app in a frame of frames, with a mark at each corner. */
+  .frame { position: relative; width: min(100% - 24px, 1120px); margin: 0 auto; padding: 24px; border-radius: 4px; background: light-dark(#00000005, #ffffff05); box-shadow: 0 0 0 1px var(--line) }
+  .frame > i { position: absolute; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); background: var(--ground) }
+  .frame > i:nth-child(1) { top: 10px; left: 10px } .frame > i:nth-child(2) { top: 10px; right: 10px }
+  .frame > i:nth-child(3) { bottom: 10px; left: 10px } .frame > i:nth-child(4) { bottom: 10px; right: 10px }
+  .inner { padding: 20px; border-radius: 16px; background: light-dark(#fafafa, #121212); box-shadow: 0 0 0 1px var(--line) }
 
-  .part { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px clamp(32px, 6vw, 96px); align-items: center; padding-top: clamp(72px, 9vw, 128px) }
-  .words { max-width: 30ch }
-  h2 { font-size: clamp(30px, 3.3vw, 44px); line-height: 1.08; letter-spacing: -.035em }
-  .words p { margin-top: 16px; color: var(--quiet); text-wrap: pretty }
-  .wide { grid-template-columns: 1fr }
-  .wide .words { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px clamp(32px, 6vw, 96px); max-width: none; align-items: end }
-  .wide .words p { max-width: 44ch; margin: 0 }
-  .shot img { display: block; width: 100%; height: auto; border-radius: 14px; outline: 1px solid light-dark(oklch(0 0 0 / .1), oklch(1 0 0 / .1)); outline-offset: -1px }
+  .agents { display: grid; grid-template-columns: repeat(5, 1fr); gap: 32px 16px; padding: 64px 0 0; list-style: none; color: var(--quiet); font-size: 17px; font-weight: 500 }
+  .agents li { display: flex; justify-content: center; align-items: center; gap: 8px; white-space: nowrap }
+  .agents :global(svg) { width: 20px; height: 20px }
 
-  /* The pieces of the app beside the words, in its own greys and sizes. */
-  .stage {
-    --canvas: light-dark(#fff, #181818); --tray: light-dark(#f4f4f4, #242424); --raised: light-dark(#fff, #2e2e2e); --composer: light-dark(#f1f1f1, #343434);
-    --text: light-dark(#1c1c1c, #ededed); --soft: light-dark(#626262, #a3a6a8); --blue: light-dark(#1450d8, #629fff); --bubble: light-dark(#e4edfb, #183e76);
-    display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center;
-    color: var(--text); font-size: 14px; line-height: 1.5;
+  .section { padding-top: 128px }
+  .head { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 64px; align-items: end; margin-bottom: 48px }
+  h2 { font-size: clamp(32px, 4vw, 48px); line-height: 1.05; letter-spacing: -.035em }
+  .head p, .sub { max-width: 30em; color: var(--quiet) }
+  .eyebrow { margin-bottom: 16px; color: var(--link); font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .04em }
+
+  .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px }
+  .card { display: flex; flex-direction: column; min-width: 0; padding: 32px 32px 0; overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--ring), 0 1px 2px light-dark(#0000000a, #0000) }
+  .half { grid-column: span 3 } .third { grid-column: span 2 } .wide { grid-column: span 4 }
+  h3 { font-size: 16px; letter-spacing: -.01em }
+  .card > p { margin-top: 8px; color: var(--quiet); text-wrap: pretty }
+  .art {
+    --tray: light-dark(#f4f4f4, #242424); --raised: light-dark(#fff, #2e2e2e); --composer: light-dark(#f1f1f1, #2a2a2a); --soft: light-dark(#626262, #a3a6a8); --bubble: light-dark(#e4edfb, #183e76);
+    display: grid; align-content: end; flex: 1; min-height: 220px; padding: 32px 0; font-size: 13px; line-height: 1.45;
   }
-  .stage > div { width: min(100%, 500px); border-radius: 14px; background: var(--canvas); box-shadow: 0 0 0 1px light-dark(#0000000f, #ffffff14), 0 12px 32px -12px light-dark(#0000001f, #000) }
-  .stage :global(svg) { flex: none; width: 15px; height: 15px }
-  .who { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid light-dark(#ececec, #282828); font-weight: 500 }
-  .who span { margin-left: auto; color: var(--soft); font-weight: 400; font-size: 13px; white-space: nowrap }
+  .art.center { place-content: center }
+  .art :global(svg) { flex: none; width: 14px; height: 14px }
 
-  .ask { padding-bottom: 16px }
-  .ask .who { border: 0; padding-bottom: 8px }
-  .card { margin: 0 12px; padding: 14px; border-radius: 12px; background: var(--tray) }
-  .card p { color: var(--soft); font-size: 13px }
-  code { display: block; margin: 6px 0 14px; padding: 10px 12px; border-radius: 8px; background: var(--raised); font: 13px/1.4 ui-monospace, monospace }
-  .choices { display: flex; flex-wrap: wrap; gap: 8px }
-  .choices span { padding: 6px 12px; border-radius: 8px; background: light-dark(#1c1c1c14, #ededed1f); font-size: 13px; font-weight: 500 }
-  .choices .blue { background: light-dark(#1f5fd0, #2a64c8); color: #fff }
+  .mini { display: grid; gap: 8px; width: min(100%, 340px); margin: 0 auto }
+  .col { font-weight: 500 } .col span { color: var(--soft); font-weight: 400 }
+  .tray { padding: 3px; border-radius: 12px; background: var(--tray) }
+  .meta { display: flex; align-items: center; gap: 6px; padding: 5px 8px 6px; color: var(--soft); font-size: 12px }
+  .meta span { margin-left: auto }
+  .face { display: grid; padding: 9px 10px; border-radius: 9px; background: var(--raised) }
+  .face b { font-weight: 500 } .face span { color: var(--soft) }
+  .dot { padding: 6px 8px 4px; color: var(--link); font-size: 12px }
+  .dot::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: currentColor }
 
-  .chat { padding-bottom: 14px }
-  .said { padding: 16px 16px 0; text-wrap: pretty }
-  .working { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0; color: var(--soft); font-size: 13px }
-  .box { margin: 18px 12px 0; padding: 4px; border-radius: 14px; background: var(--composer) }
-  .queued { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--raised); font-size: 13px }
-  .queued em { margin-left: auto; color: var(--soft); font-style: normal }
-  .queued b { padding: 2px 9px; border-radius: 6px; background: light-dark(#1c1c1c14, #ededed1f); font-weight: 500 }
-  .field { padding: 12px 10px 18px; color: var(--soft) }
-  .tools { display: flex; align-items: center; gap: 7px; padding: 0 6px 6px; color: var(--soft); font-size: 13px }
-  .send { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border-radius: 50%; background: light-dark(#1c1c1c1f, #ededed1f); color: var(--text) }
-
-  .talk { margin: 14px 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--tray); font-size: 13.5px }
-  .asked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; color: var(--soft); font-size: 13px }
-  .asked b { color: var(--text); font-weight: 500 }
+  .talk { width: min(100%, 360px); margin: 0 auto; padding: 14px; border-radius: 12px; background: var(--tray) }
+  .asked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; color: var(--soft); font-size: 12px }
+  .asked b { color: var(--ink); font-weight: 500 }
   .q { width: fit-content; margin: 10px 0 0 auto; padding: 6px 12px; border-radius: 12px; background: var(--bubble) }
   .a { margin-top: 10px; text-wrap: pretty }
 
-  .search { padding: 6px 6px 10px }
-  .query { display: flex; align-items: center; gap: 10px; padding: 12px; font-size: 15px; border-bottom: 1px solid light-dark(#ececec, #282828); margin-bottom: 6px }
-  .group { padding: 10px 12px 4px; color: var(--soft); font-size: 12.5px }
-  .hit { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; color: var(--text) }
-  .hit :global(svg) { color: var(--soft) }
-  .hit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .hit em { color: var(--soft); font-style: normal; font-size: 13px; white-space: nowrap }
-  .hit.on { background: light-dark(#00000012, #ffffff14) }
+  .menu { width: 200px; padding: 4px; border-radius: 10px; background: #2a2a2a; color: #ededed; box-shadow: 0 8px 24px #0000003d }
+  .menu p { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px }
+  .menu .on { background: #ffffff14 }
+  .chip { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 12px auto 0; padding: 5px 10px; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); color: var(--soft) }
 
-  .devices { padding: 24px 16px 12px }
-  .code { display: flex; justify-content: center; gap: 8px }
-  .code span { display: grid; place-items: center; width: 44px; height: 54px; border-radius: 10px; background: var(--tray); font-size: 26px; font-variant-numeric: tabular-nums }
-  .code span:nth-child(3) { margin-right: 10px }
-  .hint { margin: 12px 0 18px; color: var(--soft); font-size: 13px; text-align: center }
-  .devices ul { padding: 0; list-style: none; border-top: 1px solid light-dark(#ececec, #282828) }
-  .devices li { display: flex; justify-content: space-between; padding: 11px 4px }
-  .devices li + li { border-top: 1px solid light-dark(#ececec, #282828) }
+  .box { width: min(100%, 460px); padding: 4px; border-radius: 14px; background: var(--composer) }
+  .queued { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--raised) }
+  .queued em { margin-left: auto; color: var(--soft); font-style: normal }
+  .queued b { padding: 2px 9px; border-radius: 6px; background: light-dark(#1c1c1c14, #ededed1f); font-weight: 500 }
+  .field { padding: 12px 10px 18px; color: var(--soft) }
+  .tools { display: flex; align-items: center; gap: 7px; padding: 0 6px 6px; color: var(--soft) }
+  .send { display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: 50%; background: light-dark(#1c1c1c1f, #ededed1f); color: var(--ink) }
+
+  .small-points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding: 48px 32px 0; list-style: none }
+  .small-points svg { width: 16px; height: 16px; margin-bottom: 12px }
+  .small-points p { margin-top: 4px; color: var(--quiet); font-size: 14px }
+
+  .band { margin-top: 128px; border-top: 1px solid var(--line) }
+  .code { display: flex; gap: 6px }
+  .code span { display: grid; place-items: center; width: 36px; height: 46px; border-radius: 8px; background: var(--tray); font-size: 20px; font-variant-numeric: tabular-nums }
+  .code span:nth-child(3) { margin-right: 8px }
+  .devices, .tasks { padding: 0; list-style: none }
+  .devices li, .tasks li { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line) }
+  .devices li:first-child, .tasks li:first-child { border: 0 }
   .devices b { font-weight: 500 }
-  .devices li span { color: var(--soft); font-size: 13px }
+  .devices span, .tasks span { margin-left: auto; color: var(--soft) }
   .online::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: light-dark(#166b2f, #5bc97b) }
+  .seal { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 18px; background: var(--tray); color: var(--soft) }
+  .seal svg { width: 32px !important; height: 32px !important }
+  .shotcard { padding-bottom: 0 }
+  .shot img { display: block; width: calc(100% + 32px); max-width: none; height: auto; margin-top: 32px; border-radius: 10px 0 0 0; outline: 1px solid var(--ring) }
 
-  .plain { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px clamp(32px, 6vw, 96px); padding-top: clamp(104px, 13vw, 180px) }
-  .plain ul { display: grid; gap: 14px; padding: 0; list-style: none; color: var(--quiet) }
-  .plain b { color: var(--ink); font-weight: 500 }
-  .plain > p { grid-column: 2; font-size: 16px }
-  .plain a { color: var(--link) }
+  .steps3 { display: grid; justify-items: center; text-align: center }
+  .steps3 .sub { margin-top: 12px }
+  .steps3 ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; width: 100%; margin-top: 56px; padding: 0; list-style: none }
+  .steps3 li span { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-bottom: 16px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); background: var(--card); color: var(--quiet); font-size: 12px }
+  .steps3 li p { margin-top: 6px; color: var(--quiet); font-size: 14px }
 
-  .again { padding: clamp(104px, 13vw, 180px) 0 clamp(64px, 8vw, 112px) }
-  .facts { margin-top: 14px; color: var(--quiet) }
-  .facts a { color: var(--link) }
-  .again :global(.download) { margin-top: 28px }
+  .cta { margin-top: 128px; padding: 96px 0; border-top: 1px solid var(--line); text-align: center;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 48px 48px; background-position: center }
+  .cta .wrap { display: grid; justify-items: center; padding: 48px 24px; border-radius: 16px; background: var(--ground); max-width: 640px }
+  .cta .sub { margin-top: 12px }
+  .cta :global(.download) { justify-items: center; margin-top: 28px }
 
   @media (max-width: 900px) {
-    .part, .plain, .wide .words { grid-template-columns: minmax(0, 1fr) }
-    .plain > p { grid-column: auto }
-    .hero { grid-template-columns: minmax(0, 1fr) }
-    .hero > div { margin-top: 0 }
-    .stage { justify-items: start }
+    .half, .third, .wide { grid-column: span 6 }
+    .head { grid-template-columns: 1fr }
+    .agents { grid-template-columns: repeat(3, 1fr) }
   }
   @media (max-width: 600px) {
-    .board { margin: 0 }
-    figcaption { margin: 16px 0 0 }
-    .shot img { aspect-ratio: 4 / 5; object-fit: cover; object-position: 58% 60% }
-    .code span { width: 38px; height: 48px; font-size: 22px }
+    .hero { padding: 72px 0 40px }
+    .frame { padding: 12px } .inner { padding: 8px }
+    .agents { grid-template-columns: repeat(2, 1fr); font-size: 15px }
+    .agents li { justify-content: flex-start }
+    .section { padding-top: 88px }
+    .card { padding: 24px 24px 0 }
+    .small-points, .steps3 ol { grid-template-columns: 1fr; padding-inline: 0 }
+    .cta { padding: 48px 0 }
   }
 </style>

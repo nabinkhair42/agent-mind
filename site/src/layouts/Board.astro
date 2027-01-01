@@ -85,10 +85,9 @@ const finished = [
     --side: light-dark(#f5f6f7, #1f2225); --canvas: light-dark(#fff, #181818); --tray: light-dark(#f4f4f4, #242424);
     --raised: light-dark(#fff, #2e2e2e); --line: light-dark(#ececec, #282828); --ink: light-dark(#1c1c1c, #ededed);
     --quiet: light-dark(#626262, #a3a6a8); --blue: light-dark(#1450d8, #629fff);
-    display: grid; grid-template-columns: 216px 1fr; height: 640px; overflow: hidden; border-radius: 14px;
+    display: grid; grid-template-columns: 184px 1fr; height: 600px; overflow: hidden; border-radius: 10px;
     background: var(--canvas); color: var(--ink); font-size: 13px; line-height: 1.45; text-align: left;
-    border: 1px solid light-dark(#00000021, #ffffff1f); /* A shadow would be cut off by the fade. */
-    -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); /* What is scrolled away fades, as in the app. */
+    box-shadow: 0 0 0 1px light-dark(#0000000f, #ffffff14), 0 2px 8px light-dark(#0000000a, #0000);
   }
   .app :global(svg) { flex: none; width: 14px; height: 14px }
   aside { display: flex; flex-direction: column; gap: 1px; padding: 14px 10px; background: var(--side); border-right: 1px solid var(--line); white-space: nowrap }
@@ -103,7 +102,7 @@ const finished = [
   .page { min-width: 0; padding: 14px 18px 0 }
   .title { margin-bottom: 14px; font-size: 14px; font-weight: 500 }
   .title span, h3 > span { color: var(--quiet); font-weight: 400 }
-  .columns { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px }
+  .columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px }
   section { display: flex; flex-direction: column; min-width: 0 }
   h3 { display: flex; gap: 6px; margin: 0 0 10px 6px; font-size: 14px; font-weight: 500; letter-spacing: 0 }
   .slot { display: grid; grid-template-rows: 1fr }
@@ -120,11 +119,11 @@ const finished = [
   .waits footer { color: var(--blue) }
   .waits footer::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 1px 0; border-radius: 50%; background: currentColor }
   ul { padding: 3px; list-style: none; border-radius: 13px; background: var(--tray) }
-  li { display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 8px; align-items: center; padding: 9px 10px; border-radius: 10px; background: var(--raised) }
+  li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 9px 10px; border-radius: 10px; background: var(--raised) }
   li + li { margin-top: 2px }
   li strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px }
   li > span { color: var(--quiet); font-size: 12px; white-space: nowrap }
-  li > .device { grid-column: 2 }
+  li > .device { grid-column: 2; overflow: hidden }
   li time { padding: 0; color: var(--quiet); font-size: 12px }
   .count { display: inline-grid }
   .count > span { grid-area: 1 / 1 }
@@ -144,7 +143,7 @@ const finished = [
 
   @media (max-width: 1100px) { .app { grid-template-columns: 1fr } aside { display: none } }
   @media (max-width: 700px) {
-    .app { height: 560px; font-size: 12.5px }
+    .app { height: 480px; font-size: 12.5px }
     .columns { grid-template-columns: repeat(4, 256px) }
     .page { padding: 12px 12px 0 }
   }
