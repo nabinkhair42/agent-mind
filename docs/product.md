@@ -65,7 +65,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Send `/commands` and skills, name files with `@` and sessions with `#`, and send pictures and files.
 - Start a task on this or another computer: in a project, in any folder, [without a project](adr/0032-tasks-without-a-project.md), or in [a new worktree](adr/0008-worktrees.md). Bring the work of a worktree back, remove it, restore it.
 - Fork a session, branch from an answer, and [edit something the person wrote](adr/0015-a-copy-goes-on.md). *Not tried on Windows.*
-- [Another provider goes on](adr/0018-another-agent-goes-on.md) with a session. [What gets lost](agents.md#another-agent-or-another-account).
+- [Another provider goes on](adr/0018-another-agent-goes-on.md) with a session. From the choice on, the page [speaks of the one that gets the next message](window/prompt-box.md#model-mode-and-agent), and says before Enter when it cannot start. *Tried in a real window with made-up agents only.* [What gets lost](agents.md#another-agent-or-another-account).
 - [Several accounts](adr/0029-several-accounts.md) of Claude Code, Codex, Copilot in a terminal and Grok Build on this device, each called what [its login](providers/README.md#whose-login-it-is) is called. An added account of Claude Code has the person's own skills, commands, agents, output styles and instructions, but not the plugins of the usual one. [The same session goes on](adr/0040-the-same-session-for-every-provider.md) with another one. *Two real logins were never tried, and neither were Windows and Linux.*
 - *Planned:* send to a Copilot session that is open in a terminal, once Copilot's extensions are no longer experimental.
 

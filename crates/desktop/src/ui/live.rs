@@ -46,7 +46,7 @@ pub struct Picture {
     pub told: bool,
     /// As the bodies of messages are.
     pub words: Vec<SharedString>,
-    since: Option<i64>,
+    pub since: Option<i64>,
     waited: i64,
     /// What names the turn for a stop.
     pub turn: Option<String>,

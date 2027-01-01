@@ -1,11 +1,10 @@
 use super::done::{done, to_session};
 use super::prose::text_of;
 use super::rows::{Row, Told, copied, live};
-use super::{ENDS, ShowBackground, Tail, Transcript, actions};
+use super::{ENDS, ShowBackground, Tail, Transcript, actions, left_at};
 use crate::theme;
 use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret, talks};
-use agentmind_desktop::drafts::{LONGER, Pending};
 use agentmind_desktop::talk;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tooltip::Tooltip;
@@ -104,9 +103,11 @@ pub(super) fn tail(
     let now = this.live.as_ref().filter(|_| this.lives);
     let (count, lives) = (tail.sent.len(), now.is_some());
     let before = if lives { this.taken() } else { count };
-    // From Enter on the turn is seen to begin, unless something keeps the message.
-    let free = |p: &Pending| p.says.is_empty() || p.says == LONGER;
-    let begun = this.pending.iter().map(|p| p.at).min().filter(|_| !lives && this.pending.iter().all(free));
+    // The record can have the message a moment before anybody says what the agent does.
+    let works = || this.pending.is_empty() && this.now.as_ref().is_some_and(|now| now.works());
+    let begun = left_at(&this.pending)
+        .or_else(|| this.entered.as_ref().filter(|entered| !entered.began && works()).map(|entered| entered.at));
+    let begun = begun.filter(|_| !lives);
     let starts = begun.map(|at| crate::ui::live::sent(crate::ui::now() - at, cx));
     // The line of the turn stands below them.
     let follows = lives || starts.is_some();
@@ -288,8 +289,9 @@ pub(super) fn message(
     let said_at = (row.plain.is_some() && !row.time.is_empty()).then(|| {
         quiet(below - theme::AFTER_YOU)
             .gap(theme::TIGHT)
-            .children(mine)
+            // First, because it comes and goes, and the others stand at the right.
             .children(change)
+            .children(mine)
             .child(dated("said-at", said_at))
     });
     let copy = copy.map(|button| {
