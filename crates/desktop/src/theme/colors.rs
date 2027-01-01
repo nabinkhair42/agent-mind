@@ -261,6 +261,9 @@ pub(super) fn config(c: &Colors, mode: ThemeMode) -> ThemeConfig {
         syntax.variable_special = syntax.type_;
         (syntax.string_special, syntax.string_special_symbol) = (syntax.string, syntax.string);
     }
+    // The editor of a file has the ground of the reading view, also behind its numbers.
+    code.editor_background = serde_json::from_value(serde_json::json!(c.canvas)).ok();
+    code.editor_gutter_background = None;
     config.highlight = Some(code);
     config.font_family = Some("Geist".into());
     config.mono_font_family = Some("Paper Mono".into());

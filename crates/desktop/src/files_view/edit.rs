@@ -10,9 +10,9 @@ use agentmind_desktop::app::{App as Backend, Edit, Saved, Stamp};
 use agentmind_desktop::files::Root;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::diff::DiffSide;
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, RopeExt as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -26,8 +26,12 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The kit's rows are this many times the size of its font.
-const ROWS: f32 = 1.5;
+/// The rows of the reading view are this many times the size of its font, and so are the editor's.
+const ROWS: f32 = 1.6;
+/// What the reading view leaves between its numbers and its gutter's edge, and between that edge and the text.
+const EDGE: Pixels = px(8.);
+/// The kit's editor in its smallest size: so much before the numbers, and nothing above the first line.
+const PAD: Pixels = px(4.);
 
 pub struct Editing {
     pub at: Root,
@@ -88,7 +92,7 @@ pub fn begin(
             }
             let size = cx.theme().mono_font_size;
             let editor = cx.new(|cx| {
-                let mut editor = EditorState::new(window, cx).language(language).soft_wrap(wrap);
+                let mut editor = EditorState::new(window, cx).language(language).soft_wrap(wrap).folding(false);
                 editor.set_value(edit.text.clone(), window, cx);
                 editor.set_scroll_y_f64(-(top.saturating_sub(1) as f64) * f64::from(f32::from(size * ROWS)), cx);
                 editor
@@ -216,6 +220,17 @@ impl Editing {
         });
         (self.base, self.stamp, self.changed) = (edit.text, edit.stamp, false);
     }
+}
+
+/// How far the editor moves to the right so that its numbers and text stand where the reading view has them: that one
+/// numbers with 0.7 of the size per digit and a rem, and the kit reserves three digits at least and right-aligns them.
+fn shift(lines: usize, window: &Window, cx: &App) -> Pixels {
+    let (size, rem) = (cx.theme().mono_font_size, window.rem_size());
+    let digits = lines.max(1).ilog10() as usize + 1;
+    let text = window.text_system();
+    let id = text.resolve_font(&font(cx.theme().mono_font_family.clone()));
+    let widest = "0123456789".chars().map(|digit| text.layout_width(id, size, digit)).fold(px(0.), Pixels::max);
+    size * 0.7 * digits as f32 + rem - EDGE - PAD - widest * digits.clamp(3, 7) as f32
 }
 
 /// After each key, so the length comes first: a file can have a megabyte.
@@ -494,7 +509,7 @@ impl FilesView {
         })
     }
 
-    pub(super) fn edit_body(&self, editing: &Entity<Editing>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn edit_body(&self, editing: &Entity<Editing>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let one = editing.read(cx);
         let line = |id: &'static str, text: SharedString, buttons: Vec<Button>| {
             h_flex()
@@ -525,11 +540,20 @@ impl FilesView {
             line("theirs", "The agent changed this file".into(), vec![show, mine])
         });
         let failed = one.failed.clone().map(|why| line("failed", why, Vec::new()));
+        let shift = shift(one.editor.read(cx).text().lines_len(), window, cx);
         let editor = Editor::new(&one.editor)
+            .with_size(Size::XSmall)
             .appearance(false)
             .bordered(false)
+            .line_height(relative(ROWS))
+            .gutter_style(GutterStyle::default().with_gap(EDGE * 2.))
             .h_full()
             .aria_label(SharedString::from(format!("Change {}", one.path)));
+        let editor = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(div().absolute().top_0().bottom_0().right_0().left(shift).child(editor));
         v_flex()
             .id("editing")
             .key_context("Editing FileEditor")

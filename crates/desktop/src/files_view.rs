@@ -423,7 +423,7 @@ impl FilesView {
                     .child(picture)
                     .into_any_element()
             }
-            Body::Lines(_) if let Some(editing) = self.editor(cx).cloned() => self.edit_body(&editing, cx),
+            Body::Lines(_) if let Some(editing) = self.editor(cx).cloned() => self.edit_body(&editing, window, cx),
             Body::Lines(lines) => {
                 let body = match &lines.prose {
                     Some((text, words)) if !self.source => {

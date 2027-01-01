@@ -202,3 +202,41 @@ fn the_keys_are_bound_as_at_the_start(cx: &mut TestAppContext) {
         assert!(crate::ui::parts::keys(&EditFile, cx).is_some());
     });
 }
+
+#[gpui_kit::test]
+fn the_editor_puts_numbers_and_text_where_the_reading_view_has_them(cx: &mut TestAppContext) {
+    let root = folder("place");
+    let shared = made_up(&root, cx);
+    cx.update(gpui_kit::init);
+    let (files, cx) = cx.add_window_view(|window, cx| {
+        let rich = Rich::new(cx);
+        let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+        FilesView::new(shared, talk, window, cx)
+    });
+    let shown = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.update(|_, _| ());
+        }
+    };
+    files.update_in(cx, |files, window, cx| {
+        files.width = px(600.); // It is measured with the next frame, which never comes in a test.
+        files.show(Some(Root::Here(root.join("shop"))), "session:a", window, cx);
+        files.open("notes.txt".into(), None, window, cx);
+    });
+    shown(cx);
+    files.update_in(cx, |files, window, cx| files.begin_edit(window, cx));
+    shown(cx);
+    let (origin, row, wanted) = files.update_in(cx, |files, window, cx| {
+        let editor = files.editor(cx).unwrap().read(cx).editor.read(cx);
+        let origin = editor.input_bounds().left() + editor.text_origin_offset().unwrap();
+        let (size, rem) = (cx.theme().mono_font_size, window.rem_size());
+        // One digit, for a file of two lines.
+        (origin, editor.line_height(), (size * 0.7 + rem + EDGE, size * ROWS))
+    });
+    assert!((origin - wanted.0).abs() < px(0.5), "{origin:?} against {:?}", wanted.0);
+    // The window rounds a row to whole pixels. The app's 12.5 make 20 exactly, and the kit's theme in a test 20.8.
+    assert!(row.is_some_and(|row| (row - wanted.1).abs() < px(0.5)), "{row:?}");
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
