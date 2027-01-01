@@ -95,7 +95,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Goes on without a window, and as `agentmind run` without a screen. *Not tried on a real Windows computer.*
 - Usage: tokens by time, type, agent, account and model, what they would cost at API prices, and what is left of each subscription on every device. *Not tried with two real devices.*
 - Diagnostics: what AgentMind did for each session in the last 14 days, without any words of a conversation.
-- Keeps the computer awake while an agent works, when the person turns that on. *Not tried on Windows and Linux.*
+- Keeps the computer awake while an agent works, when the person turns that on. A session that waits for an answer does not count, also when its sub-agents go on. *Not tried on Windows and Linux.*
 
 ### Team
 

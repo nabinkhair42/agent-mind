@@ -13,7 +13,7 @@ pub fn run(agents: &Agents, woken: &Receiver<()>) -> Res<()> {
     let (mut worked, mut held) = (None, None);
     loop {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs() as i64);
-        if agents.keeper.live().values().any(|open| open.busy == Some(true))
+        if agents.keeper.live().values().any(|open| open.busy == Some(true) && open.needs_you.is_none())
             || agents.resumes().values().any(|until| until - now < BEFORE)
         {
             worked = Some(Instant::now());
@@ -130,6 +130,13 @@ mod tests {
         let (wake, woken) = channel();
         let there = agents.clone();
         let thread = std::thread::spawn(move || run(&there, &woken).unwrap());
+        let asks = LiveSession { busy: Some(true), needs_you: Some("Run ls?".into()), ..LiveSession::default() };
+        agents.set_open("session:b", LiveSession { agent: "claude".into(), session: "b".into(), ..asks });
+        agents.stay_awake(true);
+        wake.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ours(), "it only waits for a yes");
+        agents.stay_awake(false);
         agents.set_open(
             "session:a",
             LiveSession { agent: "claude".into(), session: "a".into(), busy: Some(true), ..LiveSession::default() },
