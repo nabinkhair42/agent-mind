@@ -15,6 +15,8 @@ use super::marks::Marks;
 use super::named::Wants;
 use super::new_task::NewTask;
 use super::session_menu::{Asked, What};
+use super::settings::Page;
+use super::sidebar::Go;
 use super::talks::{ShowTalk, Talks};
 use super::terminal::Terminals;
 use super::transcript::{Edited, OpenFile, ShowBackground, Transcript};
@@ -105,7 +107,13 @@ pub struct SessionView {
 
 impl EventEmitter<Asked> for SessionView {}
 impl EventEmitter<OpenSession> for SessionView {}
+impl EventEmitter<Go> for SessionView {}
 impl EventEmitter<OpenWish> for SessionView {}
+
+/// A message left the box, or one came back: what the lists say of its session can be another now.
+pub struct Sends;
+
+impl EventEmitter<Sends> for SessionView {}
 
 pub struct CloseTab;
 
@@ -143,14 +151,19 @@ impl SessionView {
         let watch = vec![
             cx.subscribe_in(&composer, window, |this, _, did: &Did, window, cx| match did {
                 Did::Left => {
+                    cx.emit(Sends);
                     this.follow(cx);
                     this.transcript.update(cx, |t, cx| t.show_end(cx));
                 }
-                Did::Sent => this.read(window, cx),
+                Did::Sent => {
+                    cx.emit(Sends);
+                    this.read(window, cx)
+                }
                 Did::Read => this.follow(cx),
                 Did::Asked => this.show_context(window, cx),
                 Did::Attached(line) => this.run_in_terminal(line.clone(), window, cx),
                 Did::Aside(question, named) => this.ask_aside(question, named, window, cx),
+                Did::SignIn => cx.emit(Go::Settings(Page::Agents)),
                 Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
                 Did::OtherAccount(at) => {
                     cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })

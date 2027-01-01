@@ -8,9 +8,9 @@ mod usage;
 
 pub use events::{about_event, title_of};
 pub use queue::{
-    AddOn, Notice, Step, about_blocked, at_work, before_next, blocked, brief, close_there, elsewhere, fixed,
-    goes_there, held, joins_now, lacks, may, mode_holds, model_holds, notice, plainly, refusal, sending, starts_with,
-    still, stop_there, trust_there, trusting, waits, wants,
+    AddOn, Notice, Step, about_blocked, at_work, away, before_next, blocked, brief, cannot_start, close_there,
+    elsewhere, fixed, goes_there, held, joins_now, lacks, may, mode_holds, model_holds, notice, plainly, refusal,
+    sending, signed_out, starts_with, still, stop_there, trust_there, trusting, waits, wants,
 };
 pub use steps::{Many, bare, doing, looked, said, step};
 pub use time::{ago, clock, ended, lasts, local, moment, thinking, time, time_short, took, worked};
@@ -19,6 +19,7 @@ pub use usage::{as_of, left, money, money_short, no_tokens, nothing_left, span, 
 use crate::app::{Login, OUT, Part, Plan, Tokens, Who, Whose, Window, hide, no_answer, shown_path, unsure};
 use crate::board::Column;
 use crate::graph::{Agent, Commit, Paused, Session, State, SubAgent, SubAgentState};
+use crate::receiver::Receiver;
 use crate::worktrees::Left;
 
 /// The line below the sidebar while the first import fills it. The engine counts files, and a sub-agent has one too.
@@ -142,6 +143,19 @@ pub fn doer(session: &Session) -> String {
     let model = session.model.as_deref().filter(|name| !name.is_empty()).map(model).or(agent(session.agent));
     let parts = [model.map(String::from), session.effort.as_deref().map(effort)];
     parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+/// The model of the next message by its name, and its effort. An agent that chooses its model itself does not say before
+/// its first answer which one that is.
+pub fn receiver(next: &Receiver) -> Option<(String, Option<String>)> {
+    let name = next.model.as_deref().map(model).or(agent(next.agent))?;
+    let usual = next.new && next.model.is_none();
+    let more = next.effort.as_deref().map(effort).filter(|effort| !effort.is_empty());
+    Some((name.into(), more.or(usual.then(|| "Default model".into()))))
+}
+
+pub fn starts_fresh(next: Option<Agent>) -> String {
+    format!("{} starts fresh. Its context window is still empty.", speaker(next))
 }
 
 /// None for this computer, which needs no mention.

@@ -34,6 +34,17 @@ const PATIENCE: i64 = 12;
 /// Where nothing says that a turn is over, only the time without a sign does.
 const SEEMS: &str = "it seems done: its agent writes down no end, and nothing came for a while";
 
+/// Whether the message at `e.at` is one that AgentMind put into the running turn of the session `?4`. An agent reads such
+/// words between two of its own steps and goes on with the same work, so they neither begin a turn nor end one (issue 116).
+/// `follow_up.now` says that they went into a running turn, here or on the device that has the session, and only
+/// `claim_now` sets it, so it holds for every agent.
+///
+/// `arrived` is the time of the very row in which the agent wrote them down, and is known only once the reader has found
+/// those words again in the transcript. That can be a second after the row itself, and the fault showed in exactly that
+/// second, so until then the moment in which AgentMind handed them over stands: every agent writes them down at once.
+const JOINED: &str = "SELECT 1 FROM follow_up j WHERE j.session = ?4 AND j.now = 1
+     AND (j.arrived = e.at OR j.arrived IS NULL AND unixepoch(e.at) BETWEEN j.claimed_at - 2 AND j.claimed_at + 120)";
+
 pub struct Report {
     pub number: i64,
     /// As in `tell:42`.
@@ -238,12 +249,16 @@ impl Store {
         let one = |sql: &str, params: &[&dyn rusqlite::ToSql]| {
             self.conn.prepare_cached(sql)?.query_row(params, |r| r.get::<_, Option<String>>(0))
         };
-        // What another agent wrote goes into a running turn too, so before the first answer it ends nothing.
+        // What another agent wrote goes into a running turn too, so before the first answer it ends nothing, and what
+        // AgentMind itself put into the running turn ends nothing at all (`JOINED`).
         let next = one(
-            "SELECT min(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2
-               AND (substr(n.body, 1, length(?3)) <> ?3 OR EXISTS (SELECT 1 FROM edge a JOIN node s ON s.id = a.src
-                 WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at))",
-            &[&node, &began, &NOT_TYPED],
+            &format!(
+                "SELECT min(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2
+                   AND NOT EXISTS ({JOINED})
+                   AND (substr(n.body, 1, length(?3)) <> ?3 OR EXISTS (SELECT 1 FROM edge a JOIN node s ON s.id = a.src
+                     WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at))"
+            ),
+            &[&node, &began, &NOT_TYPED, &row.session],
         )?;
         // The last one before somebody else wrote: a command in the background that ends begins another turn.
         let end = one(

@@ -46,10 +46,10 @@ impl Composer {
         let followup = &self.queue[ix];
         let (id, edited) = (followup.id, self.edited() == Some(followup.id));
         let starts = self.goes_now(followup).and_then(Result::err);
-        let waits = match &self.session {
+        let waits = match self.seen() {
             _ if edited => "Not sent while you edit it".to_string(),
             _ if let Some(starts) = &starts => starts.whole.clone(),
-            Some(session) => words::waits(followup, session, &self.today),
+            Some(session) => words::waits(followup, &session, &self.today),
             None => String::new(),
         };
         let says = match &followup.failed {

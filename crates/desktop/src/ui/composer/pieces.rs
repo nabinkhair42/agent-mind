@@ -138,6 +138,28 @@ pub(super) fn outside(part: Stateful<Div>, words: SharedString) -> Stateful<Div>
     parts::above(part, move || Tooltip::new(words.clone()).max_w(theme::DIALOG_WIDTH))
 }
 
+/// Of an agent that has read nothing yet.
+pub(super) fn fresh_ring(says: String, cx: &App) -> AnyElement {
+    let ring = ProgressCircle::new("context")
+        .with_size(theme::RING / 0.75)
+        .color(cx.theme().muted_foreground)
+        .value(0.)
+        .into_any_element();
+    outside(div().id("usage").flex_none().child(ring_button(says.clone(), ring)), says.into())
+        .test_support()
+        .into_any_element()
+}
+
+fn ring_button(label: String, ring: AnyElement) -> Button {
+    Button::new("context-window")
+        .ghost()
+        .size(theme::CHIP)
+        .p_0()
+        .rounded(theme::MENU_ROW_RADIUS)
+        .accessibility_label(label)
+        .child(ring)
+}
+
 /// While nobody knows the size of the window it is an icon, because an empty ring would say that there is room.
 pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     usage: &Usage,
@@ -162,14 +184,7 @@ pub(super) fn ring<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     let used = (total.total() > 0).then(|| format!("This session: {}", words::all_tokens(total.total())));
     let left = left.and_then(|left| words::left(left, crate::ui::now()));
     let label = says.iter().map(|says| says.to_string()).chain(used).chain(left.clone()).collect::<Vec<_>>().join(". ");
-    let button = Button::new("context-window")
-        .ghost()
-        .size(theme::CHIP)
-        .p_0()
-        .rounded(theme::MENU_ROW_RADIUS)
-        .accessibility_label(label)
-        .child(ring)
-        .on_click(open);
+    let button = ring_button(label, ring).on_click(open);
     let asks = inside.cloned();
     let reads = inside.cloned();
     let session = session.clone();

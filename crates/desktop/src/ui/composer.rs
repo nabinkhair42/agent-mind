@@ -51,6 +51,8 @@ pub enum Did {
     Asked,
     /// The person answers in a terminal, which this command opens there.
     Attached(String),
+    /// The person wants to sign in to an agent, which the page Providers of the settings does.
+    SignIn,
     /// The person wants the worktree of the session back.
     Restore,
     /// The id that `Login` has.
@@ -69,6 +71,10 @@ pub struct Composer {
     queue: Vec<Followup>,
     small: Entity<Small>,
     pub usage: Option<Usage>,
+    /// Another agent went on in this session a moment ago, and its record does not say yet with what.
+    came: bool,
+    /// The chosen agent is asked whether it can start.
+    looks: bool,
     /// What stands in its context window, for the card of that ring.
     pub inside: Option<Entity<InContext>>,
     pub left: Option<Allowance>,
@@ -133,7 +139,7 @@ pub struct Composer {
     adding: bool,
     /// When the program of a session was last asked to be ready.
     readied: Option<(String, Instant)>,
-    _watch: Subscription,
+    _watch: [Subscription; 2],
 }
 
 impl EventEmitter<Did> for Composer {}
@@ -150,6 +156,8 @@ impl Composer {
                     this.shared.drafts().reworded(&session.id, &this.chooser.read(cx).whole(cx));
                 }
                 let typed = this.chooser.update(cx, |chooser, cx| chooser.typed(cx));
+                // The program of the session is of no use to another agent that gets the next message.
+                let own = this.other().is_none();
                 if let Some((session, text)) = this.session.as_ref().zip(typed) {
                     let mut drafts = this.shared.drafts();
                     match drafts.edits.get_mut(&session.id) {
@@ -159,7 +167,7 @@ impl Composer {
                             let due = this.readied.as_ref().is_none_or(|(id, at)| {
                                 *id != session.id || at.elapsed() > std::time::Duration::from_secs(60)
                             });
-                            if due && !text.is_empty() {
+                            if due && own && !text.is_empty() && drafts.starting(&session.id).is_none() {
                                 this.readied = Some((session.id.clone(), Instant::now()));
                                 let (backend, id) = (this.shared.backend.clone(), session.id.clone());
                                 cx.background_spawn(async move { backend.ready(&id) }).detach();
@@ -174,6 +182,12 @@ impl Composer {
             InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
             _ => {}
         });
+        // The person may come back from a terminal, where they signed in or installed it.
+        let back = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.seen && this.cannot().is_some() {
+                this.ask_other(cx);
+            }
+        });
         let small = cx.new(|_| Small::new(shared.backend.clone()));
         cx.observe(&small, |_, _, cx| cx.notify()).detach();
         Self {
@@ -185,6 +199,8 @@ impl Composer {
             queue: Vec::new(),
             small,
             usage: None,
+            came: false,
+            looks: false,
             inside: None,
             left: None,
             today: String::new(),
@@ -230,7 +246,7 @@ impl Composer {
             narrow: false,
             adding: false,
             readied: None,
-            _watch: watch,
+            _watch: [watch, back],
         }
     }
 
@@ -265,6 +281,9 @@ impl Composer {
             self.unfolded = Vec::new();
             self.lift = None;
             (self.usage, self.left) = (None, None);
+            self.came = self.session.as_ref().is_some_and(|new| {
+                new.model.as_ref().is_none_or(String::is_empty) && self.shared.drafts().came(&new.id).is_some()
+            });
             self.scroll = ScrollHandle::new();
             // The person can be writing while another agent goes on with the session.
             self.refill(window, cx);

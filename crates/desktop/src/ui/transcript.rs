@@ -25,7 +25,7 @@ use super::session_menu::Asked;
 use super::talks::{ShowTalk, Talks};
 use super::{OpenSession, Shared, parts};
 use crate::{changes_view, theme};
-use agentmind_desktop::drafts::{Pending, plain};
+use agentmind_desktop::drafts::{LONGER, Pending, plain};
 use agentmind_desktop::graph::{Blocked, Permission, Place, Session, State};
 use agentmind_desktop::marks::Seen;
 use agentmind_desktop::pictures::{noted, split};
@@ -47,6 +47,10 @@ use std::sync::Arc;
 /// it.
 const AHEAD: usize = 12;
 const ENDS: Pixels = px(28.);
+/// In seconds. A message that goes out at once stands in the conversation by then.
+const AT_ONCE: i64 = 5;
+/// In seconds, the longest start that the page waits for.
+const LONGEST: i64 = 10 * 60;
 /// The key of the steps that the agent does now. No message has it.
 pub const NOW: i64 = i64::MIN;
 
@@ -145,6 +149,7 @@ pub struct Transcript {
     live: Option<Following>,
     /// `live` has something to show in the last row.
     lives: bool,
+    entered: Option<Entered>,
     /// By the id of the row, and of the live words.
     texts: HashMap<(i64, usize), Ready>,
     /// The keys of the messages of other agents that are open.
@@ -171,6 +176,20 @@ impl EventEmitter<Asked> for Transcript {}
 impl EventEmitter<Edited> for Transcript {}
 impl EventEmitter<ShowTalk> for Transcript {}
 
+/// What the person sent last, for the time of the turn that it begins. An agent can need a while to start, and its stream and its
+/// record say later times, each another one.
+struct Entered {
+    at: i64,
+    began: bool,
+    turn: Option<String>,
+}
+
+/// When the first one on its way left the box. None when something keeps one of them.
+fn left_at(pending: &[Pending]) -> Option<i64> {
+    let free = |p: &Pending| p.says.is_empty() || p.says == LONGER;
+    pending.iter().map(|p| p.at).min().filter(|_| pending.iter().all(free))
+}
+
 impl Transcript {
     /// `side` is where a short conversation stands: at the bottom beside the composer, or at the top.
     pub fn new(shared: Shared, rich: Rich, side: ListAlignment, cx: &mut Context<Self>) -> Self {
@@ -191,6 +210,7 @@ impl Transcript {
             rows: Rc::default(),
             tail: Rc::default(),
             pending: Vec::new(),
+            entered: None,
             older: false,
             newer: false,
             answer: None,
@@ -225,7 +245,7 @@ impl Transcript {
         self.tasks = Default::default();
         self.texts.clear();
         self.unfolded.clear();
-        (self.tail, self.pending) = (Rc::default(), Vec::new());
+        (self.tail, self.pending, self.entered) = (Rc::default(), Vec::new(), None);
         *self.drawn.borrow_mut() = Drawn::default();
         // What is on its way stands there before the first page.
         self.scroller.update(cx, |scroller, cx| scroller.reset(1, cx));
@@ -292,12 +312,39 @@ impl Transcript {
         self.pending.iter().take_while(of).count()
     }
 
+    /// From Enter on the turn is seen to begin, unless something keeps the message. One that waited first began later.
+    fn enter(&mut self, pending: &[Pending], now: i64) {
+        let at = left_at(pending).filter(|_| !self.lives);
+        let new = |at: &i64| now - at < AT_ONCE && self.entered.as_ref().is_none_or(|known| known.at != *at);
+        if let Some(at) = at.filter(new) {
+            self.entered = Some(Entered { at, began: false, turn: None });
+        }
+    }
+
+    /// When the person sent what this turn is about. None for a turn that began otherwise.
+    fn counts_from(&mut self, picture: &Picture) -> Option<i64> {
+        let entered = self.entered.as_mut()?;
+        let another = entered.turn.as_ref().zip(picture.turn.as_ref()).is_some_and(|(was, now)| was != now);
+        if entered.began && picture.line.is_none() || another {
+            self.entered = None;
+            return None;
+        }
+        // Nothing ran at Enter. Until the record has the message, the engine says the time of the one before.
+        let its = entered.began || picture.since.is_none_or(|since| since - entered.at < LONGEST);
+        if picture.line.is_none() || !its {
+            return None;
+        }
+        (entered.began, entered.turn) = (true, entered.turn.take().or(picture.turn.clone()));
+        Some(entered.at)
+    }
+
     pub fn follow(
         &mut self,
         pending: Vec<Pending>,
         (working, behind): (Option<String>, Option<String>),
         cx: &mut Context<Self>,
     ) {
+        self.enter(&pending, crate::ui::now());
         if self.pending == pending && self.tail.working == working && self.tail.behind == behind {
             return;
         }
@@ -453,7 +500,8 @@ impl Transcript {
         self.live.as_ref().is_some_and(|live| live.picture.answering)
     }
 
-    pub fn live(&mut self, picture: Picture, cx: &mut Context<Self>) {
+    pub fn live(&mut self, mut picture: Picture, cx: &mut Context<Self>) {
+        picture.since = self.counts_from(&picture).or(picture.since);
         self.live.iter_mut().for_each(|live| live.show(picture.clone()));
         self.look_again(cx);
         self.settle(cx);

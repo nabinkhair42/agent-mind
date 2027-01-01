@@ -693,7 +693,8 @@ fn messages_stand_in_the_order_in_which_they_went_out() {
 
 #[test]
 fn nothing_moves_until_the_session_of_another_agent_is_there() {
-    let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode: None };
+    let mode = Some(Mode { id: "plan".into(), ..Mode::default() });
+    let another = Another { agent: Agent::Grok, picked: Picked::default(), account: None, mode };
     let mut drafts = Drafts::default();
     let id = drafts.leave_to("s", another, "go on".into(), Vec::new(), 0);
     drafts.write("s", "first".into());
@@ -709,6 +710,7 @@ fn nothing_moves_until_the_session_of_another_agent_is_there() {
     // When it never comes, the box keeps its text and says why.
     never.did_not_start("s", id, "It did not come.".into());
     assert_eq!((never.text("s"), never.problem("s").unwrap().as_str()), ("first and second", "It did not come."));
+    assert_eq!(never.others["s"].mode.as_ref().unwrap().id, "plan", "with the mode that went out");
 }
 
 #[test]

@@ -2,7 +2,7 @@ mod before;
 
 use super::*;
 use crate::ui::icons;
-use agentmind_desktop::app::{Blocked, Choice, Login, Mode, Modes, Who};
+use agentmind_desktop::app::{Blocked, Choice, Login, Mode, Modes, Who, known};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{AskedQuestion, Kind, State};
 use agentmind_desktop::layout::Layout;
@@ -157,7 +157,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         });
         cx.run_until_parked();
         cx.update(|window, _| {
-            assert!(["send", "add", "mode"].into_iter().all(|control| window.find_all(control).is_empty()));
+            assert!(["send", "mode"].into_iter().all(|control| window.find_all(control).is_empty()));
             window.find_all("open-in").len()
         })
     };
@@ -203,6 +203,18 @@ fn a_question_whose_answer_was_lost_takes_another_one(cx: &mut TestAppContext) {
         composer.asks(Some(question), false, cx);
         assert!(composer.shared.drafts().problem("session:a").unwrap().contains("Answer it again"));
         assert!(!asking.read(cx).sent);
+    });
+    // In its own field the key of Send now answers, as Enter does, and sends nothing from the box.
+    composer.update_in(cx, |composer, window, cx| {
+        composer.input.update(cx, |input, cx| input.set_value("And then?", window, cx));
+        composer.asking_words.clone().unwrap().update(cx, |asking, cx| asking.focus(window, cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_input("The first");
+    composer.update_in(cx, |composer, window, cx| {
+        composer.pressed_send_now(window, cx);
+        assert!(composer.asking_words.clone().unwrap().read(cx).sent);
+        assert_eq!(composer.input.read(cx).value().as_ref(), "And then?");
     });
     let _ = std::fs::remove_dir_all(data);
 }
@@ -398,8 +410,15 @@ fn only_what_the_running_turn_takes_has_send_now_and_the_rest_says_why(cx: &mut 
         assert_eq!(starts.short, "Starts with Read only");
         assert!(composer.goes_now(&composer.queue[1]) == Some(Ok(())));
         // From an empty box the key takes the first one that can go.
-        composer.send_other(window, cx);
+        composer.pressed_send_now(window, cx);
         assert_eq!(composer.pressed, 8);
+        // While one is edited it saves that, as Enter does, and pushes nothing.
+        (composer.busy, composer.pressed) = (Vec::new(), 0);
+        composer.start_editing(7, window, cx);
+        composer.input.update(cx, |input, cx| input.set_value("text seven", window, cx));
+        composer.focus(window, cx);
+        composer.pressed_send_now(window, cx);
+        assert_eq!((composer.edited(), composer.pressed), (None, -1));
     });
     let _ = std::fs::remove_dir_all(data);
 }
@@ -611,8 +630,196 @@ fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut 
     let modes = cx.update(|_, cx| other::modes(&composer, cx));
     assert!(modes.iter().filter_map(|row| row.item()).any(|item| item.name == "Read only"));
     let other = composer.read_with(cx, |composer, _| composer.other().unwrap());
-    let notice = composer.read_with(cx, |composer, _| composer.unusable().unwrap());
+    let notice = composer.read_with(cx, |composer, _| composer.cannot().unwrap().0);
     assert_eq!(notice.short, "GPT 5 is not offered now");
     assert_eq!((other.agent, other.account), (Agent::Codex, Some(team)), "the account of the last new task");
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn the_model_keeps_its_place_when_another_agent_is_chosen(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-place-{}", std::process::id()));
+    let session = Session {
+        agent: Some(Agent::Codex),
+        folder: Some("/none/shop".into()),
+        blocked: Some(Blocked::UpdateCodex.to_string()),
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session, cx);
+    composer.update(cx, |composer, _| composer.shared.starters.borrow_mut().push(Agent::Claude));
+    let left = |cx: &mut VisualTestContext| {
+        composer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("Model")[0].bounds().left())
+    };
+    assert!(composer.read_with(cx, |composer, _| !composer.open()));
+    let before = left(cx);
+    composer.update(cx, |composer, cx| {
+        composer.switch_agent(Agent::Claude, cx);
+        composer.asking_other = Task::ready(());
+        assert!(composer.open());
+    });
+    assert_eq!(left(cx), before);
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn the_program_of_the_session_starts_only_for_a_message_to_it(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-readied-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session { agent: Some(Agent::Claude), ..Session::default() }, cx);
+    let codex = || Another { agent: Agent::Codex, picked: Picked::default(), account: None, mode: None };
+    let readied = |text: &str, other: Option<Another>, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |composer, window, cx| {
+            composer.take_other(other, cx);
+            composer.input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.insert(text.to_string(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        composer.read_with(cx, |composer, _| composer.readied.is_some())
+    };
+    assert!(!readied("And the coupon?", Some(codex()), cx));
+    assert!(readied("And the coupon?", None, cx));
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn a_closed_menu_gives_the_keyboard_to_the_box(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-keyboard-{}", std::process::id()));
+    let session = Session { agent: Some(Agent::Codex), folder: Some("/none/shop".into()), ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    composer.update(cx, |composer, cx| {
+        composer.shared.starters.borrow_mut().push(Agent::Claude);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = cx.update(|window, _| window.find_all("Model")[0].bounds().center());
+    cx.simulate_click(at, Modifiers::default());
+    let states = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        composer.update_in(cx, |composer, window, cx| {
+            (composer.opener.read(cx).is_open(), composer.input.focus_handle(cx).is_focused(window))
+        })
+    };
+    assert_eq!(states(cx), (true, false));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(states(cx), (false, true));
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn from_the_choice_on_the_box_is_that_of_the_next_agent_and_nothing_changes_its_name(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-receiver-{}", std::process::id()));
+    let session = Session {
+        agent: Some(Agent::Codex),
+        folder: Some("/none/shop".into()),
+        account: Some(Login::default()),
+        model: Some("GPT 5".into()),
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session.clone(), cx);
+    let shows = |cx: &mut VisualTestContext| {
+        composer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let of = |id: &'static str| {
+                window.find_all(id).first().map(|one| (one.label().unwrap().to_string(), one.bounds()))
+            };
+            ["Model", "Mode", "context-window"].map(of)
+        })
+    };
+    let chosen = composer.update(cx, |composer, cx| {
+        composer.shared.starters.borrow_mut().push(Agent::Claude);
+        composer.modes = Some(Modes { now: known(Agent::Codex, "workspace"), ..Modes::default() });
+        let model = Model { id: "opus".into(), name: "Opus 5.5".into(), ..Model::default() };
+        let picked = Picked { model: Some(model), effort: Some("high".into()) };
+        let other = Another { agent: Agent::Claude, picked, account: None, mode: None };
+        composer.take_other(Some(other.clone()), cx);
+        other
+    });
+    let before = shows(cx);
+    let label = |ix: usize| before[ix].as_ref().map(|(label, _)| label.clone()).unwrap_or_default();
+    assert_eq!(label(0), "Model: Opus 5.5, effort: High");
+    assert_eq!(label(1), "Mode: Accept edits");
+    assert_eq!(label(2), "Claude starts fresh. Its context window is still empty.");
+
+    // Enter, without the start of a program.
+    composer.update(cx, |composer, _| {
+        let mode = composer.receiver().unwrap().mode;
+        let goes = Another { mode, ..chosen };
+        composer.shared.drafts().leave_to("session:a", goes, "Go on".into(), Vec::new(), now());
+    });
+    assert_eq!(shows(cx), before, "while it starts");
+    let says = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |composer, _| words::sending(&composer.seen().unwrap()).unwrap().unwrap())
+    };
+    let send =
+        |cx: &mut VisualTestContext| cx.update(|window, _| window.find_all("send")[0].label().unwrap().to_string());
+    let waits = (says(cx), send(cx));
+    assert_eq!(waits, ("Claude works. Your follow-up waits until it is done.".into(), "Stop the agent".into()));
+    assert_eq!(composer.read_with(cx, |composer, _| composer.seen().unwrap().agent), Some(Agent::Claude));
+    let menus = cx.update(|_, cx| [choice::model_rows(&composer, cx), choice::mode_rows(&composer, cx)]);
+    assert!(menus.iter().all(|rows| matches!(rows.as_slice(), [crate::ui::popup::Row::Line(_)])));
+    composer.update(cx, |composer, cx| {
+        composer.queue = vec![Followup { id: 1, text: "Then this".into(), editable: true, ..Followup::default() }];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let row = cx.update(|window, _| window.find_all("text")[0].label().unwrap().to_string());
+    assert!(row.starts_with("Waits until Claude is done"), "and not until the agent before is: {row}");
+    composer.update(cx, |composer, _| composer.queue.clear());
+
+    composer.update_in(cx, |composer, window, cx| {
+        composer.shared.drafts().move_to("session:a", "session:b");
+        let (agent, state) = (Some(Agent::Claude), State::Working);
+        let new = Session { id: "session:b".into(), agent, state, stops: true, model: None, ..session };
+        composer.show(Arc::new(new), window, cx);
+    });
+    assert_eq!(shows(cx), before, "until its own session says something");
+    assert_eq!((says(cx), send(cx)), waits);
+    composer.update(cx, |composer, _| composer.ended = true);
+    assert_eq!(shows(cx)[2], before[2], "its first answer is there, and its usage is not read yet");
+    let _ = std::fs::remove_dir_all(data);
+}
+
+#[gpui_kit::test]
+fn one_that_surely_cannot_start_is_not_sent_and_the_tray_says_why(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-cannot-{}", std::process::id()));
+    let session = Session { agent: Some(Agent::Claude), folder: Some("/none/shop".into()), ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    let lines = |why: &str, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |composer, window, cx| {
+            composer.shared.starters.borrow_mut().push(Agent::Codex);
+            composer.input.update(cx, |input, cx| input.set_value("And the coupon?", window, cx));
+            let other = Another { agent: Agent::Codex, picked: Picked::default(), account: None, mode: None };
+            composer.take_other(Some(other), cx);
+            composer.others = vec![(Agent::Codex, None, Err(why.into()))];
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| ["sign-in", "ask-other"].map(|id| window.find_all(id).len()))
+    };
+    let sure =
+        |cx: &mut VisualTestContext| composer.read_with(cx, |composer, _| composer.cannot().map(|(_, sure)| sure));
+    assert_eq!((lines("codex did not answer in time.", cx), sure(cx)), ([0, 1], Some(false)), "Enter goes through");
+    assert_eq!((lines("The codex command was not found on this computer.", cx), sure(cx)), ([0, 1], Some(true)));
+    assert_eq!((lines("Codex is not signed in on this computer.", cx), sure(cx)), ([1, 0], Some(true)));
+    let there = |state: State, cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, _| {
+            composer.others = vec![(Agent::Codex, None, Ok(Vec::new()))];
+            let session = Session::clone(composer.session.as_ref().unwrap());
+            composer.session = Some(Arc::new(Session { computer: Some("Ana's Mac".into()), state, ..session }));
+            composer.cannot().map(|(notice, sure)| (notice.short, sure))
+        })
+    };
+    assert_eq!(there(State::Elsewhere, cx), Some(("Ana's Mac is offline".into(), true)));
+    assert_eq!(there(State::Ready, cx), None);
+    lines("Codex is not signed in on this computer.", cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.send(false, window, cx);
+        composer.asking_other = Task::ready(());
+        assert_eq!(composer.input.read(cx).value().as_ref(), "And the coupon?");
+        assert!(composer.starting().is_none());
+    });
     let _ = std::fs::remove_dir_all(data);
 }

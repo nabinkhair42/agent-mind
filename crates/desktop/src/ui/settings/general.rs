@@ -1,7 +1,7 @@
 use super::super::menu::{CheckForUpdates, ShowUpdates};
 use super::super::popup::{Item, Opens, Row};
 use super::super::updates::State;
-use super::super::{Shared, parts, updates};
+use super::super::{EnterJoins, Shared, parts, updates};
 use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
 use agentmind_desktop::layout::{Accent, Look, Tell};
@@ -88,6 +88,7 @@ fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
         .on_click(move |chosen, window, cx| {
             if let Some(ix) = chosen.iter().position(|chosen| *chosen) {
                 kept.keep_layout(|layout| layout.enter_joins = ix == 1, cx);
+                cx.set_global(EnterJoins(ix == 1));
                 window.refresh();
             }
         });

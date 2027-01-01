@@ -68,6 +68,7 @@ fn main() {
         changes_view::bind_keys(cx);
         files_view::edit::bind_keys(cx);
         ui::bind_keys(Shortcuts::load(), cx);
+        cx.set_global(ui::EnterJoins(layout.enter_joins));
         ui::menu::handle(cx);
         ui::menu::show(ui::menu::Now { window: true, ..Default::default() }, cx);
         let closed = main.clone();

@@ -58,13 +58,13 @@ use agentmind_desktop::kept::Kept;
 use agentmind_desktop::layout::{Accent, LastTask, Layout, Look, Shortcuts, WhereLeft};
 use agentmind_desktop::task::next_agents;
 use agentmind_desktop::working::Working;
-use gpui_kit::component::input::Enter;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::*;
 pub use parts::PAGE;
 use parts::scroll;
 use shell::window_buttons;
+pub use shortcuts::EnterJoins;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -130,15 +130,6 @@ fn bind_others(cx: &mut App) {
         key("alt-up", Box::new(MoveEarlier), Some("Followup || Wishes")),
         key("alt-down", Box::new(MoveLater), Some("Followup || Wishes")),
         // "secondary" is Cmd on a Mac and Ctrl elsewhere.
-        key("secondary-shift-enter", Box::new(SendNow), Some("Prompt")),
-        // Claude Code and Grok Build have it on a Mac too. The box has these keys itself, so they are for it as well. The
-        // lists show the last one.
-        // While the agent takes no words into its turn nobody hears `SendNow`, and the box sends as with Enter.
-        key("ctrl-enter", Box::new(Enter { secondary: true, shift: false }), Some("Prompt > Input")),
-        key("ctrl-enter", Box::new(SendNow), Some("Prompt")),
-        key("ctrl-enter", Box::new(SendNow), Some("Prompt > Input")),
-        key("secondary-enter", Box::new(SendNow), Some("Prompt")),
-        key("secondary-enter", Box::new(SendNow), Some("Prompt > Input")),
         // Before Escape, because the menu shows the first one.
         key("secondary-[", Box::new(Back), Some("Shell")),
         key("escape", Box::new(Back), Some("Shell")),

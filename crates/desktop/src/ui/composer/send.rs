@@ -177,7 +177,7 @@ impl Composer {
         let joins = other != self.shared.layout.get().enter_joins;
         if let Some(other) = self.other().filter(|_| !starts) {
             // The tray says why, in place of what went wrong before, and the text stays.
-            if self.unusable().is_some() {
+            if self.cannot().is_some_and(|(_, sure)| sure) {
                 self.shared.drafts().forgive(&id);
                 return self.ask_other(cx);
             }
@@ -221,8 +221,22 @@ impl Composer {
         cx.spawn_in(window, async move |_, cx| bring(&shared, &id, &page, cx).await).detach();
     }
 
+    /// The key of Send now, whichever the person chose. Where nothing can go into a turn it does what Enter does.
+    pub(super) fn pressed_send_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let takes = self.session.as_ref().is_some_and(|session| keeper::can(session, Turn::Open).now.yes());
+        if let Some(asking) = self.asking_words.clone().filter(|asking| asking.read(cx).is_written(window, cx)) {
+            asking.update(cx, |asking, cx| asking.next(window, cx));
+        } else if takes && self.edited().is_none() {
+            self.send_other(window, cx);
+        } else if self.input.focus_handle(cx).is_focused(window) {
+            self.send(false, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
     /// The other way than Enter, and from an empty box the first follow-up that waits goes now.
-    pub(super) fn send_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chooser.read(cx).whole(cx).trim().is_empty() {
             return self.send(true, window, cx);
         }

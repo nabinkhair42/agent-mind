@@ -3,9 +3,11 @@ use crate::ui::popup::{Item, Row};
 use crate::ui::results::tests::session;
 use crate::ui::shortcuts;
 use agentmind::store::{Store, Wish};
-use agentmind_desktop::app::{Approval, Plan};
+use agentmind_desktop::app::{Approval, Model, Plan};
+use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::layout::{Front, LastTask, Layout, WhereLeft};
+use agentmind_desktop::task::Picked;
 use gpui_kit::component::{Root, WindowExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use std::rc::Rc;
@@ -213,6 +215,26 @@ fn the_session_panel_is_a_column_and_a_card_beside_the_right_panel(cx: &mut Test
     click("toggle-session-panel", cx);
     click("panel-happened", cx);
     assert!(shell.read_with(cx, |shell, _| shell.settings.is_some()));
+}
+
+#[gpui_kit::test]
+fn the_session_panel_is_that_of_the_next_agent_from_enter_on(cx: &mut TestAppContext) {
+    let (shell, cx) = window("session-panel-next", 800., cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    let rows = |cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| shell.session.as_ref().unwrap().update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        ["panel-agent", "panel-context"].map(|id| label(id, cx).unwrap_or_default())
+    };
+    let model = Model { id: "six".into(), name: "GPT 6".into(), ..Model::default() };
+    let picked = Picked { model: Some(model), effort: None };
+    let another = Another { agent: Agent::Codex, picked, account: None, mode: None };
+    shell.update(cx, |shell, _| shell.shared.drafts().others.insert("session:a".into(), another.clone()));
+    assert!(!rows(cx)[0].contains("Codex"), "only chosen");
+    shell.update(cx, |shell, _| {
+        shell.shared.drafts().leave_to("session:a", another, "Go on".into(), Vec::new(), now());
+    });
+    assert_eq!(rows(cx), ["Codex, GPT 6", "Context window, Empty"]);
 }
 
 #[gpui_kit::test]
@@ -812,15 +834,18 @@ fn a_question_waits_for_its_action_and_says_why_it_failed(cx: &mut TestAppContex
     assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), 1);
 }
 
+/// "f6" is chosen in place of the usual ones, which then only do what the box has them for.
 #[gpui_kit::test]
-fn the_keys_of_send_now_send_also_while_the_agent_rests(cx: &mut TestAppContext) {
+fn the_keys_of_send_now_send_in_a_turn_and_while_the_agent_rests(cx: &mut TestAppContext) {
     let (shell, cx) = window("send-now", 800., cx);
     let works = Arc::new(Session { joins: true, ..(*at("a", 1, State::Working)).clone() });
     told(&[works, at("b", 1, State::Ready)], &shell, cx);
     for id in ["session:a", "session:b"] {
-        for keys in ["secondary-enter", "ctrl-enter", "secondary-shift-enter"] {
-            if (id, keys) == ("session:b", "secondary-shift-enter") {
-                continue; // A new line, as Shift+Enter.
+        for keys in ["secondary-enter", "ctrl-enter", "secondary-shift-enter", "f6"] {
+            let send_now =
+                shortcuts::FEATURES.iter().flat_map(|(_, all)| *all).find(|one| one.name == "Send now").unwrap();
+            if keys == "f6" {
+                cx.update(|_, cx| shortcuts::choose(send_now, Some(&Keystroke::parse(keys).unwrap()), cx)).unwrap();
             }
             go(Go::Session(id.into()), &shell, cx);
             let text =
@@ -829,6 +854,15 @@ fn the_keys_of_send_now_send_also_while_the_agent_rests(cx: &mut TestAppContext)
             assert_eq!(text(cx), "go on");
             press(keys, cx);
             assert_eq!(text(cx), "", "{keys} in {id}");
+            if keys != "f6" {
+                continue;
+            }
+            cx.simulate_input("go on");
+            press("secondary-shift-enter", cx);
+            assert!(text(cx).trim() == "go on", "a freed key loses nothing: {:?}", text(cx));
+            press("f6", cx);
+            assert_eq!(text(cx), "");
+            cx.update(|_, cx| shortcuts::reset(send_now, cx)).unwrap();
         }
     }
 }
@@ -1139,4 +1173,65 @@ fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &
     });
     go(Go::Session("session:e".into()), &shell, cx);
     assert_eq!(seen(cx), starting, "the message, Working and the box stand still");
+}
+
+#[gpui_kit::test]
+fn a_session_works_from_enter_on_until_the_turn_of_that_message_ends(cx: &mut TestAppContext) {
+    let (shell, cx) = window("turns", 800., cx);
+    let account = || Another { agent: Agent::Claude, picked: Picked::default(), account: Some("b".into()), mode: None };
+    let leave = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let id = shell.shared.drafts().leave_to("session:a", account(), "Go on".into(), Vec::new(), now());
+            shell.show_turns(window, cx);
+            id
+        })
+    };
+    // What all lists say, and whether it has the dot.
+    let says = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| {
+            let state = shell.shared.sessions.borrow().iter().find(|s| s.id == "session:a").unwrap().state;
+            (state, shell.shared.kept().unread.contains("session:a"))
+        })
+    };
+    let engine = |state: State, cx: &mut VisualTestContext| {
+        told(&[at("a", 0, state)], &shell, cx);
+        says(cx)
+    };
+    assert_eq!(engine(State::Closed, cx), (State::Closed, false));
+    leave(cx);
+    assert_eq!(says(cx), (State::Working, false), "at once");
+    for state in [State::Closed, State::Starting, State::Ready] {
+        assert_eq!(engine(state, cx), (State::Working, false), "{state:?}");
+    }
+    shell.update(cx, |shell, _| shell.shared.drafts().move_to("session:a", "session:a"));
+    assert_eq!(engine(State::Ready, cx), (State::Working, false), "open, and its turn has not begun");
+    assert!(shell.read_with(cx, |shell, _| shell.shared.drafts().begins("session:a")));
+    assert_eq!(engine(State::Working, cx), (State::Working, false));
+    assert!(shell.read_with(cx, |shell, _| !shell.shared.drafts().begins("session:a")));
+    assert_eq!(engine(State::Ready, cx), (State::Ready, true), "done, out of sight");
+
+    let id = leave(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.shared.drafts().did_not_start("session:a", id, "No.".into());
+        shell.show_turns(window, cx);
+    });
+    assert_eq!(says(cx).0, State::Ready, "as before, when it did not start");
+}
+
+#[gpui_kit::test]
+fn a_closed_menu_of_new_task_gives_the_keyboard_to_its_box(cx: &mut TestAppContext) {
+    let (shell, cx) = window("task-menus", 800., cx);
+    go(Go::NewTask, &shell, cx);
+    let on = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    shell.update_in(cx, |shell, window, cx| shell.task.update(cx, |task, cx| task.focus(window, cx)));
+    let its_box = on(cx);
+    // One without a field, and one with it.
+    for menu in ["Agent", "Project"] {
+        let button = cx.update(|window, _| window.find_all(menu).first().map(|button| button.bounds().center()));
+        cx.simulate_click(button.unwrap_or_else(|| panic!("no {menu}")), Modifiers::default());
+        cx.run_until_parked();
+        assert!(on(cx) != its_box, "{menu} is open");
+        press("escape", cx);
+        assert!(on(cx) == its_box, "{menu}");
+    }
 }

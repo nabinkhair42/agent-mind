@@ -53,7 +53,7 @@ For a command the copy ends after 100 seconds with all that it started, because 
 
 1. A stop, an error or used-up credit.
 2. The end of the last turn as the agent wrote it down, before somebody else wrote to it. A session on another device does not send that.
-3. The next message, for an agent that writes no end. One of another agent counts only after an answer, because several can go into the same turn.
+3. The next message, for an agent that writes no end. Never one that AgentMind itself put into the running turn, whoever wrote it: the agent reads such words between two of its own steps and goes on with the same work, so they are no answer (`follow_up.now`, issue 116). Words of another agent that were not put into a running turn went out because the session rested, so they count like a person's.
 4. Ten seconds without work and words, or two minutes when the agent usually writes an end. Then it says "it seems done".
 
 **Work goes on as long as anything of it does:** a turn of the session runs, more words of the same work wait in its queue, or a command that it began in the background still runs. Only Claude Code and Copilot write those commands down (`crates/graph/src/background.rs`), and AgentMind reads them only of a session on this device. Claude Code's sub-agents in the background are not counted: what it writes for them was not seen. A reply into work that runs says Working, also while it waits for the next step.

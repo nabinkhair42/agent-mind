@@ -2,6 +2,7 @@
 
 use super::{SessionView, Tab};
 use crate::theme;
+use crate::ui::composer::other::rows_while;
 use crate::ui::popup::Opens;
 use crate::ui::session_menu::{self, Asked, What};
 use crate::ui::{OpenSession, background, icons, now, panel, parts, preview, secret, talks};
@@ -207,7 +208,11 @@ impl SessionView {
     }
 
     fn where_it_runs(&self, cx: &mut Context<Self>) -> Vec<Line> {
-        let session = &self.session;
+        // From Enter on that of the agent that goes on with it, as the box below.
+        let composer = self.composer.read(cx);
+        let (session, starts) =
+            (composer.seen().unwrap_or_else(|| self.session.clone()), composer.starting().is_some());
+        let session = &session;
         let mut lines = Vec::new();
         if let (Some(agent), Some(name)) = (session.agent, words::agent(session.agent)) {
             let model = session.model.as_ref().filter(|model| !model.is_empty()).map(|_| words::doer(session));
@@ -222,7 +227,10 @@ impl SessionView {
             let there = session.computer.is_some() || session.folder.as_ref().is_some_and(|folder| !gone(folder));
             let switch = (there && !self.shared.other_accounts(session).is_empty()).then(|| {
                 let (session, shared) = (session.clone(), self.shared.clone());
-                let rows = move |from: &Entity<Self>, _: &mut App| session_menu::accounts(from, &session, &shared);
+                let rows = move |from: &Entity<Self>, _: &mut App| match session.agent.filter(|_| starts) {
+                    Some(agent) => rows_while(words::speaker(Some(agent))),
+                    None => session_menu::accounts(from, &session, &shared),
+                };
                 let button = parts::small(parts::quiet("switch-account", "Switch"));
                 let menu = self.card.menu.clone();
                 Opens::new("switch-account-menu", "Other accounts", &cx.entity(), rows, button)
@@ -293,7 +301,8 @@ impl SessionView {
         let place = self.where_it_runs(cx).into_iter().map(|line| line.draw(cx)).collect();
 
         let composer = self.composer.read(cx);
-        let window = composer.usage.as_ref().and_then(|usage| usage.window.as_ref());
+        let begun = composer.receiver().filter(|next| next.fresh && !composer.is_chosen());
+        let window = composer.usage.as_ref().filter(|_| begun.is_none()).and_then(|usage| usage.window.as_ref());
         let context = window.map(|window| Line {
             value: words::full(window)
                 .map_or_else(|| format!("{} tokens", words::tokens(window.used)), |full| format!("{full}%")),
@@ -301,7 +310,11 @@ impl SessionView {
             act: Some(Self::show_context),
             ..Line::new("panel-context", Gauge, "Context window")
         });
-        let left = composer.left.as_ref();
+        let context = context.or_else(|| {
+            let about = words::starts_fresh(begun.as_ref()?.agent);
+            Some(Line { value: "Empty".into(), about, ..Line::new("panel-context", Gauge, "Context window") })
+        });
+        let left = composer.left.as_ref().filter(|_| begun.is_none());
         let told = left.and_then(|left| words::told(left, now()));
         let spans = left.into_iter().flat_map(|left| &left.windows).enumerate().map(|(ix, span)| Line {
             value: words::used(span, now()),

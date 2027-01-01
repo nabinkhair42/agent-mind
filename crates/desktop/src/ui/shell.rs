@@ -60,6 +60,8 @@ pub struct Shell {
     shared: Shared,
     /// None until the graph has been read for the first time.
     overview: Option<Result<Overview, String>>,
+    /// Its sessions as the engine said them, see `Drafts::show_turns`.
+    said: Vec<Arc<Session>>,
     /// How far the first reading of this computer is, until it is done.
     import: Option<Import>,
     /// The question about the import came in this run.
@@ -177,6 +179,7 @@ impl Shell {
         let mut this = Self {
             shared,
             overview: None,
+            said: Vec::new(),
             import: None,
             import_asked: false,
             import_closed: false,
@@ -401,7 +404,19 @@ impl Shell {
         ))
     }
 
-    pub fn show(&mut self, overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// At once, and not only when the engine was read again.
+    fn show_turns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(overview)) = &mut self.overview else { return };
+        let mut sessions = self.said.clone();
+        self.shared.drafts().show_turns(&mut sessions, now());
+        if overview.sessions != sessions {
+            overview.sessions = sessions;
+            self.sort(false, window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn show(&mut self, mut overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
         self.trying = false;
         // What was read before is worth more than an error in its place.
         self.stale = overview.as_ref().err().filter(|_| matches!(self.overview, Some(Ok(_)))).cloned();
@@ -414,7 +429,12 @@ impl Shell {
                 self.shared.kept().take(marks);
             }
             self.shared.wishes.update(cx, |list, cx| list.take(overview.wishes.clone(), cx));
+            // Before the turns that only begin: one that does not start has not finished.
             notify::see(overview, &self.shared.layout, &self.shared.kept, cx);
+        }
+        if let Ok(overview) = &mut overview {
+            self.said.clone_from(&overview.sessions);
+            self.shared.drafts().show_turns(&mut overview.sessions, now());
             self.shared
                 .busy
                 .borrow_mut()

@@ -162,7 +162,12 @@ impl Asking {
         cx.notify();
     }
 
-    fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the person writes an answer of their own.
+    pub(super) fn is_written(&self, window: &Window, cx: &App) -> bool {
+        self.words.focus_handle(cx).is_focused(window)
+    }
+
+    pub(super) fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let said = self.now(cx);
         let last = self.at + 1 == self.asks.len();
         if self.sent || !(self.asks[self.at].takes(&said) || !self.open && !last) {

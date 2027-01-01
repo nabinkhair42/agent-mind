@@ -63,7 +63,7 @@ impl Shortcuts {
     }
 
     fn row(&self, feature: &'static Feature, cx: &mut Context<Self>) -> AnyElement {
-        let (name, theme) = (feature.name, cx.theme());
+        let (name, title, theme) = (feature.name, shortcuts::title(feature, cx), cx.theme());
         let records = self.records.as_ref().is_some_and(|(one, _)| *one == name);
         let keys = parts::keys(feature.action, cx);
         let said = keys.as_ref().map_or("Not set".into(), Kbd::format);
@@ -81,7 +81,7 @@ impl Shortcuts {
             .text_size(theme::BODY)
             .font_weight(FontWeight::NORMAL)
             .when(records, |button| button.border_1().border_color(theme.ring))
-            .accessibility_label(if records { format!("{name}: press the keys") } else { format!("{name}: {said}") })
+            .accessibility_label(if records { format!("{title}: press the keys") } else { format!("{title}: {said}") })
             .child(face)
             .on_click(cx.listener(move |this, _, window, cx| this.record(feature, window, cx)));
         let field = div()
@@ -91,7 +91,7 @@ impl Shortcuts {
         let reset = (shortcuts::is_changed(feature, cx) && !records).then(|| {
             parts::small(parts::quiet(SharedString::from(format!("reset-{name}")), "Reset"))
                 .text_color(theme.muted_foreground)
-                .accessibility_label(format!("Reset {name}"))
+                .accessibility_label(format!("Reset {title}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.show(feature, shortcuts::reset(feature, cx), cx)))
         });
         let why = self.refused.as_ref().filter(|(one, _)| *one == name);
@@ -101,7 +101,7 @@ impl Shortcuts {
             .gap(theme::CLOSE)
             // The caps, and not their button, end where every other control does.
             .mr(-theme::CLOSE)
-            .child(v_flex().flex_1().min_w_0().child(name).children(why))
+            .child(v_flex().flex_1().min_w_0().child(title).children(why))
             .children(reset)
             .child(field)
             .into_any_element()

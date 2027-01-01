@@ -2,7 +2,7 @@ use super::rows::{Rows, came_back, copied, opened, read_back, renewed, rows, und
 use super::*;
 use crate::ui::files::ShowChanged;
 use agentmind_desktop::app::{Output, Steps};
-use agentmind_desktop::graph::{Doing, Kind, Page, State, Step};
+use agentmind_desktop::graph::{Agent, Doing, Kind, Page, State, Step};
 use agentmind_desktop::live::{Live, Now};
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
@@ -909,4 +909,62 @@ fn an_open_step_of_the_running_turn_shows_its_text_once_the_agent_wrote_it_down(
     assert_eq!(read(&following.steps(&[]))[1], "    make |  | ok", "without a click");
     following.show(Picture::of(live()));
     assert!(following.again().is_empty(), "found");
+}
+
+#[gpui_kit::test]
+fn the_time_of_a_turn_counts_from_enter_however_long_its_agent_took_to_start(cx: &mut TestAppContext) {
+    let (view, cx) = window("enter", Live::default(), cx);
+    let at = crate::ui::now();
+    let sent = Pending { key: -1, text: "Go on".into(), taken: true, at, ..Pending::default() };
+    let works = |since| Picture::of(Live { doing: Some(Doing::Works), since, ..Live::default() });
+    let counts = |since: Option<i64>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.live(works(since), cx);
+            view.live.as_ref().unwrap().picture.since
+        })
+    };
+    view.update(cx, |view, cx| view.follow(vec![sent], (None, None), cx));
+    assert_eq!(counts(Some(at - 90_000), cx), Some(at), "not since the message before");
+    assert_eq!(counts(None, cx), Some(at));
+    assert_eq!(counts(Some(at + 39), cx), Some(at), "its own record begins when the agent is there");
+    assert_eq!(counts(Some(at + 2), cx), Some(at), "its stream says another time");
+    view.update(cx, |view, cx| view.follow(Vec::new(), (None, None), cx));
+    assert_eq!(counts(Some(at + 39), cx), Some(at));
+    view.update(cx, |view, cx| view.live(Picture::default(), cx));
+    assert_eq!(counts(Some(at + 90), cx), Some(at + 90), "a turn that this message did not begin");
+
+    // One that waited for the end of another turn began when it went out.
+    let waited = Pending { key: -2, text: "And this".into(), taken: true, at: at - 300, ..Pending::default() };
+    view.update(cx, |view, cx| {
+        view.live = Some(Following::fixed(Live::default()));
+        view.settle(cx);
+        view.follow(vec![waited], (None, None), cx);
+    });
+    assert_eq!(counts(Some(at + 2), cx), Some(at + 2));
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_message_stand_still_when_its_pencil_comes_or_goes(cx: &mut TestAppContext) {
+    let (view, cx) = window("pencil", Live::default(), cx);
+    view.update(cx, |view, cx| {
+        view.shared.sessions.replace(vec![crate::ui::results::tests::session("session:a", "Cart")]);
+        let said = |key: i64| agentmind_desktop::graph::Message {
+            id: Some(format!("m{key}")),
+            ..message(key, if key % 2 == 0 { "agent" } else { "user" }, "The cart counts in cents now.")
+        };
+        view.add(Place::Latest, Rows { rows: page((1..=3).map(said).collect()), ..Rows::default() }, cx);
+    });
+    let stand = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let copy = window.find_all(("copy", 3u64)).first().map(|copy| copy.bounds().left());
+            (copy.unwrap(), window.find_all(("edit", 3u64)).len())
+        })
+    };
+    let (copy, pencil) = stand(cx);
+    assert_eq!(pencil, 1);
+    let next = Pending { key: -1, text: "Go on".into(), goes_on: Some(Agent::Codex), ..Pending::default() };
+    view.update(cx, |view, cx| view.follow(vec![next], (None, None), cx));
+    assert_eq!(stand(cx), (copy, 0), "from Enter on, and not only once the other session is there");
 }

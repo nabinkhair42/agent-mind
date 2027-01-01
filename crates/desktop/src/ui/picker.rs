@@ -133,6 +133,8 @@ pub struct Picker {
     top: bool,
     list: Entity<ListState<Choices>>,
     button: FocusHandle,
+    /// Gets the keyboard from the closed list, in place of the button.
+    back: Option<FocusHandle>,
     open: bool,
     /// Of the menu, when there is no field.
     opener: Entity<Opener>,
@@ -173,6 +175,7 @@ impl Picker {
             top: false,
             list,
             button: cx.focus_handle(),
+            back: None,
             open: false,
             opener: cx.new(Opener::new),
             _watch: watch,
@@ -182,6 +185,10 @@ impl Picker {
     pub fn keeps(self, id: &'static str, cx: &mut Context<Self>) -> Self {
         self.list.update(cx, |list, _| list.delegate_mut().stays = Some(id));
         self
+    }
+
+    pub fn back(self, to: FocusHandle) -> Self {
+        Self { back: Some(to), ..self }
     }
 
     pub fn at_top(self) -> Self {
@@ -222,7 +229,7 @@ impl Picker {
             }
         });
         if !open {
-            self.button.focus(window, cx);
+            self.back.as_ref().unwrap_or(&self.button).focus(window, cx);
         }
         cx.notify();
     }
@@ -267,6 +274,7 @@ impl Picker {
         let Some(search) = search else {
             return Opens::new((picker.name, 1usize), picker.name, this, rows, button)
                 .opener(&picker.opener)
+                .back(picker.back.clone())
                 .anchor(anchor)
                 .aside()
                 .into_any_element();

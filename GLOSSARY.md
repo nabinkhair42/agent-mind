@@ -222,6 +222,10 @@ _Avoid_: Rewrite, revert
 To send the next message of a session to an agent of another provider, which is chosen in the prompt box and works in the same folder. Both are one chat from then on.
 _Avoid_: Hand-over, migrate, transfer, switch
 
+**Receiver**:
+Who gets the next message of a session: the agent with its account, model, effort and mode, and whether it begins with an empty context window. It is the session itself, the one that was chosen in the prompt box, or from Enter on the one that goes on. All parts of the page read this one value.
+_Avoid_: Target, recipient, next agent
+
 **Export**:
 To save the conversation of a session as a file.
 _Avoid_: Download, save as, share

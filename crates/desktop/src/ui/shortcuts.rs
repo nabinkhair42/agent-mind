@@ -1,5 +1,5 @@
 use super::{
-    FindFile, NewTask, NextSession, NextTab, OpenSettings, PreviousSession, PreviousTab, Search, ShowChanges,
+    FindFile, NewTask, NextSession, NextTab, OpenSettings, PreviousSession, PreviousTab, Search, SendNow, ShowChanges,
     ShowFiles, ToggleChanges, ToggleSidebar, ToggleTerminal, WidenPanel, menu, terminal,
 };
 use agentmind_desktop::layout::Shortcuts;
@@ -14,14 +14,16 @@ pub struct Feature {
     pub action: &'static dyn Action,
     /// "secondary" is Cmd on a Mac and Ctrl elsewhere.
     keys: &'static str,
+    /// They do the same until the person chooses. The lists show only `keys`.
+    also: &'static [&'static str],
     context: Option<&'static str>,
 }
 
 const fn feature(name: &'static str, action: &'static dyn Action, keys: &'static str) -> Feature {
-    Feature { name, action, keys, context: Some("Shell") }
+    Feature { name, action, keys, also: &[], context: Some("Shell") }
 }
 
-pub const FEATURES: [(&str, &[Feature]); 3] = [
+pub const FEATURES: [(&str, &[Feature]); 4] = [
     (
         "App",
         &[
@@ -40,8 +42,20 @@ pub const FEATURES: [(&str, &[Feature]); 3] = [
             feature("Next session", &NextSession, "ctrl-pagedown"),
             feature("Previous tab", &PreviousTab, "ctrl-shift-tab"),
             feature("Next tab", &NextTab, "ctrl-tab"),
-            Feature { name: "Close the tab", action: &menu::Close, keys: "secondary-w", context: None },
+            Feature { name: "Close the tab", action: &menu::Close, keys: "secondary-w", also: &[], context: None },
         ],
+    ),
+    (
+        "Prompt box",
+        &[Feature {
+            name: SEND_NOW,
+            action: &SendNow,
+            keys: "secondary-enter",
+            // Claude Code and Grok Build have Ctrl+Enter on a Mac too.
+            also: &["secondary-shift-enter", "ctrl-enter"],
+            // The box has some of these keys itself, so they are for it as well.
+            context: Some("Prompt || Prompt > Input"),
+        }],
     ),
     (
         "Right panel",
@@ -54,6 +68,19 @@ pub const FEATURES: [(&str, &[Feature]); 3] = [
         ],
     ),
 ];
+
+const SEND_NOW: &str = "Send now";
+
+/// As the lists call it. Where Enter sends into the running turn, the key of Send now is the one for the queue.
+pub fn title(feature: &Feature, cx: &App) -> &'static str {
+    let turned = cx.try_global::<EnterJoins>().is_some_and(|joins| joins.0);
+    if turned && feature.name == SEND_NOW { "Put into the queue" } else { feature.name }
+}
+
+/// `Layout::enter_joins`, for the lists, which know no window.
+pub struct EnterJoins(pub bool);
+
+impl Global for EnterJoins {}
 
 fn all() -> impl Iterator<Item = &'static Feature> {
     FEATURES.into_iter().flat_map(|(_, features)| features)
@@ -97,7 +124,9 @@ fn bindings(changed: &Shortcuts, cx: &App) -> Vec<KeyBinding> {
         match changed.0.get(feature.action.name()) {
             Some(None) => {}
             Some(Some(keys)) if let Some(own) = load(feature, keys, false, cx).filter(usable) => bound.push(own),
-            _ => usual.extend(load(feature, feature.keys, true, cx)),
+            // Of several the last one is shown.
+            _ => usual
+                .extend(feature.also.iter().chain([&feature.keys]).filter_map(|keys| load(feature, keys, true, cx))),
         }
     }
     usual.retain(|usual| bound.iter().all(|own| own.keystrokes() != usual.keystrokes()));
@@ -207,7 +236,8 @@ fn refused(feature: &Feature, keys: &Keystroke, cx: &App) -> Option<String> {
         return Some(format!("{words} is taken by “{}”.", taken.name));
     }
     // Its first keys are always right, also where a part of the window has them for itself.
-    if usual(feature, cx).is_some_and(|usual| keys.should_match(&KeybindingKeystroke::from_keystroke(usual))) {
+    let first = feature.also.iter().chain([&feature.keys]).filter_map(|keys| load(feature, keys, true, cx));
+    if first.into_iter().any(|first| keys.should_match(&first.keystrokes()[0])) {
         return None;
     }
     let name = others.iter().map(|other| other.action().name()).find(|name| {
@@ -232,6 +262,7 @@ fn spelled(action: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::parts;
     use core::prelude::v1::test;
     use gpui_kit::TestAppContext;
 
@@ -294,6 +325,45 @@ mod tests {
             }
             assert_eq!(choose(sidebar, Some(&Keystroke::parse("f6").unwrap()), cx), Ok(()));
             assert_eq!(choose(named("Find a file"), Some(&main_key("f")), cx), Ok(()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn send_now_has_several_usual_keys_until_the_person_chooses(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::super::bind_keys(Shortcuts::default(), cx);
+            let (send, sidebar) = (named(SEND_NOW), named("Show or hide the sidebar"));
+            let usual = [main_key("enter"), main_key("shift-enter"), Keystroke::parse("ctrl-enter").unwrap()];
+            let f6 = Keystroke::parse("f6").unwrap();
+            let shown = |cx: &App| parts::keys(send.action, cx).map(|keys| Kbd::format(&keys));
+            let sends = |cx: &App| usual.iter().filter(|keys| reach(keys, cx) == [SEND_NOW]).count();
+            assert_eq!((sends(cx), shown(cx)), (3, Some(Kbd::format(&main_key("enter")))));
+            // Nobody else can have one of them, and it cannot have those of another.
+            for keys in &usual {
+                let said = choose(sidebar, Some(keys), cx).unwrap_err();
+                assert!(said.ends_with("is taken by “Send now”."), "{said}");
+            }
+            assert!(
+                choose(send, Some(&main_key("b")), cx)
+                    .unwrap_err()
+                    .ends_with("is taken by “Show or hide the sidebar”.")
+            );
+
+            assert_eq!(choose(send, Some(&f6), cx), Ok(()));
+            assert_eq!((sends(cx), reach(&f6, cx), shown(cx)), (0, vec![SEND_NOW], Some(Kbd::format(&f6))));
+            // One of the usual ones alone.
+            assert_eq!(choose(send, Some(&usual[1]), cx), Ok(()));
+            assert_eq!((sends(cx), reach(&usual[1], cx)), (1, vec![SEND_NOW]));
+            assert_eq!((choose(send, None, cx), sends(cx), shown(cx)), (Ok(()), 0, None));
+            // Another one has a freed key, and keeps it when the usual ones come back.
+            assert_eq!(choose(sidebar, Some(&usual[1]), cx), Ok(()));
+            assert_eq!((reset(send, cx), sends(cx), is_changed(send, cx)), (Ok(()), 2, false));
+            assert_eq!(reach(&usual[1], cx), [sidebar.name]);
+
+            assert_eq!((title(send, cx), title(sidebar, cx)), ("Send now", sidebar.name));
+            cx.set_global(EnterJoins(true));
+            assert_eq!(title(send, cx), "Put into the queue", "then Enter sends into the turn");
         });
     }
 

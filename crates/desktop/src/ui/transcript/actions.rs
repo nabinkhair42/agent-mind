@@ -235,6 +235,11 @@ pub(super) struct Editing {
 }
 
 impl Transcript {
+    /// Another agent goes on from here, and what was said before is then no longer of this session.
+    fn moves(&self) -> bool {
+        self.pending.iter().any(|sent| sent.goes_on.is_some())
+    }
+
     pub(super) fn edit_of(&self, row: &Row) -> Option<Entity<EditBox>> {
         self.editing.as_ref().filter(|editing| editing.key == row.key).map(|editing| editing.edit.clone())
     }
@@ -303,7 +308,7 @@ impl Transcript {
 /// Dimmed with the reason when it cannot be changed.
 pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
     let this = view.read(cx);
-    row.at.as_ref().filter(|_| row.you && row.from.is_none() && this.now.is_some())?;
+    row.at.as_ref().filter(|_| row.you && row.from.is_none() && this.now.is_some() && !this.moves())?;
     let secret = || row.copy.as_ref().is_some_and(|words| secret::any(words));
     let why = this.fixed.or_else(|| {
         row.asked.is_none().then(|| {
@@ -328,7 +333,7 @@ pub fn pencil(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
 /// Dimmed with the reason when there is no folder to fork in.
 pub fn branch(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
     let this = view.read(cx);
-    let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| session.copies))?;
+    let (at, session) = row.at.clone().zip(this.now.clone().filter(|session| session.copies && !this.moves()))?;
     let why = (session.computer.is_none() && session.folder.is_none()).then_some("No folder");
     let asked = Asked { id: session.id.clone(), what: What::Fork, at: Some(at) };
     let view = view.clone();

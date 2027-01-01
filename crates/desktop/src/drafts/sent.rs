@@ -75,6 +75,15 @@ impl Another {
     }
 }
 
+/// From Enter on, until the session itself says that it works.
+#[derive(Clone, Default, Debug)]
+pub(super) struct Turn {
+    /// The agent has the message, since this look at the sessions.
+    went: bool,
+    since: Option<i64>,
+    ran: bool,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum Start {
     Asked,
@@ -170,7 +179,9 @@ impl Drafts {
         self.forgive(key);
         let sent = self.push(key, text, named, false, Choice::default(), at);
         sent.start = Some((another, Start::Asked));
-        -sent.nr
+        let id = -sent.nr;
+        self.turns.insert(key.into(), Turn::default());
+        id
     }
 
     /// Its agent has the text already, and the record can show it a moment later.
@@ -213,6 +224,45 @@ impl Drafts {
         self.sent.get(key)?.iter().find(|s| s.starts())?.start.as_ref().map(|(another, _)| another)
     }
 
+    /// Who began this session in place of another agent, and with what.
+    pub fn came(&self, key: &str) -> Option<&Another> {
+        self.came.get(key)
+    }
+
+    /// Whether such a turn is still to run.
+    pub fn begins(&self, key: &str) -> bool {
+        self.turns.get(key).is_some_and(|turn| !turn.ran)
+    }
+
+    /// From Enter until the turn of that message runs, its session works: a program that starts, and one that has just opened
+    /// the session, would else show as finished or ready. `sessions` are as the engine says them.
+    pub fn show_turns(&mut self, sessions: &mut [Arc<Session>], now: i64) {
+        self.turns.retain(|key, turn| {
+            // It stands there once for each of its projects.
+            let its = || sessions.iter().position(|session| session.is(key));
+            let Some(state) = its().map(|ix| sessions[ix].itself().state) else { return !turn.went };
+            match state {
+                State::Working | State::NeedsYou | State::Stopping => turn.ran = true,
+                State::Elsewhere | State::Looking | State::Unknown => return true,
+                State::Ready | State::Limit | State::Failed | State::Closed if turn.ran => return false,
+                _ => {}
+            }
+            // So short that nobody saw it, or it never began.
+            if turn.went && !turn.ran && now - *turn.since.get_or_insert(now) >= SOON {
+                return false;
+            }
+            for session in sessions.iter_mut().filter(|session| !turn.ran && session.is(key)) {
+                let session = Arc::make_mut(session);
+                let itself = match &mut session.speaks {
+                    Some(speaks) => &mut Arc::make_mut(speaks).newest,
+                    None => session,
+                };
+                (itself.state, itself.paused, itself.stops) = (State::Working, None, true);
+            }
+            true
+        });
+    }
+
     fn begun(&mut self, key: &str, id: i64) -> Option<&mut Start> {
         let sent = self.sent.get_mut(key)?.iter_mut().find(|s| s.nr == -id && s.starts())?;
         sent.start.as_mut().map(|(_, start)| start)
@@ -225,12 +275,16 @@ impl Drafts {
     /// The text stands on the tray with the reason, unless the agent has it. Those behind it come back into the box.
     pub fn did_not_start(&mut self, key: &str, id: i64, why: String) {
         // Without it the session is there already, and says itself what went wrong.
+        let Some(another) = self.starting(key).cloned() else { return };
         let Some(start) = self.begun(key, id) else { return };
         let runs = std::mem::replace(start, Start::Failed(why.clone())) == Start::Runs;
         if runs {
             self.take_failed(key, id);
             self.trouble(key, why);
         }
+        self.turns.remove(key);
+        // Who was chosen still is, with the mode that the page showed, so that the next try is the same as this one.
+        self.others.insert(key.into(), another);
         self.back(key, |s| s.nr > -id);
     }
 
@@ -250,6 +304,9 @@ impl Drafts {
     /// behind that. With another account it can be the same session, which got what was chosen for it with that text.
     pub fn move_to(&mut self, from: &str, to: &str) {
         self.others.remove(from);
+        if let Some(turn) = self.turns.remove(from) {
+            self.turns.insert(to.into(), Turn { went: true, ..turn });
+        }
         if from == to {
             self.drop_model(from);
             self.drop_mode(from);
@@ -265,6 +322,9 @@ impl Drafts {
             && let Some(mode) = sent.start.as_ref().and_then(|(another, _)| another.mode.as_ref())
         {
             self.turned.insert(to.into(), (mode.id.clone(), sent.at));
+        }
+        if let Some((another, _)) = list.iter().find(|s| from != to && s.starts()).and_then(|s| s.start.as_ref()) {
+            self.came.insert(to.into(), another.clone());
         }
         let mut its = false;
         let moves = |s: &mut Sent| {

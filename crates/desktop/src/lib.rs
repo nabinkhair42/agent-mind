@@ -19,6 +19,7 @@ pub mod pictures;
 pub mod player;
 pub mod queue;
 pub mod ran;
+pub mod receiver;
 pub mod settings;
 pub mod sidebar;
 pub mod talk;

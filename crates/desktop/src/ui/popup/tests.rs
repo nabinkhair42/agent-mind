@@ -2,6 +2,7 @@ use super::*;
 use core::prelude::v1::test;
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::Button;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, point, px, size};
 use std::cell::RefCell;
 
@@ -85,8 +86,12 @@ fn a_menu_stays_open_after_the_agent_and_goes_on_with_its_models(cx: &mut TestAp
         });
         let agents = ["Claude Code", "Codex"]
             .map(|name| Row::Item(Item { stays: true, now: chosen.last() == Some(&name), ..item(name) }));
-        let below = if chosen.is_empty() { Row::Soon("Looking for models".into()) } else { Row::Item(item("GPT")) };
-        agents.into_iter().chain([Row::Rule, below]).collect()
+        let below = match chosen.len() {
+            0 => vec![Row::Soon("Looking for models".into())],
+            1 => std::iter::once(Row::Item(item("GPT"))).chain((0..20).map(|_| Row::Item(item("Older")))).collect(),
+            _ => vec![Row::Line("It is not installed".into())],
+        };
+        agents.into_iter().chain([Row::Below]).chain(below).collect()
     };
     let (at, cx) = cx.add_window_view(|_, _| At::default());
     let owner = cx.update(|window, cx| {
@@ -95,12 +100,29 @@ fn a_menu_stays_open_after_the_agent_and_goes_on_with_its_models(cx: &mut TestAp
         owner
     });
     cx.run_until_parked();
+    let stands = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let menu = at.read_with(cx, |at, cx| at.0.as_ref().unwrap().menu.read(cx).panels[0]);
+        cx.update(|window, _| (menu, window.find_all(("choice-0", 1usize))[0].bounds()))
+    };
+    let before = stands(cx);
     cx.simulate_keystrokes("down down enter");
+    assert_eq!(stands(cx), before, "twenty models scroll in the room of the line that stood there");
     assert_eq!(
         at.read_with(cx, |at, cx| at.0.as_ref().map(|open| open.menu.read(cx).lit.clone())),
         Some(vec![Some(1)]),
         "open, and where it was"
     );
+    owner.update(cx, |all, cx| {
+        all.push("Codex");
+        cx.notify();
+    });
+    assert_eq!(stands(cx), before, "a sentence too");
+    owner.update(cx, |all, cx| {
+        all.pop();
+        cx.notify();
+    });
+    cx.run_until_parked();
     cx.simulate_keystrokes("down enter");
     assert_eq!(owner.read_with(cx, |all, _| all.clone()), ["Codex", "GPT"]);
     assert!(at.read_with(cx, |at, _| at.0.is_none()), "the model closes it");
