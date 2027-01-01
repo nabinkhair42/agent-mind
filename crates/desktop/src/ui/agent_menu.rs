@@ -4,7 +4,7 @@ use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, account_key, icons};
-use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, unchecked};
+use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, mode_for, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
@@ -22,8 +22,8 @@ pub struct AgentMenu {
     reading: Task<()>,
     opener: Entity<Opener>,
     modes: Entity<Opener>,
-    /// The mode without checks, only for the next task with this agent on this computer.
-    free: Option<(Key, String)>,
+    /// Keep the original choice for this task. Translating it through a third agent can lose its meaning.
+    chosen: Option<(String, Agent, Mode)>,
     accounts: Entity<Opener>,
     /// The box of the task, which gets the keyboard when a menu closes.
     back: FocusHandle,
@@ -45,7 +45,7 @@ impl AgentMenu {
             reading: Task::ready(()),
             opener: cx.new(Opener::new),
             modes: cx.new(Opener::new),
-            free: None,
+            chosen: None,
             accounts: cx.new(Opener::new),
             back,
         };
@@ -109,7 +109,7 @@ impl AgentMenu {
     }
 
     fn look(&self, cx: &mut Context<Self>) {
-        if self.computer == HERE {
+        if self.computer == HERE && !self.shared.held.get() {
             self.shared.ask_whose(self.agent, self.account(), cx);
         }
     }
@@ -163,21 +163,28 @@ impl AgentMenu {
 
     /// None leaves it to the agent.
     fn mode(&self) -> Option<Mode> {
-        let free = self.free.as_ref().filter(|(key, _)| *key == self.key()).map(|(_, id)| id.clone());
-        let last = free
-            .or_else(|| self.shared.last.borrow().modes.get(self.agent.name()).cloned().filter(|id| !unchecked(id)))?;
+        let last = match &self.chosen {
+            Some((computer, from, mode)) if *computer == self.computer => {
+                if *from == self.agent {
+                    mode.id.clone()
+                } else {
+                    mode_for(Some(*from), Some(mode), self.agent)?.id
+                }
+            }
+            _ => self.shared.last.borrow().modes.get(self.agent.name()).filter(|id| !unchecked(id))?.clone(),
+        };
         self.modes().into_iter().find(|mode| mode.id == last)
     }
 
     /// The next task begins with the usual checks.
     pub fn started(&mut self, cx: &mut Context<Self>) {
-        self.free = None;
+        self.chosen = None;
         cx.notify();
     }
 
     fn pick_mode(&mut self, mode: Option<Mode>, cx: &mut Context<Self>) {
-        self.free = mode.as_ref().filter(|mode| mode.is_unchecked()).map(|mode| (self.key(), mode.id.clone()));
-        if self.free.is_none() {
+        self.chosen = mode.clone().map(|mode| (self.computer.clone(), self.agent, mode));
+        if !mode.as_ref().is_some_and(Mode::is_unchecked) {
             let (mut last, agent) = (self.shared.last.borrow_mut(), self.agent.name().to_string());
             match mode {
                 Some(mode) => last.modes.insert(agent, mode.id),
@@ -195,6 +202,9 @@ impl AgentMenu {
     }
 
     fn change(&mut self, agent: Agent, cx: &mut Context<Self>) {
+        if self.chosen.is_none() {
+            self.chosen = self.mode().map(|mode| (self.computer.clone(), self.agent, mode));
+        }
         self.agent = agent;
         self.shared.last.borrow_mut().agent = agent.name().into();
         self.read(cx);
@@ -326,4 +336,40 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     };
     let rule = (!below.is_empty()).then_some(Row::Rule);
     agents.chain(rule).chain(below).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentMenu;
+    use crate::ui::Shared;
+    use agentmind_desktop::graph::Agent;
+    use gpui_kit::{AppContext, TestAppContext};
+
+    #[gpui_kit::test]
+    fn the_mode_stays_for_this_task_across_accounts_and_agents(cx: &mut TestAppContext) {
+        use agentmind::accounts::{Who, add, note_who};
+        use agentmind_desktop::app::known;
+        let data = std::env::temp_dir().join(format!("agentmind-task-mode-{}", std::process::id()));
+        let work = add(&data, Agent::Claude).unwrap().id;
+        let who = Who { name: "Work".into(), ..Who::default() };
+        note_who(&data, Agent::Claude, Some(&work), Some(&who)).unwrap();
+        let shared = Shared::made_up(data.clone(), cx);
+        shared.held.set(true);
+        let menu = cx.new(|cx| AgentMenu::new(shared, cx.focus_handle(), cx));
+        menu.update(cx, |menu, cx| {
+            let free = known(Agent::Claude, "bypassPermissions");
+            menu.pick_mode(free.clone(), cx);
+            menu.pick_account(Some(work.clone()), cx);
+            assert_eq!(menu.account(), Some(work));
+            assert_eq!(menu.mode(), free);
+            menu.change(Agent::Codex, cx);
+            assert_eq!(menu.mode(), known(Agent::Codex, "full-access"));
+            menu.started(cx);
+            assert_eq!(menu.mode(), None);
+            menu.pick_mode(known(Agent::Codex, "approve-for-me"), cx);
+            menu.change(Agent::Copilot, cx);
+            assert_eq!(menu.mode(), known(Agent::Copilot, "interactive"));
+        });
+        let _ = std::fs::remove_dir_all(data);
+    }
 }
