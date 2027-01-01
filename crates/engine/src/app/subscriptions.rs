@@ -55,10 +55,25 @@ impl App {
     /// The other accounts that can go on with a session, on its device: first the one with the most left, and last those with
     /// nothing. `own` is as in `Login::id`. Only looks at what is in memory, so the window's thread can call it.
     pub fn others(&self, session: &str, agent: Agent, own: Option<&str>) -> Vec<Other> {
-        let logins = self.accounts_for(session, agent).into_iter();
-        let logins = logins.filter(|login| login.id.as_deref() != own && !login.empty).collect();
+        let mut all = self.logins(session, agent);
+        all.retain(|other| other.login.id.as_deref() != own);
+        all
+    }
+
+    /// The same with the one that the session has.
+    pub fn logins(&self, session: &str, agent: Agent) -> Vec<Other> {
         let computer = self.on(session).map_or(HERE.to_string(), |(computer, _)| computer);
-        by_room(logins, held(&self.left).get(&computer).map_or(&[], |left| left), agent, live::now())
+        self.by_room(&computer, self.accounts_for(session, agent), agent)
+    }
+
+    /// Those of a device, for a new task there.
+    pub fn logins_on(&self, computer: &str, agent: Agent) -> Vec<Other> {
+        self.by_room(computer, self.accounts_on(computer, agent), agent)
+    }
+
+    fn by_room(&self, computer: &str, mut logins: Vec<Login>, agent: Agent) -> Vec<Other> {
+        logins.retain(|login| !login.empty);
+        by_room(logins, held(&self.left).get(computer).map_or(&[], |left| left), agent, live::now())
     }
 
     /// Only for an agent with several accounts: one that nothing was sent to says it nowhere else. Asks also whose an account

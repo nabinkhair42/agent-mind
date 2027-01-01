@@ -1,14 +1,13 @@
-//! The menus of a new task: its agent with the model and how hard that thinks, the account, and the mode.
+//! The menus of a new task: its agent with the account, the model and how hard that thinks, and the mode.
 
 use super::model_menu::{self, Pick, PickMode, Shown};
 use super::picker::{self, Chosen, Looks};
 use super::popup::{Item, Opener, Opens, Row};
 use super::{Shared, account_key, icons};
-use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Reply, Whose, known, mode_for, unchecked};
+use agentmind_desktop::app::{Choice, HERE, Login, Mode, Model, Other, Reply, Whose, known, mode_for, unchecked};
 use agentmind_desktop::graph::Agent;
 use agentmind_desktop::task::{Picked, STARTS};
 use agentmind_desktop::words;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,7 +23,6 @@ pub struct AgentMenu {
     modes: Entity<Opener>,
     /// The original choice for this task, on this computer: translating it through a third agent can lose its meaning.
     chosen: Option<(String, Agent, Mode)>,
-    accounts: Entity<Opener>,
     /// The box of the task, which gets the keyboard when a menu closes.
     back: FocusHandle,
 }
@@ -46,7 +44,6 @@ impl AgentMenu {
             opener: cx.new(Opener::new),
             modes: cx.new(Opener::new),
             chosen: None,
-            accounts: cx.new(Opener::new),
             back,
         };
         this.read(cx);
@@ -103,9 +100,9 @@ impl AgentMenu {
         (self.computer.clone(), self.agent.name(), self.account())
     }
 
-    fn logins(&self) -> Vec<Login> {
-        let mut all = self.shared.backend.accounts_on(&self.computer, self.agent);
-        all.retain(|login| !login.empty);
+    /// None where it has one.
+    fn logins(&self, agent: Agent) -> Vec<Other> {
+        let all = self.shared.backend.logins_on(&self.computer, agent);
         if all.len() > 1 { all } else { Vec::new() }
     }
 
@@ -124,8 +121,12 @@ impl AgentMenu {
         if self.computer != HERE {
             return;
         }
-        for login in self.logins().into_iter().filter(|login| login.whose == Whose::NotAsked) {
-            self.shared.ask_whose(self.agent, login.id, cx);
+        for agent in self.agents() {
+            for Other { login, .. } in
+                self.logins(agent).into_iter().filter(|other| other.login.whose == Whose::NotAsked)
+            {
+                self.shared.ask_whose(agent, login.id, cx);
+            }
         }
     }
 
@@ -148,6 +149,13 @@ impl AgentMenu {
         }
         self.read(cx);
         cx.emit(Chosen);
+    }
+
+    fn take_login(&mut self, agent: Agent, account: Option<String>, cx: &mut Context<Self>) {
+        if agent != self.agent {
+            self.change(agent, cx);
+        }
+        self.pick_account(account, cx);
     }
 
     fn list(&self) -> Option<&Reply<Vec<Model>>> {
@@ -255,31 +263,12 @@ impl AgentMenu {
             .aside()
             .on_open_change(move |open, _, cx| {
                 if open {
-                    view.update(cx, |this, cx| this.look(cx));
+                    view.update(cx, |this, cx| {
+                        this.look(cx);
+                        this.look_at_all(cx);
+                    });
                 }
             })
-    }
-
-    pub fn draw_account(this: &Entity<Self>, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
-        let menu = this.read(cx);
-        let (account, logins) = (menu.account(), menu.logins());
-        let name = logins.into_iter().find(|login| login.id == account)?.name;
-        let looks = Looks { bright: true, small: true, open: menu.accounts.read(cx).is_open(), disabled };
-        let words = model_menu::label(name.clone(), None, cx);
-        let button = picker::button("Account", IconName::User.into(), words, looks, cx)
-            .accessibility_label(format!("Account: {name}"));
-        let view = this.clone();
-        Some(
-            Opens::new("account", "Account", this, account_rows, button)
-                .opener(&menu.accounts)
-                .back(Some(menu.back.clone()))
-                .anchor(Anchor::BottomLeft)
-                .on_open_change(move |open, _, cx| {
-                    if open {
-                        view.update(cx, |this, cx| this.look_at_all(cx));
-                    }
-                }),
-        )
     }
 
     pub fn draw_mode(this: &Entity<Self>, narrow: bool, disabled: bool, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -301,22 +290,6 @@ impl AgentMenu {
     }
 }
 
-fn account_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
-    let menu = this.read(cx);
-    let now = menu.account();
-    let row = |login: Login| {
-        let (this, id) = (this.clone(), login.id.clone());
-        let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.pick_account(id.clone(), cx));
-        Row::Item(Item {
-            name: login.full().into(),
-            now: login.id == now,
-            take: Some(Rc::new(take)),
-            ..Item::default()
-        })
-    };
-    menu.logins().into_iter().map(row).collect()
-}
-
 fn mode_rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let (menu, view) = (this.read(cx), this.clone());
     let pick: PickMode = Rc::new(move |mode, cx| view.update(cx, |this, cx| this.pick_mode(mode, cx)));
@@ -335,9 +308,27 @@ fn rows(this: &Entity<AgentMenu>, cx: &mut App) -> Vec<Row> {
     let off = cannot.is_some();
     let about = cannot.or_else(|| menu.whose().map(|login| words::whose(&login).into()));
     let agents = menu.agents().into_iter().map(|each| {
+        let logins = menu.logins(each);
+        let takes = menu.shared.last_account(&menu.computer, each).and_then(|login| login.id);
+        let note = logins.iter().find(|other| other.login.id == takes).map(|other| other.login.name.clone().into());
+        let beside = logins.into_iter().map(|Other { login, full }| {
+            let (this, id) = (this.clone(), login.id.clone());
+            let take =
+                move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.take_login(each, id.clone(), cx));
+            Row::Item(Item {
+                name: login.full().into(),
+                now: each == agent && login.id == takes,
+                about: full.map(|until| words::full_until(&until).into()),
+                stays: true,
+                take: Some(Rc::new(take)),
+                ..Item::default()
+            })
+        });
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(each, cx));
         Row::Item(Item {
+            note,
+            beside: beside.collect(),
             name: words::agent(Some(each)).unwrap_or_default().into(),
             icon: Some(Box::new(icons::agent(Some(each)))),
             // Below all of them it would push the models out of view.
@@ -408,6 +399,32 @@ mod tests {
             menu.chosen = Some((HERE.into(), Agent::Claude, free.unwrap()));
             assert_eq!(menu.carried(), None);
         });
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[gpui_kit::test]
+    fn the_accounts_of_an_agent_stand_beside_it(cx: &mut TestAppContext) {
+        use agentmind::accounts::{Who, add, note_who};
+        let data = std::env::temp_dir().join(format!("agentmind-task-accounts-{}", std::process::id()));
+        let work = add(&data, Agent::Codex).unwrap().id;
+        note_who(&data, Agent::Codex, Some(&work), Some(&Who { name: "Work".into(), ..Who::default() })).unwrap();
+        let shared = Shared::made_up(data.clone(), cx);
+        shared.held.set(true);
+        let menu = cx.new(|cx| AgentMenu::new(shared, cx.focus_handle(), cx));
+        let codex = |cx: &mut TestAppContext| {
+            let rows = cx.update(|cx| super::rows(&menu, cx));
+            let row = rows.iter().filter_map(|row| row.item()).find(|item| item.name == "Codex").unwrap();
+            let beside = row.beside.iter().filter_map(|row| row.item());
+            (row.now, beside.map(|login| (login.name.to_string(), login.now)).collect::<Vec<_>>())
+        };
+        let (now, beside) = codex(cx);
+        assert!(!now && beside.len() == 2 && beside.iter().all(|(_, now)| !now), "{beside:?}");
+        menu.update(cx, |menu, cx| menu.take_login(Agent::Codex, Some(work.clone()), cx));
+        let (now, beside) = codex(cx);
+        assert!(now && beside.contains(&("Work".into(), true)), "{beside:?}");
+        let rows = cx.update(|cx| super::rows(&menu, cx));
+        let one = rows.iter().filter_map(|row| row.item()).find(|item| item.name == "Claude Code").unwrap();
+        assert!(one.beside.is_empty() && one.note.is_none(), "one account has no arrow");
         let _ = std::fs::remove_dir_all(data);
     }
 }

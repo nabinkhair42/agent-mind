@@ -589,19 +589,23 @@ fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut 
         silent(composer);
     });
     assert_eq!(label(cx), "Go on with Work");
+    // Each agent, with the account that its row takes, and its accounts beside it with the one that is used.
     let names = |cx: &mut VisualTestContext| {
         let rows = cx.update(|_, cx| other::rows(&composer, cx));
-        let items = rows.iter().filter_map(|row| row.item()).take(3).map(|item| (item.name.to_string(), item.now));
+        let items = rows.iter().filter_map(|row| row.item()).take(2).map(|item| {
+            let beside = item.beside.iter().filter_map(|row| row.item());
+            let used = beside.clone().find(|login| login.now).map(|login| login.name.to_string());
+            let note = item.note.as_ref().map(|note| note.to_string());
+            (item.name.to_string(), item.now, note, beside.count(), used)
+        });
         items.collect::<Vec<_>>()
     };
-    let rows = |now: usize| {
-        ["Claude Code", "Work", "Codex"]
-            .iter()
-            .enumerate()
-            .map(|(ix, name)| (name.to_string(), ix == now))
-            .collect::<Vec<_>>()
+    let claude = |takes: &str, used: Option<&str>| {
+        ("Claude Code".to_string(), used.is_some(), Some(takes.into()), 2, used.map(String::from))
     };
-    assert_eq!(names(cx), rows(1));
+    let codex =
+        |now: bool, used: Option<&str>| ("Codex".to_string(), now, Some("Team".into()), 2, used.map(String::from));
+    assert_eq!(names(cx), [claude("Work", Some("Work")), codex(false, None)]);
 
     let send = |state: State, cx: &mut VisualTestContext| {
         composer.update_in(cx, |composer, window, cx| {
@@ -634,7 +638,9 @@ fn the_next_message_goes_to_the_agent_and_the_account_that_were_chosen(cx: &mut 
         silent(composer);
         assert_eq!(composer.other(), Some(chosen), "with the model, the effort and the mode");
     });
-    assert_eq!((label(cx), names(cx)), ("Go on with Codex · Team".into(), rows(2)));
+    assert_eq!(label(cx), "Go on with Codex · Team");
+    // Its own row takes the account of the session, which nobody asked about here.
+    assert_eq!(names(cx), [claude("Looking", None), codex(true, Some("Team"))]);
     assert_eq!(send(State::Ready, cx), (None, text), "nothing else goes in its place");
     let modes = cx.update(|_, cx| other::modes(&composer, cx));
     assert!(modes.iter().filter_map(|row| row.item()).any(|item| item.name == "Read only"));

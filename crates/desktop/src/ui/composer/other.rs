@@ -15,7 +15,6 @@ use agentmind_desktop::mention;
 use agentmind_desktop::receiver::{self, Receiver, is_sure, mode_then};
 use agentmind_desktop::task::{self, Picked, works_with};
 use agentmind_desktop::words::{self, Notice};
-use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -263,9 +262,22 @@ impl Composer {
         }
     }
 
+    /// With the account that it used last.
     pub(super) fn switch_agent(&mut self, agent: Agent, cx: &mut Context<Self>) {
+        let account = self.last_account(agent);
+        self.switch_login(agent, account, cx);
+    }
+
+    /// Of another agent on this computer. Another device has its own.
+    fn last_account(&self, agent: Agent) -> Option<String> {
         let here = self.session.as_ref().is_some_and(|session| session.computer.is_none());
-        let account = self.shared.last_account(HERE, agent).filter(|_| here).and_then(|login| login.id);
+        self.shared.last_account(HERE, agent).filter(|_| here).and_then(|login| login.id)
+    }
+
+    pub(super) fn switch_login(&mut self, agent: Agent, account: Option<String>, cx: &mut Context<Self>) {
+        if self.session.as_ref().is_some_and(|session| session.agent == Some(agent)) {
+            return self.switch_to(account, cx);
+        }
         self.take_other(Some(Another { agent, picked: Picked::default(), account, mode: None }), cx);
         self.ask_other(cx);
     }
@@ -406,7 +418,6 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
     let editor = this.read(cx).shared.clone().in_vscode(&session, cx);
     let composer = this.read(cx);
     let (other, others) = (composer.other(), composer.others());
-    let accounts = composer.shared.other_accounts(&session);
     let row = |now: bool, name: SharedString, icon: Icon, turn: Turn| {
         let this = this.clone();
         let take = move |_: &mut Window, cx: &mut App| {
@@ -421,40 +432,70 @@ pub(super) fn rows(this: &Entity<Composer>, cx: &mut App) -> Vec<Row> {
         let login = all.find(|login| login.id.as_deref() == account);
         login.map(|login| SharedString::from(words::whose(&login)))
     };
-    let own_account = session.account.as_ref().and_then(|login| login.id.as_deref());
+    let own_account = session.account.as_ref().and_then(|login| login.id.clone());
     let several = session.agent.is_some_and(|agent| composer.shared.backend.accounts_for(&session.id, agent).len() > 1);
     let removed = several && session.account.is_none();
+    // Who gets the next message, and with which account.
+    let (using, used) = match &other {
+        Some(other) => (Some(other.agent), other.account.clone()),
+        None => (session.agent, own_account.clone()),
+    };
+    // One row for each agent. Its accounts stand beside it, as the efforts of a model do.
+    let agent_row = |agent: Agent, name: SharedString, turn: Turn| {
+        let now = using == Some(agent);
+        let takes = match () {
+            _ if now => used.clone(),
+            _ if session.agent == Some(agent) => own_account.clone(),
+            _ => composer.last_account(agent),
+        };
+        let logins = composer.shared.backend.logins(&session.id, agent);
+        let logins = if logins.len() > 1 { logins } else { Vec::new() };
+        let note = logins.iter().find(|other| other.login.id == takes).map(|other| other.login.name.clone().into());
+        let beside = logins.into_iter().map(|Other { login, full }| {
+            let (this, id) = (this.clone(), login.id.clone());
+            let take = move |_: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| this.switch_login(agent, id.clone(), cx));
+            };
+            Row::Item(Item {
+                name: login.full().into(),
+                now: now && login.id == used,
+                about: full.map(|until| words::full_until(&until).into()),
+                stays: true,
+                take: Some(Rc::new(take)),
+                ..Item::default()
+            })
+        });
+        Item { note, beside: beside.collect(), ..row(now, name, icons::agent(Some(agent)), turn) }
+    };
     let own = words::agent(session.agent).unwrap_or("Its own agent");
-    let own =
-        row(other.is_none(), own.into(), icons::agent(session.agent), Box::new(|this, cx| this.take_other(None, cx)));
-    let accounts = accounts.into_iter().map(|Other { login, full }| {
-        let now = other.as_ref().is_some_and(|other| composer.is_own(other) && other.account == login.id);
-        let (name, id) = (login.full().into(), login.id);
-        let turn = move |this: &mut Composer, cx: &mut Context<Composer>| this.switch_to(id.clone(), cx);
-        Item {
-            about: full.map(|until| words::full_until(&until).into()),
-            ..row(now, name, IconName::User.into(), Box::new(turn))
-        }
-    });
+    let own = match session.agent {
+        Some(agent) => agent_row(agent, own.into(), Box::new(|this, cx| this.take_other(None, cx))),
+        None => row(other.is_none(), own.into(), icons::agent(None), Box::new(|this, cx| this.take_other(None, cx))),
+    };
     let login = match (&other, editor) {
         (Some(other), _) => whose(other.agent, other.account.as_deref()),
         (None, Ok(true)) => Some(words::IN_VSCODE.into()),
         (None, Err(why)) => Some(why.into()),
         // Of an account that was removed nobody knows whose it was.
-        (None, Ok(false)) => session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account)),
+        (None, Ok(false)) => session.agent.filter(|_| !removed).and_then(|agent| whose(agent, own_account.as_deref())),
     };
     let agents = others.iter().map(|agent| {
-        let (agent, chosen) = (*agent, other.as_ref().filter(|other| other.agent == *agent));
+        let agent = *agent;
         let name = words::agent(Some(agent)).unwrap_or_default().into();
-        let turn = move |this: &mut Composer, cx: &mut Context<Composer>| this.switch_agent(agent, cx);
-        row(chosen.is_some(), name, icons::agent(Some(agent)), Box::new(turn))
+        agent_row(
+            agent,
+            name,
+            Box::new(move |this: &mut Composer, cx: &mut Context<Composer>| this.switch_agent(agent, cx)),
+        )
     });
-    let mut rows: Vec<Row> = std::iter::once(own).chain(accounts).chain(agents).map(Row::Item).collect();
+    let mut rows: Vec<Row> = std::iter::once(own).chain(agents).map(Row::Item).collect();
     if let Some(other) = composer.starting() {
         // What is chosen now would be for a session that is not there yet.
         return rows_while(&composer.name_of(&other));
     }
-    if rows.len() == 1 {
+    if let [Row::Item(only)] = &*rows
+        && only.beside.is_empty()
+    {
         rows.clear()
     } else {
         rows.push(Row::Below);

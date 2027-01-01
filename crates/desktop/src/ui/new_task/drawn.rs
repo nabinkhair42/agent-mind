@@ -198,12 +198,6 @@ impl Render for NewTask {
                         .into_any_element()
                 }
             })
-            .children(
-                from.is_none()
-                    .then(|| AgentMenu::draw_account(&self.agent, busy, cx))
-                    .flatten()
-                    .map(|account| div().min_w_0().flex_shrink(8.).child(account)),
-            )
             .child(div().flex_1())
             .children(from.is_none().then(|| AgentMenu::draw_mode(&self.agent, self.narrow, busy, cx)).flatten())
             .child(tipped(
