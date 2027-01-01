@@ -67,7 +67,9 @@
 }
 /* No rubber-band past the top or bottom; x stays on for trackpad swipe-back. */
 html { scroll-behavior: smooth; scroll-padding-top: 80px; overscroll-behavior-y: none }
-body { background: var(--background); color: var(--foreground); font: 400 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip }
+body { display: flex; flex-direction: column; min-height: 100dvh; background: var(--background); color: var(--foreground); font: 400 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip }
+/* A short page still fills the window, so its footer stands at the bottom and the rails run down to it. */
+body > main { flex: 1 0 auto }
 ::selection { background: color-mix(in oklab, var(--ring) 25%, transparent) }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 2px }
 .wrap { width: min(100% - 16px, var(--width)); margin-inline: auto; border-inline: 1px solid var(--border) }
@@ -191,8 +193,8 @@ kbd + kbd { margin-left: 2px }
    them the real window on a grid with a few pixels of the app's accents in its corners. */
 .hero { position: relative; padding: 0 }
 .hero-top { display: grid; grid-template-columns: 1fr 1fr }
-.hero-name { display: flex; flex-direction: column; justify-content: center; padding: 32px 40px }
-.hero-side { display: flex; flex-direction: column; justify-content: center; padding: 32px 40px; border-left: 1px solid var(--border) }
+.hero-name { display: flex; flex-direction: column; justify-content: center; padding: 44px 40px }
+.hero-side { display: flex; flex-direction: column; justify-content: center; padding: 44px 40px; border-left: 1px solid var(--border) }
 .eyebrow { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font: 400 14px/21px var(--mono); letter-spacing: .07em; text-transform: uppercase }
 .caret { width: 10px; height: 18px; background: var(--ring) }
 .hero h1 { margin-top: 16px; font-size: 56px; line-height: 1.1; font-weight: 440 }
@@ -311,10 +313,12 @@ kbd + kbd { margin-left: 2px }
 /* Changelog: a line down the left with a dot for each version, the newest in blue; its day and number beside it. */
 .text main > .timeline { max-width: 960px }
 .timeline { position: relative; margin-top: 56px; padding: 0 0 0 32px; list-style: none }
-.timeline::before { content: ''; position: absolute; top: 8px; bottom: 0; left: 4px; width: 1px; background: var(--border) }
-.text .timeline li { position: relative; display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 8px 40px; margin: 0; padding-bottom: 64px; color: var(--foreground); scroll-margin-top: 96px }
+.text .timeline li { position: relative; display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 8px 40px; margin: 0; padding-bottom: 48px; color: var(--foreground); scroll-margin-top: 96px }
 .timeline li::before { content: ''; position: absolute; top: 6px; left: -32px; width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); box-shadow: 0 0 0 4px var(--background) }
 .timeline li:first-child::before { background: var(--primary) }
+/* The line runs from each dot to the next one and ends at the oldest version. */
+.timeline li:not(:last-child)::after { content: ''; position: absolute; top: 10px; bottom: -10px; left: -28px; width: 1px; background: var(--border); z-index: -1 }
+.timeline li { isolation: isolate }
 .when { display: grid; align-content: start; gap: 2px; color: var(--muted-foreground); font-size: 14px; line-height: 21px }
 .when span { font: 13px/20px var(--mono) }
 .text .timeline h2 { margin: -4px 0 0; font-size: 22px; line-height: 30.8px; font-weight: 480 }
