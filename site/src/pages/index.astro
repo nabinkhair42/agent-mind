@@ -1,275 +1,204 @@
 ---
 import Page from '../layouts/Page.astro';
-import Board from '../layouts/Board.astro';
 import Download from '../layouts/Download.astro';
-import { github } from '../layouts/links.js';
+import { noise } from '../layouts/noise.js';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
-const icon = (name) => icons[`../agents/${name}.svg`];
+const art = import.meta.glob('../art/*.svg', { eager: true, query: '?raw', import: 'default' });
+const draw = (name) => art[`../art/${name}.svg`];
 const agents = Object.entries({
   claude: 'Claude Code', codex: 'Codex', githubcopilot: 'GitHub Copilot', cursor: 'Cursor', opencode: 'OpenCode',
   antigravity: 'Antigravity', kiro: 'Kiro', grok: 'Grok Build', cline: 'Cline',
 });
-const mark = '<svg viewBox="1.5 1.5 21 21"><path fill="currentColor" fill-rule="evenodd" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>';
-const description = 'See and lead your coding agents on all your computers. They ask each other, hand over work and share one memory.';
+const cards = [
+  ['task', 'Start a task', 'Pick a folder and an agent, on this computer or on another one of the team.'],
+  ['send', 'Send the next step', 'It waits until the agent is free. ⌘↵ sends it into the running turn.'],
+  ['search', 'Find anything', 'Search sessions, messages, commits and files from one box.'],
+];
+const tools = [
+  ['queue', 'A queue for follow-ups', 'Write the next step now. It goes when the agent is free, in order and once.'],
+  ['changes', 'Changes and commits', 'Every changed file in one scroll, and each commit of a session.'],
+  ['allow', 'Allow or deny', 'Answer questions and approve plans without opening a terminal.'],
+  ['terminal', 'A terminal', 'Your own shell, also on your other computer.'],
+  ['search', 'One memory', 'Messages, commits and files of every session, with secrets filtered out.'],
+  ['switch', 'Several accounts', 'A session goes on with another login of the same agent.'],
+  ['now', 'Updates', 'It finds new versions by itself and shows what is new.'],
+  ['usage', 'Usage', 'Tokens by agent, account and model, and what is left of each plan.'],
+];
+const steps = [
+  ['Ask', 'The agent asks a session on another computer with agentmind ask.'],
+  ['Answer', 'That session answers from what it did, or else a copy of it or the shared memory does.'],
+  ['Go on', 'The agent goes on with what it learned. The tab Talks shows both sides.'],
+];
+const questions = [
+  ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, encrypted.'],
+  ['Does AgentMind run its own model?', 'No. It runs no model and no agent of its own. It brings together the sessions of the agents you already use.'],
+  ['Which agents does it read?', 'Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity, Kiro, Cursor, Grok Build and Cline.'],
+  ['What does it cost?', 'Nothing. AgentMind is free and open source, under the MIT license, and has no account.'],
+  ['Why does my Mac refuse to open it?', 'The app has no certificate from Apple. Open it once, then go to System Settings > Privacy & Security > Open Anyway.'],
+];
+const description = 'See and lead the coding agents on all your computers. They ask each other, hand over work and share one memory.';
 ---
 <Page kind="home" title="AgentMind – Every agent. One team." description={description}>
-  <section class="hero wrap">
-    <h1>Every agent.<br />One team.</h1>
-    <p class="lead">{description}</p>
-    <Download><a class="ghost" href={github}>View on GitHub</a></Download>
+  <section class="hero">
+    <pre class="noise gutter" aria-hidden="true">{noise(3, 24, 22)}</pre><pre class="noise gutter" aria-hidden="true">{noise(7, 24, 22)}</pre>
+    <div>
+      <h1><span>Every agent.<i class="hatch"></i></span><span>One team.<i class="hatch"></i></span></h1>
+      <p class="lead">{description}</p>
+      <Download><a class="more" href="#how">How it works</a></Download>
+    </div>
+    <div class="picture brackets">
+      <pre class="noise" aria-hidden="true">{noise(11, 40, 26)}</pre>
+      <div class="art" set:html={draw('hero')} />
+    </div>
   </section>
 
-  <div class="frame" aria-hidden="true">
-    <i></i><i></i><i></i><i></i>
-    <div class="inner"><Board /></div>
-  </div>
+  <section class="section" id="how">
+    <div class="rule"><h2>How AgentMind works</h2><i class="hatch"></i></div>
+    <div class="cards">
+      {cards.map(([keys, title, text], index) => (
+        <article class="brackets">
+          <div class="art"><pre class="noise" aria-hidden="true">{noise(20 + index, 36, 13)}</pre><Fragment set:html={draw(`keys-${keys}`)} /></div>
+          <h3>{title}</h3>
+          <p>{text}</p>
+        </article>
+      ))}
+    </div>
+  </section>
 
-  <ul class="agents wrap" aria-label="Works with">
-    {agents.map(([file, name]) => <li><Fragment set:html={icon(file)} />{name}</li>)}
-  </ul>
-
-  <section class="section wrap" id="features">
+  <section class="section band" id="sample">
     <div class="head">
-      <h2>Built for many agents at once</h2>
-      <p>AgentMind runs no agent of its own. It brings together the sessions you already have.</p>
+      <p class="label">Sample session</p>
+      <h2>An agent asks another</h2>
+      <p>Ana’s agent is about to move the checkout. First it asks the session on Ben’s PC what it changed in the cart.</p>
     </div>
-    <div class="bento">
-      <article class="card half">
-        <h3>One board for every session</h3>
-        <p>Needs you, Working, Ready and Finished, from every computer.</p>
-        <div class="art" aria-hidden="true" inert>
-          <div class="mini">
-            <p class="col">Needs you <span>2</span></p>
-            <div class="tray"><p class="meta"><Fragment set:html={icon('claude')} />acme/shop<span>Ana’s Mac</span></p><div class="face"><b>Fix rounding in the cart total</b><span>Do you want me to correct the old orders too?</span></div><p class="dot">Asks a question</p></div>
-            <div class="tray"><p class="meta"><Fragment set:html={icon('codex')} />acme/api<span>Ben’s PC</span></p><div class="face"><b>Update the payment library</b><span>Wants to run cargo update</span></div><p class="dot">Needs your permission</p></div>
+    <div class="demo">
+      <div class="topo">
+        <div class="term">
+          <header><span><b>Ana’s Mac</b> ~/acme/shop</span><span>checkout</span></header>
+          <div class="body">
+            <div class="talk">
+              <p class="ask">Move the checkout to one page.</p>
+              <div data-step="1">
+                <p>Ben’s PC has a session on the cart. I’ll ask it first.</p>
+                <p class="tool"><b>agentmind ask</b> "Fix cart rounding" "What did you change in the totals?"</p>
+                <p class="said">Waiting for the answer…</p>
+              </div>
+              <div data-step="2">
+                <p class="tool"><b>agentmind ask</b> "Fix cart rounding" "What did you change in the totals?"</p>
+                <p class="said">Totals round on each line now, in cart/total.js. The tests are in cart/total.test.js.</p>
+                <p>I’ll keep that rounding and build the page around it.</p>
+              </div>
+              <div data-step="3">
+                <p class="tool"><b>Edit</b> checkout/page.js</p>
+                <p class="tool"><b>Edit</b> checkout/summary.js</p>
+                <p>The checkout is one page now, and the totals use the new rounding.</p>
+              </div>
+            </div>
+            <p class="input"><span>Write the next step</span><span class="key">Send</span></p>
           </div>
         </div>
-      </article>
-      <article class="card half">
-        <h3>Agents ask each other</h3>
-        <p>The session that did the work answers, also on another computer.</p>
-        <div class="art" aria-hidden="true" inert>
-          <div class="talk">
-            <p class="asked"><Fragment set:html={icon('codex')} />Asked <b>Move the checkout</b> on Studio PC</p>
-            <p class="q">What did we ship today?</p>
-            <p class="a">The new payment form is live on checkout. The old one stays behind a switch until Friday.</p>
-          </div>
-        </div>
-      </article>
-      <article class="card third">
-        <h3>Any agent you use</h3>
-        <p>Claude Code, Codex, Cursor and six more.</p>
-        <div class="art center" aria-hidden="true" inert>
-          <div class="menu">
-            {agents.slice(0, 5).map(([file, name], n) => <p class={n === 0 ? 'on' : undefined}><Fragment set:html={icon(file)} />{name}</p>)}
-          </div>
-          <p class="chip"><Fragment set:html={icon('claude')} />Claude Code<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg></p>
-        </div>
-      </article>
-      <article class="card wide">
-        <h3>Answer from anywhere</h3>
-        <p>Your message waits in the queue and goes when the session is free.</p>
-        <div class="art center" aria-hidden="true" inert>
-          <div class="box">
-            <p class="queued"><span>Correct the old orders too</span><em>Waits until Claude is done</em><b>Send now</b></p>
-            <p class="field">Write a follow-up</p>
-            <p class="tools"><Fragment set:html={icon('claude')} />Claude Code<span class="send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></span></p>
-          </div>
-        </div>
-      </article>
+      </div>
+      <fieldset class="picks">
+        <legend class="sr">Steps of the session</legend>
+        {steps.map(([title, text], index) => <label><input type="radio" name="step" value={index + 1} checked={index === 0} /><b>{title}</b><span>{text}</span></label>)}
+      </fieldset>
     </div>
-    <ul class="small-points">
-      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="8" cy="12" r="2"/><path d="M5.5 5.5 7 10.5M10.5 5.5 9 10.5M6 4h4"/></svg><h3>One memory</h3><p>Sessions, commits and files in one graph, for you and your agents.</p></li>
-      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><h3>Secrets filtered</h3><p>Keys it recognizes are removed before text is stored or shared.</p></li>
-      <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></svg><h3>Mac, Windows, Linux</h3><p>One app for all three.</p></li>
+  </section>
+
+  <section class="section small">
+    <h2>What else it does</h2>
+    <p>Everything your agents need from you, in one window.</p>
+    <ul class="tools">
+      {tools.map(([tile, title, text]) => <li><div class="art" set:html={draw(`tile-${tile}`)} /><h3>{title}</h3><p>{text}</p></li>)}
     </ul>
   </section>
 
-  <section class="section band" id="team">
-    <div class="wrap">
-      <p class="eyebrow">Team</p>
-      <div class="head">
-        <h2>Your computers, one team</h2>
-        <p>Connect your computers and your teammates’. Every session shows on each.</p>
+  <section class="section" id="control">
+    <div class="head">
+      <p class="label">Control room</p>
+      <h2>One session leads the others</h2>
+      <p>Give one session the control room with a click. It hands out work with <code>agentmind tell</code> and hears when each task is done.</p>
+    </div>
+    <div class="split">
+      <div class="term">
+        <header><span><b>Control room</b> ~/acme</span><span>main</span></header>
+        <div class="body">
+          <p class="ask">Split the checkout work, and tell me when it is done.</p>
+          <p class="tool"><b>agentmind tell</b> "Fix cart rounding" "Round each line, then run the cart tests."</p>
+          <p class="tool"><b>agentmind tell</b> "Move the checkout" "One page. Keep the new rounding."</p>
+          <p class="tool"><b>agentmind tasks</b></p>
+          <p class="said">Fix cart rounding: done. Move the checkout: working.</p>
+          <p>One is done. I’ll hear by myself when the other ends.</p>
+          <p class="input"><span>agentmind tasks</span></p>
+          <p class="chips"><span>tell</span><span>tasks</span><span>start</span><span>wish</span><span>archive</span></p>
+        </div>
       </div>
-      <div class="bento">
-        <article class="card third">
-          <h3>Connect with a code</h3>
-          <p>Six digits on one network, or an invite. Always encrypted.</p>
-          <div class="art center" aria-hidden="true" inert>
-            <p class="code"><span>4</span><span>8</span><span>2</span><span>9</span><span>1</span><span>3</span></p>
-          </div>
-        </article>
-        <article class="card third">
-          <h3>Send to any computer</h3>
-          <p>A follow-up runs on the computer of its session.</p>
-          <div class="art" aria-hidden="true" inert>
-            <ul class="devices">
-              <li><b>Ana’s Mac</b><span>This device</span></li>
-              <li><b>Ben’s PC</b><span class="online">Online</span></li>
-              <li><b>Studio PC</b><span class="online">Online</span></li>
-            </ul>
-          </div>
-        </article>
-        <article class="card third">
-          <h3>A control room</h3>
-          <p>One session leads the others and hands out the work.</p>
-          <div class="art" aria-hidden="true" inert>
-            <ul class="tasks">
-              <li><Fragment set:html={mark} />Write the release notes<span>Working</span></li>
-              <li><Fragment set:html={icon('codex')} />Move the checkout<span>Ready</span></li>
-              <li><Fragment set:html={icon('cursor')} />Speed up search<span>Waits</span></li>
-            </ul>
-          </div>
-        </article>
-        <article class="card third">
-          <h3>Private by default</h3>
-          <p>No account, no usage data. Sessions stay on your computers.</p>
-          <div class="art center" aria-hidden="true" inert>
-            <p class="seal"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg></p>
-          </div>
-        </article>
-        <article class="card wide shotcard">
-          <h3>Read every session</h3>
-          <p>Steps, changes and commits, as they happen.</p>
-          <picture class="shot">
-            <source media="(prefers-color-scheme: dark)" srcset="/pictures/session-dark-1440.webp 1440w, /pictures/session-dark-2880.webp 2880w" sizes="(max-width: 760px) 100vw, 640px" />
-            <img src="/pictures/session-light-1440.webp" srcset="/pictures/session-light-1440.webp 1440w, /pictures/session-light-2880.webp 2880w" sizes="(max-width: 760px) 100vw, 640px" width="1440" height="900" loading="lazy" decoding="async" alt="A session in AgentMind: the agent’s answer with two tables, a list and a piece of SQL, and a box to write a follow-up." />
-          </picture>
-        </article>
+      <div class="board">
+        <header><b>Board</b><span>3 open</span></header>
+        <ul>
+          <li><b>Split the checkout work</b><small>acme · Ana’s Mac</small><span class="now">Working</span></li>
+          <li><b>Move the checkout</b><small>acme/shop · Ana’s Mac</small><span class="now">Working</span></li>
+          <li><b>Fix cart rounding</b><small>acme/shop · Ben’s PC</small><span>Ready</span></li>
+        </ul>
       </div>
     </div>
   </section>
 
-  <section class="section wrap steps3" id="start">
-    <p class="eyebrow">How it starts</p>
-    <h2>Three steps to one team</h2>
-    <p class="sub">A few minutes, and every session is in one place.</p>
-    <ol>
-      <li><span>1</span><h3>Download</h3><p>Install AgentMind on your computer.</p></li>
-      <li><span>2</span><h3>Choose your agents</h3><p>Say which agents it may read. Their sessions appear.</p></li>
-      <li><span>3</span><h3>Connect the others</h3><p>Add your other computers with a code.</p></li>
-    </ol>
+  <section class="section pair" id="worktrees">
+    <div class="tree brackets" aria-hidden="true">
+      <svg viewBox="0 0 480 220">
+        <path class="line" d="M240 66V104M110 104H370M110 104V150M370 104V150" />
+        <circle class="line" cx="240" cy="104" r="4" fill="var(--ground)" />
+        <g transform="rotate(-1.5 240 44)"><rect class="under" x="186" y="29" width="108" height="38" rx="5" /><rect class="box" x="186" y="26" width="108" height="38" rx="5" /><text x="240" y="50" text-anchor="middle">main</text></g>
+        <g transform="rotate(2 110 170)"><rect class="under" x="40" y="155" width="140" height="38" rx="5" /><rect class="box" x="40" y="152" width="140" height="38" rx="5" /><text x="110" y="176" text-anchor="middle">fix-cart</text></g>
+        <g transform="rotate(-3 370 170)"><rect class="under" x="290" y="155" width="160" height="38" rx="5" /><rect class="box" x="290" y="152" width="160" height="38" rx="5" /><text x="370" y="176" text-anchor="middle">move-checkout</text></g>
+      </svg>
+    </div>
+    <div>
+      <p class="label">Worktrees</p>
+      <h2 class="big">One project.<br />Two agents at once.</h2>
+      <p>Start a task in a new worktree, and each agent works in its own copy of the project. Bring the work back when it is done.</p>
+    </div>
   </section>
 
-  <section class="cta">
-    <div class="wrap">
-      <h2>Lead them all from one place</h2>
-      <p class="sub">Free and open source, under the MIT license.</p>
-      <Download />
+  <section class="section pair asks" id="permissions">
+    <div>
+      <p class="label">Permissions</p>
+      <h2 class="big">Every question<br />finds you.</h2>
+      <p>When an agent wants to run a command, its card moves to Needs you, on every computer of the team. Allow it, or deny it.</p>
     </div>
+    <div class="hatch">
+      <div class="term">
+        <header><span><b>Ben’s PC</b> ~/acme/shop</span><span>fix-cart</span></header>
+        <div class="body">
+          <p class="ask">Check that every currency rounds the same.</p>
+          <p>I’ll run the cart tests for each currency.</p>
+          <p class="tool"><b>Bash</b> npm test -- cart</p>
+          <p class="said">Allow this command?</p>
+          <p class="buttons"><span>Allow</span><span>Deny</span></p>
+          <p class="note">A made-up session. Nothing runs.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="rule"><h2>Works with the agents you use</h2><i class="hatch"></i><p class="label">Nine agents</p></div>
+    <ul class="agents">
+      {agents.map(([file, name]) => <li><Fragment set:html={icons[`../agents/${file}.svg`]} />{name}</li>)}
+    </ul>
+  </section>
+
+  <section class="section faq" id="faq">
+    <h2 class="big">Common questions</h2>
+    <div>
+      {questions.map(([question, answer]) => <details><summary>{question}</summary><p>{answer}</p></details>)}
+    </div>
+  </section>
+
+  <section class="end" id="download">
+    <h2>Ready to lead your agents?</h2>
+    <i class="hatch"></i>
+    <Download />
   </section>
 </Page>
-
-<style>
-  .hero { display: grid; justify-items: center; padding: 120px 0 56px; text-align: center }
-  h1 { font-size: clamp(42px, 6vw, 64px); line-height: 1.05; letter-spacing: -.045em }
-  .lead { max-width: 34em; margin-top: 20px; color: var(--quiet); font-size: clamp(17px, 1.6vw, 20px); line-height: 1.45; text-wrap: balance }
-  .hero :global(.download) { justify-items: center; margin-top: 32px }
-  .hero :global(.actions) { justify-content: center }
-
-  /* The app in a frame of frames, with a mark at each corner. */
-  .frame { position: relative; width: min(100% - 24px, 1120px); margin: 0 auto; padding: 24px; border-radius: 4px; background: light-dark(#00000005, #ffffff05); box-shadow: 0 0 0 1px var(--line) }
-  .frame > i { position: absolute; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); background: var(--ground) }
-  .frame > i:nth-child(1) { top: 10px; left: 10px } .frame > i:nth-child(2) { top: 10px; right: 10px }
-  .frame > i:nth-child(3) { bottom: 10px; left: 10px } .frame > i:nth-child(4) { bottom: 10px; right: 10px }
-  .inner { container-type: inline-size; padding: 20px; border-radius: 16px; background: light-dark(#fafafa, #121212); box-shadow: 0 0 0 1px var(--line) }
-
-  .agents { display: grid; grid-template-columns: repeat(5, 1fr); gap: 32px 16px; padding: 64px 0 0; list-style: none; color: var(--quiet); font-size: 17px; font-weight: 500 }
-  .agents li { display: flex; justify-content: center; align-items: center; gap: 8px; white-space: nowrap }
-  .agents :global(svg) { width: 20px; height: 20px }
-
-  .section { padding-top: 128px }
-  .head { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 64px; align-items: end; margin-bottom: 48px }
-  h2 { font-size: clamp(32px, 4vw, 48px); line-height: 1.05; letter-spacing: -.035em }
-  .head p, .sub { max-width: 30em; color: var(--quiet) }
-  .eyebrow { margin-bottom: 16px; color: var(--link); font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .04em }
-
-  .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px }
-  .card { display: flex; flex-direction: column; min-width: 0; padding: 32px 32px 0; overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--ring), 0 1px 2px light-dark(#0000000a, #0000) }
-  .half { grid-column: span 3 } .third { grid-column: span 2 } .wide { grid-column: span 4 }
-  h3 { font-size: 16px; letter-spacing: -.01em }
-  .card > p { margin-top: 8px; color: var(--quiet); text-wrap: pretty }
-  .art {
-    --tray: light-dark(#f4f4f4, #242424); --raised: light-dark(#fff, #2e2e2e); --composer: light-dark(#f1f1f1, #2a2a2a); --soft: light-dark(#626262, #a3a6a8); --bubble: light-dark(#e4edfb, #183e76);
-    display: grid; align-content: end; flex: 1; min-height: 220px; padding: 32px 0; font-size: 13px; line-height: 1.45;
-  }
-  .art.center { place-content: center }
-  .art :global(svg) { flex: none; width: 14px; height: 14px }
-
-  .mini { display: grid; gap: 8px; width: min(100%, 340px); margin: 0 auto }
-  .col { font-weight: 500 } .col span { color: var(--soft); font-weight: 400 }
-  .tray { padding: 3px; border-radius: 12px; background: var(--tray) }
-  .meta { display: flex; align-items: center; gap: 6px; padding: 5px 8px 6px; color: var(--soft); font-size: 12px }
-  .meta span { margin-left: auto }
-  .face { display: grid; padding: 9px 10px; border-radius: 9px; background: var(--raised) }
-  .face b { font-weight: 500 } .face span { color: var(--soft) }
-  .dot { padding: 6px 8px 4px; color: var(--link); font-size: 12px }
-  .dot::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: currentColor }
-
-  .talk { width: min(100%, 360px); margin: 0 auto; padding: 14px; border-radius: 12px; background: var(--tray) }
-  .asked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; color: var(--soft); font-size: 12px }
-  .asked b { color: var(--ink); font-weight: 500 }
-  .q { width: fit-content; margin: 10px 0 0 auto; padding: 6px 12px; border-radius: 12px; background: var(--bubble) }
-  .a { margin-top: 10px; text-wrap: pretty }
-
-  .menu { width: 200px; padding: 4px; border-radius: 10px; background: #2a2a2a; color: #ededed; box-shadow: 0 8px 24px #0000003d }
-  .menu p { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px }
-  .menu .on { background: #ffffff14 }
-  .chip { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 12px auto 0; padding: 5px 10px; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); color: var(--soft) }
-
-  .box { width: min(100%, 460px); padding: 4px; border-radius: 14px; background: var(--composer) }
-  .queued { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--raised) }
-  .queued em { margin-left: auto; color: var(--soft); font-style: normal }
-  .queued b { padding: 2px 9px; border-radius: 6px; background: light-dark(#1c1c1c14, #ededed1f); font-weight: 500 }
-  .field { padding: 12px 10px 18px; color: var(--soft) }
-  .tools { display: flex; align-items: center; gap: 7px; padding: 0 6px 6px; color: var(--soft) }
-  .send { display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: 50%; background: light-dark(#1c1c1c1f, #ededed1f); color: var(--ink) }
-
-  .small-points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding: 48px 32px 0; list-style: none }
-  .small-points svg { width: 16px; height: 16px; margin-bottom: 12px }
-  .small-points p { margin-top: 4px; color: var(--quiet); font-size: 14px }
-
-  .band { margin-top: 128px; border-top: 1px solid var(--line) }
-  .code { display: flex; gap: 6px }
-  .code span { display: grid; place-items: center; width: 36px; height: 46px; border-radius: 8px; background: var(--tray); font-size: 20px; font-variant-numeric: tabular-nums }
-  .code span:nth-child(3) { margin-right: 8px }
-  .devices, .tasks { padding: 0; list-style: none }
-  .devices li, .tasks li { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line) }
-  .devices li:first-child, .tasks li:first-child { border: 0 }
-  .devices b { font-weight: 500 }
-  .devices span, .tasks span { margin-left: auto; color: var(--soft) }
-  .online::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: light-dark(#166b2f, #5bc97b) }
-  .seal { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 18px; background: var(--tray); color: var(--soft) }
-  .seal svg { width: 32px !important; height: 32px !important }
-  .shotcard { padding-bottom: 0 }
-  .shot img { display: block; width: calc(100% + 32px); max-width: none; height: auto; margin-top: 32px; border-radius: 10px 0 0 0; outline: 1px solid var(--ring) }
-
-  .steps3 { display: grid; justify-items: center; text-align: center }
-  .steps3 .sub { margin-top: 12px }
-  .steps3 ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; width: 100%; margin-top: 56px; padding: 0; list-style: none }
-  .steps3 li span { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-bottom: 16px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); background: var(--card); color: var(--quiet); font-size: 12px }
-  .steps3 li p { margin-top: 6px; color: var(--quiet); font-size: 14px }
-
-  .cta { margin-top: 128px; padding: 96px 0; border-top: 1px solid var(--line); text-align: center;
-    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 48px 48px; background-position: center }
-  .cta .wrap { display: grid; justify-items: center; padding: 48px 24px; border-radius: 16px; background: var(--ground); max-width: 640px }
-  .cta .sub { margin-top: 12px }
-  .cta :global(.download) { justify-items: center; margin-top: 28px }
-
-  @media (max-width: 900px) {
-    .half, .third, .wide { grid-column: span 6 }
-    .head { grid-template-columns: 1fr }
-    .agents { grid-template-columns: repeat(3, 1fr) }
-  }
-  @media (max-width: 600px) {
-    .hero { padding: 72px 0 40px }
-    .frame { padding: 12px } .inner { padding: 8px }
-    .agents { grid-template-columns: repeat(2, 1fr); font-size: 15px }
-    .agents li { justify-content: flex-start }
-    .section { padding-top: 88px }
-    .card { padding: 24px 24px 0 }
-    .small-points, .steps3 ol { grid-template-columns: 1fr; padding-inline: 0 }
-    .cta { padding: 48px 0 }
-  }
-</style>

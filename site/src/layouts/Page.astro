@@ -16,29 +16,32 @@ const logo = 'M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4
     <meta property="og:description" content={description} />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="preload" href="/fonts/geist-Regular.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body class={kind}>
     <header class="top">
       <div class="wrap">
         <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
         <nav aria-label="Main">
-          <a href="/#features">Features</a>
-          <a href="/#team">Team</a>
-          <a href="/#start">How it starts</a>
+          <a href="/#how">How it works</a>
+          <a href="/#control">Control room</a>
+          <a href="/#worktrees">Worktrees</a>
+          <a href="/#faq">FAQ</a>
         </nav>
-        <a class="small" href={github}>GitHub</a>
+        <a class="solid" href="/#download">Download</a>
       </div>
     </header>
-    <main><slot /></main>
+    <main class="wrap"><slot /></main>
     <footer class="bottom">
       <div class="wrap">
-        <a href="/" class="logo" aria-label="AgentMind"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg></a>
+        <a href="/" class="logo"><svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d={logo}></path></svg>AgentMind</a>
         <nav aria-label="Footer">
-          <div><b>Product</b><a href="/#features">Features</a><a href="/#team">Team</a><a href="/#start">How it starts</a></div>
-          <div><b>Project</b><a href={github}>GitHub</a><a href={`${github}/releases`}>Releases</a><a href={`${github}/blob/main/LICENSE`}>License</a></div>
-          <div><b>Legal</b><a href="/privacy">Privacy</a></div>
+          <a href="/#how">How it works</a>
+          <a href="/#faq">FAQ</a>
+          <a href={github}>GitHub</a>
+          <a href={`${github}/blob/main/LICENSE`}>MIT license</a>
+          <a href="/privacy">Privacy</a>
         </nav>
-        <p>AgentMind is free and open source, under the MIT license.</p>
       </div>
     </footer>
     {kind === 'home' && <script>

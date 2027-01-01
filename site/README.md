@@ -2,7 +2,7 @@
 
 The landing page and the privacy page, made with Astro. The result is plain files, so any web server can serve them.
 
-The landing page shows the board of the app rebuilt in HTML with made-up sessions (`src/layouts/Board.astro`), short parts with pieces of the app beside them, and one real picture of a session (`public/pictures/`, from the made-up pictures of 29 December 2026). It has no JavaScript besides `src/download.js`, and no outside fonts, trackers or cookies.
+The landing page has line drawings made for it (`src/art/`), terminals and a board with made-up sessions, and the fonts of the app: Geist and Paper Mono. The only JavaScript is `src/download.js`; the steps of the sample session switch with CSS. There are no outside fonts, trackers or cookies.
 
 - Work on it: `npm install`, then `npm run dev`
 - Test: `npm test`
