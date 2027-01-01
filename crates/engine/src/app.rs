@@ -62,6 +62,7 @@ pub use agentmind::modes::{Mode, Modes, unchecked};
 pub fn mode_for(from: Option<Agent>, has: Option<&Mode>, to: Agent) -> Option<Mode> {
     agentmind::modes::like(from?, &has?.id, to)
 }
+pub use crate::files::change::{LARGEST_EDIT, TRASH};
 use agentmind::pictures::{self, Picture};
 pub use agentmind::secrets::{clean as hide, outside};
 pub use agentmind::steps::Output;
@@ -89,7 +90,7 @@ use agentmind_sync::{self as sync, Deed, Near, Network};
 pub use agentmind_sync::{
     Answered, Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
 };
-pub use agentmind_sync::{Opened, Shown, Typed, What};
+pub use agentmind_sync::{Edit, Opened, Saved, Shown, Stamp, Typed, What};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;

@@ -22,6 +22,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "ti
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+trash.workspace = true
 
 [dev-dependencies]
 # With a relay that runs inside the test.

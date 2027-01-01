@@ -6,6 +6,7 @@ pub use calls::Delivery;
 pub use handler::{Began, Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Wants, Work};
 
 use crate::contact::{cut, receive, why_closed};
+use crate::files::LARGEST_EDIT;
 use crate::kept::{dropped, leave};
 use crate::shells::Wanted;
 use crate::{ANSWER_WAIT, ASIDE_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
@@ -272,6 +273,33 @@ pub(crate) enum Ask {
         path: String,
         known: Option<(SystemTime, u64)>,
     },
+    /// Only for a computer that `changes_files`, like the next five. A person there clicked or pressed a key; nothing
+    /// else reaches them.
+    MakeFile {
+        session: String,
+        path: String,
+        folder: bool,
+    },
+    MoveFile {
+        session: String,
+        from: String,
+        to: String,
+    },
+    TrashFile {
+        session: String,
+        path: String,
+    },
+    /// Answered with nothing for a file that can hold keys, or in which the filter covers something.
+    EditFile {
+        session: String,
+        path: String,
+    },
+    SaveFile {
+        session: String,
+        path: String,
+        text: String,
+        stamp: (SystemTime, u64),
+    },
     /// Only for a computer that `answers`.
     Question {
         session: String,
@@ -489,6 +517,16 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             fits(&[session, by]) && words <= MAX_ID
         }
         Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),
+        Ask::MakeFile { session, path, .. } | Ask::TrashFile { session, path } | Ask::EditFile { session, path } => {
+            fits(&[session]) && fits(&[path])
+        }
+        Ask::MoveFile { session, from, to } => fits(&[session]) && fits(&[from, to]),
+        Ask::SaveFile { session, path, text, .. } => {
+            if text.len() as u64 > LARGEST_EDIT {
+                return Err(format!("The file is too large to edit. The limit is {LARGEST_EDIT} bytes.").into());
+            }
+            fits(&[session]) && fits(&[path])
+        }
         Ask::OpenFile { session, path, .. } => fits(&[session]) && fits(&[path]),
         Ask::Question { session, text, .. } => fits(&[session]) && !text.trim().is_empty() && text.len() <= MAX_TEXT,
         Ask::ChangedFiles { scope, .. } | Ask::Diff { scope, .. } => match scope {
