@@ -21,7 +21,8 @@ actions!(files_edit, [EditFile, SaveFile]);
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("e", EditFile, Some("ChangedLines")),
-        KeyBinding::new("secondary-s", SaveFile, Some("FileEditor")),
+        // `new` does not know "secondary", which only `load` turns into Cmd or Ctrl.
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, SaveFile, Some("FileEditor")),
     ]);
 }
 

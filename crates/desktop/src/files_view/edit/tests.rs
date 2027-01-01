@@ -190,3 +190,15 @@ fn a_file_with_keys_is_changed_only_with_its_values(cx: &mut TestAppContext) {
     assert_eq!(read(cx), None);
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
+
+#[gpui_kit::test]
+fn the_keys_are_bound_as_at_the_start(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::changes_view::bind_keys(cx);
+        bind_keys(cx);
+        let save = crate::ui::parts::keys(&SaveFile, cx).unwrap();
+        assert_eq!((save.key.as_str(), save.modifiers.secondary(cx)), ("s", true));
+        assert!(crate::ui::parts::keys(&EditFile, cx).is_some());
+    });
+}
