@@ -73,17 +73,22 @@ pub fn unsaved(cx: &App) -> Vec<Entity<Editing>> {
     edits.0.iter().filter(|editing| editing.read(cx).changed).cloned().collect()
 }
 
+/// Where `path` is after `from` became `to`. None when it is neither that nor below it.
+pub(super) fn after(path: &str, from: &str, to: &str) -> Option<String> {
+    let rest = path.strip_prefix(from).filter(|rest| rest.is_empty() || rest.starts_with('/'))?;
+    Some(format!("{to}{rest}"))
+}
+
 /// After the person renamed or moved `from` to `to` in the folder `at`: what they typed into it, or into a file below
 /// it, follows.
 pub fn renamed(at: &Root, from: &str, to: &str, cx: &mut App) {
     let Some(edits) = cx.try_global::<Edits>() else { return };
     for editing in edits.0.clone() {
         editing.update(cx, |editing, cx| {
-            let rest = editing.path.strip_prefix(from).filter(|rest| rest.is_empty() || rest.starts_with('/'));
             if editing.at == *at
-                && let Some(rest) = rest
+                && let Some(now) = after(&editing.path, from, to)
             {
-                editing.path = format!("{to}{rest}");
+                editing.path = now;
                 cx.notify();
             }
         });

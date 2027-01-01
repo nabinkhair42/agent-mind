@@ -2,8 +2,8 @@
 //! keeps it, Escape leaves it, and what cannot be taken stands below the field at once.
 
 use super::FilesView;
-use super::edit;
 use super::list::Rows;
+use super::moving::{join, parent};
 use crate::theme;
 use crate::ui::StopEditing;
 use crate::ui::parts::{Toast, Tone};
@@ -32,11 +32,10 @@ pub(super) enum What {
 impl What {
     /// What the whole path would be, with `/`, for a name that the person wrote.
     pub(super) fn path(&self, name: &str) -> String {
-        let within = match self {
-            Self::New { within, .. } => within.as_str(),
-            Self::Rename { path } => path.rsplit_once('/').map_or("", |(within, _)| within),
-        };
-        if within.is_empty() { name.into() } else { format!("{within}/{name}") }
+        match self {
+            Self::New { within, .. } => join(within, name),
+            Self::Rename { path } => join(parent(path), name),
+        }
     }
 
     fn folder(&self) -> bool {
@@ -172,23 +171,14 @@ impl FilesView {
         if let Err(why) = written {
             return self.say_why(Some(why.into()), cx);
         }
-        // Before the file opens under its new name: what the person typed into it, or into one below the folder that was
-        // renamed, follows the name.
-        if let (What::Rename { path: from }, Some(at)) = (&what, self.at.clone()) {
-            edit::renamed(&at, from, &path, cx);
-        }
-        match &what {
-            // `session_files` comes from git, which names no folder that holds no file, so the tree keeps this one.
-            What::New { folder: true, .. } => self.keep_made(path.clone()),
-            What::Rename { path: from } if self.wanted.as_ref().is_some_and(|(open, _)| *open == *from) => {
-                self.open(path.clone(), None, window, cx);
-            }
-            _ => {}
-        }
-        if let What::Rename { path: from } = &what {
-            self.forget(from, cx);
-        }
         self.leave_name(window, cx);
+        if let (What::Rename { path: from }, Some(at)) = (&what, self.at.clone()) {
+            return self.moved(&(at, self.session.clone()), from, &path, window, cx);
+        }
+        // `session_files` comes from git, which names no folder that holds no file, so the tree keeps this one.
+        if what.folder() {
+            self.keep_made(path.clone());
+        }
         self.refresh(window, cx);
         self.point_at(&path, window, cx);
         // The person can write in a new file at once. A new folder has nothing to show.
@@ -349,6 +339,7 @@ impl Rows {
 
 #[cfg(test)]
 mod tests {
+    use super::super::edit;
     use super::*;
     use crate::ui::Shared;
     use crate::ui::links::Rich;

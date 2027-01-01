@@ -1,7 +1,9 @@
 use super::FilesView;
+use super::edit::after;
 use super::menu::{self, NEW, Of, folder_at};
+use super::moving::{Dragged, ring};
 use super::name::{FIELD, Naming, What};
-use crate::changes_view::{folder, leave_files, note};
+use crate::changes_view::{self, leave_files, note};
 use crate::theme;
 use crate::ui::files;
 use crate::ui::parts::{Toast, Tone};
@@ -134,6 +136,7 @@ impl FilesView {
                         .snap_to_window_with_margin(theme::CLOSE);
                     div().absolute().child(deferred(place.child(said)))
                 });
+                let takes = cx.has_active_drag() && list.read(cx).delegate().over.as_deref() == Some("");
                 let buttons = (!list.read(cx).delegate().filtered()).then(|| self.tree_buttons(cx));
                 let list = List::new(list).p(theme::ROW_SIDE).search_placeholder("Filter files");
                 // The ground below the rows stands for the folder of the session itself.
@@ -143,6 +146,15 @@ impl FilesView {
                     None,
                     move |cx| menu::rows(&view, Of::Ground, "", cx),
                 );
+                let ground = ground
+                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, window, cx| {
+                        let from = event.drag(cx).path.clone();
+                        this.drag_over(&from, event.event.position, window, cx);
+                    }))
+                    .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+                        this.dropped(&dragged.path, window.mouse_position(), window, cx);
+                    }))
+                    .children(takes.then(|| ring(cx)));
                 v_flex()
                     .size_full()
                     .key_context("FileTree")
@@ -162,7 +174,7 @@ impl FilesView {
 pub(super) struct Rows {
     pub(super) tree: Arc<Tree>,
     open: HashSet<String>,
-    rows: Vec<usize>,
+    pub(super) rows: Vec<usize>,
     query: String,
     /// The file that is open.
     pub(super) marked: Option<String>,
@@ -171,6 +183,8 @@ pub(super) struct Rows {
     /// None only until the list was built.
     pub(super) view: Option<WeakEntity<FilesView>>,
     pub(super) naming: Option<Naming>,
+    /// The folder that what is dragged would go into, empty for the top one.
+    pub(super) over: Option<String>,
     /// Where the row that the keyboard is on was drawn, for a menu that a key opens.
     chosen: Rc<Cell<Bounds<Pixels>>>,
     /// Where the field of a name was drawn, for the reason below it.
@@ -240,8 +254,7 @@ impl Rows {
         let selected = self.selected.as_ref().and_then(|(_, path)| self.place(path));
         let at = selected.or_else(|| self.place(self.marked.as_ref()?))?;
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
-        let of = if node.folder() { Of::Folder } else { Of::File };
-        Some((of, node.path.clone(), self.chosen.get().bottom_left()))
+        Some((Of::from(node), node.path.clone(), self.chosen.get().bottom_left()))
     }
 
     /// Every folder below this one, and the one itself.
@@ -269,6 +282,15 @@ impl Rows {
         self.open.extend(above(path).map(String::from));
         self.rows = self.tree.rows(&self.open);
         self.put_field();
+    }
+
+    /// A folder that was open is so under its new name.
+    pub(super) fn moved(&mut self, from: &str, to: &str) {
+        self.open = self.open.drain().map(|path| after(&path, from, to).unwrap_or(path)).collect();
+    }
+
+    pub(super) fn is_open(&self, folder: &str) -> bool {
+        self.open.contains(folder)
     }
 
     fn folder_icon(&self, path: &str) -> Icon {
@@ -351,12 +373,12 @@ impl ListDelegate for Rows {
         let item = ListItem::new(at)
             .h(theme::FILE_ROW)
             .py_0()
-            .px(theme::CLOSE)
+            .px_0()
             .rounded(theme::SURFACE_RADIUS - theme::TIGHT)
             .text_size(theme::BODY);
         if self.rows.get(at.row) == Some(&FIELD) {
             // All rows of the list are as high as the first one, so the reason stands over the next one.
-            return Some(item.px_0().child(self.field(cx)?));
+            return Some(item.child(self.field(cx)?));
         }
         let node = self.tree.nodes.get(*self.rows.get(at.row)?)?;
         // While a menu stands open, the name of the row below the pointer would lie over its rows.
@@ -371,18 +393,32 @@ impl ListDelegate for Rows {
         };
         let renaming = matches!(&self.naming, Some(Naming { what: What::Rename { path }, .. }) if *path == node.path);
         if renaming {
-            return Some(item.px_0().child(self.field(cx)?));
+            return Some(item.child(self.field(cx)?));
         }
+        let takes = cx.has_active_drag() && self.over.as_ref() == Some(&node.path);
+        let (path, folder) = (node.path.clone(), node.folder());
         let content = h_flex()
             .id("file")
             .when(!shut, |d| d.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)))
+            .relative()
             .w_full()
+            .h(theme::FILE_ROW)
             .min_w_0()
             .gap(theme::CLOSE)
-            .when(!flat, |d| d.pl(theme::APART * node.depth as f32))
+            .pr(theme::CLOSE)
+            .pl(theme::CLOSE + if flat { px(0.) } else { theme::APART * node.depth as f32 })
+            .children(takes.then(|| ring(cx)))
+            .when(!flat, |d| {
+                let list = cx.weak_entity();
+                d.on_drag(Dragged { path, folder, at: Point::default() }, move |dragged, at, _, cx| {
+                    // An earlier one can have ended outside of the tree.
+                    let _ = list.update(cx, |list, _| list.delegate_mut().over = None);
+                    cx.new(|_| Dragged { at, ..dragged.clone() })
+                })
+            })
             .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
             .child(div().min_w_0().truncate().when(node.ignored, |d| d.text_color(quiet)).child(name.to_string()))
-            .when(flat, |d| d.child(folder(within.into(), cx).flex_shrink(1000.)));
+            .when(flat, |d| d.child(changes_view::folder(within.into(), cx).flex_shrink(1000.)));
         let (view, path) = (self.view.clone(), node.path.clone());
         let content = with_menu(content, if of == Of::Folder { "Folder" } else { "File" }, None, move |cx| {
             view.as_ref().map_or_else(Vec::new, |view| menu::rows(view, of, &path, cx))

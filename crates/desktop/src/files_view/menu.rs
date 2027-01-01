@@ -11,6 +11,7 @@ use crate::ui::popup::{Item, Row};
 use crate::ui::{Delete, Rename};
 use agentmind_desktop::app::{Counted, MOST_COUNTED};
 use agentmind_desktop::files::{Root, TRASH};
+use agentmind_desktop::tree::Node;
 use agentmind_desktop::words;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, IconName};
@@ -24,6 +25,12 @@ pub(super) enum Of {
     Folder,
     /// The ground below the tree, for the folder of the session itself.
     Ground,
+}
+
+impl From<&Node> for Of {
+    fn from(node: &Node) -> Self {
+        if node.folder() { Self::Folder } else { Self::File }
+    }
 }
 
 /// What can be made, and whether it is a folder.
@@ -318,6 +325,7 @@ impl FilesView {
 
     /// The new name is written in the row of the tree, so the row is brought into sight first.
     pub fn rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.browsing = true;
         self.point_at(&path, window, cx);
         self.begin(What::Rename { path }, window, cx);
     }
@@ -375,7 +383,7 @@ fn holds(name: &str, counted: Counted) -> String {
     }
 }
 
-fn name_of(path: &str) -> String {
+pub(super) fn name_of(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
 

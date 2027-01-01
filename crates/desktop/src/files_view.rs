@@ -1,6 +1,7 @@
 pub mod edit;
 mod list;
 mod menu;
+mod moving;
 mod name;
 mod player;
 mod read;
@@ -49,6 +50,8 @@ pub struct FilesView {
     made: Vec<String>,
     /// A path whose row is to be chosen and seen, until the tree has it.
     coming: Option<String>,
+    /// A closed folder opens soon, because something is dragged over it.
+    opens: Task<()>,
     list_task: Task<()>,
     listing: bool,
     /// There are more files than the list can have.
@@ -130,6 +133,7 @@ impl FilesView {
             cannot_write: None,
             made: Vec::new(),
             coming: None,
+            opens: Task::ready(()),
             list_task: Task::ready(()),
             listing: false,
             full: false,
@@ -317,7 +321,8 @@ impl FilesView {
                 let mut paths = at.list(&backend)?;
                 let ignored = at.ignored(&backend, &open).unwrap_or_else(|_| before.ignored.clone());
                 // A folder that the person made and that holds no file yet is named by nobody else.
-                let empty: Vec<String> = made.into_iter().filter(|made| !menu::in_tree(&paths, made)).collect();
+                let named = |made: &String| menu::in_tree(&paths, made) || ignored.contains(&format!("{made}/"));
+                let empty: Vec<String> = made.into_iter().filter(|made| !named(made)).collect();
                 paths.extend(empty.iter().map(|made| format!("{made}/")));
                 let same = (&paths, &ignored, &open) == (&before.paths, &before.ignored, &before.read);
                 let tree = (!same).then(|| (is_full(&paths), Arc::new(Tree::new(paths, ignored, open))));

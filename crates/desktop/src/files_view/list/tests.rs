@@ -2,7 +2,7 @@ use super::*;
 use crate::files_view::edit::tests::{drawn, folder, page_in_a_window};
 // The kit has a `test` of its own.
 use core::prelude::v1::test;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use std::path::Path;
 
 /// The page on made-up files, which are also in its tree.
@@ -106,5 +106,73 @@ fn what_is_new_goes_where_the_chosen_row_is(cx: &mut TestAppContext) {
     });
     drawn(cx);
     cx.update(|window, _| assert!(window.try_find("name-row").is_some()));
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
+
+fn place_of(path: &str, files: &Entity<FilesView>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let row = files.read_with(cx, |files, cx| files.list.0.read(cx).delegate().place(path)).unwrap().row;
+    cx.update(|window, _| window.find(format!("list-item-{}", IndexPath::new(row))).bounds().center())
+}
+
+/// Takes the row in the hand and holds it there.
+fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(from + point(px(5.), px(1.)), Some(MouseButton::Left), cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_row_is_dragged_into_a_folder_and_undo_brings_it_back(cx: &mut TestAppContext) {
+    let root = folder("drag");
+    let (files, cx) = with_files(&root, &["src/ui/a.rs", "src/cart.rs", "docs/only.md"], cx);
+    files.update_in(cx, |files, window, cx| files.edit_path("notes.txt".into(), window, cx));
+    drawn(cx);
+    cx.update(|window, cx| window.input("mine ", cx));
+    files.update_in(cx, |files, window, cx| files.browse(window, cx));
+    drawn(cx);
+    let (from, to) = (place_of("notes.txt", &files, cx), place_of("src", &files, cx));
+    drag(from, to, cx);
+    let over = |cx: &mut VisualTestContext| files.read_with(cx, |f, cx| f.list.0.read(cx).delegate().over.clone());
+    assert_eq!(over(cx).as_deref(), Some("src"), "the folder under the pointer is marked");
+    assert!(!rows(&files, cx).contains(&"src/ui".into()));
+    drawn(cx);
+    assert!(rows(&files, cx).contains(&"src/ui".into()), "a closed one opens after a moment");
+    // Onto a file is into its folder.
+    let to = place_of("src/cart.rs", &files, cx);
+    cx.update(|window, cx| {
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    drawn(cx);
+    let shop = root.join("shop");
+    assert!(shop.join("src/notes.txt").is_file() && !shop.join("notes.txt").exists());
+    assert_eq!((over(cx), chosen(&files, cx).as_deref()), (None, Some("src/notes.txt")));
+    files.read_with(cx, |files, cx| {
+        assert!(files.in_place(), "the tree stays in sight");
+        let editing = files.editor(cx).expect("it is still being changed").read(cx);
+        assert!(editing.path == "src/notes.txt" && editing.changed, "what was typed follows");
+    });
+    // The last file of a folder leaves the folder in the tree, and a folder does not go into itself.
+    let to = place_of("src/ui", &files, cx);
+    drag(place_of("src", &files, cx), to, cx);
+    assert_eq!(over(cx), None);
+    cx.update(|window, cx| window.pointer_up(to, MouseButton::Left, cx));
+    files.update_in(cx, |files, window, cx| files.carry("docs/only.md".into(), "only.md".into(), window, cx));
+    drawn(cx);
+    assert!(shop.join("src/ui/a.rs").is_file() && rows(&files, cx).contains(&"docs".into()));
+    // Never over something that is there.
+    write(&root, &["src/only.md"]);
+    files.update_in(cx, |files, window, cx| files.carry("only.md".into(), "src/only.md".into(), window, cx));
+    drawn(cx);
+    assert!(shop.join("only.md").is_file());
+    // "Undo" of the note.
+    std::fs::remove_file(shop.join("src/only.md")).unwrap();
+    files.update_in(cx, |files, window, cx| files.carry("only.md".into(), "src/only.md".into(), window, cx));
+    drawn(cx);
+    cx.update(|window, cx| window.click("act", cx));
+    drawn(cx);
+    assert!(shop.join("only.md").is_file() && !shop.join("src/only.md").exists());
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
