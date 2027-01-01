@@ -1,4 +1,5 @@
 use super::*;
+use crate::files_view::name::What;
 use crate::ui::Shared;
 use crate::ui::links::Rich;
 use crate::ui::transcript::Transcript;
@@ -494,5 +495,87 @@ fn a_card_floats_over_the_file_and_the_text_stays_where_it_was(cx: &mut TestAppC
     drawn(cx);
     assert!(cx.update(|window, _| window.try_find("failed").is_some()));
     assert_eq!(top(cx), before, "a save that failed");
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
+
+#[gpui_kit::test]
+fn an_empty_file_can_be_edited_and_a_binary_one_cannot(cx: &mut TestAppContext) {
+    let root = folder("empty");
+    std::fs::write(root.join("shop/a.cpp"), "").unwrap();
+    std::fs::write(root.join("shop/old.env"), "").unwrap();
+    std::fs::write(root.join("shop/data.bin"), [0, 1, 2]).unwrap();
+    let (files, cx) = page_in_a_window(&root, cx);
+    let open = |path: &str, cx: &mut VisualTestContext| {
+        files.update_in(cx, |files, window, cx| files.open(path.into(), None, window, cx));
+        drawn(cx);
+        files.read_with(cx, |files, _| files.refusal())
+    };
+    assert_eq!(open("data.bin", cx).as_deref(), Some("This file is binary."));
+    assert_eq!(open("a.cpp", cx), None);
+    cx.update(|window, cx| window.double_click("empty", cx));
+    drawn(cx);
+    files.read_with(cx, |files, cx| assert_eq!(files.editor(cx).expect("it began").read(cx).path, "a.cpp"));
+    cx.update(|window, cx| window.input("int main() {}\n", cx));
+    files.update(cx, |files, cx| files.save_edit(false, cx));
+    drawn(cx);
+    assert_eq!(std::fs::read_to_string(root.join("shop/a.cpp")).unwrap(), "int main() {}\n");
+    cx.update(|window, cx| window.press("escape", cx));
+    cx.update(|window, _| assert!(window.try_find("empty").is_none(), "it is no longer empty"));
+    drawn(cx);
+    files.read_with(cx, |files, _| assert!(matches!(&files.shown, Some(Shown { body: Body::Lines(_), .. }))));
+    // Nothing in it is covered yet, and what is written in it is once it is out of sight.
+    assert_eq!(open("old.env", cx), None);
+    cx.update(|window, cx| window.press("e", cx));
+    drawn(cx);
+    files.read_with(cx, |files, cx| assert!(files.editor(cx).expect("it began").read(cx).covered));
+    cx.update(|window, cx| window.input("KEY=made-up\n", cx));
+    files.update(cx, |files, cx| files.save_edit(false, cx));
+    drawn(cx);
+    open("a.cpp", cx);
+    assert!(open("old.env", cx).is_some_and(|why| why.starts_with("Show the values")));
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}
+
+#[gpui_kit::test]
+fn a_new_file_opens_for_writing_and_is_never_called_empty(cx: &mut TestAppContext) {
+    let root = folder("new");
+    std::fs::create_dir(root.join("shop/src")).unwrap();
+    std::fs::write(root.join("shop/src/cart.rs"), "fn main() {}\n").unwrap();
+    let (files, cx) = page_in_a_window(&root, cx);
+    files.update_in(cx, |files, window, cx| files.refresh(window, cx));
+    for (within, name) in [("", "a.cpp"), ("src", "b.rs"), ("", ".env")] {
+        files.update_in(cx, |files, window, cx| {
+            files.browse(window, cx);
+            files.begin(What::New { within: within.into(), folder: false }, window, cx);
+        });
+        drawn(cx);
+        cx.update(|window, cx| {
+            window.input(name, cx);
+            window.press("enter", cx);
+        });
+        for _ in 0..3 {
+            while cx.executor().tick() {
+                cx.update(|window, cx| {
+                    window.render_frame(cx);
+                    assert!(window.try_find("empty").is_none(), "{name} is called empty");
+                });
+            }
+            cx.executor().advance_clock(Duration::from_secs(1));
+        }
+        let path = What::New { within: within.into(), folder: false }.path(name);
+        cx.update(|window, cx| window.input("x", cx));
+        files.read_with(cx, |files, cx| {
+            let editing = files.editor(cx).expect("it opened for writing").read(cx);
+            assert_eq!((editing.path.as_str(), editing.editor.read(cx).value().as_ref()), (path.as_str(), "x"));
+        });
+        // Without a change Escape goes back to the page.
+        cx.update(|window, cx| window.press("backspace", cx));
+        cx.update(|window, cx| window.press("escape", cx));
+        drawn(cx);
+        cx.update(|window, _| assert!(window.try_find("empty").is_some(), "{name}"));
+        assert!(root.join("shop").join(path).is_file());
+        files.update_in(cx, |files, window, cx| files.open("notes.txt".into(), None, window, cx));
+        drawn(cx);
+    }
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }

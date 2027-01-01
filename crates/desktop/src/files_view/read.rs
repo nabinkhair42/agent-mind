@@ -26,6 +26,11 @@ pub(super) enum Body {
     Lines(Lines),
     Picture(Arc<RenderImage>),
     Plays(PathBuf),
+    /// There is nothing in it, so it can be written in.
+    Empty {
+        why: SharedString,
+        keys: bool,
+    },
     Nothing(SharedString),
 }
 
@@ -46,6 +51,7 @@ pub(super) enum Ready {
     Lines { file: DiffFile, covers: Vec<Cover>, digits: usize, cut: bool, can_uncover: bool, prose: Option<String> },
     Picture(Arc<RenderImage>),
     Plays(PathBuf),
+    Empty { why: String, keys: bool },
     Nothing(String),
 }
 
@@ -97,6 +103,7 @@ impl FilesView {
         let (line, same) = (self.wanted.as_ref().and_then(|(_, line)| *line), before.is_some());
         let body = match ready {
             Ready::Nothing(why) => Body::Nothing(why.into()),
+            Ready::Empty { why, keys } => Body::Empty { why: why.into(), keys },
             Ready::Picture(picture) => Body::Picture(picture),
             Ready::Plays(file) => Body::Plays(file),
             Ready::Lines { file, covers, digits, cut, can_uncover, prose } => {
@@ -181,6 +188,9 @@ pub(super) fn go_to(diff: &mut DiffState, line: usize, cx: &mut Context<DiffStat
 pub(super) fn ready(at: &Root, path: &str, known: Option<Stamp>, uncovered: bool) -> Option<(Stamp, Ready)> {
     let (stamp, shown) = if uncovered { at.read_uncovered(path, known)? } else { at.read(path, known)? };
     let ready = match shown {
+        agentmind_desktop::files::Shown::Nothing(why) if stamp.is_some_and(|(_, size)| size == 0) => {
+            Ready::Empty { why, keys: at.can_hold_keys(path) }
+        }
         agentmind_desktop::files::Shown::Nothing(why) => Ready::Nothing(why),
         agentmind_desktop::files::Shown::Picture(picture) => Ready::Picture(picture),
         agentmind_desktop::files::Shown::Plays(file) => Ready::Plays(file),

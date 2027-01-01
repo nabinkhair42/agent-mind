@@ -72,7 +72,7 @@ pub fn plain(real: PathBuf) -> PathBuf {
     }
 }
 
-pub(crate) fn has_keys(path: &str) -> bool {
+pub fn has_keys(path: &str) -> bool {
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
     matches!(

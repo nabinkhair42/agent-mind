@@ -194,6 +194,11 @@ pub fn files_change(root: &Path) {
     assert_eq!(ana.app.save_file(&there, "cart.rs", "mine\n", stamp(&saved)), Ok(Saved::Changed));
     assert_eq!(fs::read_to_string(shop.join("cart.rs")).unwrap(), "let total = 3;\n");
 
+    // An empty one is known by its size, and can be written in.
+    assert_eq!(ana.app.open_file(&there, "docs/guide.md", None).unwrap().stamp.map(|(_, size)| size), Some(0));
+    let empty = ana.app.edit_file(&there, "docs/guide.md").unwrap();
+    assert!(matches!(ana.app.save_file(&there, "docs/guide.md", "made up\n", empty.stamp), Ok(Saved::Done(_))));
+
     assert_eq!(ana.app.count_files(&there, "docs"), Ok(Counted { files: 1, more: false }));
     // What a menu asks before it is drawn, without a word to the other device.
     assert_eq!(ana.app.writes_files(&there), Ok(()));

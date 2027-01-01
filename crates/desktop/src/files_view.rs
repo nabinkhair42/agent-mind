@@ -75,7 +75,8 @@ pub struct FilesView {
     editing: Option<(Entity<Editing>, Subscription)>,
     /// Why the file cannot be changed, after the person tried.
     refused: Option<SharedString>,
-    beginning: Task<()>,
+    /// The editor is on its way.
+    beginning: Option<Task<()>>,
     /// Kept text that comes into the editor once it is open.
     bringing: Option<String>,
     /// A file that the menu of another row wants to edit, once it is read.
@@ -137,7 +138,7 @@ impl FilesView {
             focus: cx.focus_handle().tab_stop(true),
             editing: None,
             refused: None,
-            beginning: Task::ready(()),
+            beginning: None,
             bringing: None,
             edit_next: None,
             cards: Default::default(),
@@ -329,7 +330,7 @@ impl FilesView {
                 }),
             )
         });
-        let wrap = (lines.is_some() && (self.source || !is_prose)).then(|| {
+        let wrap = (editing || lines.is_some() && (self.source || !is_prose)).then(|| {
             let button =
                 parts::untold("wrap", Lucide::TextWrap, "Wrap long lines").selected(layout.wrap).toggled(layout.wrap);
             parts::keyed(
@@ -413,6 +414,15 @@ impl FilesView {
         match &shown.body {
             Body::Plays(_) => div().size_full().children(player).into_any_element(),
             Body::Nothing(why) => note(None, why.clone(), cx).into_any_element(),
+            Body::Lines(_) | Body::Empty { .. } if let Some(editing) = self.editor(cx).cloned() => {
+                self.edit_body(&editing, window, cx)
+            }
+            // A new file opens for writing, and that it is empty is no news to anybody.
+            Body::Empty { .. } if self.beginning.is_some() => div().into_any_element(),
+            Body::Empty { why, .. } => {
+                let empty = div().id("empty").test_support().size_full().child(note(None, why.clone(), cx));
+                empty.on_click(cx.listener(Self::edit_on_double_click)).into_any_element()
+            }
             Body::Picture(picture) => {
                 let picture = img(picture.clone())
                     .max_w_full()
@@ -432,7 +442,6 @@ impl FilesView {
                     .child(picture)
                     .into_any_element()
             }
-            Body::Lines(_) if let Some(editing) = self.editor(cx).cloned() => self.edit_body(&editing, window, cx),
             Body::Lines(lines) => {
                 let body = match &lines.prose {
                     Some((text, words)) if !self.source => {
@@ -455,11 +464,7 @@ impl FilesView {
                     }
                     _ => self
                         .lines(lines, window, cx)
-                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                            if event.click_count() == 2 {
-                                this.begin_edit(window, cx);
-                            }
-                        }))
+                        .on_click(cx.listener(Self::edit_on_double_click))
                         .into_any_element(),
                 };
                 let cut = lines.cut.then(|| {
@@ -467,6 +472,12 @@ impl FilesView {
                 });
                 v_flex().size_full().children(cut).child(div().flex_1().min_h_0().child(body)).into_any_element()
             }
+        }
+    }
+
+    fn edit_on_double_click(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.click_count() == 2 {
+            self.begin_edit(window, cx);
         }
     }
 

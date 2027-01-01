@@ -3,7 +3,7 @@
 use crate::app::{self, App, Diff, What};
 use crate::pictures::{self, Sent};
 pub use agentmind_engine::files::change::TRASH;
-use agentmind_engine::files::{BINARY, TOO_LARGE, covered, of_keys, plain, stamp, text, uncovered};
+use agentmind_engine::files::{BINARY, TOO_LARGE, covered, has_keys, of_keys, plain, stamp, text, uncovered};
 pub use agentmind_engine::files::{find, find_from};
 use agentmind_engine::folder::decoded;
 use gpui_kit::RenderImage;
@@ -160,7 +160,12 @@ impl Root {
 
     /// Whether the values in this file are covered until the person wants to see them. Another device never sends them.
     pub fn can_uncover(&self, path: &str) -> bool {
-        self.folder().is_some_and(|folder| of_keys(folder, path).is_some())
+        self.folder().is_some() && self.can_hold_keys(path)
+    }
+
+    /// By its name, and here also by that of the file it links to.
+    pub fn can_hold_keys(&self, path: &str) -> bool {
+        self.folder().map_or_else(|| has_keys(path), |folder| of_keys(folder, path).is_some())
     }
 
     /// Like `read`, with every value to see.

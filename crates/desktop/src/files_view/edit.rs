@@ -11,7 +11,7 @@ use agentmind_desktop::app::{App as Backend, Edit, Saved, Stamp};
 use agentmind_desktop::files::Root;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::diff::DiffSide;
+use gpui_kit::component::diff::{DiffFile, DiffSide};
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, RopeExt as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, Size, h_flex, v_flex};
@@ -493,16 +493,17 @@ impl FilesView {
     /// Why the file that is shown cannot be changed.
     fn refusal(&self) -> Option<SharedString> {
         let Some(shown) = &self.shown else { return Some("No file is open.".into()) };
-        let lines = match &shown.body {
-            Body::Lines(lines) => lines,
+        let (covered, seen) = match &shown.body {
+            Body::Lines(lines) => (lines.can_uncover || !lines.covers.is_empty() || shown.uncovered, self.uncovered),
+            // There is no value yet that could be covered.
+            Body::Empty { keys, .. } => (*keys, true),
             Body::Nothing(why) => return Some(why.clone()),
             Body::Picture(_) | Body::Plays(_) => return Some("Only text can be edited.".into()),
         };
-        let covered = lines.can_uncover || !lines.covers.is_empty() || shown.uncovered;
         // A file that is too large to show whole can still be small enough to edit: the engine says.
         if covered && self.at.as_ref().and_then(Root::folder).is_none() {
             Some("A file that can hold keys can only be edited on the device that has it.".into())
-        } else if covered && !self.uncovered {
+        } else if covered && !seen {
             Some("Show the values to edit this file.".into())
         } else {
             None
@@ -517,20 +518,26 @@ impl FilesView {
             self.refused = Some(why);
             return cx.notify();
         }
-        let (Some(at), Some(Shown { path, uncovered, body: Body::Lines(lines), .. })) = (self.at.clone(), &self.shown)
-        else {
-            return;
+        let (Some(at), Some(Shown { path, uncovered, body, .. })) = (self.at.clone(), &self.shown) else { return };
+        let (language, top, covered) = match body {
+            Body::Lines(lines) => {
+                let diff = lines.diff.read(cx);
+                let top = diff.top_visible_line(DiffSide::Modified).map_or(1, |place| place.line());
+                (diff.files()[0].language(), top, *uncovered)
+            }
+            Body::Empty { keys, .. } => (DiffFile::unchanged(path.clone(), "").language(), 1, *keys),
+            _ => return,
         };
         let place = (at, self.session.clone(), self.shared.backend.clone());
-        let diff = lines.diff.read(cx);
-        let language = diff.files()[0].language();
-        let top = diff.top_visible_line(DiffSide::Modified).map_or(1, |place| place.line());
-        let (path, wrap, covered) = (path.clone(), self.shared.layout.get().wrap, *uncovered);
+        let (path, wrap) = (path.clone(), self.shared.layout.get().wrap);
+        // What the person writes into an empty file with keys is covered again once it is out of sight.
+        self.uncovered |= covered;
         self.source = true;
         let begun = begin(place, path, language, (top, wrap, covered), window, cx);
-        self.beginning = cx.spawn_in(window, async move |this, cx| {
+        self.beginning = Some(cx.spawn_in(window, async move |this, cx| {
             let begun = begun.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.beginning = None;
                 match begun {
                     Ok(_) => {
                         this.follow_edit(cx);
@@ -547,7 +554,7 @@ impl FilesView {
                 }
                 cx.notify();
             });
-        });
+        }));
     }
 
     /// "Edit" in the menu of any file: it opens, and the editor begins once it is read.
@@ -577,6 +584,12 @@ impl FilesView {
             forget(&editing, cx);
             let _ = view.update(cx, |this, cx| {
                 this.follow_edit(cx);
+                // That it is empty is no longer so once something was saved.
+                if matches!(&this.shown, Some(Shown { body: Body::Empty { .. }, .. }))
+                    && !editing.read(cx).base.is_empty()
+                {
+                    this.put(None, cx);
+                }
                 // It shows what was written.
                 this.read(window, cx);
                 this.focus_handle(cx).focus(window, cx);

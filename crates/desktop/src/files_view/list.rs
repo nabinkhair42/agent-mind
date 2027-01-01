@@ -276,7 +276,9 @@ impl Rows {
         if self.query.is_empty() {
             self.fill(cx).detach();
         }
-        self.rows.iter().position(|ix| self.tree.nodes[*ix].path == path).map(IndexPath::new)
+        // The row with the field of a name is no node.
+        let is = |ix: &usize| self.tree.nodes.get(*ix).is_some_and(|node| node.path == path);
+        self.rows.iter().position(is).map(IndexPath::new)
     }
 }
 

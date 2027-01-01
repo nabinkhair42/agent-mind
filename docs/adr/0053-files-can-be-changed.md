@@ -19,7 +19,7 @@ Writing stays in one place, `crates/engine/src/files/change.rs`, and every way i
 - **Nothing outside of the folder of the session.** `place` beside `below` in `crates/engine/src/files.rs` is the border for writing, as `reach` is for reading from another device ([decision 0045](0045-one-kind-of-connected-device.md)). A folder on the way that is a link is followed only while it stays below the folder.
 - **Never `.git`,** neither itself nor anything in it, in any spelling that a file system takes for the same: upper and lower case, and the dots and spaces that Windows drops at the end of a name.
 - **It runs no hook, no git and no shell,** as the rest of the reading does.
-- **It writes no covered value over a true one.** On the device that has the file, a file that can hold keys is edited after "Show the values" ([decision 0044](0044-covered-values-can-be-seen.md)); on another device never, because the click would send the secrets over the connection. `save_file` also refuses a text that carries the filter's own mark where the file does not, so that a wiring mistake in the window cannot destroy a key.
+- **It writes no covered value over a true one.** On the device that has the file, a file that can hold keys is edited after "Show the values" ([decision 0044](0044-covered-values-can-be-seen.md)); on another device never, because the click would send the secrets over the connection. Only an empty one opens without that click, because there is nothing in it to cover, and on another device not even that one. `save_file` also refuses a text that carries the filter's own mark where the file does not, so that a wiring mistake in the window cannot destroy a key.
 
 ## Considered options
 

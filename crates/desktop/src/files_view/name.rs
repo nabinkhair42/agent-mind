@@ -193,9 +193,9 @@ impl FilesView {
         self.leave_name(window, cx);
         self.refresh(window, cx);
         self.mark(&path, window, cx);
-        // A new file opens, so the person can write in it at once. A new folder has nothing to show.
+        // The person can write in a new file at once. A new folder has nothing to show.
         if matches!(what, What::New { folder: false, .. }) {
-            self.open(path, None, window, cx);
+            self.edit_path(path, window, cx);
         }
     }
 
