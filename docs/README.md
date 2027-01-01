@@ -1,9 +1,10 @@
 # Where to look
 
-Read the page for your task, and no more. A page says at its top which other one it needs.
+Read the page for your task, and no more: all of them together are 37,000 words, and nobody keeps that apart. A page says at its top which other one it needs.
 
 | Your task | Read |
 |---|---|
+| Know why AgentMind exists, or judge whether something belongs here | [vision.md](vision.md) |
 | Take over, or plan what comes next | [continue.md](continue.md), then [vision.md](vision.md) |
 | Know whether something exists | [product.md](product.md), and [providers/README.md](providers/README.md) for one provider |
 | Read transcripts, send, stop, answer, choose a model or a mode | [agents.md](agents.md), and the page of the provider in [providers/](providers/README.md) |
@@ -14,7 +15,7 @@ Read the page for your task, and no more. A page says at its top which other one
 | Change what sessions say to each other: `ask`, `tell`, `reply`, `start`, the control room, wishes, Side chat, MCP | [between-sessions.md](between-sessions.md) |
 | Undo or question an earlier choice | the file in [adr/](adr/) with that name |
 | Build a package or release | [packaging/README.md](../packaging/README.md) |
-| Find the right word | [GLOSSARY.md](../GLOSSARY.md) |
+| Find the right word | search [GLOSSARY.md](../GLOSSARY.md) |
 | Look at what others do | [research.md](research.md) |
 
 `agents/` is for the owner's skills: issues, labels and domain docs.
