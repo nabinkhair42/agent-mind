@@ -208,38 +208,37 @@ fn the_keys_are_bound_as_at_the_start(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_editor_puts_numbers_and_text_where_the_reading_view_has_them(cx: &mut TestAppContext) {
     let root = folder("place");
-    let shared = made_up(&root, cx);
-    cx.update(gpui_kit::init);
-    let (files, cx) = cx.add_window_view(|window, cx| {
-        let rich = Rich::new(cx);
-        let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
-        FilesView::new(shared, talk, window, cx)
-    });
-    let shown = |cx: &mut VisualTestContext| {
-        for _ in 0..3 {
-            cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_secs(1));
-            cx.update(|_, _| ());
-        }
-    };
-    files.update_in(cx, |files, window, cx| {
-        files.width = px(600.); // It is measured with the next frame, which never comes in a test.
-        files.show(Some(Root::Here(root.join("shop"))), "session:a", window, cx);
-        files.open("notes.txt".into(), None, window, cx);
-    });
-    shown(cx);
-    files.update_in(cx, |files, window, cx| files.begin_edit(window, cx));
-    shown(cx);
-    let (origin, row, wanted) = files.update_in(cx, |files, window, cx| {
-        let editor = files.editor(cx).unwrap().read(cx).editor.read(cx);
-        let origin = editor.input_bounds().left() + editor.text_origin_offset().unwrap();
-        let (size, rem) = (cx.theme().mono_font_size, window.rem_size());
-        // One digit, for a file of two lines.
-        (origin, editor.line_height(), (size * 0.7 + rem + EDGE, size * ROWS))
-    });
-    assert!((origin - wanted.0).abs() < px(0.5), "{origin:?} against {:?}", wanted.0);
-    // The window rounds a row to whole pixels. The app's 12.5 make 20 exactly, and the kit's theme in a test 20.8.
-    assert!(row.is_some_and(|row| (row - wanted.1).abs() < px(0.5)), "{row:?}");
+    let (files, cx) = page_in_a_window(&root, cx);
+    for lines in [3, 40, 1200] {
+        let text: String = (1..=lines).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(root.join("shop/notes.txt"), text).unwrap();
+        files.update_in(cx, |files, window, cx| files.open("notes.txt".into(), None, window, cx));
+        drawn(cx);
+        // The number ends inside the padding of its cell, `px_1` of the kit.
+        let (number, text) = cx.update(|window, _| {
+            let sources = window.find_all("source");
+            let first =
+                sources.iter().map(|one| one.bounds()).min_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())));
+            (window.find(("line", 0usize)).bounds().right() - px(4.), first.unwrap().left())
+        });
+        files.update_in(cx, |files, window, cx| files.begin_edit(window, cx));
+        drawn(cx);
+        let (at, row) = files.read_with(cx, |files, cx| {
+            let editor = files.editor(cx).unwrap().read(cx).editor.read(cx);
+            (editor.input_bounds().left() + editor.text_origin_offset().unwrap(), editor.line_height())
+        });
+        assert!((at - text).abs() < px(0.5), "{lines} lines: text at {at:?}, reading at {text:?}");
+        assert!(
+            (at - EDGE * 2. - number).abs() < px(0.5),
+            "{lines} lines: number at {:?}, reading at {number:?}",
+            at - EDGE * 2.
+        );
+        let size = cx.update(|_, cx| cx.theme().mono_font_size);
+        // The window rounds a row to whole pixels. The app's 12.5 make 20 exactly, and the kit's theme in a test 20.8.
+        assert!(row.is_some_and(|row| (row - size * ROWS).abs() < px(0.5)), "{row:?}");
+        files.update_in(cx, |files, window, cx| files.stop_edit(window, cx));
+        drawn(cx);
+    }
     let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
 }
 

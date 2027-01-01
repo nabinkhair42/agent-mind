@@ -251,14 +251,16 @@ impl Editing {
 }
 
 /// How far the editor moves to the right so that its numbers and text stand where the reading view has them: that one
-/// numbers with 0.7 of the size per digit and a rem, and the kit reserves three digits at least and right-aligns them.
+/// starts its rows with an EDGE, gives the numbers 0.7 of the size per digit and a rem, an EDGE of which is padding
+/// after them, and has another EDGE before the text. The kit's editor reserves three digits at least and right-aligns
+/// them.
 fn shift(lines: usize, window: &Window, cx: &App) -> Pixels {
     let (size, rem) = (cx.theme().mono_font_size, window.rem_size());
     let digits = lines.max(1).ilog10() as usize + 1;
     let text = window.text_system();
     let id = text.resolve_font(&font(cx.theme().mono_font_family.clone()));
     let widest = "0123456789".chars().map(|digit| text.layout_width(id, size, digit)).fold(px(0.), Pixels::max);
-    size * 0.7 * digits as f32 + rem - EDGE - PAD - widest * digits.clamp(3, 7) as f32
+    size * 0.7 * digits as f32 + rem - PAD - widest * digits.clamp(3, 7) as f32
 }
 
 /// After each key, so the length comes first: a file can have a megabyte.
