@@ -19,7 +19,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Send now, into the running turn | yes | yes | yes | yes | where it offers steering | no³ | yes | without pictures | without pictures | no¹ |
 | Stop | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose the model and the effort | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
-| Choose or carry over a mode | yes | yes | yes | yes | yes | yes | yes | yes | version 2 | no¹ |
+| Choose a mode | yes | yes | yes | yes | yes | yes | yes³² | yes³² | version 2 | no¹ |
 | The mode without checks | yes | yes | no⁴ | yes | yes | no⁴ | yes | yes | version 2 | no¹ |
 | Allow or deny what it asks | yes²⁹ | yes | yes | yes | yes²⁹ | yes²⁹ | yes²⁹ | yes²⁹ | yes²⁹ | no¹ |
 | Allow it for the rest of the session | yes | yes | no⁵ | yes | no⁵ | no⁵ | no⁵ | no⁵ | no⁵ | no¹ |
@@ -70,8 +70,8 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | A copy answers: for another session, and in the Side chat | yes | yes | yes | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ |
 | The Side chat takes pictures and text files | yes | yes | yes | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ | no²⁰ |
 | It writes back in an exchange, and can lead as the control room | yes | yes | yes | no²¹ | yes | yes | yes | yes | yes | no¹ |
-| The control room changes its model and mode | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
-| Another agent starts a session with it | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| The control room changes its model, effort or mode³⁰ | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Another agent starts a session with it³¹ | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | One that its own tool began stands below it in the sidebar | in Claude's app | yes | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ | no²⁶ |
 | The session that began it, or the control room, archives it | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | A task it got Works while its commands in the background run | on this device | no²⁷ | no²⁷ | no²⁷ | on this device | no²⁷ | no²⁷ | no²⁷ | no²⁷ | no¹ |
@@ -149,3 +149,6 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ²⁷ Its transcript does not say it the same way, so its turn decides, and where it writes no end the time without a sign: then the task "seems done". Claude Code's sub-agents in the background are not counted either.
 - ²⁸ The program of a Claude Code session starts when the person begins to write ([agents.md](../agents.md#ready-before-enter)). Codex is there in half a second, and while its program waits no other one may open the session. OpenCode's server and VS Code's host belong to the person, and a service that AgentMind starts stays. `session/load` of the protocol tells the whole conversation again, some agents ask for a login at the start, and little was tried with real ones.
 - ²⁹ A permission too long to show in full or without a single yes and no can leave a turn waiting. In a session that only AgentMind runs, Stop ends the wait.
+- ³⁰ An effort alone keeps the model. Where a change needs a message, the control room sends both with `tell_session` or `agentmind tell`.
+- ³¹ A control room can start work within the scope the person gave it. Other sessions need permission to start without asking.
+- ³² “Default” is a mode of the agent. The first row leaves the choice to the agent.

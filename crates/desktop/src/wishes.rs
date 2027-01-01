@@ -40,7 +40,7 @@ pub fn can_start(session: &Session) -> bool {
     rests && session.agents_working == 0 && sending(session).is_ok()
 }
 
-/// What the list does next, or what it waits for. None for an empty one.
+/// What the list does next, or why the session cannot take even the first wish.
 pub fn next(session: &Session, wishes: &[&Wish], paused: bool) -> Option<String> {
     if let Err(why) = sending(session) {
         return Some(why);

@@ -25,7 +25,7 @@ Both can be on one computer. `GROK_HOME` moves `~/.grok`.
 - `authenticate` has to come before a session, with a method that the server named: `xai.api_key`, or `cached_token` for the login that is there ([documentation](https://docs.x.ai/build/cli/headless-scripting#acp)).
 - "Send now" is `_x.ai/interject`, without pictures (recorded).
 - Commands in the background tell their beginning and end, and each turn its end, in `_x.ai/` notifications (recorded).
-- Without checks: [`_meta.yoloMode`](https://github.com/xai-org/grok-build/blob/2bdd1d6a/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md) when a session opens. Version 1 has it only for a new one, so it may go on asking in a finished session.
+- Without checks: [`_meta.yoloMode`](https://github.com/xai-org/grok-build/blob/2bdd1d6a/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md) when a session opens. Version 1 has it only for a new one. AgentMind leaves the mode to version 1 even on a new task.
 - `--fork-session` is only for its terminal.
 - For a command it adds `variant` and `is_background` to what the tool gets. They are not shown.
 - Not confirmed: whether the server of version 2 finds the sessions of a terminal, whether `--no-auto-update` may stand before `agent stdio`, and when a model counts.
@@ -33,7 +33,7 @@ Both can be on one computer. `GROK_HOME` moves `~/.grok`.
 
 ## Accounts
 
-A second account is another folder in `GROK_HOME`. `GROK_AUTH` and `XAI_API_KEY` beat its login. **The same session goes on** with the home where it began and `GROK_AUTH_PATH`, the login file of the other account, from its own guide. Tried with 2.0.25 in made-up homes: the id, the file and the history stay, and only the named file is written at a sign-in ([decision 0040](../adr/0040-the-same-session-for-every-provider.md)). Settings and skills are those of the first home. Whether the model and the effort come back was not checked.
+A second account is another folder in `GROK_HOME`. `GROK_AUTH` and `XAI_API_KEY` beat its login. **The same session goes on** with the home where it began and `GROK_AUTH_PATH`, the login file of the other account, from its own guide. Tried with 2.0.25 in made-up homes: the id, the file and the history stay, and only the named file is written at a sign-in ([decision 0040](../adr/0040-the-same-session-for-every-provider.md)). Settings and skills are those of the first home. A version 2 session that began outside AgentMind stays there. Another account gets a summary in a new chat. Whether the model and the effort come back was not checked.
 
 ## Tokens
 
