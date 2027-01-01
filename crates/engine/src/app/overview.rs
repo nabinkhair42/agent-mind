@@ -239,7 +239,10 @@ pub(super) fn show_waits(sessions: &mut [Session], mut waiting: Vec<Waiting>) {
     }
 }
 
-fn show_queue(session: &mut Session, queue: &[Followup]) {
+/// Only what the person and their teammates wrote: words of an agent are in no queue of theirs, so the board and the
+/// sidebar never count them and never say that one of them failed (issue 118).
+pub(super) fn show_queue(session: &mut Session, queue: &[Followup]) {
+    let queue: Vec<&Followup> = queue.iter().filter(|q| q.by.is_none()).collect();
     session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
     session.failed = queue.last().and_then(|q| q.failed.clone());
     let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };

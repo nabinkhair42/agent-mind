@@ -1,7 +1,7 @@
 use super::begin::their_models;
 use super::devices::{not_shown, older};
 use super::files::{showable, their_folders};
-use super::overview::{finished_there, show_waits};
+use super::overview::{finished_there, show_queue, show_waits};
 use super::queue::{MAX_ABOUT, offered};
 use super::work::{as_text, hide_lines};
 use super::*;
@@ -403,4 +403,26 @@ fn removed_sessions_come_back_only_when_their_agent_is_on_again() {
     assert_eq!(["a", "b"].map(known), [false, true]);
     drop((app, store));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Issue 118: the board and the sidebar count the queue of the person, and words of another agent are in none of it.
+#[test]
+fn what_an_agent_wrote_is_in_no_queue_of_the_person() {
+    use crate::graph::Session;
+    let row = |id: i64, text: &str| Followup { id, text: text.into(), ..Followup::default() };
+    let told = |id: i64, text: &str| Followup {
+        from: Some("Fix the cart (session)".into()),
+        by: Some("Fix the cart (session:c-1) in shop".into()),
+        ..row(id, text)
+    };
+    let shown = |queue: &[Followup]| {
+        let mut session = Session::default();
+        show_queue(&mut session, queue);
+        (session.queued, session.followup, session.failed)
+    };
+    let mine = row(2, "and test it");
+    assert_eq!(shown(&[told(1, "take the other folder")]), (0, None, None));
+    assert_eq!(shown(&[told(1, "take the other folder"), mine.clone()]), (1, Some("and test it".into()), None));
+    let failed = Followup { failed: Some("The session is closed.".into()), ..told(3, "and the docs") };
+    assert_eq!(shown(&[mine, failed]), (1, Some("and test it".into()), None), "nothing of theirs failed");
 }
