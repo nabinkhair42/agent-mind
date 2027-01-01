@@ -4,7 +4,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, point, px, size};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 #[test]
 fn the_menu_beside_stays_open_while_the_pointer_moves_to_it() {
@@ -297,4 +297,56 @@ fn the_menu_of_a_button_is_searched_too_and_gives_the_keyboard_back(cx: &mut Tes
     assert_eq!(took.borrow().as_slice(), [27]);
     let button = page.read_with(cx, |page, cx| (page.0.read(cx).is_open(), page.0.read(cx).button.clone()));
     assert!(!button.0 && cx.update(|window, _| button.1.is_focused(window)));
+}
+
+#[gpui_kit::test]
+fn a_menu_beside_stays_open_with_what_was_typed_while_its_rows_change_their_order(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(cx);
+    });
+    let turned = Rc::new(Cell::new(false));
+    let rows = {
+        let turned = turned.clone();
+        move |_: &Entity<()>, _: &mut App| {
+            let mut projects: Vec<_> =
+                (0..12).map(|ix| Row::Item(Item::new(format!("team/app-{ix}"), IconName::Folder, |_, _| ()))).collect();
+            let mut rows = vec![Row::Item(Item {
+                name: "Move to".into(),
+                beside: Vec::new(),
+                find: Some("Find a project"),
+                ..Item::default()
+            })];
+            if turned.get() {
+                projects.reverse();
+                rows.insert(0, Row::Item(Item::new("Pin", IconName::Check, |_, _| ())));
+            }
+            if let Row::Item(to) = rows.last_mut().unwrap() {
+                to.beside = projects;
+            }
+            rows
+        }
+    };
+    let (at, cx) = cx.add_window_view(|_, _| At::default());
+    let owner = cx.update(|window, cx| {
+        let owner = cx.new(|_| ());
+        At::show(&at, point(px(20.), px(20.)), "Wish", &owner, rows, window, cx);
+        owner
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down right");
+    cx.simulate_input("app-1");
+    let state = |cx: &mut VisualTestContext| {
+        at.read_with(cx, |at, cx| {
+            let menu = at.0.as_ref()?.menu.read(cx);
+            let typed = menu.typed(menu.lit.len() - 1, cx).to_string();
+            Some((menu.item(0)?.name.to_string(), menu.item(1)?.name.to_string(), typed))
+        })
+    };
+    let was = state(cx);
+    assert_eq!(was, Some(("Move to".into(), "team/app-1".into(), "app-1".into())));
+    turned.set(true);
+    owner.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(state(cx), was, "the same rows are lit, and the words stay");
 }

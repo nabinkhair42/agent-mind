@@ -207,8 +207,12 @@ impl Menu {
     }
 
     fn level(&self, level: usize) -> &[Row] {
-        self.lit[..level]
-            .iter()
+        self.of(&self.lit[..level])
+    }
+
+    /// The rows of the menu that `lit` leads to.
+    fn of(&self, lit: &[Option<usize>]) -> &[Row] {
+        lit.iter()
             .fold(&self.rows, |rows, lit| lit.and_then(|ix| rows.get(ix)?.item()).map_or(rows, |item| &item.beside))
     }
 
@@ -296,9 +300,30 @@ impl Menu {
             _ if self.high > px(0.) => self.high,
             _ => drawn,
         };
-        if names(self) != before {
-            (self.lit, self.later) = (vec![None], Task::ready(()));
+        // A lit row is found again by its name, so that the menus beside and what was typed there stay while the rows
+        // change their order. Only when one is gone or turned off, they close.
+        let mut lit = Vec::new();
+        for (was, ix) in before.iter().zip(&self.lit) {
+            let Some((name, off)) = was else {
+                lit.push(None);
+                continue;
+            };
+            let same =
+                |ix: &usize| self.of(&lit)[*ix].item().is_some_and(|item| item.name == *name && item.off == *off);
+            let now = ix.filter(|ix| *ix < self.of(&lit).len() && same(ix));
+            match now.or_else(|| (0..self.of(&lit).len()).find(same)) {
+                Some(now) => lit.push(Some(now)),
+                None => {
+                    (self.lit, self.later) = (vec![None], Task::ready(()));
+                    cx.notify();
+                    return;
+                }
+            }
         }
+        if let Some(field) = self.field.as_mut().filter(|field| self.lit.starts_with(&field.path)) {
+            field.path = lit[..field.path.len()].to_vec();
+        }
+        self.lit = lit;
         cx.notify();
     }
 
