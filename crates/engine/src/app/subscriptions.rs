@@ -211,10 +211,11 @@ fn instead(
 ) -> Option<(String, Login)> {
     let left_of = |id: Option<&str>| room(left, agent, id, now).map(|(_, used)| 100 - used.min(100));
     let had = left_of(last).filter(|had| *had < 10)?;
-    let was = logins.iter().find(|login| login.id.as_deref() == last)?.title().to_string();
+    // Not the title: two accounts of one person have the same.
+    let was = logins.iter().find(|login| login.id.as_deref() == last)?.name.clone();
     let best = by_room(logins, left, agent, now).into_iter().next()?.login;
     left_of(best.id.as_deref()).filter(|has| *has > had)?;
-    Some((format!("{was} has {had}% left, so {} is chosen", best.title()), best))
+    Some((format!("{was} has {had}% left, so {} is chosen", best.name), best))
 }
 
 /// `limits` are sorted by agent and account, and `known` has the accounts of the same computer.
