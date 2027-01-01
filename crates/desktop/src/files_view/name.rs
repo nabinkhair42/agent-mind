@@ -7,7 +7,7 @@ use super::list::Rows;
 use crate::theme;
 use crate::ui::StopEditing;
 use crate::ui::parts::{Toast, Tone};
-use agentmind_desktop::tree::Tree;
+use agentmind_desktop::tree::{Tree, above};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListState;
@@ -214,18 +214,30 @@ pub(super) fn why_not(tree: &Tree, what: &What, name: &str) -> Option<SharedStri
     if name.is_empty() {
         return None;
     }
-    // Windows takes a name with dots or spaces at its end for the one without them.
-    let bare = name.trim_end_matches(['.', ' ']);
-    if bare.eq_ignore_ascii_case(".git") {
-        return Some("This is git's own folder.".into());
+    // In the name of something new a `/` makes the folders on the way.
+    let (signs, says) = match what {
+        What::New { .. } => (r#"\:*?"<>|"#, r#"A name cannot have \ : * ? " < > or | in it."#),
+        What::Rename { .. } => (r#"/\:*?"<>|"#, r#"A name cannot have / \ : * ? " < > or | in it."#),
+    };
+    if name.contains(|c: char| c.is_control() || signs.contains(c)) {
+        return Some(says.into());
     }
-    if name.contains(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c)) {
-        return Some(r#"A name cannot have / \ : * ? " < > or | in it."#.into());
-    }
-    if bare.is_empty() || bare == "." || bare == ".." {
-        return Some("This is no name.".into());
+    // After a `/` at the end the person is still writing.
+    for part in name.strip_suffix('/').unwrap_or(name).split('/') {
+        // Windows takes a name with dots or spaces at its end for the one without them.
+        let bare = part.trim_end_matches(['.', ' ']);
+        if bare.eq_ignore_ascii_case(".git") {
+            return Some("This is git's own folder.".into());
+        }
+        if bare.is_empty() {
+            return Some("This is no name.".into());
+        }
     }
     let path = what.path(name);
+    let is_file = |up: &str| tree.nodes.iter().any(|node| !node.folder() && node.path.eq_ignore_ascii_case(up));
+    if let Some(up) = above(&path).find(|up| is_file(up)) {
+        return Some(format!("“{up}” is a file, so nothing can go into it.").into());
+    }
     // A file system that is blind to upper and lower case takes two such names for one.
     let itself = matches!(what, What::Rename { path: from } if from.eq_ignore_ascii_case(&path));
     (!itself && tree.nodes.iter().any(|node| node.path.eq_ignore_ascii_case(&path)))
@@ -233,7 +245,7 @@ pub(super) fn why_not(tree: &Tree, what: &What, name: &str) -> Option<SharedStri
 }
 
 fn none(name: &str) -> Option<SharedString> {
-    name.is_empty().then(|| "Write a name.".into())
+    (name.is_empty() || name.ends_with('/')).then(|| "Write a name.".into())
 }
 
 impl Rows {
@@ -273,6 +285,7 @@ impl Rows {
     pub(super) fn field(&self, cx: &mut Context<ListState<Self>>) -> Option<impl IntoElement + use<>> {
         let naming = self.naming.as_ref()?;
         let depth = match &naming.what {
+            What::New { .. } if self.filtered() => 0,
             What::New { within, .. } if within.is_empty() => 0,
             What::New { within, .. } => within.matches('/').count() + 1,
             What::Rename { path } => path.matches('/').count(),
@@ -358,12 +371,21 @@ mod tests {
         assert_eq!(says(&new, "cart.rs").as_deref(), Some("There is already something with that name."));
         // The same file for a file system that is blind to upper and lower case.
         assert_eq!(says(&new, "CART.RS").as_deref(), Some("There is already something with that name."));
-        assert!(says(&new, "a/b.rs").is_some_and(|why| why.starts_with("A name cannot have")));
+        for name in ["a/b.rs", "a/", "deep/new/a.rs"] {
+            assert_eq!(says(&new, name), None, "{name}: the folders on the way are made");
+        }
+        for name in ["/a.rs", "a//b.rs", "a/../b.rs", "a/./b.rs", "a/.. /b.rs", "/"] {
+            assert_eq!(says(&new, name).as_deref(), Some("This is no name."), "{name}");
+        }
+        assert_eq!(says(&new, "a/.GIT/hooks").as_deref(), Some("This is git's own folder."));
+        assert!(says(&new, r"a\b.rs").is_some_and(|why| why.starts_with(r"A name cannot have \")));
+        assert!(says(&new, "cart.rs/b.rs").is_some_and(|why| why.contains("src/cart.rs” is a file")));
         assert_eq!(says(&new, ".git.").as_deref(), Some("This is git's own folder."));
         assert_eq!(says(&new, "..").as_deref(), Some("This is no name."));
         let rename = What::Rename { path: "src/cart.rs".into() };
         assert_eq!(says(&rename, "cart.rs"), None, "its own name is no name that is taken");
         assert_eq!(says(&rename, "Cart.rs"), None, "only the letters change");
+        assert!(says(&rename, "a/b.rs").is_some_and(|why| why.starts_with("A name cannot have /")));
         let root = What::New { within: String::new(), folder: true };
         assert_eq!(says(&root, "README.md").as_deref(), Some("There is already something with that name."));
         assert_eq!(says(&root, "docs"), None);

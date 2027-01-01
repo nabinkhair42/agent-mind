@@ -1,5 +1,5 @@
 use super::FilesView;
-use super::menu::{self, Of};
+use super::menu::{self, NEW, Of, folder_at};
 use super::name::{FIELD, Naming, What};
 use crate::changes_view::{folder, leave_files, note};
 use crate::theme;
@@ -10,11 +10,13 @@ use crate::ui::{Delete, Rename, parts};
 use agentmind_desktop::app::GONE;
 use agentmind_desktop::files::{Root, kind};
 use agentmind_desktop::tree::{Tree, above};
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, h_flex, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -53,7 +55,27 @@ impl FilesView {
             }
             _ => {}
         });
-        (list, chosen)
+        // The buttons in the row of the filter give way to what is typed there.
+        let changed = cx.observe(&list, |_, _, cx| cx.notify());
+        (list, Subscription::join(chosen, changed))
+    }
+
+    /// New file, New folder and Collapse all, in the row of the filter. What is new goes where the chosen row is.
+    fn tree_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let why = self.refuses_writing();
+        let small = |button: Button| button.size(theme::SMALL_BUTTON);
+        let new = NEW.map(|(name, folder, icon)| {
+            small(parts::untold(name, icon, name))
+                .tooltip(why.clone().unwrap_or_else(|| name.into()))
+                .disabled(why.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let within = this.chosen(cx).map(|(of, path, _)| folder_at(of, &path).to_string());
+                    this.begin(What::New { within: within.unwrap_or_default(), folder }, window, cx);
+                }))
+        });
+        let collapse = small(parts::icon("collapse-all", Lucide::ChevronsDownUp, "Collapse all"))
+            .on_click(cx.listener(|this, _, window, cx| this.change_rows(window, cx, |rows, _| rows.collapse_all())));
+        h_flex().absolute().top(px(1.)).right(theme::TIGHT).children(new).child(collapse)
     }
 
     pub(super) fn tree(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -112,6 +134,7 @@ impl FilesView {
                         .snap_to_window_with_margin(theme::CLOSE);
                     div().absolute().child(deferred(place.child(said)))
                 });
+                let buttons = (!list.read(cx).delegate().filtered()).then(|| self.tree_buttons(cx));
                 let list = List::new(list).p(theme::ROW_SIDE).search_placeholder("Filter files");
                 // The ground below the rows stands for the folder of the session itself.
                 let ground = with_menu(
@@ -126,7 +149,7 @@ impl FilesView {
                     .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_chosen(window, cx)))
                     .on_action(cx.listener(|this, _: &Delete, window, cx| this.trash_chosen(window, cx)))
                     .on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| this.menu_of_chosen(window, cx)))
-                    .child(ground.child(list).child(fades).children(why))
+                    .child(ground.child(list).children(buttons).child(fades).children(why))
                     .children(full)
                     .into_any_element()
             }
@@ -183,7 +206,7 @@ impl Rows {
     fn put_field(&mut self) {
         let Some(What::New { within, .. }) = self.naming.as_ref().map(|naming| naming.what.clone()) else { return };
         let is = |ix: &usize| self.tree.nodes.get(*ix).is_some_and(|node| node.path == within);
-        let at = match within.is_empty() {
+        let at = match within.is_empty() || self.filtered() {
             true => Some(0),
             false => self.rows.iter().position(is).map(|at| at + 1),
         };
@@ -191,6 +214,11 @@ impl Rows {
         if let Some(at) = at {
             self.rows.insert(at, FIELD);
         }
+    }
+
+    /// The files that fit what was typed stand there, in no folders.
+    pub(super) fn filtered(&self) -> bool {
+        !self.query.is_empty()
     }
 
     /// Opens or closes a folder. For a file it gives the path.
@@ -294,9 +322,20 @@ impl Rows {
 impl ListDelegate for Rows {
     type Item = ListItem;
 
-    fn perform_search(&mut self, query: &str, _: &mut Window, cx: &mut Context<ListState<Self>>) -> Task<()> {
+    fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<ListState<Self>>) -> Task<()> {
         self.query = query.trim().into();
-        self.fill(cx)
+        if self.filtered() {
+            return self.fill(cx);
+        }
+        self.fill(cx).detach();
+        // The kit chooses the first row after this, which in the tree is a folder that nobody chose.
+        cx.spawn_in(window, async move |list, cx| {
+            let _ = list.update_in(cx, |list, window, cx| {
+                let rows = list.delegate();
+                let at = rows.marked.as_ref().and_then(|open| rows.place(open));
+                list.set_selected_index(at, window, cx);
+            });
+        })
     }
 
     fn items_count(&self, _: usize, _: &App) -> usize {

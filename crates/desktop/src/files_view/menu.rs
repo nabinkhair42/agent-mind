@@ -26,6 +26,15 @@ pub(super) enum Of {
     Ground,
 }
 
+/// What can be made, and whether it is a folder.
+pub(super) const NEW: [(&str, bool, Lucide); 2] =
+    [("New file", false, Lucide::FilePlus), ("New folder", true, Lucide::FolderPlus)];
+
+/// Where something goes that is put on this row: into the folder, or beside the file.
+pub(super) fn folder_at(of: Of, path: &str) -> &str {
+    if of == Of::File { path.rsplit_once('/').map_or("", |(within, _)| within) } else { path }
+}
+
 /// A program of this device cannot reach what lies on another one.
 const AWAY: &str = "This session is on another device.";
 
@@ -48,14 +57,14 @@ pub(super) fn rows(view: &WeakEntity<FilesView>, of: Of, path: &str, cx: &App) -
             this.edit_path(edited.clone(), window, cx);
         });
         rows.push(Row::Item(edit));
-    } else {
-        for (name, folder, icon) in [("New file", false, Lucide::FilePlus), ("New folder", true, Lucide::FolderPlus)] {
-            let within = if of == Of::Ground { String::new() } else { at.clone() };
-            let item = does(view, name, icon, move |this, window, cx| {
-                this.begin(What::New { within: within.clone(), folder }, window, cx);
-            });
-            rows.push(Row::Item(off(item, writes.clone())));
-        }
+        rows.push(line.clone());
+    }
+    for (name, folder, icon) in NEW {
+        let within = folder_at(of, &at).to_string();
+        let item = does(view, name, icon, move |this, window, cx| {
+            this.begin(What::New { within: within.clone(), folder }, window, cx);
+        });
+        rows.push(Row::Item(off(item, writes.clone())));
     }
     // The folder of the session is what every path is already counted from, so naming it says nothing.
     if of != Of::Ground {
@@ -419,6 +428,8 @@ mod tests {
             [
                 "Open",
                 "Edit",
+                "New file",
+                "New folder",
                 "Add to message",
                 "Open in your usual app",
                 &format!("Reveal in {}", places::FILES),
