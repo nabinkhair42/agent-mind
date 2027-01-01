@@ -1,6 +1,8 @@
 //! The tab "Side chat": questions beside a session, which a copy of it answers. They stay in memory only.
 
-use super::composer::chooser::{Chooser, Target, add_button, boxed, page, pictures_row, with_list};
+use super::composer::chooser::{
+    Before, Chooser, Target, add_button, boxed, page, pictures_row, with_before, with_list,
+};
 use super::composer::{field, problem, send_button, tipped, writing};
 use super::links::Rich;
 use super::small::Small;
@@ -56,12 +58,11 @@ impl Drop for Running {
     }
 }
 
-/// What was asked beside one session.
+/// What was asked beside one session. Its draft is among the drafts, under the id of the session and `ASIDE`.
 #[derive(Default)]
 struct Thread {
     all: Vec<Exchange>,
     running: Option<Running>,
-    draft: String,
 }
 
 /// By session, for every page and window.
@@ -163,7 +164,7 @@ impl Aside {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(1, 6).placeholder("Ask on the side").submit_on_enter(true)
+            TextareaState::new(window, cx).auto_grow(2, 8).placeholder("Ask on the side").submit_on_enter(true)
         });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &input, window, cx));
         chooser.update(cx, |chooser, _| chooser.aside = true);
@@ -172,8 +173,11 @@ impl Aside {
             cx.observe(&small, |_, _, cx| cx.notify()),
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let draft = this.chooser.read(cx).whole(cx);
-                    this.thread.update(cx, |thread, _| thread.draft = draft);
+                    // None while an earlier question stands there unchanged.
+                    if let Some(draft) = this.chooser.update(cx, |chooser, cx| chooser.typed(cx)) {
+                        this.shared.drafts().write(&this.key(), draft);
+                        this.shared.save_drafts(cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
@@ -216,12 +220,8 @@ impl Aside {
             cx.default_global::<Threads>().0.insert(session.id.clone(), thread.clone());
             self._thread = cx.observe(&thread, Self::follow);
             self.seen = seen(thread.read(cx));
-            // What was still being copied when the person left the session.
-            let key = session.id.clone() + ASIDE;
-            let late = self.shared.drafts().text(&key).to_string();
-            self.shared.drafts().write(&key, String::new());
-            let draft = [&*thread.read(cx).draft, &late].join("\n").trim().to_string();
-            thread.update(cx, |thread, _| thread.draft.clone_from(&draft));
+            // Also what was still being copied when the person left the session.
+            let draft = self.shared.drafts().text(&self.key()).to_string();
             self.write(&draft, window, cx);
             self.thread = thread;
             self.show_small(cx);
@@ -236,6 +236,14 @@ impl Aside {
         let threads = &mut cx.default_global::<Threads>().0;
         threads.remove(&self.session.id);
         threads.entry(session.into()).or_insert(self.thread.clone());
+        let mut drafts = self.shared.drafts();
+        let draft = drafts.text(&self.key()).to_string();
+        drafts.write(&self.key(), String::new());
+        drafts.write(&(session.to_string() + ASIDE), draft);
+    }
+
+    fn key(&self) -> String {
+        self.session.id.clone() + ASIDE
     }
 
     fn follow(&mut self, thread: Entity<Thread>, cx: &mut Context<Self>) {
@@ -272,8 +280,10 @@ impl Aside {
         let chooser = self.chooser.read(cx);
         let (text, named) = (chooser.whole(cx).trim().to_string(), chooser.named(cx));
         if !text.is_empty() && !chooser.adding() && self.thread.read(cx).running.is_none() {
+            self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
             self.write("", window, cx);
-            self.thread.update(cx, |thread, _| thread.draft.clear());
+            self.shared.drafts().write(&self.key(), String::new());
+            self.shared.save_drafts(cx);
             self.ask(&text, named, window, cx);
         }
     }
@@ -284,9 +294,11 @@ impl Aside {
             return;
         }
         if self.thread.read(cx).running.is_some() {
-            let draft = [self.thread.read(cx).draft.trim_end(), question].join("\n").trim_start().to_string();
+            let draft = [self.shared.drafts().text(&self.key()).trim_end(), question].join("\n");
+            let draft = draft.trim_start().to_string();
             self.write(&draft, window, cx);
-            return self.thread.update(cx, |thread, _| thread.draft = draft);
+            self.shared.drafts().write(&self.key(), draft);
+            return self.shared.save_drafts(cx);
         }
         let (backend, session) = (self.shared.backend.clone(), self.session.id.clone());
         let known = named.clone();
@@ -405,7 +417,7 @@ impl Aside {
 
     fn write_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let thread = self.thread.read(cx);
-        let (runs, any) = (thread.running.is_some(), !thread.all.is_empty());
+        let runs = thread.running.is_some();
         let chooser = self.chooser.read(cx);
         let (ready, note) = (!chooser.whole(cx).trim().is_empty() && !chooser.adding(), chooser.note());
         let label = if runs { "Stop the answer" } else { "Ask on the side" };
@@ -418,27 +430,24 @@ impl Aside {
                     this.send(window, cx);
                 }
             }));
-        let clear = any.then(|| {
-            parts::small(parts::danger("clear-aside", "Clear", cx))
-                .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)))
-        });
-        let text = writing(&self.input, &self.chooser, true)
-            .text_size(theme::BODY)
-            .min_h(px(0.))
-            .aria_label("Ask on the side");
+        let text = writing(&self.input, &self.chooser, true).aria_label("Ask on the side");
         let ringed = self.ringed && self.input.focus_handle(cx).is_focused(window);
         let add = add_button(&self.chooser, true, cx);
+        // The same as in the prompt box, without the model, the mode and the ring.
         let below = h_flex()
             .w_full()
+            .pt(theme::ROW_SIDE)
+            .min_h(theme::SEND + theme::ROW_SIDE)
             .gap(theme::CLOSE)
             .child(add)
-            .children(clear)
             .child(div().flex_1())
             .child(tipped(label, send));
         let field = boxed(&self.chooser, true, field(ringed, cx).mx_auto(), cx)
             .children(pictures_row(&self.chooser, true, window, cx))
             .child(text)
             .child(below);
+        let asked = thread.all.iter().map(|one| one.asked.clone()).collect();
+        let field = with_before(&self.chooser, Some((Before::Asked(asked), self.key())), field);
         // Why something was not added.
         let note = note.map(|why| problem(why.to_string(), cx));
         let whole = div().flex_none().w_full().p(theme::NEAR).pt(theme::TIGHT);
@@ -486,7 +495,11 @@ impl Render for Aside {
             );
             note(Some("Ask on the side"), about, cx)
         } else {
-            let all = (0..count).map(|ix| self.exchange(ix, ix + 1 == count, cx)).collect::<Vec<_>>();
+            let mut all = (0..count).map(|ix| self.exchange(ix, ix + 1 == count, cx)).collect::<Vec<_>>();
+            // Not in the box, which has only the `+` and send, as the prompt box.
+            let clear = parts::small(parts::danger("clear-aside", "Clear", cx))
+                .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx)));
+            all.push(h_flex().flex_none().w_full().max_w(theme::MEASURE).mx_auto().justify_end().child(clear));
             let list = v_flex().id("aside").size_full().overflow_y_scroll().track_scroll(&self.scroll);
             div()
                 .relative()

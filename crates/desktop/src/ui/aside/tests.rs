@@ -110,10 +110,18 @@ fn the_command_in_the_prompt_box_never_reaches_the_agent(cx: &mut TestAppContext
     assert_eq!(shared.drafts().text("session:a"), "");
     // The keyboard is in the box of the tab, and Escape brings it back.
     cx.simulate_input("And");
-    assert_eq!(
-        (thread.read_with(cx, |thread, _| thread.draft.clone()), shared.drafts().text("session:a")),
-        ("And".into(), "")
-    );
+    assert_eq!(shared.drafts().text("session:a aside"), "And");
+    assert_eq!(shared.drafts().text("session:a"), "");
+    // Up before the first letter brings back the question before, and Down the draft.
+    cx.simulate_keystrokes("home up");
+    cx.run_until_parked();
+    assert_eq!(shared.drafts().text("session:a aside"), "And", "the draft waits");
+    let shown =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).aside().read(cx).chooser.read(cx).whole(cx));
+    assert_eq!(shown(cx), "Why cents?");
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert_eq!(shown(cx), "And");
     // A picture that is dropped on the tab goes into the box of the tab, also right after a key.
     let file = data.join("cart.png");
     image::RgbaImage::new(4, 4).save(&file).unwrap();
@@ -122,8 +130,9 @@ fn the_command_in_the_prompt_box_never_reaches_the_agent(cx: &mut TestAppContext
     cx.simulate_event(FileDropEvent::Entered { position, paths });
     cx.simulate_event(FileDropEvent::Submit { position });
     cx.run_until_parked();
-    let draft = thread.read_with(cx, |thread, _| thread.draft.clone());
-    assert_eq!((&*pictures::noted(&draft), shared.drafts().text("session:a")), ("[Picture]\nAnd", ""));
+    let draft = shared.drafts().text("session:a aside").to_string();
+    assert_eq!(&*pictures::noted(&draft), "[Picture]\nAnd");
+    assert_eq!(shared.drafts().text("session:a"), "");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     cx.simulate_input("Go on");

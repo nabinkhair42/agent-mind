@@ -374,6 +374,11 @@ impl SessionView {
         &self.composer
     }
 
+    #[cfg(test)]
+    pub fn aside(&self) -> &Entity<Aside> {
+        &self.aside
+    }
+
     pub fn watch(&mut self, seen: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.rich.card.update(cx, |card, cx| card.put_away(cx));
         self.composer.update(cx, |composer, _| composer.seen = seen);

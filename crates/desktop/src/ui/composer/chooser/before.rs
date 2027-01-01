@@ -21,6 +21,8 @@ pub enum Before {
     In(String),
     /// Those that began a session of this project.
     Of(String),
+    /// Questions on the side, the first first. They are in memory only.
+    Asked(Vec<String>),
 }
 
 pub(super) struct Walk {
@@ -114,6 +116,7 @@ impl Chooser {
                 let ids: Vec<_> = of_it.map(|session| session.id.clone()).collect();
                 Box::new(move |backend| backend.own_tasks(&ids))
             }
+            Before::Asked(asked) => Box::new(move |_| Ok(asked_before(asked))),
         };
         cx.spawn_in(window, async move |this, cx| {
             let all = cx.background_spawn(async move {
@@ -190,6 +193,11 @@ impl Chooser {
             });
         }));
     }
+}
+
+/// Only their order counts here, so a draft that was set aside comes before them.
+fn asked_before(asked: Vec<String>) -> Vec<Own> {
+    asked.into_iter().zip(1..).map(|(text, at)| Own { at, text, pictures: None }).collect()
 }
 
 /// Takes the keys that the list and the text do not need. None where nothing comes back.
