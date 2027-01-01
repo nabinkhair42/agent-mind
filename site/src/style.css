@@ -187,48 +187,57 @@ kbd + kbd { margin-left: 2px }
 .gutter.live { color: transparent }
 .gutter + .gutter { left: 100%; right: auto }
 
-/* Why: the Dock of nine agent apps, which make room for one. */
+/* The desktop of the Mac, in the blue of the app; the other scenes take other accents of the app (accents.rs). */
+.desk, .scene.blue { background: radial-gradient(90% 120% at 15% 0%, #6ea0ff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #1a52b5 0%, #0000 60%), linear-gradient(150deg, #123b8c, #1f5fd0 50%, #0c2560) }
+.scene.violet { background: radial-gradient(90% 120% at 15% 0%, #b79cff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #603ead 0%, #0000 60%), linear-gradient(150deg, #3f2585, #6f48c7 50%, #2a1760) }
+.scene.teal { background: radial-gradient(90% 120% at 15% 0%, #4fd6d2 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #076765 0%, #0000 60%), linear-gradient(150deg, #04504e, #077774 50%, #023836) }
+/* A window on it: the glass edge of a Mac window around a picture of the app. */
+.rim { padding: 4px; border: .5px solid #ffffff80; border-radius: 16px; background: #ffffff4d; backdrop-filter: blur(24px); box-shadow: 0 1px 2px #0003, 0 6px 8px -4px #0003, 0 30px 60px -20px #0006 }
+.rim img { display: block; width: 100%; height: auto; border-radius: 12px }
+
+/* Why: the Dock of nine agent apps, which make room for AgentMind, whose window opens, closes, and it all begins again. */
 .why .head { text-align: center }
 .why .head > * { margin-inline: auto }
 .why .now { color: var(--ring) }
-.desk {
-  display: grid; place-items: end center; height: 240px; margin-top: 40px; padding-bottom: 24px; border-radius: var(--radius-xl); overflow: hidden;
-  background: radial-gradient(90% 120% at 15% 0%, #6ea0ff 0%, #0000 55%), radial-gradient(80% 110% at 100% 100%, #1a52b5 0%, #0000 60%), linear-gradient(150deg, #123b8c, #1f5fd0 50%, #0c2560);
-}
-.dock { display: flex; align-items: flex-end; padding: 8px 4px; border: 1px solid #ffffff59; border-radius: 22px; background: #ffffff38; backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 10px 30px -10px #00000066 }
-.app { display: grid; width: 56px; height: 56px; flex: none; margin-inline: 4px; place-items: center; border-radius: 13px; background: var(--tile, #1c1c1c); color: var(--ink, #fff); box-shadow: inset 0 0 0 .5px #0000001f, 0 2px 4px #0000002e }
-.app svg { width: 30px; height: 30px }
+.desk { position: relative; height: 640px; margin-top: 40px; overflow: hidden; border-radius: var(--radius-xl) }
+.desk .window { position: absolute; top: 40px; left: 50%; width: min(86%, 900px); translate: -50% 0; transform-origin: 50% 100%; opacity: 0 }
+.dock { --size: 56px; --gap: 4px; position: absolute; bottom: 18px; left: 50%; z-index: 1; display: flex; align-items: flex-end; translate: -50% 0; padding: 8px 4px; border: 1px solid #ffffff59; border-radius: 22px; background: #ffffff38; backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 10px 30px -10px #00000066 }
+.app { display: grid; width: var(--size); height: var(--size); flex: none; margin-inline: var(--gap); place-items: center; border-radius: 23%; background: var(--tile, #1c1c1c); color: var(--ink, #fff); box-shadow: inset 0 0 0 .5px #0000001f, 0 2px 4px #0000002e }
+.app svg { width: 54%; height: 54% }
 .app.system { background: linear-gradient(#3a3a3a, #121212); color: #e6e6e6; font: 600 17px var(--mono) }
 .app.files { background: linear-gradient(#7fb2ff, #3b7de8); color: #fff }
-.app.files svg { width: 28px; height: 28px }
 .app.mind { width: 0; margin-inline: 0; scale: 0; opacity: 0; background: linear-gradient(#2f2f2f, #111); color: #fff }
-.app.mind svg { width: 28px; height: 28px }
-.after { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; margin-top: 20px; color: var(--muted-foreground); font-size: 14px; text-align: center }
-.again { opacity: 0; pointer-events: none }
-/* The film's six seconds, shorter: the focus runs along the row, the nine leave from the middle out, the row closes, and AgentMind lands. */
-:root.js .why:not(.play) .now { opacity: 0 }
+.after { margin-top: 20px; color: var(--muted-foreground); font-size: 14px; text-align: center }
+/* Ten seconds, the film's order: the focus runs along the row, the nine leave from the middle out, the row closes, AgentMind lands,
+   its window opens out of it and stays, closes into it again, and the nine come back. */
 @media (prefers-reduced-motion: no-preference) {
-  .play .agent {
-    animation: peek 360ms var(--ease-inout) calc(200ms + var(--i) * 70ms) both, leave 520ms var(--ease-travel) calc(1150ms + var(--d) * 50ms) forwards, close 420ms var(--ease-inout) 1500ms forwards;
-  }
-  .play .mind { animation: land 560ms var(--ease-pop) 1850ms forwards }
-  .play .now { animation: fade 400ms var(--ease-out) 2250ms both }
-  .play .again { animation: fade 300ms var(--ease-out) 2700ms forwards; pointer-events: auto }
+  .agent { animation: peek 10s var(--ease-inout) calc(var(--i) * 70ms) infinite, leave 10s linear calc(var(--d) * 50ms) infinite }
+  .mind { animation: land 10s linear infinite }
+  .desk .window { animation: open 10s linear infinite }
 }
-@keyframes peek { 50% { translate: 0 -10px; scale: 1.2 } }
-@keyframes leave { to { translate: calc((var(--i) - 4) * 36px) calc(-70px - var(--d) * 10px); rotate: calc((var(--i) - 4) * 9deg); scale: .5; filter: blur(8px); opacity: 0 } }
-@keyframes close { to { width: 0; margin-inline: 0 } }
-@keyframes land { to { width: 56px; margin-inline: 4px; scale: 1; opacity: 1 } }
+@keyframes peek { 0%, 2%, 5.6%, 100% { translate: 0; scale: 1 } 3.8% { translate: 0 -10px; scale: 1.2 } }
+@keyframes leave {
+  0%, 11.5% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-travel) }
+  17% { transform: translate(calc((var(--i) - 4) * 36px), calc(-70px - var(--d) * 10px)) rotate(calc((var(--i) - 4) * 9deg)) scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-inout) }
+  20%, 88% { transform: scale(.5); filter: blur(8px); opacity: 0; width: 0; margin-inline: 0; animation-timing-function: var(--ease-inout) }
+  91% { transform: scale(.5); filter: blur(8px); opacity: 0; width: var(--size); margin-inline: var(--gap); animation-timing-function: var(--ease-out) }
+  96%, 100% { transform: none; filter: none; opacity: 1; width: var(--size); margin-inline: var(--gap) }
+}
+@keyframes land {
+  0%, 19% { width: 0; margin-inline: 0; scale: 0; opacity: 0; animation-timing-function: var(--ease-pop) }
+  24.5%, 86% { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1; animation-timing-function: var(--ease-inout) }
+  89%, 100% { width: 0; margin-inline: 0; scale: 0; opacity: 0 }
+}
+@keyframes open {
+  0%, 25% { opacity: 0; transform: translateY(40%) scale(.06); animation-timing-function: var(--ease-out) }
+  32%, 80% { opacity: 1; transform: none; animation-timing-function: var(--ease-inout) }
+  85%, 100% { opacity: 0; transform: translateY(40%) scale(.06) }
+}
 @media (prefers-reduced-motion: reduce) {
-  .play .agent { display: none }
-  .play .mind { width: auto; aspect-ratio: 1; margin-inline: 4px; scale: 1; opacity: 1 }
-  .play .again { opacity: 1; pointer-events: auto }
+  .agent { display: none }
+  .mind { width: var(--size); margin-inline: var(--gap); scale: 1; opacity: 1 }
+  .desk .window { opacity: 1 }
 }
-
-/* The board */
-.shot { padding: 0 40px 96px }
-.shot img { display: block; width: 100%; height: auto; border-radius: var(--radius-lg) }
-.shot figcaption { margin-top: 12px; color: var(--muted-foreground); font-size: 13px; text-align: center }
 
 /* How it works */
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 32px }
@@ -240,133 +249,65 @@ kbd + kbd { margin-left: 2px }
 .cards .cap { transition: translate 160ms var(--ease-out) calc(var(--i) * 60ms) }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) { .cards .card:hover .cap { translate: 0 4px } }
 
-/* The window of the app, drawn as docs say it: 14 px text, the person's bubble, steps, and the prompt box. */
-.window { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font-size: 14px; line-height: 1.57; box-shadow: 0 24px 48px -20px #00000059 }
-.top-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 48px; padding: 0 16px 0 10px; border-bottom: 1px solid var(--border) }
-.top-line .name { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 7px; background: var(--accent); font-weight: 500 }
-.top-line .name svg { color: var(--muted-foreground) }
-.who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--muted-foreground); font-size: 12px; white-space: nowrap }
-.who svg, .model svg:first-child, .facts svg, .tasks svg { width: 14px; height: 14px; flex: none; color: var(--muted-foreground) }
-.window .talk { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 24px 28px 16px }
-.window code { padding: 0 4px; border-radius: 5px; background: var(--accent); font-size: 12.5px }
-.bubble { align-self: flex-end; max-width: 82%; padding: 10px 16px; border-radius: 18px; background: var(--bubble) }
-.step, .worked, .busy { display: flex; align-items: center; gap: 6px; min-height: 28px; color: var(--muted-foreground); font-size: 13px }
-.step > svg { flex: none }
-.step > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.step b { color: var(--foreground); font-weight: 400 }
-.talks { display: grid; flex: none; width: 24px; height: 24px; margin-left: auto; place-items: center; border-radius: var(--radius-md) }
-.step time { flex: none; margin-left: 12px; font-size: 12px; font-variant-numeric: tabular-nums }
-.busy .works { color: var(--ring) }
-.block { padding: 10px 12px; border-radius: 9px; background: var(--muted); font-size: 13px }
-.block p + p { margin-top: 6px }
-.block b { font-weight: 500 }
-.meta { color: var(--muted-foreground); font-size: 12px; text-align: right }
-.composer { margin: 0 16px 16px; padding: 8px; border-radius: 22px; background: var(--composer) }
-.placeholder { display: block; min-height: 44px; padding: 4px 6px; color: var(--muted-foreground) }
-.bar { display: flex; align-items: center; gap: 4px }
-.bar .icon { display: grid; width: 28px; height: 28px; place-items: center; color: var(--muted-foreground) }
-.model { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; color: var(--muted-foreground); font-size: 12px }
-.send { display: grid; width: 28px; height: 28px; margin-left: auto; place-items: center; border-radius: 14px; background: linear-gradient(var(--primary-top), var(--primary)); color: #fff }
-/* The app's mark for a session that goes on by itself: a light goes from tile to tile (icons::works). */
-.works { width: 14px; height: 14px; flex: none; fill: currentColor; fill-rule: evenodd }
-.works .first { animation: tile 1.8s ease-in-out infinite alternate }
-.works .second { animation: tile 1.8s ease-in-out infinite alternate-reverse }
-@keyframes tile { to { opacity: .25 } }
+/* A scene and its points, as the pages of the product show them: the window starts 40 px in and runs off two edges. */
+.feature { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px 48px; align-items: center; margin-top: 40px }
+.feature.flip { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) }
+.feature.flip .scene { order: 1 }
+.scene { position: relative; overflow: hidden; aspect-ratio: 852 / 640; margin: 0; border-radius: var(--radius-xl) }
+.scene::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff1f; pointer-events: none }
+/* Here the part that tells the story is on the right of the window, so the window holds to the right and runs off left and bottom. */
+.scene .rim { position: absolute; top: 40px; right: 40px; width: 150% }
+.feature.flip .rim { width: 125% }
+@media (prefers-color-scheme: dark) { .scene::before, .desk::before { content: ''; position: absolute; inset: 0; background: #0000004d; pointer-events: none } }
+.points { display: grid; gap: 28px; padding: 0; list-style: none }
+.points h3 { font-size: 17px; font-weight: 500; letter-spacing: -.02em }
+.points p { margin-top: 6px; color: var(--muted-foreground); font-size: 15px }
 
-/* Sample session */
-.band { color-scheme: dark; background: var(--sidebar); color: var(--foreground) }
-.band .head h2 + p { color: var(--muted-foreground) }
-.demo { display: grid; grid-template-columns: 1fr 320px; gap: 36px; align-items: center; margin-top: 40px }
-.topo { display: grid; place-items: center; min-height: 560px; padding: 48px; border-radius: var(--radius-xl); background: var(--muted) repeating-radial-gradient(ellipse at 50% 115%, #0000 0 17px, var(--accent) 17px 18px) }
-.topo .window { width: 100%; max-width: 620px }
-.topo .talk { min-height: 340px }
-.talk [data-step]:not([data-step="1"]) { display: none }
-.demo:has([value="2"]:checked) [data-step="2"], .demo:has([value="3"]:checked) [data-step="3"] { display: flex }
-.demo:has(:is([value="2"], [value="3"]):checked) [data-step="1"] { display: none }
-.talk [data-step] { display: flex; flex-direction: column; gap: 10px }
-/* A new step writes its lines in, one after another. */
-.talk [data-step] > * { animation: rise var(--open) var(--ease-out) both }
-.talk [data-step] > :nth-child(2) { animation-delay: 60ms }
-.talk [data-step] > :nth-child(3) { animation-delay: 120ms }
-/* Tabs (shadcn), standing upright. */
-.tabs { display: flex; flex-direction: column; gap: 2px; padding: 3px; border: 0; border-radius: var(--radius-lg); background: var(--muted); color: var(--muted-foreground) }
-.tabs label { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-md); font-size: 14px; cursor: pointer; transition: background-color var(--fast) ease-out, border-color var(--fast) ease-out, color var(--fast) ease-out }
-.tabs b { color: var(--foreground); font-weight: 500 }
-.tabs span { font-size: 13px; line-height: 1.45 }
-@media (hover: hover) { .tabs label:hover { color: var(--foreground) } }
-.tabs label:has(:checked) { border-color: var(--input); background: color-mix(in oklab, var(--input) 30%, transparent); color: var(--foreground) }
-.tabs label:has(:focus-visible) { border-color: var(--ring); box-shadow: var(--focus) }
-.tabs input, .answer input { position: absolute; opacity: 0; pointer-events: none }
+/* What else: three groups of what else it does, in words. */
+.more .head h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.045em }
+.groups { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 40px }
+.groups h3 { padding-top: 20px; border-top: 2px solid var(--foreground); font-size: 20px; letter-spacing: -.035em }
+.groups .sub { margin-top: 4px; color: var(--muted-foreground); font-size: 15px }
+.groups ul { display: grid; gap: 18px; margin-top: 24px; padding: 0; list-style: none }
+.groups li { display: grid; gap: 2px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 15px }
+.groups li b { font-weight: 500 }
+.groups li span { color: var(--muted-foreground) }
 
-/* What else: each icon fans out and its corners step back while the pointer is on the row, and the title is lit. */
-.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 56px; margin-top: 48px; padding: 0; list-style: none }
-.tools li { display: grid; grid-template-columns: 52px 1fr; grid-template-rows: auto 1fr; gap: 2px 16px }
-.tools .icon { position: relative; display: grid; grid-row: span 2; width: 52px; height: 52px; place-items: center; border: 1px solid var(--border) }
-.tools .icon::before {
-  content: ''; position: absolute; inset: -1px; pointer-events: none; transition: inset 200ms var(--ease-out);
-  --c: linear-gradient(var(--muted-foreground), var(--muted-foreground));
-  background: var(--c) top left / 6px 1px, var(--c) top left / 1px 6px, var(--c) top right / 6px 1px, var(--c) top right / 1px 6px, var(--c) bottom left / 6px 1px, var(--c) bottom left / 1px 6px, var(--c) bottom right / 6px 1px, var(--c) bottom right / 1px 6px;
-  background-repeat: no-repeat;
+/* Control room: what the Mac tells you while the control room works, one after another. */
+.notes { position: absolute; top: 16px; right: 16px; width: min(320px, calc(100% - 32px)) }
+.note {
+  position: absolute; top: 0; right: 0; display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; width: 100%; align-items: center; padding: 10px 12px;
+  border: .5px solid #ffffff80; border-radius: 16px; background: #f6f6f6d9; backdrop-filter: blur(24px); box-shadow: 0 10px 30px -10px #0006; color: #1c1c1c; font-size: 13px; line-height: 1.35; opacity: 0;
 }
-.tools .art { width: 40px; height: 34px; transition: scale 240ms var(--ease-out) }
-.tools svg { overflow: visible }
-.tools .l1, .tools .l2 { transition: translate 240ms var(--ease-out) }
-.tools .l2 { transition-delay: 30ms }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .tools li:hover .icon::before { inset: -5px }
-  .tools li:hover .art { scale: 1.12 }
-  .tools li:hover .l1 { translate: 0 -5px }
-  .tools li:hover .l2 { translate: 0 -10px }
-}
-.tools h3 { align-self: end; font-size: 14px; font-weight: 500; line-height: 20px }
-.tools p { color: var(--muted-foreground); font-size: 14px }
-.small h2 { font-size: 20px; line-height: 1.4; letter-spacing: -.04em }
-.small h2 + p { margin-top: 4px; color: var(--muted-foreground); font-size: 14px }
+.note b { display: block; font-weight: 600 }
+.note small { color: #555; font-size: 13px }
+.note time { align-self: start; color: #777; font-size: 12px }
+.note-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 8px; background: linear-gradient(#2f2f2f, #111); color: #fff }
+.note-icon svg { width: 18px; height: 18px }
+@media (prefers-reduced-motion: no-preference) { .note { animation: note 9s var(--ease-out) calc(1s + var(--n) * 4.5s) infinite } }
+@media (prefers-reduced-motion: reduce) { .note:first-child { opacity: 1 } }
+@keyframes note { 0% { opacity: 0; translate: 24px 0 } 5%, 40% { opacity: 1; translate: 0 } 46%, 100% { opacity: 0; translate: 0 -8px } }
 
-/* Control room: the control room's page and its session panel */
-.split { display: grid; grid-template-columns: 1fr 320px; margin-top: 48px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-sm) }
-.split .window { border: 0; border-radius: 0; box-shadow: none }
-.panel { display: flex; flex-direction: column; gap: 2px; padding: 56px 8px 8px; border-left: 1px solid var(--border); background: var(--background); font-size: 13px }
-.panel h3 { padding: 8px; font-size: 13px; font-weight: 500 }
-.panel h3 ~ h3 { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border) }
-.tasks, .facts { padding: 0; list-style: none }
-.tasks li, .facts li { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 7px }
-.what { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px }
-.what b { overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap }
-.what .works { color: var(--muted-foreground) }
-.done { width: 7px; height: 7px; flex: none; margin-inline: 3px; border-radius: 50%; background: var(--done) }
-.state { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
-
-/* Worktrees and permissions */
-.pair { display: grid; grid-template-columns: 1fr 441px; gap: 80px; align-items: center }
+/* Worktrees: the two worktrees leave the project with an agent each, work, and come back. */
+.pair { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 64px; align-items: center }
 .pair h2 + p { margin-top: 20px; color: var(--muted-foreground) }
-.tree .media { padding: 48px 32px }
-.tree svg { display: block; width: 100%; max-width: 480px; margin: auto; font: 14px var(--mono) }
-.tree .line { fill: none; stroke: var(--ring) }
-.tree .dot { fill: var(--muted); stroke: var(--ring) }
-.tree .box { fill: var(--card); stroke: var(--foreground) }
-.tree .under { fill: var(--foreground) }
-.tree text { fill: var(--foreground) }
-/* The branches grow out of main as the drawing comes into view. */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .tree .line { stroke-dasharray: 1; animation: draw linear both; animation-timeline: view(); animation-range: entry 40% cover 50% }
-  }
+.trees { display: grid; place-items: center; aspect-ratio: 16 / 10; padding: 16px; color: #fff }
+.trees .art { width: 100%; --card: #1f8a87; --muted: #0b5553; --ring: #fff }
+.trees svg { overflow: visible }
+.trees .m { font-size: 12px }
+.trees .wt-line { stroke: #ffffffb3 }
+@media (prefers-reduced-motion: no-preference) {
+  .trees .wt-plate { animation: branch 9s var(--ease-travel) calc(var(--n) * 150ms) infinite }
+  .trees .wt-line { animation: lines 9s linear infinite, flow 1.6s linear infinite }
+  .trees .wt-main .t { animation: merged 9s ease-out infinite }
 }
-@keyframes draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
-.asks { grid-template-columns: 395px 1fr; gap: 64px }
-.asks .media { padding: 32px; border-radius: var(--radius-xl) }
-.asks .talk { padding-bottom: 8px }
-/* The question of the app above its prompt box. Allow and Deny work, and say what came of the answer. */
-.permission { display: flex; flex-direction: column; gap: 8px; margin: 0 16px 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--muted); font-size: 13px }
-.command { display: block; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background) !important; font-size: 12.5px }
-.rule { color: var(--muted-foreground); font-size: 12px }
-.answer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0; border: 0 }
-.answer .button { height: 28px; padding-inline: 10px; font-size: 13px }
-.answer:has(:checked) label:not(:has(:checked)) { opacity: .45 }
-[data-answer] { display: none }
-.allow:has([value=yes]:checked) [data-answer=yes], .allow:has([value=session]:checked) [data-answer=session], .allow:has([value=no]:checked) [data-answer=no] { display: block; animation: rise var(--open) var(--ease-out) both }
-.result { color: var(--muted-foreground) }
+@keyframes branch {
+  0%, 10% { translate: var(--in-x) var(--in-y); animation-timing-function: var(--ease-travel) }
+  24%, 68% { translate: 0 0; animation-timing-function: var(--ease-inout) }
+  82%, 100% { translate: var(--in-x) var(--in-y) }
+}
+@keyframes lines { 0%, 20% { opacity: 0 } 26%, 66% { opacity: 1 } 72%, 100% { opacity: 0 } }
+@keyframes merged { 0%, 82% { fill: var(--card) } 86% { fill: #4fd6d2 } 100% { fill: var(--card) } }
 
 /* Accordion (shadcn): a chevron that turns, and an answer that opens to its height. */
 .faq { display: grid; grid-template-columns: 395px 1fr; gap: 64px; padding-block: 96px }
@@ -401,36 +342,48 @@ kbd + kbd { margin-left: 2px }
 .text ul { padding-left: 18px }
 .text strong { color: var(--foreground); font-weight: 500 }
 
+/* The end */
+.end { display: grid; grid-template-columns: auto 1fr auto; gap: 24px 32px; align-items: center; padding: 56px 40px }
+.end h2 { font-size: 36px; letter-spacing: -.055em }
+.end .hatch { height: 40px }
+.end .download { display: contents }
+.end .needs, .end .steps { grid-column: 1 / -1; margin: 0 }
+
+/* Privacy */
+.text main { padding: 24px 40px 96px; font-size: 15px; line-height: 1.6 }
+.text main > * { max-width: 640px }
+.text h1 { margin: 40px 0 16px; font-size: 48px; line-height: 1.05; letter-spacing: -.055em }
+.text h2 { margin: 36px 0 8px; font-size: 20px; line-height: 1.3; letter-spacing: -.04em }
+.text p, .text li { color: var(--muted-foreground) }
+.text p + p, .text li + li { margin-top: 10px }
+.text p a { color: var(--ring) }
+.text ul { padding-left: 18px }
+.text strong { color: var(--foreground); font-weight: 500 }
+
 @media (max-width: 1040px) {
   .top nav a:not(:last-child) { display: none }
-  .hero, .demo, .pair, .asks, .faq, .split { grid-template-columns: 1fr }
+  .hero, .feature, .feature.flip, .pair, .faq { grid-template-columns: 1fr }
+  .feature.flip .scene { order: 0 }
   .hero .picture { width: min(100%, 423px) }
-  .pair .tree { order: 1 }
+  .groups { grid-template-columns: 1fr; gap: 32px }
   .faq { gap: 32px }
   .faq h2 { white-space: normal }
-  .panel { padding-top: 8px; border-left: 0; border-top: 1px solid var(--border) }
+  .desk { height: 52vw }
 }
 @media (max-width: 760px) {
-  .top .wrap, .bottom .wrap, .section, .hero, .end, .shot, .text main { padding-inline: 16px }
+  .top .wrap, .bottom .wrap, .section, .hero, .end, .text main { padding-inline: 16px }
   .top .wrap { gap: 12px }
   .top nav { display: none }
   .hero { padding-block: 56px 48px }
-  .shot { padding-bottom: 64px }
-  .cards, .tools { grid-template-columns: 1fr }
-  .desk { height: 200px; padding-bottom: 16px }
-  .dock { padding: 6px 2px }
-  .app { width: 21px; height: 21px; margin-inline: 2px; border-radius: 6px }
-  .app svg, .app.mind svg, .app.files svg { width: 12px; height: 12px }
+  .cards { grid-template-columns: 1fr }
+  .desk { height: 300px }
+  .desk .window { top: 20px; width: 92% }
+  .dock { --size: 21px; --gap: 2px; bottom: 10px; padding: 5px 2px }
+  .app { border-radius: 6px }
   .app.system { font-size: 8px }
-  @keyframes land { to { width: 21px; margin-inline: 2px; scale: 1; opacity: 1 } }
-  .topo { min-height: 0; padding: 16px 10px }
-  .topo .talk { min-height: 420px }
-  .window .talk { padding: 16px }
-  .who { display: none }
-  .tabs { flex-direction: row }
-  .tabs label { flex: 1; justify-items: center; padding: 6px 8px }
-  .tabs span { display: none }
-  .rule h2, .head h2, .title, .end h2 { font-size: 30px }
+  .scene .rim, .feature.flip .rim { top: 20px; right: 20px; width: 170% }
+  .notes { top: 10px; right: 10px }
+  .rule h2, .head h2, .title, .end h2, .more .head h2 { font-size: 30px }
   .big { font-size: 40px }
   .rule { flex-wrap: wrap; gap: 12px }
   .rule h2 { white-space: normal }
@@ -438,12 +391,9 @@ kbd + kbd { margin-left: 2px }
   .end { grid-template-columns: 1fr }
   .end .hatch { display: none }
   .section { padding-block: 64px }
-  .asks .media { padding: 12px }
 }
-/* Less motion: nothing moves, and what comes in fades. */
+/* Less motion: nothing moves, and the end of each scene stands at once. */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto }
   *, ::details-content, ::after { transition-duration: 0s !important }
-  .talk [data-step] > *, .allow [data-answer] { animation-name: fade }
-  .works path { animation: none }
 }
