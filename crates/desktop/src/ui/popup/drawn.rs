@@ -188,7 +188,11 @@ impl Menu {
     fn panel(&self, level: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.level(level).to_vec();
         let scroll = self.scrolls.get(level).cloned().unwrap_or_default();
-        let most_high = theme::MODELS_MENU.min(window.viewport_size().height * theme::MENU_SHARE);
+        let window_high = window.viewport_size().height;
+        let most_high = match self.whole && level == 0 {
+            true => window_high - theme::CLOSE * 4.,
+            false => theme::MODELS_MENU.min(window_high * theme::MENU_SHARE),
+        };
         let above = self.above(level);
         let found = self.found(level, cx);
         // A row that does not fit leaves an empty one, so that every other keeps its number.

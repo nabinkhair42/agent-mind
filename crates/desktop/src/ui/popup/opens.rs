@@ -179,6 +179,7 @@ impl At {
     ) {
         let back = this.read(cx).0.as_ref().map_or_else(|| window.focused(cx), |open| open.back.clone());
         let menu = Menu::new(name, [theme::SESSION_MENU, theme::MENU], owner, Rc::new(rows), window, cx);
+        menu.update(cx, |menu, _| menu.whole = true);
         this.update(cx, |this, cx| {
             let closes = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
                 // A click that opened another menu gave it the keyboard already.

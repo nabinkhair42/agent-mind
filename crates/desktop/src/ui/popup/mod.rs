@@ -154,6 +154,8 @@ pub struct Menu {
     still: ScrollHandle,
     /// The least height of the first one: while something is looked for, no row moves away from the pointer.
     high: Pixels,
+    /// A right click opened it: nobody would look for rows below its end, so it is as high as the window has room.
+    whole: bool,
     focus: FocusHandle,
     trail: VecDeque<Point<Pixels>>,
     later: Task<()>,
@@ -192,6 +194,7 @@ impl Menu {
                 scrolls: Vec::new(),
                 still: ScrollHandle::new(),
                 high: px(0.),
+                whole: false,
                 focus: cx.focus_handle(),
                 trail: VecDeque::new(),
                 later: Task::ready(()),

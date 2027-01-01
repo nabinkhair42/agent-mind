@@ -212,7 +212,7 @@ impl FilesView {
     /// Why nothing can be pasted now.
     pub(super) fn refuses_paste(&self) -> Option<SharedString> {
         match &self.taken {
-            None => Some("Nothing was cut or copied here.".into()),
+            None => Some("Nothing was cut or copied".into()),
             Some(taken) if taken.cut => self.refuses_writing(),
             Some(_) => self.cannot_copy.clone(),
         }
