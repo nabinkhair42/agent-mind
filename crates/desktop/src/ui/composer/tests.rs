@@ -929,3 +929,42 @@ fn the_line_of_a_message_of_an_agent_says_what_its_row_on_the_tray_said(cx: &mut
     assert_eq!((second.0.as_str(), second.1, second.2), (said, true, true), "in the words of the tray");
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn a_chosen_model_and_account_show_at_once_and_say_when_a_running_turn_takes_them(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-chosen-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let work = agentmind::accounts::add(&data, Agent::Claude).unwrap().id;
+    is_of(&data, Agent::Claude, &work, "Ana Lee");
+    let session = Session {
+        agent: Some(Agent::Claude),
+        folder: Some("/none/shop".into()),
+        account: Some(Login::default()),
+        model: Some("Opus 5.6".into()),
+        ..Session::default()
+    };
+    let (composer, cx) = resting(&data, session, cx);
+    let shown = |composer: &Composer| {
+        let (session, when) = composer.chosen().unwrap();
+        let account = session.account.clone().and_then(|login| login.id);
+        (session.model.clone(), account, when)
+    };
+    composer.update(cx, |composer, cx| {
+        let had = shown(composer);
+        let opus = Model { id: "opus-5".into(), name: "Opus 5".into(), ..Model::default() };
+        let session = composer.session.clone().unwrap();
+        composer.shared.drafts().choose(&session, Picked { model: Some(opus), effort: None });
+        composer.switch_to(Some(work.clone()), cx);
+        composer.asking_other = Task::ready(());
+        assert_eq!(shown(composer), (Some("Opus 5".into()), Some(work.clone()), [None, None]), "at rest, at once");
+        composer.session = Some(Arc::new(Session { state: State::Working, ..(*session).clone() }));
+        let (.., [holds, done]) = shown(composer);
+        assert!(holds.is_some_and(|holds| holds.starts_with("from ")), "not claimed for the running turn");
+        assert_eq!(done.as_deref(), Some("when Claude is done"));
+        composer.session = Some(session.clone());
+        composer.switch_to(None, cx);
+        composer.shared.drafts().drop_model(&session.id);
+        assert_eq!(shown(composer), had, "taken back");
+    });
+    let _ = std::fs::remove_dir_all(data);
+}

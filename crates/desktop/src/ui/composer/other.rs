@@ -114,6 +114,32 @@ impl Composer {
         Some(Arc::new(if self.starting().is_some() { receiver::starting(page) } else { page }))
     }
 
+    /// The session with the model and the account of its next message from the click on, as the session panel shows it, and
+    /// when a turn that runs takes each, where it does not have it. Another agent stands there only from Enter on.
+    pub fn chosen(&self) -> Option<(Arc<Session>, [Option<String>; 2])> {
+        let (record, next) = (self.seen()?, self.receiver()?);
+        if self.begun().is_some() || next.agent != record.agent {
+            return Some((record, [None, None]));
+        }
+        let login = self.other().and_then(|other| self.login(&other));
+        let had = (record.model.clone().filter(|model| !model.is_empty()), record.effort.clone());
+        let ours = self.modes.as_ref().is_some_and(|modes| modes.at_once);
+        let holds = (had != (next.model.clone(), next.effort.clone()))
+            .then(|| words::model_holds(&record, ours))
+            .flatten()
+            .map(|holds| holds.strip_prefix("Holds ").unwrap_or(holds).to_string());
+        // A running program keeps its login.
+        let done =
+            login.as_ref().filter(|_| record.works()).map(|_| format!("when {} is done", words::speaker(record.agent)));
+        let shown = Session {
+            model: next.model,
+            effort: next.effort,
+            account: login.or_else(|| record.account.clone()),
+            ..(*record).clone()
+        };
+        Some((Arc::new(shown), [holds, done]))
+    }
+
     fn mode_for_other(&self, session: &Session, other: &Another) -> Option<Mode> {
         let offered = self.shared.backend.next_modes(&session.id, other.agent);
         mode_then(session, other, self.mode_next(), &offered)
@@ -226,6 +252,9 @@ impl Composer {
     /// The next message goes to this account of the same agent. Nothing is sent now.
     pub fn switch_to(&mut self, account: Option<String>, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else { return };
+        if session.account.as_ref().is_some_and(|own| own.id == account) {
+            return self.take_other(None, cx);
+        }
         let there = self.shared.other_accounts(&session).iter().any(|other| other.login.id == account);
         if let Some(agent) = session.agent.filter(|_| there) {
             let other = self.shared.drafts().as_account(&session.id, agent, account);

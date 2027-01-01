@@ -208,16 +208,21 @@ impl SessionView {
     }
 
     fn where_it_runs(&self, cx: &mut Context<Self>) -> Vec<Line> {
-        // From Enter on that of the agent that goes on with it, as the box below.
+        // What the box below chose, and from Enter on the agent that goes on with it.
         let composer = self.composer.read(cx);
-        let (session, starts) =
-            (composer.seen().unwrap_or_else(|| self.session.clone()), composer.starting().is_some());
+        let chosen = composer.chosen();
+        let starts = composer.starting().is_some();
+        let (session, [holds, done]) = chosen.unwrap_or_else(|| (self.session.clone(), [None, None]));
         let session = &session;
+        let later = |name: String, when: Option<String>| match when {
+            Some(when) => format!("{name} · {when}"),
+            None => name,
+        };
         let mut lines = Vec::new();
         if let (Some(agent), Some(name)) = (session.agent, words::agent(session.agent)) {
             let model = session.model.as_ref().filter(|model| !model.is_empty()).map(|_| words::doer(session));
             lines.push(Line {
-                second: model.unwrap_or_default(),
+                second: model.map(|model| later(model, holds)).unwrap_or_default(),
                 ..Line::new("panel-agent", icons::agent(session.agent), name)
             });
             let all = self.shared.backend.accounts_for(&session.id, agent);
@@ -244,6 +249,7 @@ impl SessionView {
             });
             lines.push(Line {
                 about: std::iter::once(name.clone()).chain(why).collect::<Vec<_>>().join("\n"),
+                second: done.unwrap_or_default(),
                 button: switch,
                 ..Line::new("panel-account", assets::IconName::User, name)
             });
