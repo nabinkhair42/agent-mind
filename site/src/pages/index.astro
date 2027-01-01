@@ -4,8 +4,6 @@ import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
 import { logo } from '../layouts/links.js';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
-const art = import.meta.glob('../art/*.svg', { eager: true, query: '?raw', import: 'default' });
-const draw = (name) => art[`../art/${name}.svg`];
 const mark = (agent) => icons[`../agents/${agent}.svg`];
 // The nine agents in the Dock, each on a tile in about the colors of its own app icon.
 const dock = [
@@ -17,23 +15,22 @@ const cards = [
   ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
   ['search', 'Find anything', 'Search sessions, messages, commits and files from one box.'],
 ];
-// Each point of a story has one picture of the app, cut at an edge of the window with its part ringed (width and height at 1x).
+// Each point of a story has one picture of the app, cut at an edge of the window where its part is (width and height at 1x).
 const talk = [
-  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question and why it asks, ringed.', 704, 740],
-  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', 'Update payments in AgentMind: the message from Fix cart rounding, ringed.', 704, 740],
-  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: the question and the answer of Fix cart rounding, ringed.', 483, 900],
+  ['Ask the session that knows', 'Update payments asks Fix cart rounding with agentmind ask, also when that one runs on another computer.', 'Update payments in AgentMind: its question, and why it asks the session that fixed the cart.', 704, 700],
+  ['The answer comes back', 'It stands in the conversation as a message from Fix cart rounding, and the work goes on with it.', 'Update payments in AgentMind: the message from Fix cart rounding, and what it did with it.', 704, 520],
+  ['Both sides stay in Talks', 'The tab Talks keeps the question and the answer, in both sessions.', 'The tab Talks of Update payments: its question and the answer of Fix cart rounding.', 483, 900],
 ];
 const lead = [
-  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: how it splits the work, ringed.', 864, 750],
-  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, ringed.', 864, 750],
-  ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done, ringed.', 323, 900],
+  ['It hands out the work', 'Get the spring release ready gives the checkout to Claude Code and the search to Codex.', 'The control room in AgentMind: it splits the work between Claude Code and Codex.', 864, 750],
+  ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, and what it checked.', 864, 600],
+  ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The session panel of the control room: its Tasks, one working and one done.', 323, 900],
 ];
-// The cards of what else it does: a color of the app, the height of its piece of a picture (680 wide), what it does in one sentence.
+// The cards of what else it does, from the features the control room names as the exceptional ones: a color of the app,
+// its piece of a picture (width and height at 1x), what it does in one sentence.
 const slides = [
-  ['blue', 'waits', 500, 'Know which agent waits for you', 'Needs you comes first on the board, for the nine agents on every connected computer.', 'The column Needs you on the board: one session asks a question, one wants to run npm test.'],
-  ['teal', 'answer', 430, 'Answer from one place', 'Allow or deny, once or for the session, and ⌘↵ sends a message into the running turn.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
-  ['violet', 'did', 430, 'See what the agents did', 'Every step with its time, every file that changed, and each commit of the session.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
-  ['orange', 'devices', 500, 'Every computer on one board', 'Computers connect directly and encrypted. A follow-up for a computer that is off waits for 7 days.', 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
+  ['blue', 'devices', 680, 500, 'All your computers, one window', 'See, answer and start sessions on your other computer, on the same board as this one.', 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
+  ['teal', 'answer', 780, 430, 'Say yes from any connected computer', 'When an agent needs your permission, answer from the computer you are at.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, directly and encrypted.'],
@@ -60,19 +57,25 @@ const description = 'See and lead the coding agents on all your computers. They 
 <Page kind="home" title="AgentMind – Every agent. One team." description={description}>
   <section class="hero">
     <pre class="noise gutter" aria-hidden="true">{noise(3, 24, 22)}</pre><pre class="noise gutter" aria-hidden="true">{noise(7, 24, 22)}</pre>
-    <div>
-      <h1><span>Every agent.<i class="hatch"></i></span><span>One team.<i class="hatch"></i></span></h1>
-      <p class="lead">{description}</p>
-      <Download>
-        <a class="button ghost lg" href="#why">Why AgentMind<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></a>
-      </Download>
-    </div>
-    <div class="picture card">
-      <div class="media">
-        <pre class="noise" aria-hidden="true">{noise(11, 40, 26)}</pre>
-        <div class="art" set:html={draw('hero')} />
+    <div class="hero-top">
+      <div class="hero-name">
+        <p class="eyebrow">Every agent. One team.<i class="caret" aria-hidden="true"></i></p>
+        <h1>AgentMind</h1>
+      </div>
+      <div class="hero-side">
+        <p class="lead">{description}</p>
+        <Download />
       </div>
     </div>
+    <figure class="hero-shot">
+      <i class="pixels left" aria-hidden="true"></i><i class="pixels right" aria-hidden="true"></i>
+      <div class="rim">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset={board.dark} sizes="(min-width: 1168px) 900px, 92vw" />
+          <img src={board.src} srcset={board.light} sizes="(min-width: 1168px) 900px, 92vw" width="1440" height="900" fetchpriority="high" decoding="async" alt="The board of AgentMind with made-up sessions: Needs you, Working, Ready and Finished, from Ana’s Mac and Ben’s PC." />
+        </picture>
+      </div>
+    </figure>
   </section>
 
   <section class="section why" id="why">
@@ -99,11 +102,10 @@ const description = 'See and lead the coding agents on all your computers. They 
   </section>
 
   <section class="section" id="how">
-    <div class="rule"><h2>How AgentMind works</h2><i class="hatch"></i></div>
+    <h2 class="title">How AgentMind works</h2>
     <div class="cards">
-      {cards.map(([keys, title, text], index) => (
-        <article class="card">
-          <div class="art media"><pre class="noise" aria-hidden="true">{noise(20 + index, 36, 13)}</pre><Fragment set:html={draw(`keys-${keys}`)} /></div>
+      {cards.map(([keys, title, text]) => (
+        <article>
           <h3>{title}</h3>
           <p set:html={text} />
         </article>
@@ -145,14 +147,14 @@ const description = 'See and lead the coding agents on all your computers. They 
       </p>
     </div>
     <div class="track" tabindex="0" role="group" aria-label="What else it does, one card after another">
-      {slides.map(([color, name, height, title, text, alt]) => (
+      {slides.map(([color, name, width, height, title, text, alt]) => (
         <article class={`slide ${color}`}>
           <h3>{title}</h3>
           <p>{text}</p>
           <div class="rim">
             <picture>
-              <source media="(prefers-color-scheme: dark)" srcset={shot(name, 680).dark} sizes="(min-width: 1168px) 640px, 80vw" />
-              <img src={shot(name, 680).src} srcset={shot(name, 680).light} sizes="(min-width: 1168px) 640px, 80vw" width="680" height={height} loading="lazy" decoding="async" alt={alt} />
+              <source media="(prefers-color-scheme: dark)" srcset={shot(name, width).dark} sizes="(min-width: 1168px) 640px, 80vw" />
+              <img src={shot(name, width).src} srcset={shot(name, width).light} sizes="(min-width: 1168px) 640px, 80vw" width={width} height={height} loading="lazy" decoding="async" alt={alt} />
             </picture>
           </div>
         </article>
@@ -182,14 +184,9 @@ const description = 'See and lead the coding agents on all your computers. They 
     </div>
   </section>
 
-  <section class="section pair" id="worktrees">
-    <figure class="scene teal trees">
-      <div class="art" set:html={draw('worktrees')} />
-    </figure>
-    <div>
-      <h2 class="big">One project.<br />Two agents at once.</h2>
-      <p>Start a task in a new worktree, and each agent works in its own copy of the project. Bring the work back when it is done.</p>
-    </div>
+  <section class="section words" id="worktrees">
+    <h2 class="big">One project.<br />Two agents at once.</h2>
+    <p>Start a task in a new worktree, and each agent works in its own copy of the project. Bring the work back when it is done.</p>
   </section>
 
   <section class="section faq" id="faq">
@@ -201,7 +198,6 @@ const description = 'See and lead the coding agents on all your computers. They 
 
   <section class="end" id="download">
     <h2>Ready to lead your agents?</h2>
-    <i class="hatch"></i>
     <Download />
   </section>
 </Page>
