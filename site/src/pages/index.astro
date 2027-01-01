@@ -2,7 +2,6 @@
 import Page from '../layouts/Page.astro';
 import Download from '../layouts/Download.astro';
 import { noise } from '../layouts/noise.js';
-import { logo } from '../layouts/links.js';
 const icons = import.meta.glob('../agents/*.svg', { eager: true, query: '?raw', import: 'default' });
 const art = import.meta.glob('../art/*.svg', { eager: true, query: '?raw', import: 'default' });
 const draw = (name) => art[`../art/${name}.svg`];
@@ -12,7 +11,7 @@ const agents = Object.entries({
 });
 const cards = [
   ['task', 'Start a task', 'Pick a folder and an agent, on this computer or on another one of the team.'],
-  ['send', 'Send the next step', 'It waits until the agent is free. ⌘↵ sends it into the running turn.'],
+  ['send', 'Send the next step', 'It waits until the agent is free. <kbd>⌘</kbd><kbd>↵</kbd> sends it into the running turn.'],
   ['search', 'Find anything', 'Search sessions, messages, commits and files from one box.'],
 ];
 const tools = [
@@ -37,8 +36,11 @@ const questions = [
   ['What does it cost?', 'Nothing. AgentMind is free and open source, under the MIT license, and has no account.'],
   ['Why does my Mac refuse to open it?', 'The app has no certificate from Apple. Open it once, then go to System Settings > Privacy & Security > Open Anyway.'],
 ];
-// The app shows a session that goes on by itself with its mark in grey.
-const working = `<svg viewBox="1.5 1.5 21 21" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${logo}"/></svg>`;
+// The app's mark for a session that goes on by itself, in its three parts (crates/desktop/icons/works/).
+const working = '<svg class="works" viewBox="0 0 24 24" aria-hidden="true"><path class="first" d="M5.9 1.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5H15.5V11.1a4.4 4.4 0 01-4.4 4.4H8.5V12.9a4.4 4.4 0 014.4-4.4z"/><path class="second" d="M12.9 8.5h5.2a4.4 4.4 0 014.4 4.4v5.2a4.4 4.4 0 01-4.4 4.4h-5.2a4.4 4.4 0 01-4.4-4.4v-5.2a4.4 4.4 0 014.4-4.4zM12.9 8.5H15.5V11.1a4.4 4.4 0 01-4.4 4.4H8.5V12.9a4.4 4.4 0 014.4-4.4z"/><path d="M10.25 12a1.75 1.75 0 103.5 0 1.75 1.75 0 00-3.5 0z"/></svg>';
+const chevron = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const board = (look, width) => `/pictures/board-${look}-${width}.webp`;
+const sizes = '(min-width: 1168px) 1062px, calc(100vw - 48px)';
 const description = 'See and lead the coding agents on all your computers. They ask each other, hand over work and share one memory.';
 ---
 <Page kind="home" title="AgentMind – Every agent. One team." description={description}>
@@ -47,24 +49,36 @@ const description = 'See and lead the coding agents on all your computers. They 
     <div>
       <h1><span>Every agent.<i class="hatch"></i></span><span>One team.<i class="hatch"></i></span></h1>
       <p class="lead">{description}</p>
-      <Download><a class="more" href="#how">How it works</a></Download>
+      <Download>
+        <a class="button ghost lg" href="#how">How it works<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></a>
+      </Download>
     </div>
-    <div class="picture tray">
-      <div class="surface">
+    <div class="picture card">
+      <div class="media">
         <pre class="noise" aria-hidden="true">{noise(11, 40, 26)}</pre>
         <div class="art" set:html={draw('hero')} />
       </div>
     </div>
   </section>
 
+  <figure class="shot">
+    <div class="card">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset={`${board('dark', 1440)} 1440w, ${board('dark', 2880)} 2880w`} sizes={sizes} />
+        <img src={board('light', 1440)} srcset={`${board('light', 1440)} 1440w, ${board('light', 2880)} 2880w`} sizes={sizes} width="1440" height="900" loading="lazy" decoding="async" alt="The board of AgentMind: sessions of several agents on two computers, in the columns Needs you, Working, Ready and Finished." />
+      </picture>
+    </div>
+    <figcaption>The board, with made-up sessions.</figcaption>
+  </figure>
+
   <section class="section" id="how">
     <div class="rule"><h2>How AgentMind works</h2><i class="hatch"></i></div>
     <div class="cards">
       {cards.map(([keys, title, text], index) => (
-        <article class="tray">
-          <div class="art surface"><pre class="noise" aria-hidden="true">{noise(20 + index, 36, 13)}</pre><Fragment set:html={draw(`keys-${keys}`)} /></div>
+        <article class="card">
+          <div class="art media"><pre class="noise" aria-hidden="true">{noise(20 + index, 36, 13)}</pre><Fragment set:html={draw(`keys-${keys}`)} /></div>
           <h3>{title}</h3>
-          <p>{text}</p>
+          <p set:html={text} />
         </article>
       ))}
     </div>
@@ -72,7 +86,7 @@ const description = 'See and lead the coding agents on all your computers. They 
 
   <section class="section band" id="sample">
     <div class="head">
-      <p class="label">Sample session</p>
+      <p class="badge">Sample session</p>
       <h2>An agent asks another</h2>
       <p>Ana’s agent is about to move the checkout. First it asks the session on Ben’s PC what it changed in the cart.</p>
     </div>
@@ -99,11 +113,11 @@ const description = 'See and lead the coding agents on all your computers. They 
                 <p>The checkout is one page now, and the totals use the new rounding.</p>
               </div>
             </div>
-            <p class="input"><span>Write the next step</span><span class="key">Send</span></p>
+            <p class="input"><span>Write the next step</span><kbd>↵</kbd></p>
           </div>
         </div>
       </div>
-      <fieldset class="picks">
+      <fieldset class="tabs">
         <legend class="sr">Steps of the session</legend>
         {steps.map(([title, text], index) => <label><input type="radio" name="step" value={index + 1} checked={index === 0} /><b>{title}</b><span>{text}</span></label>)}
       </fieldset>
@@ -120,7 +134,7 @@ const description = 'See and lead the coding agents on all your computers. They 
 
   <section class="section" id="control">
     <div class="head">
-      <p class="label">Control room</p>
+      <p class="badge">Control room</p>
       <h2>One session leads the others</h2>
       <p>Give one session the control room with a click. It hands out work with <code>agentmind tell</code> and hears when each task is done.</p>
     </div>
@@ -135,7 +149,7 @@ const description = 'See and lead the coding agents on all your computers. They 
           <p class="said">Fix cart rounding: done. Move the checkout: working.</p>
           <p>One is done. I’ll hear by myself when the other ends.</p>
           <p class="input"><span>agentmind tasks</span></p>
-          <p class="chips"><span>tell</span><span>tasks</span><span>start</span><span>wish</span><span>archive</span></p>
+          <p class="chips">{['tell', 'tasks', 'start', 'wish', 'archive'].map((command) => <span class="badge outline">{command}</span>)}</p>
         </div>
       </div>
       <div class="board">
@@ -150,17 +164,17 @@ const description = 'See and lead the coding agents on all your computers. They 
   </section>
 
   <section class="section pair" id="worktrees">
-    <div class="tree tray" aria-hidden="true">
-      <div class="surface"><svg viewBox="0 0 480 220">
-        <path class="line" d="M240 66V104M110 104H370M110 104V150M370 104V150" />
-        <circle class="line" cx="240" cy="104" r="4" />
+    <div class="tree card" aria-hidden="true">
+      <div class="media"><svg viewBox="0 0 480 220">
+        <path class="line" pathLength="1" d="M240 66V104M110 104H370M110 104V150M370 104V150" />
+        <circle class="dot" cx="240" cy="104" r="4" />
         <g transform="rotate(-1.5 240 44)"><rect class="under" x="186" y="29" width="108" height="38" rx="5" /><rect class="box" x="186" y="26" width="108" height="38" rx="5" /><text x="240" y="50" text-anchor="middle">main</text></g>
         <g transform="rotate(2 110 170)"><rect class="under" x="40" y="155" width="140" height="38" rx="5" /><rect class="box" x="40" y="152" width="140" height="38" rx="5" /><text x="110" y="176" text-anchor="middle">fix-cart</text></g>
         <g transform="rotate(-3 370 170)"><rect class="under" x="290" y="155" width="160" height="38" rx="5" /><rect class="box" x="290" y="152" width="160" height="38" rx="5" /><text x="370" y="176" text-anchor="middle">move-checkout</text></g>
       </svg></div>
     </div>
     <div>
-      <p class="label">Worktrees</p>
+      <p class="badge">Worktrees</p>
       <h2 class="big">One project.<br />Two agents at once.</h2>
       <p>Start a task in a new worktree, and each agent works in its own copy of the project. Bring the work back when it is done.</p>
     </div>
@@ -168,19 +182,24 @@ const description = 'See and lead the coding agents on all your computers. They 
 
   <section class="section pair asks" id="permissions">
     <div>
-      <p class="label">Permissions</p>
+      <p class="badge">Permissions</p>
       <h2 class="big">Every question<br />finds you.</h2>
       <p>When an agent wants to run a command, its card moves to Needs you, on every computer of the team. Allow it, or deny it.</p>
     </div>
-    <div class="tray hatch">
+    <div class="media hatch">
       <div class="term">
         <header><span><b>Ben’s PC</b> ~/acme/shop</span><span>fix-cart</span></header>
-        <div class="body">
+        <div class="body allow">
           <p class="ask">Check that every currency rounds the same.</p>
           <p>I’ll run the cart tests for each currency.</p>
           <p class="tool"><b>Bash</b> npm test -- cart</p>
-          <p class="said">Allow this command?</p>
-          <p class="buttons"><span>Allow</span><span>Deny</span></p>
+          <fieldset class="answer">
+            <legend>Allow this command?</legend>
+            <label class="button sm"><input type="radio" name="allow" value="yes" />Allow</label>
+            <label class="button sm secondary"><input type="radio" name="allow" value="no" />Deny</label>
+          </fieldset>
+          <p class="said" data-answer="yes">14 tests passed. Every currency rounds the same.</p>
+          <p class="said" data-answer="no">Denied. The agent goes on without it.</p>
           <p class="note">A made-up session. Nothing runs.</p>
         </div>
       </div>
@@ -188,7 +207,7 @@ const description = 'See and lead the coding agents on all your computers. They 
   </section>
 
   <section class="section">
-    <div class="rule"><h2>Works with the agents you use</h2><i class="hatch"></i><p class="label">Nine agents</p></div>
+    <div class="rule"><h2>Works with the agents you use</h2><i class="hatch"></i><p class="badge outline">Nine agents</p></div>
     <ul class="agents">
       {agents.map(([file, name]) => <li><Fragment set:html={icons[`../agents/${file}.svg`]} />{name}</li>)}
     </ul>
@@ -197,7 +216,7 @@ const description = 'See and lead the coding agents on all your computers. They 
   <section class="section faq" id="faq">
     <h2 class="big">Common questions</h2>
     <div>
-      {questions.map(([question, answer]) => <details><summary>{question}</summary><p>{answer}</p></details>)}
+      {questions.map(([question, answer]) => <details><summary>{question}<Fragment set:html={chevron} /></summary><p>{answer}</p></details>)}
     </div>
   </section>
 

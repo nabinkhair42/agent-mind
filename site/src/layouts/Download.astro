@@ -9,7 +9,7 @@ const windows = `${release}/AgentMind-windows-x64-setup.exe`;
 ---
 <div class="download">
   <div class="actions">
-    <a class="button get" href={install} data-mac={mac} data-windows={windows}>
+    <a class="button lg get" href={install} data-mac={mac} data-windows={windows}>
       {['mac', 'windows', 'linux', 'other'].map((os) => <i data-os={os} aria-hidden="true" set:html={systems[`../systems/${os}.svg`]} />)}
       <span>Download</span>
     </a>
