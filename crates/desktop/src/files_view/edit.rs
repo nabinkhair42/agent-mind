@@ -95,7 +95,7 @@ pub fn begin(
             let editing = cx.new(|cx: &mut Context<Editing>| {
                 let _typed = cx.subscribe(&editor, |this: &mut Editing, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
-                        this.changed = this.editor.read(cx).value().as_ref() != this.base;
+                        this.changed = differs(&this.editor, &this.base, cx);
                         cx.notify();
                     }
                 });
@@ -158,7 +158,7 @@ impl Editing {
                 match saved {
                     Ok(Ok(stamp)) => {
                         (this.base, this.stamp, this.theirs) = (text, stamp, None);
-                        this.changed = this.editor.read(cx).value().as_ref() != this.base;
+                        this.changed = differs(&this.editor, &this.base, cx);
                     }
                     Ok(Err(theirs)) => this.theirs = Some(theirs),
                     Err(why) => this.failed = Some(why.into()),
@@ -215,6 +215,12 @@ impl Editing {
         });
         (self.base, self.stamp, self.changed) = (edit.text, edit.stamp, false);
     }
+}
+
+/// After each key, so the length comes first: a file can have a megabyte.
+fn differs(editor: &Entity<EditorState>, base: &str, cx: &App) -> bool {
+    let text = editor.read(cx).text();
+    text.len() != base.len() || text != base
 }
 
 /// What the person answers about changes that are not saved.
@@ -362,9 +368,8 @@ impl FilesView {
             Body::Picture(_) | Body::Plays(_) => return Some("Only text can be edited.".into()),
         };
         let covered = lines.can_uncover || !lines.covers.is_empty() || shown.uncovered;
-        if lines.cut {
-            Some("This file is too large to edit.".into())
-        } else if covered && self.at.as_ref().and_then(Root::folder).is_none() {
+        // A file that is too large to show whole can still be small enough to edit: the engine says.
+        if covered && self.at.as_ref().and_then(Root::folder).is_none() {
             Some("A file that can hold keys can only be edited on the device that has it.".into())
         } else if covered && !self.uncovered {
             Some("Show the values to edit this file.".into())
