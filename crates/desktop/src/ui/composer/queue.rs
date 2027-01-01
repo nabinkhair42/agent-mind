@@ -29,10 +29,19 @@ struct Row<'a> {
     lifted: bool,
     /// It changes something, so the running turn does not take it.
     starts: Option<Notice>,
+    /// The running turn takes it, and whether it is the first one, which Send now's key sends.
+    joins: Option<bool>,
     waits: String,
     says: String,
     /// Why the person here cannot change it, and whether it can be removed all the same.
     fixed: Option<(String, bool)>,
+}
+
+/// What every row needs from the whole queue, worked out once for each frame and not for each row.
+struct Whole {
+    count: usize,
+    movable: usize,
+    first: Option<usize>,
 }
 
 impl Row<'_> {
@@ -50,10 +59,11 @@ impl Composer {
         open.unwrap_or_else(|| words::refusal(there.as_deref().unwrap_or(why)))
     }
 
-    fn row(&self, ix: usize) -> Row<'_> {
+    fn row(&self, ix: usize, whole: &Whole, goes: Option<Result<(), Notice>>) -> Row<'_> {
         let followup = &self.queue[ix];
         let (id, edited) = (followup.id, self.edited() == Some(followup.id));
-        let starts = self.goes_now(followup).and_then(Result::err);
+        let joins = matches!(goes, Some(Ok(()))).then_some(whole.first == Some(ix));
+        let starts = goes.and_then(Result::err);
         let waits = match self.seen() {
             _ if edited => "Not sent while you edit it".to_string(),
             _ if let Some(starts) = &starts => starts.whole.clone(),
@@ -70,11 +80,10 @@ impl Composer {
             followup,
             edited,
             open: !followup.editable && self.unfolded.contains(&id),
-            can_move: queue::movable(followup)
-                && self.queue.iter().filter(|f| queue::movable(f)).count() > 1
-                && !self.is_busy(),
+            can_move: queue::movable(followup) && whole.movable > 1 && !self.is_busy(),
             lifted: self.lift.as_ref().is_some_and(|lift| lift.id == id),
             starts,
+            joins,
             waits,
             says,
             fixed: words::fixed(followup),
@@ -319,17 +328,15 @@ impl Composer {
             .children(quote)
             .children(trust)
             .children(again)
-            .children(self.join(followup, cx))
+            .children(self.join(row, cx))
             .children(no_edit)
             .children(edit)
             .children(no_remove)
             .children(remove)
     }
 
-    fn join(&self, followup: &Followup, cx: &Context<Self>) -> Option<AnyElement> {
-        self.goes_now(followup)?.ok()?;
-        let id = followup.id;
-        let first = self.queue.iter().find(|f| self.goes_now(f) == Some(Ok(()))).is_some_and(|f| f.id == id);
+    fn join(&self, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
+        let (first, id) = (row.joins?, row.followup.id);
         let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id))
             .disabled(self.is_busy() && !self.runs(id));
         let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
@@ -344,12 +351,13 @@ impl Composer {
     fn followup(
         &self,
         ix: usize,
-        count: usize,
+        whole: &Whole,
+        goes: Option<Result<(), Notice>>,
         held: Option<Notice>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let row = self.row(ix);
+    ) -> AnyElement {
+        let (row, count) = (self.row(ix, whole, goes), whole.count);
         let (id, lift) = (row.followup.id, self.lift.as_ref());
         // Nothing moves in its place, so the row under the pointer stays the same.
         let top = match lift {
@@ -411,11 +419,7 @@ impl Composer {
                 cx.new(|_| Lifted)
             })
         });
-        let slot = if row.lifted { deferred(slot).into_any_element() } else { slot.into_any_element() };
-        div().w_full().flex_none().child(slot).on_prepaint({
-            let this = cx.entity().downgrade();
-            move |bounds, _, cx| drop(this.update(cx, |this, _| this.places.get_mut(ix).map(|place| *place = bounds)))
-        })
+        if row.lifted { deferred(slot).into_any_element() } else { slot.into_any_element() }
     }
 
     pub(super) fn tray(
@@ -428,7 +432,8 @@ impl Composer {
     ) -> Option<impl IntoElement + use<>> {
         let count = self.queue.len();
         self.places.resize(count, Bounds::default());
-        self.rows.retain(|id, _| self.queue.iter().any(|f| f.id == *id));
+        let ids: std::collections::HashSet<_> = self.queue.iter().map(|f| f.id).collect();
+        self.rows.retain(|id, _| ids.contains(id));
         for followup in &self.queue {
             self.rows.entry(followup.id).or_insert_with(|| cx.focus_handle());
         }
@@ -444,9 +449,31 @@ impl Composer {
         }
         self.reached = id;
         let waits = self.queue.iter().position(|f| f.failed.is_none() && !f.sending);
-        let rows: Vec<_> = (0..count)
-            .map(|ix| {
-                self.followup(ix, count, held.clone().filter(|_| waits == Some(ix)), window, cx).into_any_element()
+        let mode = self.mode_now();
+        let goes: Vec<_> = self.queue.iter().map(|f| self.goes_with(f, mode.as_deref())).collect();
+        let first = goes.iter().position(|goes| matches!(goes, Some(Ok(()))));
+        let whole = Whole { count, movable: self.queue.iter().filter(|f| queue::movable(f)).count(), first };
+        // Only the rows within a height of the list from what shows are built, and the others keep the height that they had: with
+        // some hundred follow-ups, building each one made every frame slow (issue 127). The rows beyond the edges let the
+        // keyboard go on.
+        let seen = self.scroll.bounds();
+        let rows: Vec<_> = (goes.into_iter().enumerate())
+            .map(|(ix, goes)| {
+                let (id, place) = (self.queue[ix].id, self.places[ix]);
+                let near = place.size.height.is_zero()
+                    || seen.size.height.is_zero()
+                    || (place.bottom() > seen.top() - seen.size.height
+                        && place.top() < seen.bottom() + seen.size.height);
+                let row = if near || self.reached == Some(id) || self.lift.as_ref().is_some_and(|lift| lift.id == id) {
+                    let held = held.clone().filter(|_| waits == Some(ix));
+                    self.followup(ix, &whole, goes, held, window, cx)
+                } else {
+                    div().h(place.size.height).into_any_element()
+                };
+                let this = cx.entity().downgrade();
+                div().w_full().flex_none().child(row).on_prepaint(move |bounds, _, cx| {
+                    drop(this.update(cx, |this, _| this.places.get_mut(ix).map(|place| *place = bounds)))
+                })
             })
             .collect();
         // What the agent asks comes first, and needs the room.

@@ -82,15 +82,19 @@ impl Composer {
 
     /// Whether the running turn takes this follow-up, or why it takes only others.
     pub(super) fn goes_now(&self, followup: &Followup) -> Option<Result<(), Notice>> {
+        self.goes_with(followup, self.mode_now().as_deref())
+    }
+
+    /// `goes_now` with the mode of `mode_now`, which locks the drafts.
+    pub(super) fn goes_with(&self, followup: &Followup, mode: Option<&str>) -> Option<Result<(), Notice>> {
         let session = self
             .session
             .as_ref()
             .filter(|s| keeper::can(s, Turn::Open).now.yes() && queue::joins(s.agent, followup))?;
-        let mode = self.mode_now();
-        if task::joins(session, &followup.choice, mode.as_deref()) {
+        if task::joins(session, &followup.choice, mode) {
             return Some(Ok(()));
         }
-        let changes = task::changes(session, &followup.choice, mode.as_deref());
+        let changes = task::changes(session, &followup.choice, mode);
         let modes = self.modes.as_ref().map(|modes| &*modes.all).unwrap_or_default();
         Some(Err(words::starts_with(&changes, modes, session)))
     }

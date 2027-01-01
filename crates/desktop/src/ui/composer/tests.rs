@@ -1060,3 +1060,37 @@ fn switch_now_waits_for_the_stopped_turn_and_never_goes_against_a_later_choice(c
     });
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn a_long_queue_builds_only_the_rows_near_what_shows(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-long-queue-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    composer.update(cx, |composer, cx| {
+        let works = Session {
+            state: State::Working,
+            joins: true,
+            agent: Some(Agent::Codex),
+            ..Session::clone(composer.session.as_ref().unwrap())
+        };
+        composer.session = Some(Arc::new(works));
+        composer.queue = (0..300)
+            .map(|id| Followup {
+                id,
+                text: format!("text {id}"),
+                editable: true,
+                at: Some(now()),
+                ..Followup::default()
+            })
+            .collect();
+        cx.notify();
+    });
+    let built = |cx: &mut VisualTestContext| {
+        composer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("send-now").len())
+    };
+    built(cx);
+    let near = built(cx);
+    assert!((1..30).contains(&near), "{near} rows built");
+    let _ = std::fs::remove_dir_all(data);
+}
