@@ -2,6 +2,7 @@
 //! keeps it, Escape leaves it, and what cannot be taken stands below the field at once.
 
 use super::FilesView;
+use super::edit;
 use super::list::Rows;
 use crate::theme;
 use crate::ui::StopEditing;
@@ -172,6 +173,11 @@ impl FilesView {
         });
         if let Err(why) = written {
             return self.say_why(Some(why.into()), cx);
+        }
+        // Before the file opens under its new name: what the person typed into it, or into one below the folder that was
+        // renamed, follows the name.
+        if let (What::Rename { path: from }, Some(at)) = (&what, self.at.clone()) {
+            edit::renamed(&at, from, &path, cx);
         }
         match &what {
             // `session_files` comes from git, which names no folder that holds no file, so the tree keeps this one.
@@ -409,6 +415,48 @@ mod tests {
         cx.run_until_parked();
         assert!(!named(cx), "Escape leaves the field");
         assert!(folder.join("notes.txt").is_file(), "and nothing was written");
+        let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    /// Part C moves the text; the tree has to ask it to, before the file opens under its new name.
+    #[gpui_kit::test]
+    fn what_was_typed_into_a_file_follows_the_new_name(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-followed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "made up\n").unwrap();
+        let shared = Shared::made_up(root.join("data"), cx);
+        // The made-up session `session:a` works in that folder, so the engine hands its file to the editor.
+        let store = agentmind::store::Store::open(&root.join("data/graph.db")).unwrap();
+        let mut shop = folder.to_string_lossy().replace('\\', "/");
+        shop[..1].make_ascii_lowercase(); // As the reader writes a path on Windows: `c:/app`.
+        let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) \
+                   VALUES ('/none/a.jsonl', 0, 'a', ?1, '', 0)";
+        store.conn.execute(sql, [shop]).unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        let at = super::super::Root::Here(folder.clone());
+        view.update_in(cx, |view, window, cx| {
+            view.show(Some(at.clone()), "session:a", window, cx);
+            view.refresh(window, cx);
+            view.edit_path("notes.txt".into(), window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| edit::find(&at, "notes.txt", cx)).is_some(), "the file is being changed");
+        // What the engine answers for the session of a test, without the disk: the name was written.
+        view.update_in(cx, |view, window, cx| {
+            view.named(What::Rename { path: "notes.txt".into() }, "plan.txt".into(), Ok(()), window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| edit::find(&at, "plan.txt", cx)).is_some(), "and under its new name");
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
     }
 

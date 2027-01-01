@@ -74,7 +74,6 @@ pub fn unsaved(cx: &App) -> Vec<Entity<Editing>> {
 
 /// After the person renamed or moved `from` to `to` in the folder `at`: what they typed into it, or into a file below
 /// it, follows.
-#[cfg_attr(not(test), expect(dead_code, reason = "the menu of the tree calls it, on the branch of part B"))]
 pub fn renamed(at: &Root, from: &str, to: &str, cx: &mut App) {
     let Some(edits) = cx.try_global::<Edits>() else { return };
     for editing in edits.0.clone() {
