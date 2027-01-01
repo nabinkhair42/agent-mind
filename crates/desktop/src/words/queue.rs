@@ -157,6 +157,7 @@ pub fn about_blocked(session: &Session, open: bool) -> &'static str {
         }
         Some(Agent::Claude) if open => "Auto mode checks it again and can still say no.",
         Some(Agent::Claude) => "You can allow it only where the session runs.",
+        Some(Agent::Codex) if session.ours => "You can’t override this review in AgentMind.",
         _ => "You can allow it only in the terminal of Codex, with /approve.",
     }
 }
@@ -198,6 +199,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         _ if session.attach.is_some() => {
             format!("{}. It runs in the background, and only a terminal shows it.", asks(session).unwrap_or_default())
         }
+        (State::NeedsYou, _) if session.ours => "Your follow-up waits while the agent needs you.".into(),
         (State::NeedsYou, _) => {
             format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), place(session), there(session))
         }
@@ -277,6 +279,14 @@ pub fn notice(session: &Session) -> Option<Notice> {
         _ if session.is_closed() => return None,
         State::NeedsYou if session.attach.is_some() && session.computer.is_none() => {
             ("Waits for you".into(), Some(Step::Attach))
+        }
+        // The tray hides this line when the card has answers.
+        State::NeedsYou if session.ours => {
+            return Some(Notice {
+                short: "You can’t answer this question here".into(),
+                whole: "Only AgentMind has this session. Stop the turn to end the wait.".into(),
+                step: can(session).stop.yes().then_some(Step::Stop),
+            });
         }
         // What it asks stands beside the title.
         State::NeedsYou => (format!("Answer it in {}{}", place(session), there(session)), come(session)),

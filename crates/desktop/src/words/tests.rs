@@ -355,6 +355,12 @@ fn the_box_says_only_what_changes_what_happens_to_a_message() {
 
     let asked = Session { needs_you: Some("It needs your permission to continue.".into()), ..session(State::NeedsYou) };
     assert_eq!((state(&asked), short(&asked)), ("Needs your permission", Some("Answer it in Claude Code".into())));
+    let ours = Session { ours: true, stops: true, ..asked.clone() };
+    assert_eq!(notice(&ours).unwrap().step, Some(Step::Stop));
+    assert!(!sending(&ours).unwrap().unwrap().contains("Answer it in"));
+    let codex = Session { agent: Some(Agent::Codex), ..ours };
+    assert!(!about_blocked(&codex, false).contains("/approve"));
+    assert!(about_blocked(&Session { ours: false, ..codex }, false).contains("/approve"));
     let hidden = Session { attach: Some("claude attach 1a2b3c4d".into()), ..asked.clone() };
     assert_eq!(notice(&hidden).map(|n| (n.short, n.step)), Some(("Waits for you".into(), Some(Step::Attach))));
     let away = Session { computer: Some("Ben".into()), ..asked };

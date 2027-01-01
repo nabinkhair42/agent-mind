@@ -21,7 +21,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Choose the model and the effort | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Choose or carry over a mode | yes | yes | yes | yes | yes | yes | yes | yes | version 2 | no¹ |
 | The mode without checks | yes | yes | no⁴ | yes | yes | no⁴ | yes | yes | version 2 | no¹ |
-| Allow or deny what it asks | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
+| Allow or deny what it asks | yes²⁹ | yes | yes | yes | yes²⁹ | yes²⁹ | yes²⁹ | yes²⁹ | yes²⁹ | no¹ |
 | Allow it for the rest of the session | yes | yes | no⁵ | yes | no⁵ | no⁵ | no⁵ | no⁵ | no⁵ | no¹ |
 | Answer its questions | yes | yes | yes | yes | yes | yes | yes | yes | yes | no¹ |
 | Approve its plan | yes | no⁶ | no⁶ | yes | no⁶ | no⁶ | no⁶ | no⁶ | no⁶ | no¹ |
@@ -125,7 +125,7 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ⁴ OpenCode has no such mode, because the person's own rules decide. Nothing public says how to set Cursor's for its server.
 - ⁵ OpenCode and Kiro save an "always" for later sessions, and the others do not say how long theirs lasts.
 - ⁶ Codex, OpenCode and the protocol have no request for a plan. The next message goes on after it. Cursor has one of its own, `cursor/create_plan`, which AgentMind declines at once so that the turn does not hang.
-- ⁷ Codex allows a retry only in its own terminal. The others document no such block.
+- ⁷ Codex allows a retry only in its own terminal. AgentMind can only show the result of the review. The others document no such block.
 - ⁸ They name no time of new credit. The person clicks Continue.
 - ⁹ Their server is made for several programs, so nobody has to close anything. The same holds for Codex in its shared server.
 - ¹⁰ Cursor opens the sessions of its own window for no other program, and Grok Build 2 does not say whether one is open.
@@ -147,3 +147,4 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 - ²⁶ No mark of it is known. The page of each provider says how far anybody looked. One that began through AgentMind stands there with every provider.
 - ²⁷ Its transcript does not say it the same way, so its turn decides, and where it writes no end the time without a sign: then the task "seems done". Claude Code's sub-agents in the background are not counted either.
 - ²⁸ The program of a Claude Code session starts when the person begins to write ([agents.md](../agents.md#ready-before-enter)). Codex is there in half a second, and while its program waits no other one may open the session. OpenCode's server and VS Code's host belong to the person, and a service that AgentMind starts stays. `session/load` of the protocol tells the whole conversation again, some agents ask for a login at the start, and little was tried with real ones.
+- ²⁹ A permission too long to show in full or without a single yes and no can leave a turn waiting. In a session that only AgentMind runs, Stop ends the wait.
