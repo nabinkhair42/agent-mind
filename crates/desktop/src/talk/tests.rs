@@ -25,7 +25,12 @@ fn a_command_to_another_session_is_known_however_it_is_written() {
         ask(r#"Is it "5 & 6" or $5; don't guess…"#),
         "it was cut"
     );
-    for tell in ["agentmind tell 1b 'Do it'", "agentmind tell --notify 1b 'Do it'"] {
+    for tell in [
+        "agentmind tell 1b 'Do it'",
+        "agentmind tell --notify 1b 'Do it'",
+        "agentmind tell --mode 'Read only' --quiet --model small --effort high 1b 'Do it'",
+        "agentmind tell --from tell:2 1b 'Do it'",
+    ] {
         assert_eq!(says(tell), Some((Verb::Tell, "1b".into(), "Do it".into())));
     }
     let used = |command: &str| talk(Kind::Used, command).map(|talk| talk.verb);
@@ -46,6 +51,9 @@ fn a_command_to_another_session_is_known_however_it_is_written() {
         "a name"
     );
     for other in [
+        "agentmind tell --mode plan",
+        "agentmind tell --unknown x 1b 'Do it'",
+        "agentmind tell --model small 1b 'Do it' && ls",
         "agentmind read a\nls",
         "agentmind read a; ls",
         "agentmind read",

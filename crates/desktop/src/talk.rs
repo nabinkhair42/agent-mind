@@ -56,8 +56,24 @@ pub fn talk(kind: Kind, command: &str) -> Option<Talk> {
     match words {
         ["ask", to, says] if named(to) => talk(Verb::Ask, to, says),
         // Our own tool says whether it hears of the end.
-        ["tell", to, says] if named(to) && kind == Kind::Used => talk(Verb::Say, to, says),
-        ["tell", to, says] | ["tell", "--notify" | "--quiet", to, says] if named(to) => talk(Verb::Tell, to, says),
+        ["tell", args @ ..] => {
+            let mut rest = args;
+            loop {
+                rest = match rest {
+                    ["--notify" | "--quiet", tail @ ..] => tail,
+                    ["--mode" | "--model" | "--effort" | "--from", value, tail @ ..]
+                        if !value.is_empty() && !value.starts_with("--") =>
+                    {
+                        tail
+                    }
+                    [to, says] if named(to) && !to.starts_with("--") => {
+                        let tool = kind == Kind::Used && args.len() == 2;
+                        break talk(if tool { Verb::Say } else { Verb::Tell }, to, says);
+                    }
+                    _ => break None,
+                };
+            }
+        }
         ["reply", to, says] if is_number(to) => talk(Verb::Reply, to, says),
         ["sessions"] => talk(Verb::Find, "", ""),
         ["sessions", words] => talk(Verb::Find, words, ""),
