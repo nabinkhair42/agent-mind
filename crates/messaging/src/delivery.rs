@@ -17,14 +17,16 @@ pub(crate) use add_on::{behind, let_go, mod_is_new, mod_says, not_behind, plugin
 use agentmind::ingest::Ingester;
 use agentmind::models::Choice;
 use agentmind::opencode::Database;
-use agentmind::store::{Lead, Store};
+use agentmind::store::{Lead, Store, held};
 use agentmind::turns::Why;
 use agentmind::{attached, pictures, steps, turns};
 pub(crate) use arrived::{confirm, fail_abandoned, give_up, late};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::cell::LazyCell;
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Mutex;
 
 /// Safe to call from several processes, and at the same time for every agent.
 pub fn deliver(store: &Store, homes: &Homes, agent: Agent) -> Res<usize> {
@@ -274,12 +276,6 @@ pub fn last_used(store: &Store, session: &str) -> Res<Choice> {
     Ok(used.map(|used| Choice::from_body(&used)).unwrap_or_default())
 }
 
-/// The reader can be behind, most of all after a start, and a stop it has not seen would not hold the follow-up back.
-pub(super) fn catch_up(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
-    spoke(store, session)?;
-    if goes(&store.conn, session)? { read(store, own, session) } else { Ok(()) }
-}
-
 pub(crate) fn read(store: &Store, own: &mut Option<Store>, session: &str) -> Res<()> {
     let Some(graph) = store.conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
     let mut stmt = store.conn.prepare_cached("SELECT path FROM source WHERE session = ?1")?;
@@ -303,11 +299,59 @@ pub(crate) fn read(store: &Store, own: &mut Option<Store>, session: &str) -> Res
     spoke(store, session)
 }
 
-/// False when a follow-up has to wait because the session could not be read.
-pub(super) fn caught_up(store: &Store, own: &mut Option<Store>, session: &str) -> bool {
-    let read = catch_unwind(AssertUnwindSafe(|| catch_up(store, own, session)))
+/// In seconds. What keeps a record from being read for a moment, such as a graph that is busy, is over by then.
+const READS_AGAIN: i64 = 5 * 60;
+
+/// Since when nothing of a session could be read, and the last try.
+pub(super) static UNREAD: Mutex<BTreeMap<String, (i64, i64)>> = Mutex::new(BTreeMap::new());
+
+/// Like `read`. An error has to be said to the person when its second part is true.
+pub(super) fn read_in_time(
+    store: &Store,
+    own: &mut Option<Store>,
+    session: &str,
+    now: i64,
+) -> Result<(), (Error, bool)> {
+    let done = catch_unwind(AssertUnwindSafe(|| read(store, own, session)))
         .unwrap_or_else(|_| Err("an unexpected problem in AgentMind".into()));
-    read.inspect_err(|e| eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}")).is_ok()
+    let mut all = held(&UNREAD);
+    let Err(e) = done else {
+        all.remove(session);
+        return Ok(());
+    };
+    let (since, last) = all.entry(session.into()).or_insert((now, now));
+    if now - *last > READS_AGAIN {
+        *since = now; // Nobody tried meanwhile.
+    }
+    *last = now;
+    Err((e, now - *since >= READS_AGAIN))
+}
+
+/// Why nothing was sent.
+pub(super) fn unread(e: &Error) -> String {
+    format!("AgentMind cannot read the record of this session, so nothing was sent: {e}")
+}
+
+/// The reader can be behind, most of all after a start, and a stop it has not seen would not hold the follow-up back.
+/// False when a follow-up has to wait because the session could not be read. After a few minutes the first one fails.
+pub(super) fn caught_up(store: &Store, own: &mut Option<Store>, session: &str) -> bool {
+    caught_up_at(store, own, session, agentmind::live::now()).unwrap_or_else(|e| {
+        eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}");
+        false
+    })
+}
+
+pub(super) fn caught_up_at(store: &Store, own: &mut Option<Store>, session: &str, now: i64) -> Res<bool> {
+    spoke(store, session)?;
+    if !goes(&store.conn, session)? {
+        return Ok(true);
+    }
+    let Err((e, long)) = read_in_time(store, own, session, now) else { return Ok(true) };
+    eprintln!("agentmind: a follow-up waits, because its session could not be read: {e}");
+    if long && let Some(next) = claim(store, session)? {
+        set_status(store, session, next.id, &format!("failed: {}", unread(&e)))?;
+    }
+    Ok(false)
 }
 
 /// New words end a pause also when the stop before them was read only after them. Like `turns::speaks`.

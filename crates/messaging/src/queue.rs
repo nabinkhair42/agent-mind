@@ -680,7 +680,7 @@ pub(super) fn check_command(text: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delivery::catch_up;
+    use crate::delivery::caught_up;
     use agentmind::turns::Why;
 
     #[test]
@@ -694,7 +694,7 @@ mod tests {
             // The transcript shows only now that the turn before it was stopped.
             turns::stops(&store.conn, session, Why::Stopped).unwrap();
             store.conn.execute("UPDATE turn SET paused = '2026-01-02T03:04:05.000Z'", []).unwrap();
-            catch_up(&store, &mut None, session).unwrap();
+            assert!(caught_up(&store, &mut None, session));
             assert_eq!(goes(&store.conn, session).unwrap(), by_person);
             let queue = queued(&store, session).unwrap();
             assert_eq!(queue.iter().map(|one| &*one.text).collect::<Vec<_>>(), ["DARK ICONS"]);

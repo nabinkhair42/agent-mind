@@ -4,7 +4,7 @@
 //! nobody may start them for that, so there the person says it too. OpenCode's goes on with the turn when it starts again.
 
 use crate::claude::look_again;
-use crate::delivery::{change, confirm, read, set_status, source};
+use crate::delivery::{change, confirm, read_in_time, set_status, source, unread};
 use crate::line;
 use crate::queue::THEIRS;
 use crate::silent::CONTINUE;
@@ -113,8 +113,12 @@ pub fn go_on(
             continue;
         }
         // Nobody took its last notes when AgentMind ended, so its transcript says how far it came.
-        if let Err(e) = read(store, own, &session) {
+        if let Err((e, long)) = read_in_time(store, own, &session, agentmind::live::now()) {
             eprintln!("agentmind: a cut-off turn waits, because its session could not be read: {e}");
+            if long {
+                over(data, agent, &session);
+                says(store, &session, CONTINUE, &unread(&e))?;
+            }
             continue;
         }
         confirm(store)?;
@@ -202,7 +206,7 @@ pub fn continues(db: &Connection, session: &str) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delivery::claim;
+    use crate::delivery::{UNREAD, caught_up_at, claim, read};
 
     #[test]
     fn a_turn_goes_on_with_the_rights_of_whoever_began_it() {
@@ -302,6 +306,22 @@ mod tests {
         assert!(read(&store, &mut None, session).is_err());
         go_on(&store, &mut None, &dir, Agent::Codex, |_| false, |_| Ok(None)).unwrap();
         assert!(folder(&dir, Agent::Codex).join(session).exists(), "it is asked again");
+
+        // After a few minutes a follow-up says why it did not go.
+        crate::enqueue(&store, session, "Do it").unwrap();
+        let status = || crate::queued(&store, session).unwrap()[0].status.clone();
+        let now = agentmind::live::now();
+        for (at, waits) in [(0, true), (200, true), (400, false)] {
+            assert!(!caught_up_at(&store, &mut None, session, now + at).unwrap());
+            assert_eq!(status() == "waiting", waits, "{}", status());
+        }
+        assert!(status().starts_with("failed: AgentMind cannot read the record of this session"), "{}", status());
+        // So does the turn that was cut off.
+        agentmind::store::held(&UNREAD).insert(session.into(), (now - 400, now));
+        go_on(&store, &mut None, &dir, Agent::Codex, |_| false, |_| Ok(None)).unwrap();
+        let said = crate::queued(&store, session).unwrap().pop().unwrap();
+        assert!(said.text == CONTINUE && said.status.starts_with("failed: AgentMind cannot read"), "{}", said.status);
+        assert!(!unfinished(&dir, Agent::Codex, session));
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }

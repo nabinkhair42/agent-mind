@@ -3,7 +3,7 @@ mod order;
 mod others;
 
 use super::delivery::{
-    Claimed, NOT_STARTED, UNSURE, catch_up, claim, confirm, deliver_to, fail_abandoned, give_up, late, set_status,
+    Claimed, NOT_STARTED, UNSURE, caught_up, claim, confirm, deliver_to, fail_abandoned, give_up, late, set_status,
     signal, with_pictures,
 };
 use super::queue::{offered, signed};
@@ -156,15 +156,12 @@ fn a_transcript_is_read_before_its_follow_up_goes() {
             std::fs::write(&now, packed).unwrap();
             std::fs::remove_file(&file).unwrap();
         }
-        assert!(
-            catch_up(&store, &mut None, id).is_ok() && !turns::stopped(&store.conn, id).unwrap(),
-            "nothing waits for it"
-        );
+        assert!(caught_up(&store, &mut None, id) && !turns::stopped(&store.conn, id).unwrap(), "nothing waits for it");
         enqueue(&store, id, "hi").unwrap();
-        catch_up(&store, &mut None, id).unwrap();
+        assert!(caught_up(&store, &mut None, id));
         assert!(turns::stopped(&store.conn, id).unwrap(), "compressed: {compressed}");
         std::fs::remove_file(now).unwrap();
-        assert!(catch_up(&store, &mut None, id).is_ok(), "one that is gone says nothing more");
+        assert!(caught_up(&store, &mut None, id), "one that is gone says nothing more");
     }
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();

@@ -78,7 +78,7 @@ A follow-up is a row in the queue: waiting, sending, given, sent or failed. ["Gi
 - Only one process can claim a row, and a session never has two in progress, so the order is kept.
 - **When AgentMind stops in the middle of sending, the row fails** and does not wait again. The message may have arrived, and the person decides.
 - A change or a removal checks in the same statement that the row still waits with the text that the person saw.
-- Right before a follow-up goes, the session's own record is read once more, because the reader can be behind. A session whose record cannot be read keeps its follow-ups.
+- Right before a follow-up goes, the session's own record is read once more, because the reader can be behind. While a record cannot be read its follow-ups wait. After five minutes the first one fails with the reason, and the others wait for the person.
 - What waits for 7 days fails, here as on another computer.
 - One for another computer goes with the same request id at each try, so it arrives once. After it may have left, it cannot be changed. Send now on one that is still on its way is said again until that computer has heard it.
 - **What another agent writes never counts as the person's words.** It ends no pause, brings no mode and starts nothing without checks. The control room is the exception for a mode. What a person writes on a connected device counts as typed here ([decision 0045](adr/0045-one-kind-of-connected-device.md)).
