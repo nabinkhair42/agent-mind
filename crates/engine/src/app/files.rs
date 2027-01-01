@@ -1,13 +1,14 @@
 use super::devices::outdated;
 use super::work::{folder, shown_path};
 use super::{App, HERE, Reply, text};
+use crate::files::change::{self, Edit, Saved, Stamp};
 use crate::graph::{self, Folder};
 use agentmind::alone::PROJECT;
 use agentmind::secrets::clean as hide;
 use agentmind::worktree;
 use agentmind_changes as changes;
 use agentmind_sync::{self as sync, Opened};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 impl App {
@@ -78,6 +79,74 @@ impl App {
         let (computer, there) = self.elsewhere(session)?.ok_or("That session is on this computer.")?;
         self.opens_files(&computer)?;
         self.team.ask(&computer, async |team| team.open_file(&computer, &there, path, known).await)
+    }
+
+    /// Never over anything. The folders on the way are made. Only after a click or a key of the person (ADR 0053), like
+    /// the five below it.
+    pub fn make_file(&self, session: &str, path: &str) -> Reply<()> {
+        match self.writing(session)? {
+            Ok(folder) => change::make_file(&folder, path),
+            Err(at) => self.team.ask(&at.0, async |team| team.make_file(&at.0, &at.1, path).await),
+        }
+    }
+
+    pub fn make_folder(&self, session: &str, path: &str) -> Reply<()> {
+        match self.writing(session)? {
+            Ok(folder) => change::make_folder(&folder, path),
+            Err(at) => self.team.ask(&at.0, async |team| team.make_folder(&at.0, &at.1, path).await),
+        }
+    }
+
+    /// Rename and move, files and folders. Never over anything, except a change of upper and lower case alone.
+    pub fn move_file(&self, session: &str, from: &str, to: &str) -> Reply<()> {
+        match self.writing(session)? {
+            Ok(folder) => change::move_file(&folder, from, to),
+            Err(at) => self.team.ask(&at.0, async |team| team.move_file(&at.0, &at.1, from, to).await),
+        }
+    }
+
+    /// Into the trash of the system of the device that has the file, never deleted for good. Gives what that system calls
+    /// the place it went to, for the note that says where it is.
+    pub fn trash_file(&self, session: &str, path: &str) -> Reply<String> {
+        match self.writing(session)? {
+            Ok(folder) => change::trash(&folder, path).map(String::from),
+            Err(at) => self.team.ask(&at.0, async |team| team.trash_file(&at.0, &at.1, path).await),
+        }
+    }
+
+    /// The true text, without the filter for secrets, for the editor of this window alone: never store it, log it or send
+    /// it anywhere else. On another device a file that can hold keys, or in which the filter covers something, is refused.
+    pub fn edit_file(&self, session: &str, path: &str) -> Reply<Edit> {
+        match self.writing(session)? {
+            Ok(folder) => change::edit(&folder, path),
+            Err(at) => self.team.ask(&at.0, async |team| team.edit_file(&at.0, &at.1, path).await),
+        }
+    }
+
+    /// Whole or not at all. `stamp` is the one that `edit_file` gave: `Saved::Changed` says that the file is no longer
+    /// that one and that nothing was written, and a second call with the stamp of now is the person's "Save mine".
+    pub fn save_file(&self, session: &str, path: &str, text: &str, stamp: Stamp) -> Reply<Saved> {
+        match self.writing(session)? {
+            Ok(folder) => change::save(&folder, path, text, stamp),
+            Err(at) => self.team.ask(&at.0, async |team| team.save_file(&at.0, &at.1, path, text, stamp).await),
+        }
+    }
+
+    /// The folder of a session here, or the device that has it and the id of the session there, which does the writing
+    /// itself after its own `check` (ADR 0045).
+    fn writing(&self, session: &str) -> Reply<Result<PathBuf, (String, String)>> {
+        let Some((computer, there)) = self.elsewhere(session)? else {
+            return Ok(Ok(folder(&self.graph()?.main, session)?));
+        };
+        self.writes_files(&computer)?;
+        Ok(Err((computer, there)))
+    }
+
+    fn writes_files(&self, computer: &str) -> Reply<()> {
+        match self.team.one(computer) {
+            Some(near) if near.link.online() && !near.live.changes_files => Err(outdated(&near.peer.name)),
+            _ => Ok(()),
+        }
     }
 }
 

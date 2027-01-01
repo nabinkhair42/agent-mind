@@ -1,6 +1,7 @@
 use super::handler::{Behind, Live, Work};
 use super::{ANY_TIME, Ask, Deed, How, MAX_PICTURE, MOST_OPEN, News, Next, PACE, check, question, said};
 use crate::contact::why_not;
+use crate::files::{Edit, Saved, Stamp};
 use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model, Pick};
@@ -284,6 +285,36 @@ impl Team {
 
     pub async fn find_file(&self, computer: &str, session: &str, from: &str, path: &str) -> Res<Option<String>> {
         self.ask(computer, &Ask::FindFile { session: session.into(), from: from.into(), path: path.into() }).await
+    }
+
+    /// The device with the session writes, after its own `check` and its own border (ADR 0045), as in the five below.
+    pub async fn make_file(&self, computer: &str, session: &str, path: &str) -> Res<()> {
+        let ask = Ask::MakeFile { session: session.into(), path: path.into(), folder: false };
+        self.ask(computer, &ask).await
+    }
+
+    pub async fn make_folder(&self, computer: &str, session: &str, path: &str) -> Res<()> {
+        let ask = Ask::MakeFile { session: session.into(), path: path.into(), folder: true };
+        self.ask(computer, &ask).await
+    }
+
+    pub async fn move_file(&self, computer: &str, session: &str, from: &str, to: &str) -> Res<()> {
+        let ask = Ask::MoveFile { session: session.into(), from: from.into(), to: to.into() };
+        self.ask(computer, &ask).await
+    }
+
+    /// Gives what the system there calls the place it went to.
+    pub async fn trash_file(&self, computer: &str, session: &str, path: &str) -> Res<String> {
+        self.ask(computer, &Ask::TrashFile { session: session.into(), path: path.into() }).await
+    }
+
+    pub async fn edit_file(&self, computer: &str, session: &str, path: &str) -> Res<Edit> {
+        self.ask(computer, &Ask::EditFile { session: session.into(), path: path.into() }).await
+    }
+
+    pub async fn save_file(&self, computer: &str, session: &str, path: &str, text: &str, stamp: Stamp) -> Res<Saved> {
+        let ask = Ask::SaveFile { session: session.into(), path: path.into(), text: text.into(), stamp };
+        self.ask(computer, &ask).await
     }
 
     /// Without `before` it goes last. Both are named by their requests. Doing it twice changes nothing.

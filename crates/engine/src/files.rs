@@ -1,6 +1,8 @@
 //! The files that a session names, to read and never to change. A path comes from the text of an agent or from another
 //! device. Outside of the project it counts only for the window of this device, and when the file is none that holds keys.
 
+pub mod change;
+
 use crate::app::{self, Diff};
 use agentmind::attached;
 use agentmind::pictures::{Picture, heic};

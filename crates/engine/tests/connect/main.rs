@@ -12,7 +12,7 @@ mod terminal;
 use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
 use agentmind_engine::{Folders, Network};
-use files::{files_cross, files_open};
+use files::{files_change, files_cross, files_open};
 use follow_ups::follow_ups_wait;
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
 use iroh::endpoint::{PortmapperConfig, presets};
@@ -228,6 +228,7 @@ fn computers_connect_and_come_back_by_themselves() {
     follow_ups_wait(&root.join("waiting"));
     files_cross(&root.join("files"));
     files_open(&root.join("open"));
+    files_change(&root.join("change"));
     own_device::its_words_join_the_running_turn(&root.join("own"));
     own_device::a_session_is_led_and_deleted_from_the_other_device(&root.join("deeds"));
     own_device::a_choice_is_the_same_on_both(&root.join("choice"));

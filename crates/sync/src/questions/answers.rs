@@ -261,6 +261,13 @@ fn look_up(
         }
         Ask::SessionFiles { session } => serde_json::to_value(handler.session_files(&session)?),
         Ask::FindFile { session, from, path } => serde_json::to_value(handler.find_file(&session, &from, &path)?),
+        Ask::MakeFile { session, path, folder } => serde_json::to_value(handler.make_file(&session, &path, folder)?),
+        Ask::MoveFile { session, from, to } => serde_json::to_value(handler.move_file(&session, &from, &to)?),
+        Ask::TrashFile { session, path } => serde_json::to_value(handler.trash_file(&session, &path)?),
+        Ask::EditFile { session, path } => serde_json::to_value(handler.edit_file(&session, &path)?),
+        Ask::SaveFile { session, path, text, stamp } => {
+            serde_json::to_value(handler.save_file(&session, &path, &text, stamp)?)
+        }
         Ask::Now { request } => {
             let queued = held(store).reply(&peer.id, &request).ok().flatten().filter(|queued| !queued.is_empty());
             serde_json::to_value(handler.send_now(&queued.ok_or("it does not know this follow-up")?, peer)?)

@@ -1,0 +1,129 @@
+use super::*;
+
+fn read(place: &Path) -> String {
+    std::fs::read_to_string(place).expect("it is there")
+}
+
+fn read_bytes(place: &Path) -> Vec<u8> {
+    std::fs::read(place).expect("it is there")
+}
+
+/// Made-up files under a made-up folder. Never a real project of the person.
+fn made_up(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("agentmind-change-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folder = root.join("shop");
+    std::fs::create_dir_all(folder.join(".git")).expect("a made-up folder can be made");
+    std::fs::write(folder.join(".git").join("HEAD"), "made up").expect("a made-up file can be written");
+    folder
+}
+
+#[test]
+fn nothing_is_written_outside_of_the_folder_or_in_git() {
+    let folder = made_up("border");
+    let beside = folder.parent().expect("it has one").join("other");
+    std::fs::create_dir_all(&beside).expect("it can be made");
+    for path in ["../other/a.rs", "/etc/hosts", ".git/hooks/pre-commit", ".GIT/x", ".git./x", "a/../../b.rs", ""] {
+        assert!(make_file(&folder, path).is_err(), "{path}");
+        assert!(make_folder(&folder, path).is_err(), "{path}");
+        assert!(move_file(&folder, "a.rs", path).is_err(), "{path}");
+        assert!(edit(&folder, path).is_err(), "{path}");
+        assert!(trash(&folder, path).is_err(), "{path}");
+    }
+    assert!(!beside.join("a.rs").exists());
+    assert!(folder.join(".git").join("HEAD").is_file());
+}
+
+#[test]
+fn a_new_file_never_goes_over_one_that_is_there() {
+    let folder = made_up("new");
+    assert_eq!(make_file(&folder, "src/deep/cart.rs"), Ok(()), "the folders on the way are made");
+    assert!(folder.join("src").join("deep").join("cart.rs").is_file());
+    assert_eq!(make_file(&folder, "src/deep/cart.rs"), Err(OVER.into()));
+    assert_eq!(make_folder(&folder, "src/deep"), Err(OVER.into()));
+    assert_eq!(make_folder(&folder, "src/other"), Ok(()));
+}
+
+#[test]
+fn a_move_keeps_what_is_in_the_way_and_lets_a_change_of_case_through() {
+    let folder = made_up("move");
+    make_file(&folder, "a.rs").expect("it can be made");
+    make_file(&folder, "b.rs").expect("it can be made");
+    std::fs::write(folder.join("a.rs"), "one").expect("it can be written");
+    assert_eq!(move_file(&folder, "a.rs", "b.rs"), Err(OVER.into()));
+    assert_eq!(read(&folder.join("a.rs")), "one");
+    assert_eq!(move_file(&folder, "a.rs", "A.rs"), Ok(()));
+    assert_eq!(move_file(&folder, "A.rs", "deep/a.rs"), Ok(()));
+    assert_eq!(read(&folder.join("deep").join("a.rs")), "one");
+    assert_eq!(move_file(&folder, "gone.rs", "here.rs"), Err(NOTHING.into()));
+}
+
+#[test]
+fn a_saved_file_keeps_its_line_ends_its_bom_and_its_end() {
+    let folder = made_up("form");
+    let kept = |was: &[u8], change: fn(&str) -> String, want: &[u8]| {
+        std::fs::write(folder.join("a.rs"), was).expect("it can be written");
+        let open = edit(&folder, "a.rs").expect("it can be read");
+        assert!(save(&folder, "a.rs", &change(&open.text), open.stamp).is_ok());
+        assert_eq!(read_bytes(&folder.join("a.rs")), want);
+    };
+    kept(b"one\r\ntwo\r\n", |text| text.replace("two", "three"), b"one\r\nthree\r\n");
+    kept(b"\xEF\xBB\xBFone\n", |text| text.into(), b"\xEF\xBB\xBFone\n");
+    kept(b"one\ntwo", |text| text.into(), b"one\ntwo");
+    // Line ends that are not all the same keep their own, because nothing that the person left alone may change.
+    kept(b"one\r\ntwo\n", |text| text.into(), b"one\r\ntwo\n");
+}
+
+#[test]
+fn a_file_that_changed_meanwhile_is_not_written_over() {
+    let folder = made_up("stamp");
+    std::fs::write(folder.join("a.rs"), "one\n").expect("it can be written");
+    let open = edit(&folder, "a.rs").expect("it can be read");
+    std::fs::write(folder.join("a.rs"), "the agent wrote this\n").expect("it can be written");
+    assert_eq!(save(&folder, "a.rs", "mine\n", open.stamp), Ok(Saved::Changed));
+    assert_eq!(read(&folder.join("a.rs")), "the agent wrote this\n");
+    let now = stamp(&folder, "a.rs").expect("it is there");
+    assert!(matches!(save(&folder, "a.rs", "mine\n", now), Ok(Saved::Done(_))), "save mine");
+    assert_eq!(read(&folder.join("a.rs")), "mine\n");
+}
+
+#[test]
+fn what_cannot_be_edited_says_why() {
+    let folder = made_up("limits");
+    std::fs::write(folder.join("picture.png"), [0x89, b'P', b'N', b'G', 0, 1, 2]).expect("it can be written");
+    std::fs::write(folder.join("big.rs"), vec![b'x'; LARGEST_EDIT as usize + 1]).expect("it can be written");
+    std::fs::write(folder.join("key.pem"), "made up\n").expect("it can be written");
+    std::fs::write(folder.join("plain.rs"), "made up\n").expect("it can be written");
+    let text = |open: Result<Edit, String>| open.map(|open| open.text);
+    assert_eq!(text(edit(&folder, "picture.png")), Err(NOT_TEXT.into()));
+    assert_eq!(text(edit(&folder, "big.rs")), Err(TOO_LARGE_TO_EDIT.into()));
+    assert_eq!(text(edit(&folder, "gone.rs")), Err(NOTHING.into()));
+    // On this device the values are there after the click, and on another one never.
+    assert_eq!(text(edit(&folder, "key.pem")), Ok("made up\n".into()));
+    assert_eq!(text(edit_there(&folder, "key.pem")), Err(KEYS_THERE.into()));
+    assert_eq!(text(edit_there(&folder, "plain.rs")), Ok("made up\n".into()));
+}
+
+#[test]
+fn a_covered_value_is_never_saved_over_the_true_one() {
+    let folder = made_up("covered");
+    std::fs::write(folder.join("a.env"), "KEY=made-up-value\n").expect("it can be written");
+    let open = edit(&folder, "a.env").expect("it can be read");
+    let covered = format!("KEY={COVERED_MARK}value]\n");
+    assert_eq!(save(&folder, "a.env", &covered, open.stamp), Err(COVERED.into()));
+    assert_eq!(read(&folder.join("a.env")), "KEY=made-up-value\n");
+}
+
+#[test]
+fn a_save_leaves_no_file_beside_the_one_it_wrote() {
+    let folder = made_up("whole");
+    std::fs::write(folder.join("a.rs"), "one\n").expect("it can be written");
+    let open = edit(&folder, "a.rs").expect("it can be read");
+    save(&folder, "a.rs", "two\n", open.stamp).expect("it can be saved");
+    let left: Vec<String> = std::fs::read_dir(&folder)
+        .expect("it is there")
+        .filter_map(|at| Some(at.ok()?.file_name().to_string_lossy().into_owned()))
+        .filter(|name| name.contains("agentmind-"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+}

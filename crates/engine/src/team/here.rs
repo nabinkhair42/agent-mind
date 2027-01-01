@@ -1,7 +1,7 @@
 use crate::agents::{Agents, Folders};
 use crate::app::{self, Reply, text};
 use crate::choices::{Choices, tidy};
-use crate::files;
+use crate::files::{self, change};
 use crate::graph;
 use crate::marks::{Marks, last_did};
 use crate::shell::Start;
@@ -24,7 +24,8 @@ use agentmind::usage::{self, Breakdown};
 use agentmind_changes::{self as changes, Around, Diff, FileChange, Scope};
 use agentmind_messaging::{self as messaging, Agent};
 use agentmind_sync::{
-    self as sync, Behind, Changed, Deed, Fate, Grid, Handler, How, Live, Opened, Printed, Program, Work,
+    self as sync, Behind, Changed, Deed, Edit, Fate, Grid, Handler, How, Live, Opened, Printed, Program, Saved, Stamp,
+    Work,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
@@ -408,6 +409,7 @@ impl Handler for Here {
             choices: Some(self.choices.of_here(|id| store.is_connected(id).unwrap_or(false))),
             wish_lists: store.wishes_at().ok(),
             takes_files: true,
+            changes_files: true,
             limits: agentmind::usage::limits(&store.conn).unwrap_or_default(),
             approvals: approvals.collect(),
             accounts: accounts.collect(),
@@ -572,6 +574,27 @@ impl Handler for Here {
 
     fn open_file(&self, session: &str, path: &str, known: Option<(SystemTime, u64)>) -> Reply<Opened> {
         Ok(files::opened_there(&app::folder(&self.store, &own(session))?, path, known))
+    }
+
+    fn make_file(&self, session: &str, path: &str, folder: bool) -> Reply<()> {
+        let at = app::folder(&self.store, &own(session))?;
+        if folder { change::make_folder(&at, path) } else { change::make_file(&at, path) }
+    }
+
+    fn move_file(&self, session: &str, from: &str, to: &str) -> Reply<()> {
+        change::move_file(&app::folder(&self.store, &own(session))?, from, to)
+    }
+
+    fn trash_file(&self, session: &str, path: &str) -> Reply<String> {
+        change::trash(&app::folder(&self.store, &own(session))?, path).map(String::from)
+    }
+
+    fn edit_file(&self, session: &str, path: &str) -> Reply<Edit> {
+        change::edit_there(&app::folder(&self.store, &own(session))?, path)
+    }
+
+    fn save_file(&self, session: &str, path: &str, text: &str, stamp: Stamp) -> Reply<Saved> {
+        change::save_there(&app::folder(&self.store, &own(session))?, path, text, stamp)
     }
 
     fn move_follow_up(&self, queued: &str, before: Option<&str>, sender: &Peer) -> Reply<()> {

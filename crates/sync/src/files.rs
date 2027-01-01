@@ -19,6 +19,30 @@ use tokio::time::timeout;
 const PIECE: usize = 128 * 1024;
 /// Until the other computer takes a file. It can still be busy with another one from here.
 const TURN: Duration = Duration::from_secs(10 * 60);
+/// When a file was last changed and how large it was. Two stamps that differ mean that the file is not the one that was
+/// opened; two that are the same are no promise, so a save is still whole or not at all.
+pub type Stamp = (SystemTime, u64);
+
+/// The true text of a file, without the filter for secrets, for the editor of one window alone. Never stored, logged or
+/// sent anywhere else (ADR 0053).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Edit {
+    pub text: String,
+    pub stamp: Stamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Saved {
+    Done(Stamp),
+    /// The file is no longer the one that was opened. Nothing was written. A second call with the stamp of now is the
+    /// person's "Save mine".
+    Changed,
+}
+
+/// The editor holds the whole text at once, and one question to another device carries it in one piece: half of `MAX_ASK`,
+/// because a text with many escapes grows on the way.
+pub const LARGEST_EDIT: u64 = 256 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
     pub stamp: Option<(SystemTime, u64)>,

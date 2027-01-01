@@ -23,6 +23,8 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+# The trash of each system, which needs a call of it that Rust has no safe name for.
+trash = "5"
 tokio = "1"
 
 [workspace.lints.rust]

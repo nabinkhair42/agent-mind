@@ -1,5 +1,5 @@
 use super::{Deed, How, NOT_ACCEPTED};
-use crate::files::Opened;
+use crate::files::{Edit, Opened, Saved, Stamp};
 use crate::shells::{Grid, Printed, Program};
 use agentmind::accounts::Login;
 use agentmind::attached::Attached;
@@ -112,6 +112,10 @@ pub struct Live {
     /// It names what git ignores.
     #[serde(default)]
     pub lists_ignored: bool,
+    /// A person on another device makes, renames, moves, trashes and edits a file below the folder of one of its sessions
+    /// (ADR 0053). An older AgentMind would only hang up when it is asked.
+    #[serde(default)]
+    pub changes_files: bool,
     #[serde(default)]
     pub answers: bool,
     /// What a person asks beside a session can have pictures and files, as `takes_files` for a message.
@@ -453,6 +457,28 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     fn open_file(&self, _session: &str, _path: &str, _known: Option<(SystemTime, u64)>) -> Result<Opened, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Below the folder of that session and never in `.git`, as in every call below. A person on the device that asks
+    /// clicked or pressed a key for it; nothing of an agent ever gets here (ADR 0053). `folder` makes one instead of a file.
+    fn make_file(&self, _session: &str, _path: &str, _folder: bool) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Rename and move, files and folders. Never over anything, except a change of upper and lower case alone.
+    fn move_file(&self, _session: &str, _from: &str, _to: &str) -> Result<(), String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Into the trash of this system, never deleted for good. Gives what this system calls that place.
+    fn trash_file(&self, _session: &str, _path: &str) -> Result<String, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Refused for a file that can hold keys, or in which the filter covers something: the values stay on this device
+    /// (ADR 0044 and 0045).
+    fn edit_file(&self, _session: &str, _path: &str) -> Result<Edit, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Whole or not at all. `stamp` is the one that `edit_file` gave.
+    fn save_file(&self, _session: &str, _path: &str, _text: &str, _stamp: Stamp) -> Result<Saved, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.
