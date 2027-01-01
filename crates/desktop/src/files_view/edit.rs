@@ -522,6 +522,25 @@ impl FilesView {
         });
     }
 
+    /// "Edit" in the menu of any file: it opens, and the editor begins once it is read.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the menu of the tree calls it, on the branch of part B"))]
+    pub fn edit_path(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_next = Some(path.clone());
+        self.open(path, None, window, cx);
+        self.edit_once_read(window, cx);
+    }
+
+    pub(super) fn edit_once_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = self.shown.as_ref().is_some_and(|shown| Some(&shown.path) == self.edit_next.as_ref());
+        let wanted = self.wanted.as_ref().map(|(path, _)| path) == self.edit_next.as_ref();
+        if !wanted {
+            self.edit_next = None;
+        } else if read {
+            self.edit_next = None;
+            self.begin_edit(window, cx);
+        }
+    }
+
     /// Escape. Changes that are not saved are asked about first.
     pub(super) fn stop_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editor(cx).cloned() else { return };

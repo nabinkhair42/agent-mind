@@ -352,3 +352,32 @@ fn unsaved_text_is_kept_at_an_end_without_asking_but_never_one_with_a_key(cx: &m
     assert!(!data.join(LEFT).exists());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[gpui_kit::test]
+fn edit_in_the_menu_of_another_file_opens_it_and_begins(cx: &mut TestAppContext) {
+    let root = folder("menu");
+    std::fs::write(root.join("shop/other.txt"), "three\n").unwrap();
+    let shared = made_up(&root, cx);
+    cx.update(gpui_kit::init);
+    let (files, cx) = cx.add_window_view(|window, cx| {
+        let rich = Rich::new(cx);
+        let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+        FilesView::new(shared, talk, window, cx)
+    });
+    files.update_in(cx, |files, window, cx| {
+        files.width = px(600.); // It is measured with the next frame, which never comes in a test.
+        files.show(Some(Root::Here(root.join("shop"))), "session:a", window, cx);
+        files.open("notes.txt".into(), None, window, cx);
+        files.edit_path("other.txt".into(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.update(|_, _| ());
+    }
+    files.read_with(cx, |files, cx| {
+        let editing = files.editor(cx).expect("it began").read(cx);
+        assert_eq!((editing.path.as_str(), editing.editor.read(cx).value().as_ref()), ("other.txt", "three\n"));
+    });
+    let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+}

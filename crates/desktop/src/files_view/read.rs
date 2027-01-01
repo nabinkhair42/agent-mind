@@ -143,6 +143,7 @@ impl FilesView {
         if focused {
             self.focus_handle(cx).focus(window, cx);
         }
+        self.edit_once_read(window, cx);
         cx.notify();
     }
 

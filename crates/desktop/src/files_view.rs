@@ -78,6 +78,8 @@ pub struct FilesView {
     beginning: Task<()>,
     /// Kept text that comes into the editor once it is open.
     bringing: Option<String>,
+    /// A file that the menu of another row wants to edit, once it is read.
+    edit_next: Option<String>,
 }
 
 impl Focusable for FilesView {
@@ -135,6 +137,7 @@ impl FilesView {
             refused: None,
             beginning: Task::ready(()),
             bringing: None,
+            edit_next: None,
         }
     }
 
