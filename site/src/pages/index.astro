@@ -28,12 +28,12 @@ const lead = [
   ['It hears when each is done', 'The answer comes back by itself. It checks the work and tells you what is left.', 'The control room in AgentMind: the message that the search is done, ringed.'],
   ['Its tasks show where each part stands', 'One works, one is done, and you see it without opening either.', 'The control room in AgentMind: its Tasks, one working and one done, ringed.'],
 ];
-// The cards of what else it does: a color of the app, what it is, two facts, and a piece of a picture of the app.
+// The cards of what else it does: a color of the app, the height of its piece of a picture (680 wide), what it does in one sentence.
 const slides = [
-  ['blue', 'waits', 'The board', 'Know which agent waits for you', [['4', 'columns: Needs you, Working, Ready and Finished'], ['9', 'agents, on every connected computer']], 'The column Needs you on the board: one session asks a question, one wants to run npm test.'],
-  ['teal', 'answer', 'Answers', 'Answer from one place', [['Allow', 'or deny, once or for the session'], ['⌘↵', 'sends a message into the running turn']], 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
-  ['violet', 'did', 'Changes', 'See what the agents did', [['Every step', 'with its time, as the agent took it'], ['Every file', 'that changed, and each commit']], 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
-  ['orange', 'devices', 'Team', 'Every computer on one board', [['Direct', 'computers connect encrypted, with a code'], ['7 days', 'a follow-up waits for a computer that is off']], 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
+  ['blue', 'waits', 500, 'Know which agent waits for you', 'Needs you comes first on the board, for the nine agents on every connected computer.', 'The column Needs you on the board: one session asks a question, one wants to run npm test.'],
+  ['teal', 'answer', 430, 'Answer from one place', 'Allow or deny, once or for the session, and ⌘↵ sends a message into the running turn.', 'A question in AgentMind: Claude wants to run npm test, with Deny, Allow for this session and Allow.'],
+  ['violet', 'did', 430, 'See what the agents did', 'Every step with its time, every file that changed, and each commit of the session.', 'What an agent did in AgentMind: it read and changed payments.ts, ran npm test, and says why.'],
+  ['orange', 'devices', 500, 'Every computer on one board', 'Computers connect directly and encrypted. A follow-up for a computer that is off waits for 7 days.', 'Cards on the board of AgentMind from Ben’s PC and Ana’s Mac.'],
 ];
 const questions = [
   ['Do my sessions leave my computer?', 'No. AgentMind reads them where your agents keep them, and keeps its copy on the same computer. Only computers that you connect get them, directly and encrypted.'],
@@ -148,17 +148,16 @@ const description = 'See and lead the coding agents on all your computers. They 
       </p>
     </div>
     <div class="track" tabindex="0" role="group" aria-label="What else it does, one card after another">
-      {slides.map(([color, name, label, title, facts, alt]) => (
+      {slides.map(([color, name, height, title, text, alt]) => (
         <article class={`slide ${color}`}>
-          <div class="slide-text">
-            <p class="slide-label">{label}</p>
-            <h3>{title}</h3>
-            <dl>{facts.map(([big, small]) => <div><dt>{big}</dt><dd>{small}</dd></div>)}</dl>
+          <h3>{title}</h3>
+          <p>{text}</p>
+          <div class="rim">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset={shot(name, 680).dark} sizes="(min-width: 1168px) 640px, 80vw" />
+              <img src={shot(name, 680).src} srcset={shot(name, 680).light} sizes="(min-width: 1168px) 640px, 80vw" width="680" height={height} loading="lazy" decoding="async" alt={alt} />
+            </picture>
           </div>
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset={shot(name, name === 'waits' ? 560 : 680).dark} sizes="(min-width: 1168px) 460px, 45vw" />
-            <img src={shot(name, 680).src} srcset={shot(name, name === 'waits' ? 560 : 680).light} sizes="(min-width: 1168px) 460px, 45vw" width="680" height="680" loading="lazy" decoding="async" alt={alt} />
-          </picture>
         </article>
       ))}
     </div>
