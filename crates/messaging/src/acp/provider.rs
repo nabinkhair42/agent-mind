@@ -190,7 +190,7 @@ impl Provider {
                 }
                 Ok(())
             }
-            Agent::Grok if !ours(data, self.agent, session).exists() => Err(
+            Agent::Grok if !began_grok(data, session) => Err(
                 "Grok Build 2 does not say whether this session is open in a terminal, so only those that began in AgentMind go on here. Nothing was sent. Go on there, or continue in another agent.".into(),
             ),
             Agent::Antigravity => {
@@ -335,6 +335,10 @@ fn ours(data: &Path, agent: Agent, session: &str) -> PathBuf {
     notes(data).join(agent.name()).join(session)
 }
 
+pub fn began_grok(data: &Path, session: &str) -> bool {
+    crate::is_id(session) && ours(data, Agent::Grok, session).exists()
+}
+
 /// Notes that, for the one provider of which nothing else tells it.
 pub fn note_ours(data: &Path, agent: Agent, session: &str) -> Res<()> {
     if agent == Agent::Grok {
@@ -392,6 +396,10 @@ mod tests {
         let second = |session| grok.alone(&folder, session, Path::new("/h/.grok/agent-host/a.jsonl")).is_ok();
         note_ours(&folder, Agent::Grok, "a").unwrap();
         assert_eq!([second("a"), second("b")], [true, false], "version 2 does not say it");
+        let keeps = |id, path| crate::accounts::keeps_session(&folder, id, path);
+        let v2 = "/made/.grok/agent-host/projects/w/agent-transcripts/a/a.jsonl";
+        assert!(keeps("a", v2) && !keeps("b", v2));
+        assert!(keeps("b", "/made/.grok/sessions/w/b/updates.jsonl"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

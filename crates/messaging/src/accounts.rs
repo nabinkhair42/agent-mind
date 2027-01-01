@@ -167,6 +167,14 @@ pub fn same_session(transcript: &str) -> bool {
     variable(agent).is_some() && (matches!(agent, Agent::Claude | Agent::Codex) || acp::takes(transcript))
 }
 
+/// Otherwise offer a new session with a quote. Grok Build 2 can only reopen sessions we began.
+pub fn keeps_session(data: &Path, session: &str, transcript: &str) -> bool {
+    same_session(transcript)
+        && (Agent::of_source(transcript) != Agent::Grok
+            || Path::new(transcript).ends_with("updates.jsonl")
+            || acp::began_grok(data, session))
+}
+
 /// The folder that the agent has anyway.
 fn usual(agent: Agent) -> Option<PathBuf> {
     let set = std::env::var_os(variable(agent)?).filter(|folder| !folder.is_empty()).map(PathBuf::from);

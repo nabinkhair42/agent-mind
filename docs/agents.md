@@ -132,8 +132,8 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 | Choice | What happens on Send | What gets lost |
 |---|---|---|
 | Another agent in the prompt box | A new session in the same folder, once the old agent is done, with the chosen account and model, and the mode that means the same there. Both are [one chat](adr/0020-one-chat.md) | It gets a filtered quote of at most 22,000 bytes, with older messages shortened. What waits in the queue stays with the old session |
-| Another account of Claude Code, Codex, Copilot in a terminal or Grok Build | [The same session goes on](adr/0040-the-same-session-for-every-provider.md): the same id, transcript, queue, model, effort and mode, also without checks | In another organization the server can refuse the conversation |
-| Another account for a Copilot session of VS Code | A new task with a quote, in the terminal program | As with another agent |
+| Another account of Claude Code, Codex, Copilot in a terminal or a [Grok Build session that can go on here](providers/grok-build.md#two-versions) | [The same session goes on](adr/0040-the-same-session-for-every-provider.md): the same id, transcript, queue, model, effort and mode, also without checks | In another organization the server can refuse the conversation |
+| Another account for a Copilot session of VS Code or a Grok Build 2 session begun outside AgentMind | A new task with a quote, in the terminal program | As with another agent |
 
 - Choosing sends nothing and uses no credit. Only "Continue with" on a session out of credit sends "Continue", after a question.
 - A session that works or is open elsewhere is not switched.

@@ -21,7 +21,7 @@ use agentmind::turns::{self, Why};
 use agentmind::usage;
 use now::Note;
 use provider::provider;
-pub use provider::{running, takes};
+pub use provider::{began_grok, running, takes};
 use session::{Opens, Session};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

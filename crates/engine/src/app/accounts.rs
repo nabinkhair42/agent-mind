@@ -218,8 +218,8 @@ pub(crate) fn go_on_as(
     let path = path.ok_or("That session is not on this computer.")?;
     let (agent, own) = (Agent::of_source(&path), accounts::of(&folders.data, Path::new(&path)));
     let to = accounts::chosen(&folders.data, agent, account).map_err(text)?;
-    if accounts::same_session(&path) && own.is_ok_and(|own| own != to) {
-        let bare = session.trim_start_matches("session:");
+    let bare = session.trim_start_matches("session:");
+    if accounts::keeps_session(&folders.data, bare, &path) && own.is_ok_and(|own| own != to) {
         // Without a known folder it goes as before.
         let told = super::folder(graph, session)
             .map(|folder| super::queue::told_task(folders, agent, to.as_ref(), &folder, words));
@@ -251,7 +251,8 @@ pub(crate) fn moving(
     });
     let to = accounts::chosen(&folders.data, agent, account).map_err(text)?;
     let lacks = from_usual && to.is_some_and(|to| accounts::lacks_instructions(agent, usual, &to.folder));
-    Ok((path.is_some_and(|path| accounts::same_session(&path)), lacks))
+    let bare = session.trim_start_matches("session:");
+    Ok((path.is_some_and(|path| accounts::keeps_session(&folders.data, bare, &path)), lacks))
 }
 
 /// Of another device. The names are only shown.

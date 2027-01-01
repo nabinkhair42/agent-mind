@@ -38,7 +38,7 @@ A "yes" means a session that AgentMind can reach: one that it runs, a finished o
 | Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro | Grok Build | Cline |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Continue here, when it is open in another program | yes | yes | not needed⁹ | not needed⁹ | yes | no¹⁰ | yes | yes | version 1 | no¹ |
-| Several accounts, and the same session goes on | yes | yes | no¹¹ | no¹¹ | yes | no¹¹ | no¹¹ | no¹¹ | yes | no¹ |
+| Several accounts, and the same session goes on | yes | yes | no¹¹ | no¹¹ | yes | no¹¹ | no¹¹ | no¹¹ | yes² | no¹ |
 | [Says whose login it has](#whose-login-it-is) | yes | the address | each service | no²⁵ | the user name | yes | only whether | the address | version 2 | no |
 | Another provider goes on with its chat | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | It goes on with the chat of another provider | yes | yes | yes | yes | yes²³ | yes | yes | yes | yes | no¹ |
