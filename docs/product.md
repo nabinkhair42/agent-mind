@@ -129,6 +129,7 @@ The packages [are built on GitHub](adr/0047-packages-built-on-github.md), starte
 ## Limits we accept
 
 - **Everyone in a team can do everything on its computers**, and sees everything there that AgentMind shows. There are no roles and no private sessions. Files open only below the folder of a session, but a terminal is not held there.
+- **Connected devices learn each other's last internet addresses**, also of those that they never met and of one that is closed. An address can tell roughly where a device is, and a removed one keeps those it knew ([why](adr/0004-direct-team-sync.md#without-the-public-servers)).
 - **The secret filter cannot recognize every secret**, and cannot read a picture or a file.
 - The graph can miss files that an agent changed through shell commands, and commits whose message is not in the command.
 - **Quitting AgentMind ends the turns that it runs.** Closing the window does not. Those of Claude Code and Codex go on at the next start, with the rights of whoever began them.
