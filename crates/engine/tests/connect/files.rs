@@ -1,5 +1,5 @@
 use super::{direct, open, session, until, work};
-use agentmind_engine::app::{Choice, Link, Pictured, Saved, Way, What};
+use agentmind_engine::app::{Choice, Counted, LARGEST_EDIT_THERE, Link, Pictured, Saved, Way, What};
 use agentmind_engine::graph::Place;
 use agentmind_engine::pictures::{self, Picture};
 use std::fs;
@@ -194,6 +194,13 @@ pub fn files_change(root: &Path) {
     assert_eq!(ana.app.save_file(&there, "cart.rs", "mine\n", stamp(&saved)), Ok(Saved::Changed));
     assert_eq!(fs::read_to_string(shop.join("cart.rs")).unwrap(), "let total = 3;\n");
 
+    assert_eq!(ana.app.count_files(&there, "docs"), Ok(Counted { files: 1, more: false }));
+    // What a menu asks before it is drawn, without a word to the other device.
+    assert_eq!(ana.app.writes_files(&there), Ok(()));
+    // A file of another device travels in one question, so its limit is the smaller one and the sentence names it.
+    fs::write(shop.join("big.rs"), vec![b'x'; LARGEST_EDIT_THERE as usize + 1]).unwrap();
+    assert!(ana.app.edit_file(&there, "big.rs").unwrap_err().contains("256 KB"));
+
     // The values of a file that can hold keys never leave the device that has it.
     assert!(ana.app.edit_file(&there, ".env").unwrap_err().contains("can hold keys"));
     assert_eq!(fs::read_to_string(shop.join(".env")).unwrap(), "KEY=made-up\n");
@@ -201,6 +208,7 @@ pub fn files_change(root: &Path) {
         assert!(ana.app.edit_file(&there, not).is_err(), "{not}");
         assert!(ana.app.make_file(&there, not).is_err(), "{not}");
         assert!(ana.app.trash_file(&there, not).is_err(), "{not}");
+        assert!(ana.app.count_files(&there, not).is_err(), "{not}");
         assert!(ana.app.move_file(&there, "cart.rs", not).is_err(), "{not}");
     }
     assert_eq!(fs::read_to_string(root.join("outside.rs")).unwrap(), "made up");

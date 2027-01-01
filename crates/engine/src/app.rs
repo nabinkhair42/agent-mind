@@ -90,7 +90,7 @@ use agentmind_sync::{self as sync, Deed, Near, Network};
 pub use agentmind_sync::{
     Answered, Found, INVITE_LIFE, Invited, Link, Looking, MAX_NAME, Nearby, Over, Reach, Step, Why, only_nearby,
 };
-pub use agentmind_sync::{Edit, Opened, Saved, Shown, Stamp, Typed, What};
+pub use agentmind_sync::{Counted, Edit, LARGEST_EDIT_THERE, MOST_COUNTED, Opened, Saved, Shown, Stamp, Typed, What};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;

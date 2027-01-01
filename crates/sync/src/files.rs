@@ -39,9 +39,19 @@ pub enum Saved {
     Changed,
 }
 
-/// The editor holds the whole text at once, and one question to another device carries it in one piece: half of `MAX_ASK`,
-/// because a text with many escapes grows on the way.
-pub const LARGEST_EDIT: u64 = 256 * 1024;
+/// A file of another device travels in one question, so it is half of `MAX_ASK`: a text with many escapes grows on the way.
+/// On the device that has the file nothing travels, and `change::LARGEST_EDIT` of the engine is larger.
+pub const LARGEST_EDIT_THERE: u64 = 256 * 1024;
+
+/// How many files lie below a folder. `more` says that the counting stopped at `MOST_COUNTED`, so that a folder like
+/// `node_modules` costs nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Counted {
+    pub files: usize,
+    pub more: bool,
+}
+
+pub const MOST_COUNTED: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {

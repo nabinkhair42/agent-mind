@@ -1,5 +1,5 @@
 use super::{Deed, How, NOT_ACCEPTED};
-use crate::files::{Edit, Opened, Saved, Stamp};
+use crate::files::{Counted, Edit, Opened, Saved, Stamp};
 use crate::shells::{Grid, Printed, Program};
 use agentmind::accounts::Login;
 use agentmind::attached::Attached;
@@ -479,6 +479,10 @@ pub trait Handler: Send + Sync + 'static {
     }
     /// Whole or not at all. `stamp` is the one that `edit_file` gave.
     fn save_file(&self, _session: &str, _path: &str, _text: &str, _stamp: Stamp) -> Result<Saved, String> {
+        Err(NOT_ACCEPTED.into())
+    }
+    /// Everything below that folder, what git ignores as well, up to `MOST_COUNTED`.
+    fn count_files(&self, _session: &str, _path: &str) -> Result<Counted, String> {
         Err(NOT_ACCEPTED.into())
     }
     /// What became of a follow-up from this teammate, by the id that `follow_up` returned.

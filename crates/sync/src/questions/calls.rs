@@ -1,7 +1,7 @@
 use super::handler::{Behind, Live, Work};
 use super::{ANY_TIME, Ask, Deed, How, MAX_PICTURE, MOST_OPEN, News, Next, PACE, check, question, said};
 use crate::contact::why_not;
-use crate::files::{Edit, Saved, Stamp};
+use crate::files::{Counted, Edit, Saved, Stamp};
 use crate::{ASK, Error, Link, Res, Team};
 use agentmind::live::{Answer, Live as Picture, MOST_STEPS, Now, now};
 use agentmind::models::{Choice, Model, Pick};
@@ -306,6 +306,10 @@ impl Team {
     /// Gives what the system there calls the place it went to.
     pub async fn trash_file(&self, computer: &str, session: &str, path: &str) -> Res<String> {
         self.ask(computer, &Ask::TrashFile { session: session.into(), path: path.into() }).await
+    }
+
+    pub async fn count_files(&self, computer: &str, session: &str, path: &str) -> Res<Counted> {
+        self.ask(computer, &Ask::CountFiles { session: session.into(), path: path.into() }).await
     }
 
     pub async fn edit_file(&self, computer: &str, session: &str, path: &str) -> Res<Edit> {
