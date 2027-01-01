@@ -15,7 +15,7 @@ mod questions;
 mod shells;
 
 pub use error::{Error, Res};
-pub use files::{Edit, LARGEST_EDIT, NEEDS_NEW, Opened, Saved, Stamp, What};
+pub use files::{Counted, Edit, LARGEST_EDIT_THERE, MOST_COUNTED, NEEDS_NEW, Opened, Saved, Stamp, What};
 pub use invites::{INVITE_LIFE, Invited, only_nearby};
 pub use nearby::{Found, Looking, Nearby, Over, Step, Why, shown_name};
 pub use questions::{

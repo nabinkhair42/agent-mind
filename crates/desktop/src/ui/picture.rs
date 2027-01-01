@@ -4,18 +4,15 @@ use super::files::{Spot, Which};
 use super::folder;
 use super::gallery::Gallery;
 use super::parts::{Toast, Tone};
-use super::popup::{At, Item, Row};
+use super::popup::{At, Item, Row, with_menu};
 use crate::theme;
 use agentmind_desktop::files::LONGEST;
 use agentmind_desktop::pictures::{self, Sent};
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::dialog::DialogEntrance;
-use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{Icon, IconName, WindowExt as _};
 use gpui_kit::*;
-use std::cell::Cell;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// Reads the disk or asks another device.
@@ -180,44 +177,8 @@ impl Shot {
     /// `at` is where it is drawn, and None for the place of the window.
     pub fn menu<E: InteractiveElement + ElementExt>(self, on: E, at: Option<Entity<At>>) -> E {
         let open = at.is_none();
-        with_menu(on, "Picture", at, move || self.rows(open))
+        with_menu(on, "Picture", at, move |_| self.rows(open))
     }
-}
-
-pub fn with_menu<E: InteractiveElement + ElementExt>(
-    on: E,
-    name: &'static str,
-    at: Option<Entity<At>>,
-    rows: impl Fn() -> Vec<Row> + 'static,
-) -> E {
-    let show = Rc::new(move |place_of: Point<Pixels>, window: &mut Window, cx: &mut App| {
-        let at = at.clone().unwrap_or_else(|| place(cx));
-        let owner = cx.new(|_| ());
-        let rows = rows();
-        At::show(&at, place_of, name, &owner, move |_, _| rows.clone(), window, cx);
-    });
-    let (stands, keyed) = (Rc::new(Cell::new(Bounds::default())), show.clone());
-    let now = stands.clone();
-    on.on_prepaint(move |bounds, _, _| now.set(bounds))
-        .on_action(move |_: &ShowContextMenu, window, cx| keyed(stands.get().bottom_left(), window, cx))
-        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            show(event.position, window, cx);
-        })
-}
-
-struct Place(Entity<At>);
-
-impl Global for Place {}
-
-/// Where the window draws these menus. A dialog lies above it and has a place of its own.
-pub fn place(cx: &mut App) -> Entity<At> {
-    if !cx.has_global::<Place>() {
-        let at = cx.new(|_| At::default());
-        cx.set_global(Place(at));
-    }
-    cx.global::<Place>().0.clone()
 }
 
 /// The window library puts only text on the clipboard of Linux. One of these two is on almost every desktop there.

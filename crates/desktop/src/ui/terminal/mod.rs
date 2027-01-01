@@ -11,7 +11,7 @@ mod several;
 mod shell;
 
 use super::parts;
-use super::picture::with_menu;
+use super::popup::with_menu;
 use super::popup::{Item, Row};
 use super::runs::Block;
 use super::{Backend, ToggleTerminal};
@@ -686,7 +686,7 @@ impl Render for Terminal {
             .children(lines.map(|lines| Scrollbar::vertical(&lines)));
         let (this, screen) = (cx.entity(), self.shell().map(|shell| shell.screen.clone()));
         let keys = parts::keys(&Clear, cx);
-        let rows = move || {
+        let rows = move |_: &mut App| {
             let selected = screen.as_ref().is_some_and(|screen| screen.lock().selection.is_some());
             Self::rows(&this, selected, keys.clone())
         };

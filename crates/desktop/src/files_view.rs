@@ -1,5 +1,7 @@
 pub mod edit;
 mod list;
+mod menu;
+mod name;
 mod player;
 mod read;
 
@@ -40,6 +42,11 @@ pub struct FilesView {
     list: (Entity<ListState<Rows>>, Subscription),
     /// None until the first answer, and then why there is no list.
     listed: Option<Result<(), SharedString>>,
+    /// Why nothing of this session can be written, from the last list. The rows that write are dimmed with it.
+    cannot_write: Option<SharedString>,
+    /// Folders that the person made: git names no folder that holds no file, so the tree keeps them until a file is in
+    /// one of them.
+    made: Vec<String>,
     list_task: Task<()>,
     listing: bool,
     /// There are more files than the list can have.
@@ -102,6 +109,8 @@ impl FilesView {
             asked: None,
             list: Self::new_list(window, cx),
             listed: None,
+            cannot_write: None,
+            made: Vec::new(),
             list_task: Task::ready(()),
             listing: false,
             full: false,
@@ -132,6 +141,7 @@ impl FilesView {
         self.asked = None;
         self.list = Self::new_list(window, cx);
         self.listed = None;
+        (self.cannot_write, self.made) = (None, Vec::new());
         self.list_task = Task::ready(());
         self.listing = false;
         self.full = false;
@@ -198,20 +208,29 @@ impl FilesView {
         (self.listing, self.list_again) = (true, false);
         let rows = self.list.0.read(cx).delegate();
         let (backend, before, open) = (self.shared.backend.clone(), rows.tree.clone(), rows.to_read());
+        let (session, made) = (self.session.clone(), self.made.clone());
         self.list_task = cx.spawn_in(window, async move |this, cx| {
             let list = async move {
-                let paths = at.list(&backend)?;
+                // Here it touches nothing, and for a session elsewhere it reads the table of devices, so not on the
+                // window's thread.
+                let cannot = backend.writes_files(&session).err().map(SharedString::from);
+                let mut paths = at.list(&backend)?;
                 let ignored = at.ignored(&backend, &open).unwrap_or_else(|_| before.ignored.clone());
+                // A folder that the person made and that holds no file yet is named by nobody else.
+                let empty: Vec<String> = made.into_iter().filter(|made| !menu::in_tree(&paths, made)).collect();
+                paths.extend(empty.iter().map(|made| format!("{made}/")));
                 let same = (&paths, &ignored, &open) == (&before.paths, &before.ignored, &before.read);
-                Ok::<_, String>((!same).then(|| (is_full(&paths), Arc::new(Tree::new(paths, ignored, open)))))
+                let tree = (!same).then(|| (is_full(&paths), Arc::new(Tree::new(paths, ignored, open))));
+                Ok::<_, String>((tree, cannot, empty))
             };
             let list = cx.background_spawn(list).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.listing = false;
                 let (first, worked) = (this.listed.is_none(), list.is_ok());
                 match list {
-                    Ok(tree) => {
+                    Ok((tree, cannot, made)) => {
                         this.listed = Some(Ok(()));
+                        (this.cannot_write, this.made) = (cannot, made);
                         if let Some((full, tree)) = tree {
                             this.full = full;
                             this.list.0.update(cx, |list, cx| {

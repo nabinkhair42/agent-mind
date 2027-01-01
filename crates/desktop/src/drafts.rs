@@ -258,6 +258,22 @@ impl Drafts {
         self.write(key, both);
     }
 
+    /// On the line where the person writes, such as the name of a file after `@`, and with a space behind it for the
+    /// next word.
+    pub fn add_beside(&mut self, key: &str, text: &str) {
+        let beside = |now: &str| match now.is_empty() || now.ends_with(char::is_whitespace) {
+            true => format!("{now}{text} "),
+            false => format!("{now} {text} "),
+        };
+        match self.edits.get_mut(key) {
+            Some(edit) => edit.now = beside(&edit.now),
+            None => {
+                let whole = beside(self.text(key));
+                self.write(key, whole);
+            }
+        }
+    }
+
     /// For a session that is not on the screen now: for the follow-up that is edited there, or the draft.
     pub fn add_later(&mut self, key: &str, text: &str) {
         match self.edits.get_mut(key) {

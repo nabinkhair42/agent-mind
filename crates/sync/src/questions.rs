@@ -6,7 +6,7 @@ pub use calls::Delivery;
 pub use handler::{Began, Behind, Changed, Choices, Fate, Handler, Live, LiveSession, Paused, Pictures, Wants, Work};
 
 use crate::contact::{cut, receive, why_closed};
-use crate::files::LARGEST_EDIT;
+use crate::files::LARGEST_EDIT_THERE;
 use crate::kept::{dropped, leave};
 use crate::shells::Wanted;
 use crate::{ANSWER_WAIT, ASIDE_WAIT, Error, Link, MESSAGE_WAIT, Res, Team};
@@ -289,6 +289,11 @@ pub(crate) enum Ask {
         session: String,
         path: String,
     },
+    /// How many files lie below a folder, for the question before a folder goes to the trash.
+    CountFiles {
+        session: String,
+        path: String,
+    },
     /// Answered with nothing for a file that can hold keys, or in which the filter covers something.
     EditFile {
         session: String,
@@ -517,13 +522,14 @@ pub(crate) fn check(ask: &Ask) -> Res<()> {
             fits(&[session, by]) && words <= MAX_ID
         }
         Ask::FindFile { session, from, path } => fits(&[session]) && fits(&[from, path]),
-        Ask::MakeFile { session, path, .. } | Ask::TrashFile { session, path } | Ask::EditFile { session, path } => {
-            fits(&[session]) && fits(&[path])
-        }
+        Ask::MakeFile { session, path, .. }
+        | Ask::TrashFile { session, path }
+        | Ask::CountFiles { session, path }
+        | Ask::EditFile { session, path } => fits(&[session]) && fits(&[path]),
         Ask::MoveFile { session, from, to } => fits(&[session]) && fits(&[from, to]),
         Ask::SaveFile { session, path, text, .. } => {
-            if text.len() as u64 > LARGEST_EDIT {
-                return Err(format!("The file is too large to edit. The limit is {LARGEST_EDIT} bytes.").into());
+            if text.len() as u64 > LARGEST_EDIT_THERE {
+                return Err("A file to edit on another device can have 256 KB at most.".into());
             }
             fits(&[session]) && fits(&[path])
         }

@@ -2,6 +2,7 @@
 
 use crate::app::{self, App, Diff, What};
 use crate::pictures::{self, Sent};
+pub use agentmind_engine::files::change::TRASH;
 use agentmind_engine::files::{BINARY, TOO_LARGE, covered, of_keys, plain, stamp, text, uncovered};
 pub use agentmind_engine::files::{find, find_from};
 use agentmind_engine::folder::decoded;

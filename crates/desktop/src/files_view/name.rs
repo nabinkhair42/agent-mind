@@ -1,0 +1,344 @@
+//! A name that the person writes in the row of the tree, for a new file, a new folder or one that is renamed. Enter
+//! keeps it, Escape leaves it, and what cannot be taken stands below the field at once.
+
+use super::FilesView;
+use super::list::Rows;
+use crate::theme;
+use crate::ui::StopEditing;
+use crate::ui::parts::{Toast, Tone};
+use agentmind_desktop::tree::Tree;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::list::ListState;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::*;
+
+/// The row of the list that the field of a new name stands in. A node of the tree never has it.
+pub(super) const FIELD: usize = usize::MAX;
+
+#[derive(Clone, PartialEq)]
+pub(super) enum What {
+    /// The folder it goes in, below the folder of the session, and empty for that folder itself.
+    New {
+        within: String,
+        folder: bool,
+    },
+    Rename {
+        path: String,
+    },
+}
+
+impl What {
+    /// What the whole path would be, with `/`, for a name that the person wrote.
+    pub(super) fn path(&self, name: &str) -> String {
+        let within = match self {
+            Self::New { within, .. } => within.as_str(),
+            Self::Rename { path } => path.rsplit_once('/').map_or("", |(within, _)| within),
+        };
+        if within.is_empty() { name.into() } else { format!("{within}/{name}") }
+    }
+
+    fn folder(&self) -> bool {
+        matches!(self, Self::New { folder: true, .. })
+    }
+}
+
+pub(super) struct Naming {
+    pub(super) what: What,
+    pub(super) input: Entity<InputState>,
+    /// Why the name that stands there cannot be taken.
+    pub(super) why: Option<SharedString>,
+    /// The name is being written to the disk, and nothing else may happen to the field.
+    pub(super) saving: bool,
+    _watch: Subscription,
+}
+
+impl FilesView {
+    /// Opens the field in the tree. Nothing is written before Enter.
+    pub(super) fn begin(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = self.refuses_writing() {
+            return Toast::new("files", Tone::Bad, "This session cannot be changed").about(why).show(window, cx);
+        }
+        let now = match &what {
+            What::New { .. } => String::new(),
+            What::Rename { path } => path.rsplit('/').next().unwrap_or(path).to_string(),
+        };
+        let hint = if what.folder() { "Name of the folder" } else { "Name of the file" };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(now.clone()));
+        let watch = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => this.look_at_name(cx),
+            InputEvent::PressEnter { .. } => this.keep_name(window, cx),
+            _ => {}
+        });
+        let naming = Naming { what: what.clone(), input: input.clone(), why: None, saving: false, _watch: watch };
+        self.list.0.update(cx, |list, cx| {
+            let rows = list.delegate_mut();
+            rows.name(Some(naming));
+            rows.fill(cx).detach();
+            cx.notify();
+        });
+        if let What::New { within, .. } = &what
+            && !within.is_empty()
+        {
+            self.open_row(within, cx);
+        }
+        self.scroll_to_field(window, cx);
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            // The ending stays, because it says what the file is.
+            let stem =
+                now.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map_or(now.len(), |(stem, _)| stem.len());
+            input.set_selected_range(0..stem, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn leave_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list.0.read(cx).delegate().naming.as_ref().is_none_or(|naming| naming.saving) {
+            return cx.propagate();
+        }
+        self.list.0.update(cx, |list, cx| {
+            let rows = list.delegate_mut();
+            rows.name(None);
+            rows.fill(cx).detach();
+            cx.notify();
+        });
+        self.list.0.update(cx, |list, cx| list.focus(window, cx));
+        cx.notify();
+    }
+
+    /// While the person writes: what the name would be, or why it cannot be taken.
+    fn look_at_name(&mut self, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            let rows = list.delegate_mut();
+            let Some(naming) = &rows.naming else { return };
+            let name = naming.input.read(cx).value().to_string();
+            let why = rows.why_not(&name);
+            if let Some(naming) = &mut rows.naming {
+                naming.why = why;
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn keep_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (what, name, why) = {
+            let rows = self.list.0.read(cx).delegate();
+            let Some(naming) = &rows.naming else { return };
+            if naming.saving {
+                return;
+            }
+            let name = naming.input.read(cx).value().trim().to_string();
+            (naming.what.clone(), name.clone(), rows.why_not(&name).or(none(&name)))
+        };
+        if let Some(why) = why {
+            return self.say_why(Some(why), cx);
+        }
+        let path = what.path(&name);
+        // Nothing changed, so nothing is written.
+        if what == (What::Rename { path: path.clone() }) {
+            return self.leave_name(window, cx);
+        }
+        self.list.0.update(cx, |list, cx| {
+            if let Some(naming) = &mut list.delegate_mut().naming {
+                naming.saving = true;
+            }
+            cx.notify();
+        });
+        let (backend, session, asked) = (self.shared.backend.clone(), self.session.clone(), path.clone());
+        let what_now = what.clone();
+        let written = cx.background_spawn(async move {
+            match &what_now {
+                What::New { folder: false, .. } => backend.make_file(&session, &asked),
+                What::New { folder: true, .. } => backend.make_folder(&session, &asked),
+                What::Rename { path: from } => backend.move_file(&session, from, &asked),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let written = written.await;
+            let _ = this.update_in(cx, |this, window, cx| this.named(what, path, written, window, cx));
+        })
+        .detach();
+    }
+
+    fn named(
+        &mut self,
+        what: What,
+        path: String,
+        written: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.list.0.update(cx, |list, cx| {
+            if let Some(naming) = &mut list.delegate_mut().naming {
+                naming.saving = false;
+            }
+            cx.notify();
+        });
+        if let Err(why) = written {
+            return self.say_why(Some(why.into()), cx);
+        }
+        match &what {
+            // `session_files` comes from git, which names no folder that holds no file, so the tree keeps this one.
+            What::New { folder: true, .. } => self.keep_made(path.clone()),
+            What::Rename { path: from } if self.wanted.as_ref().is_some_and(|(open, _)| *open == *from) => {
+                self.open(path.clone(), None, window, cx);
+            }
+            _ => {}
+        }
+        if let What::Rename { path: from } = &what {
+            self.forget(from, cx);
+        }
+        self.leave_name(window, cx);
+        self.refresh(window, cx);
+        self.mark(&path, window, cx);
+        // A new file opens, so the person can write in it at once. A new folder has nothing to show.
+        if matches!(what, What::New { folder: false, .. }) {
+            self.open(path, None, window, cx);
+        }
+    }
+
+    fn say_why(&mut self, why: Option<SharedString>, cx: &mut Context<Self>) {
+        self.list.0.update(cx, |list, cx| {
+            if let Some(naming) = &mut list.delegate_mut().naming {
+                naming.why = why;
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+}
+
+/// What the tree itself can say about a name. Nothing while it is empty: the person may still be writing.
+pub(super) fn why_not(tree: &Tree, what: &What, name: &str) -> Option<SharedString> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    // Windows takes a name with dots or spaces at its end for the one without them.
+    let bare = name.trim_end_matches(['.', ' ']);
+    if bare.eq_ignore_ascii_case(".git") {
+        return Some("This is git's own folder.".into());
+    }
+    if name.contains(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c)) {
+        return Some(r#"A name cannot have / \ : * ? " < > or | in it."#.into());
+    }
+    if bare.is_empty() || bare == "." || bare == ".." {
+        return Some("This is no name.".into());
+    }
+    let path = what.path(name);
+    // A file system that is blind to upper and lower case takes two such names for one.
+    let itself = matches!(what, What::Rename { path: from } if from.eq_ignore_ascii_case(&path));
+    (!itself && tree.nodes.iter().any(|node| node.path.eq_ignore_ascii_case(&path)))
+        .then(|| "There is already something with that name.".into())
+}
+
+fn none(name: &str) -> Option<SharedString> {
+    name.is_empty().then(|| "Write a name.".into())
+}
+
+impl Rows {
+    pub(super) fn name(&mut self, naming: Option<Naming>) {
+        self.naming = naming;
+    }
+
+    /// Why this name cannot be taken, by what the tree knows. The engine refuses the rest with its own reason.
+    pub(super) fn why_not(&self, name: &str) -> Option<SharedString> {
+        why_not(&self.tree, &self.naming.as_ref()?.what, name)
+    }
+
+    /// The field in the row of the tree, with the reason below it.
+    pub(super) fn field(&self, cx: &mut Context<ListState<Self>>) -> Option<Div> {
+        let naming = self.naming.as_ref()?;
+        let depth = match &naming.what {
+            What::New { within, .. } if within.is_empty() => 0,
+            What::New { within, .. } => within.matches('/').count() + 1,
+            What::Rename { path } => path.matches('/').count(),
+        };
+        let quiet = cx.theme().muted_foreground;
+        let icon = match &naming.what {
+            What::New { folder: true, .. } => Icon::new(IconName::ChevronRight),
+            What::New { .. } => Icon::new(gpui_kit::assets::IconName::File),
+            What::Rename { path } => self.icon_of(path),
+        };
+        let field = Input::new(&naming.input)
+            .appearance(false)
+            .text_size(theme::BODY)
+            .aria_label("Name")
+            .disabled(naming.saving);
+        let row = h_flex()
+            .w_full()
+            .min_w_0()
+            .h(theme::FILE_ROW)
+            .gap(theme::CLOSE)
+            .pl(theme::APART * depth as f32)
+            .child(icon.with_size(theme::SMALL_ICON).flex_none().text_color(quiet))
+            .child(div().flex_1().min_w_0().child(field));
+        // Every row of the list is as high as the first one, so the reason stands over the row below.
+        let why = naming.why.clone().map(|why| {
+            div()
+                .absolute()
+                .top_full()
+                .left(theme::APART * depth as f32 + theme::SMALL_ICON + theme::CLOSE)
+                .right_0()
+                .px(theme::CLOSE)
+                .py(theme::TIGHT)
+                .rounded(theme::SURFACE_RADIUS)
+                .bg(cx.theme().popover)
+                .text_size(theme::SMALL)
+                .text_color(theme::danger(cx.theme()))
+                .child(why)
+        });
+        let whole = div()
+            .relative()
+            .w_full()
+            .px(theme::CLOSE)
+            .key_context("Editing")
+            .on_action(cx.listener(|list, _: &StopEditing, window, cx| {
+                let Some(view) = list.delegate().view.clone() else { return };
+                let _ = view.update(cx, |this, cx| this.leave_name(window, cx));
+            }))
+            .child(row)
+            .children(why);
+        Some(whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn tree() -> Tree {
+        let paths = ["src/cart.rs", "README.md"].map(String::from).to_vec();
+        Tree::new(paths, Vec::new(), Vec::new())
+    }
+
+    #[test]
+    fn a_name_that_is_taken_or_not_possible_says_so() {
+        let new = What::New { within: "src".into(), folder: false };
+        let says = |what: &What, name: &str| why_not(&tree(), what, name).map(|why| why.to_string());
+        assert_eq!(says(&new, ""), None, "the person may still be writing");
+        assert_eq!(says(&new, "basket.rs"), None);
+        assert_eq!(says(&new, "cart.rs").as_deref(), Some("There is already something with that name."));
+        // The same file for a file system that is blind to upper and lower case.
+        assert_eq!(says(&new, "CART.RS").as_deref(), Some("There is already something with that name."));
+        assert!(says(&new, "a/b.rs").is_some_and(|why| why.starts_with("A name cannot have")));
+        assert_eq!(says(&new, ".git.").as_deref(), Some("This is git's own folder."));
+        assert_eq!(says(&new, "..").as_deref(), Some("This is no name."));
+        let rename = What::Rename { path: "src/cart.rs".into() };
+        assert_eq!(says(&rename, "cart.rs"), None, "its own name is no name that is taken");
+        assert_eq!(says(&rename, "Cart.rs"), None, "only the letters change");
+        let root = What::New { within: String::new(), folder: true };
+        assert_eq!(says(&root, "README.md").as_deref(), Some("There is already something with that name."));
+        assert_eq!(says(&root, "docs"), None);
+    }
+
+    #[test]
+    fn the_path_follows_the_folder_that_the_name_is_written_in() {
+        assert_eq!(What::New { within: "src".into(), folder: false }.path("a.rs"), "src/a.rs");
+        assert_eq!(What::New { within: String::new(), folder: true }.path("docs"), "docs");
+        assert_eq!(What::Rename { path: "src/ui/a.rs".into() }.path("b.rs"), "src/ui/b.rs");
+        assert_eq!(What::Rename { path: "a.rs".into() }.path("b.rs"), "b.rs");
+    }
+}

@@ -2,7 +2,7 @@ use super::drawn::number;
 use super::files::Files;
 use super::read::{Body, Shown};
 use super::words::Group;
-use super::{Changes, Jump, leave_files};
+use super::{Changes, Jump, Place, leave_files};
 use crate::theme;
 use crate::ui::parts;
 use gpui_kit::component::ActiveTheme as _;
@@ -153,7 +153,9 @@ impl Changes {
         cx: &mut Context<Self>,
     ) -> Option<(Entity<ListState<Files>>, Subscription)> {
         let shown = self.content().filter(|shown| !shown.files.is_empty())?.clone();
-        let list = cx.new(|cx| ListState::new(Files::new(shown, row), window, cx).searchable(true));
+        let here = matches!(self.source.as_ref()?.place, Place::Here);
+        let view = cx.weak_entity();
+        let list = cx.new(|cx| ListState::new(Files::new(shown, row, view, here), window, cx).searchable(true));
         let chosen = cx.subscribe_in(&list, window, |this, list, event: &ListEvent, window, cx| match event {
             ListEvent::Confirm(at) => {
                 let path = list.read(cx).delegate().path(*at);

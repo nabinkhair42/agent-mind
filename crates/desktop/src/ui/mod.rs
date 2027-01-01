@@ -18,6 +18,7 @@ pub mod live;
 mod marks;
 pub mod menu;
 mod model_menu;
+pub mod named;
 mod new_task;
 pub mod notify;
 pub mod panel;
@@ -97,6 +98,8 @@ actions!(
         OpenSettings,
         PreviousQuestion,
         NextQuestion,
+        Rename,
+        Delete,
         StopEditing,
         MoveEarlier,
         MoveLater,
@@ -148,8 +151,12 @@ fn bind_others(cx: &mut App) {
         key("pagedown", Box::new(PageDown), Some("Prompt > Input")),
         // The menu of the chosen session, or of a file or picture in a text. The kit has Shift+F10 for it; these are
         // the key of a PC and what a Mac uses.
-        key("menu", Box::new(ShowContextMenu), Some("Cards || Opens")),
-        key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards || Opens")),
+        key("menu", Box::new(ShowContextMenu), Some("Cards || Opens || FileTree")),
+        key("ctrl-enter", Box::new(ShowContextMenu), Some("Cards || Opens || FileTree")),
+        // The keys of a file manager, for the tree of the Files tab. Enter is taken there: it opens the file.
+        key("f2", Box::new(Rename), Some("FileTree")),
+        key("delete", Box::new(Delete), Some("FileTree")),
+        key("secondary-backspace", Box::new(Delete), Some("FileTree")),
         key("secondary-/", Box::new(menu::Shortcuts), None),
         key("secondary-q", Box::new(Quit), None),
         // The later one wins for the key. The menu shows the key of the first one, and quits at once.

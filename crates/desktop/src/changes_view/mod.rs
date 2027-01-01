@@ -149,6 +149,7 @@ pub struct Changes {
 }
 
 impl EventEmitter<Arranged> for Changes {}
+impl EventEmitter<crate::ui::named::Wants> for Changes {}
 impl EventEmitter<ShowCommits> for Changes {}
 impl EventEmitter<Unchanged> for Changes {}
 

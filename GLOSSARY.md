@@ -176,6 +176,10 @@ _Avoid_: Unknown
 What matters about one session in one list, as a column beside its conversation or as a card over it.
 _Avoid_: Activity panel, details, right panel (that one has the tabs)
 
+**The ground**:
+The empty room below the rows of a tree or a list. In the Files tab its menu is the one of the session's folder.
+_Avoid_: Background, empty space, blank area
+
 ### What a person does with a session
 
 **Pinned**:

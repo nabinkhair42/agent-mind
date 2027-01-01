@@ -6,10 +6,13 @@ mod opens;
 
 use super::parts;
 pub use drawn::{floating, menu_row};
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::*;
 pub use opens::{At, Opener, Opens};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,6 +27,43 @@ const FEW: usize = 8;
 pub const INSET: Pixels = px(10.);
 /// The corners of a row, of the card and of the tray share one center.
 pub const ROW_RADIUS: Pixels = px(5.);
+
+pub fn with_menu<E: InteractiveElement + ElementExt>(
+    on: E,
+    name: &'static str,
+    at: Option<Entity<At>>,
+    rows: impl Fn(&mut App) -> Vec<Row> + 'static,
+) -> E {
+    let show = Rc::new(move |place_of: Point<Pixels>, window: &mut Window, cx: &mut App| {
+        let at = at.clone().unwrap_or_else(|| place(cx));
+        let owner = cx.new(|_| ());
+        // Now, because what a row says and whether it can be taken belongs to this moment.
+        let rows = rows(cx);
+        At::show(&at, place_of, name, &owner, move |_, _| rows.clone(), window, cx);
+    });
+    let (stands, keyed) = (Rc::new(Cell::new(Bounds::default())), show.clone());
+    let now = stands.clone();
+    on.on_prepaint(move |bounds, _, _| now.set(bounds))
+        .on_action(move |_: &ShowContextMenu, window, cx| keyed(stands.get().bottom_left(), window, cx))
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            show(event.position, window, cx);
+        })
+}
+
+struct Place(Entity<At>);
+
+impl Global for Place {}
+
+/// Where the window draws these menus. A dialog lies above it and has a place of its own.
+pub fn place(cx: &mut App) -> Entity<At> {
+    if !cx.has_global::<Place>() {
+        let at = cx.new(|_| At::default());
+        cx.set_global(Place(at));
+    }
+    cx.global::<Place>().0.clone()
+}
 
 pub type Take = Rc<dyn Fn(&mut Window, &mut App)>;
 type Rows<T> = Rc<dyn Fn(&Entity<T>, &mut App) -> Vec<Row>>;

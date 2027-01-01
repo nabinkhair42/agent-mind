@@ -59,6 +59,51 @@ fn a_move_keeps_what_is_in_the_way_and_lets_a_change_of_case_through() {
 }
 
 #[test]
+fn a_folder_never_goes_into_itself() {
+    let folder = made_up("itself");
+    make_file(&folder, "src/cart.rs").expect("it can be made");
+    assert_eq!(move_file(&folder, "src", "src/deep"), Err(INTO_ITSELF.into()));
+    // Nothing of the way was made before it was refused.
+    assert!(!folder.join("src/deep").exists());
+    assert!(folder.join("src/cart.rs").is_file());
+    assert_eq!(move_file(&folder, "src", "srcs/deep"), Ok(()));
+}
+
+#[test]
+fn a_file_that_nobody_may_write_is_not_replaced() {
+    let folder = made_up("read only");
+    std::fs::write(folder.join("a.rs"), "one\n").expect("it can be written");
+    let open = edit(&folder, "a.rs").expect("it can be read");
+    let mut rights = folder.join("a.rs").metadata().expect("it is there").permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(folder.join("a.rs"), rights).expect("it can be set");
+    assert_eq!(save(&folder, "a.rs", "two\n", open.stamp), Err(CANNOT.into()));
+    assert_eq!(read(&folder.join("a.rs")), "one\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_never_renamed_over_the_file_it_points_to_or_leads_into_git() {
+    let folder = made_up("links");
+    std::fs::write(folder.join("cart.rs"), "the true one\n").expect("it can be written");
+    std::os::unix::fs::symlink("cart.rs", folder.join("link.rs")).expect("a link can be made");
+    std::os::unix::fs::symlink(".git", folder.join("into")).expect("a link can be made");
+    // Both paths lead to the same file, and a rename would put the link over it.
+    assert_eq!(move_file(&folder, "link.rs", "cart.rs"), Err(OVER.into()));
+    assert_eq!(read(&folder.join("cart.rs")), "the true one\n");
+    // Git's own folder under a name of its own.
+    for path in ["into/HEAD", "into/hooks/pre-commit"] {
+        assert_eq!(place(&folder, path).map(drop), Err(GIT.into()), "{path}");
+    }
+    assert_eq!(read(&folder.join(".git").join("HEAD")), "made up");
+    // A link to a file below the folder is still saved through, and keeps its place.
+    let open = edit(&folder, "link.rs").expect("it can be read");
+    assert!(save(&folder, "link.rs", "mine\n", open.stamp).is_ok());
+    assert!(folder.join("link.rs").symlink_metadata().expect("it is there").is_symlink());
+    assert_eq!(read(&folder.join("cart.rs")), "mine\n");
+}
+
+#[test]
 fn a_saved_file_keeps_its_line_ends_its_bom_and_its_end() {
     let folder = made_up("form");
     let kept = |was: &[u8], change: fn(&str) -> String, want: &[u8]| {
@@ -92,11 +137,15 @@ fn what_cannot_be_edited_says_why() {
     let folder = made_up("limits");
     std::fs::write(folder.join("picture.png"), [0x89, b'P', b'N', b'G', 0, 1, 2]).expect("it can be written");
     std::fs::write(folder.join("big.rs"), vec![b'x'; LARGEST_EDIT as usize + 1]).expect("it can be written");
+    std::fs::write(folder.join("middling.rs"), vec![b'x'; LARGEST_EDIT_THERE as usize + 1]).expect("it can be written");
     std::fs::write(folder.join("key.pem"), "made up\n").expect("it can be written");
     std::fs::write(folder.join("plain.rs"), "made up\n").expect("it can be written");
     let text = |open: Result<Edit, String>| open.map(|open| open.text);
     assert_eq!(text(edit(&folder, "picture.png")), Err(NOT_TEXT.into()));
-    assert_eq!(text(edit(&folder, "big.rs")), Err(TOO_LARGE_TO_EDIT.into()));
+    assert_eq!(text(edit(&folder, "big.rs")), Err("A file to edit can have 1 MB at most.".into()));
+    // A file of another device travels in one question, so it may be smaller than one here.
+    assert!(edit(&folder, "middling.rs").is_ok());
+    assert_eq!(text(edit_there(&folder, "middling.rs")), Err("A file to edit can have 256 KB at most.".into()));
     assert_eq!(text(edit(&folder, "gone.rs")), Err(NOTHING.into()));
     // On this device the values are there after the click, and on another one never.
     assert_eq!(text(edit(&folder, "key.pem")), Ok("made up\n".into()));
@@ -112,6 +161,23 @@ fn a_covered_value_is_never_saved_over_the_true_one() {
     let covered = format!("KEY={COVERED_MARK}value]\n");
     assert_eq!(save(&folder, "a.env", &covered, open.stamp), Err(COVERED.into()));
     assert_eq!(read(&folder.join("a.env")), "KEY=made-up-value\n");
+}
+
+#[test]
+fn counting_has_what_git_ignores_and_stops_at_ten_thousand() {
+    let folder = made_up("count");
+    make_file(&folder, "docs/a.md").expect("it can be made");
+    make_file(&folder, "docs/deep/b.md").expect("it can be made");
+    make_folder(&folder, "docs/empty").expect("it can be made");
+    std::fs::write(folder.join("docs/.env"), "made up").expect("it can be written");
+    assert_eq!(count(&folder, "docs"), Ok(Counted { files: 3, more: false }));
+    assert_eq!(count(&folder, "docs/empty"), Ok(Counted { files: 0, more: false }));
+    // Never its own folder, whose files are no work of anybody.
+    assert_eq!(count(&folder, "."), Err(OUTSIDE.into()));
+    for nr in 0..=MOST_COUNTED {
+        make_file(&folder, &format!("many/{nr}.rs")).expect("it can be made");
+    }
+    assert_eq!(count(&folder, "many"), Ok(Counted { files: MOST_COUNTED, more: true }));
 }
 
 #[test]
