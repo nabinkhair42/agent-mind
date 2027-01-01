@@ -406,7 +406,8 @@ impl SessionView {
             return;
         }
         let at = self.session.folder.clone().map(Root::Here);
-        self.files.update(cx, |files, cx| files.show(at, window, cx));
+        let id = self.session.id.clone();
+        self.files.update(cx, |files, cx| files.show(at, &id, window, cx));
         self.unread = true;
         // It says why there is no terminal, which has changed.
         Toast::close(&"terminal".into(), window, cx);
