@@ -8,7 +8,7 @@ Seven agents listed no skill in New task or in a finished session, and a chip of
 - Else a `/` before it at the very start becomes `$`, so that no agent reads it as a command it does not know and refuses it, or answers with nothing. Codex reads `$name` as its own sign.
 - Below the text stands one note in a fixed form, with a line for each such skill: "is one of your skills. Use it. Its file: …" when the agent reads the folder of it, else "is not one of your skills. Read this file and follow it: …". The path is that of the `SKILL.md` that our list found on the device of the session.
 - `crates/graph/src/skill_note.rs` writes the note and cuts it off again. Only that exact form at the very end is cut, so words that a person typed stay. The tray, the conversation, a copy, an edit and the graph never show it.
-- Only the words of a person get one: a follow-up, a task, another agent that goes on, a fork, an edit in the queue. A message of an agent never does.
+- Only the words of a person get one: a follow-up, a task, another agent or account that goes on, a fork, an edit of a sent message or in the queue, a wish. A message of an agent never does.
 - A name of other signs than letters, digits and `- _ . :`, and a path with a line break or a control sign, get no line. A text that fits into 30,000 bytes without the note is never refused because of it: lines that do not fit are left out.
 - A new note takes the place of an old one, so an edit or another provider never has two.
 

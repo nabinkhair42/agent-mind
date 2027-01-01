@@ -2,9 +2,9 @@
 
 use super::{App, Reply, text};
 use crate::agents::bare;
+use crate::wishes::run_wish;
 use agentmind::store::{Store, held};
 pub use agentmind::store::{Wish, wisher};
-use agentmind_messaging as messaging;
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Wishes {
@@ -52,7 +52,9 @@ impl App {
         if self.elsewhere(session)?.is_some() {
             return self.changed_wishes(|store| Ok(store.want_wish(id, true)?));
         }
-        messaging::run_wish(&self.graph()?.store(), bare(session), id, true).map_err(text)?;
+        // Its own connection, because an agent can take ten seconds to list its skills.
+        let store = Store::open(&self.folders.graph()).map_err(text)?;
+        run_wish(&self.folders, &store, &self.agents, bare(session), id, true).map_err(text)?;
         self.agents.wake();
         self.changed_wishes(|_| Ok(()))
     }

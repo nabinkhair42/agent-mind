@@ -7,7 +7,7 @@ use crate::team::{Others, give};
 use agentmind::pictures;
 use agentmind::store::{Store, Wish, held};
 use agentmind_sync::{self as sync, Delivery, Team};
-pub(crate) use runs::Runs;
+pub(crate) use runs::{Runs, run_wish};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

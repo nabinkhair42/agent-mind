@@ -206,7 +206,7 @@ pub(super) fn tend(
             messaging::tell_silent(&store, since.is_some(), |session| agents.does(&store, session))?;
         }
         if agents.caught_up() {
-            wishes.look(&store, agents)?;
+            wishes.look(folders, &store, agents)?;
         }
         if agents.caught_up() && finished.is_none_or(|at| at.elapsed() > FINISHED) {
             finished = Some(Instant::now());

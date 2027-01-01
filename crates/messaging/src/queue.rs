@@ -434,15 +434,28 @@ pub(super) fn insert(
 }
 
 /// The wish leaves its list and stands in the queue in one step, so a crash neither loses it nor sends it twice. False when
-/// it went already or is gone. Only one that the person started ends a pause.
-pub fn run_wish(store: &Store, session: &str, id: &str, by_person: bool) -> Res<bool> {
+/// it went already or is gone. Only one that the person started ends a pause. `told` makes what the agent gets of the
+/// words of a person.
+pub fn run_wish(
+    store: &Store,
+    session: &str,
+    id: &str,
+    by_person: bool,
+    told: impl FnOnce(&str) -> String,
+) -> Res<bool> {
     check_session(session)?;
     if source(store, session)?.is_some_and(|(path, _)| Agent::of_source(&path) == Agent::Cline) {
         return Err(crate::cline::ELSEWHERE.into());
     }
     store.conn.execute_batch(SCHEMA)?;
+    // Before the step that saves, because an agent can take ten seconds to list its skills.
+    let sql = "SELECT text FROM wishes WHERE id = ?1 AND writer = '' AND text <> '' AND NOT ran";
+    let was: Option<String> = store.conn.query_row(sql, [id], |r| r.get(0)).optional()?;
+    let words = was.as_deref().map(told);
     change(store, session, |db| {
         let Some(text) = take_wish(db, id)? else { return Ok(false) };
+        // shortcut: one that changed in between goes without the note, ask again if that ever happens to somebody.
+        let text = words.filter(|_| was.as_ref() == Some(&text)).unwrap_or(text);
         if by_person {
             turns::speaks(db, session)?;
         }
@@ -672,14 +685,18 @@ mod tests {
         store.conn.execute_batch(SCHEMA).unwrap();
         for (session, by_person) in [("a", false), ("b", true)] {
             let id = store.add_wish(session, "Dark icons", "").unwrap();
-            assert!(run_wish(&store, session, &id, by_person).unwrap());
-            assert!(!run_wish(&store, session, &id, by_person).unwrap(), "once");
+            assert!(run_wish(&store, session, &id, by_person, str::to_uppercase).unwrap());
+            assert!(!run_wish(&store, session, &id, by_person, str::to_uppercase).unwrap(), "once");
             // The transcript shows only now that the turn before it was stopped.
             turns::stops(&store.conn, session, Why::Stopped).unwrap();
             store.conn.execute("UPDATE turn SET paused = '2026-01-02T03:04:05.000Z'", []).unwrap();
             catch_up(&store, &mut None, session).unwrap();
             assert_eq!(goes(&store.conn, session).unwrap(), by_person);
-            assert_eq!(queued(&store, session).unwrap().len(), 1);
+            let queue = queued(&store, session).unwrap();
+            assert_eq!(queue.iter().map(|one| &*one.text).collect::<Vec<_>>(), ["DARK ICONS"]);
         }
+        let id = store.add_wish("c", "Dark icons", "session:d").unwrap();
+        run_wish(&store, "c", &id, true, str::to_uppercase).unwrap();
+        assert_eq!(queued(&store, "c").unwrap()[0].text, "Dark icons", "the words of an agent stay");
     }
 }

@@ -85,13 +85,17 @@ impl Lab {
         self.sql("UPDATE follow_up SET status = 'sent' WHERE status = 'waiting'; UPDATE turn SET paused = NULL");
         self.asked();
         self.is(true, None);
-        runs.look(&self.store, &self.agents).unwrap();
+        runs.look(&self.folders(), &self.store, &self.agents).unwrap();
     }
 
     fn ends(&self, runs: &mut Runs) {
         self.sql(&format!("INSERT INTO turn_time VALUES ('session:a', '{}', 1, 1)", self.tick()));
         self.is(false, None);
-        runs.look(&self.store, &self.agents).unwrap();
+        runs.look(&self.folders(), &self.store, &self.agents).unwrap();
+    }
+
+    fn folders(&self) -> Folders {
+        Folders { data: self.dir.clone(), claude: self.dir.join("claude"), ..Folders::default() }
     }
 
     fn wish(&self, text: &str) -> String {
@@ -118,7 +122,7 @@ fn the_wishes_go_one_after_the_other_and_each_once() {
     lab.turn(&mut runs);
     assert_eq!((lab.queue(), lab.left()), (vec!["Dark icons".to_string()], 1));
     for _ in 0..3 {
-        runs.look(&lab.store, &lab.agents).unwrap();
+        runs.look(&lab.folders(), &lab.store, &lab.agents).unwrap();
     }
     assert_eq!(lab.queue().len(), 1, "that end of a turn is used up");
     lab.begins(&mut runs);
@@ -131,12 +135,24 @@ fn the_wishes_go_one_after_the_other_and_each_once() {
 }
 
 #[test]
+fn a_wish_names_the_file_of_its_skill() {
+    let (lab, mut runs) = (Lab::new("skill").with_session(), Runs::default());
+    let skill = lab.dir.join("claude").join("skills").join("tidy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: tidy\n---\nSort it.\n").unwrap();
+    lab.wish("Use /tidy here");
+    lab.turn(&mut runs);
+    let went = lab.queue().remove(0);
+    assert!(went.starts_with("Use /tidy here\n\n") && went.ends_with("SKILL.md"), "{went}");
+}
+
+#[test]
 fn only_the_end_of_a_turn_begins_one() {
     let (lab, mut runs) = (Lab::new("rests").with_session(), Runs::default());
     lab.turn(&mut runs);
     lab.wish("Dark icons");
     let look = |runs: &mut Runs| {
-        runs.look(&lab.store, &lab.agents).unwrap();
+        runs.look(&lab.folders(), &lab.store, &lab.agents).unwrap();
         lab.queue().len()
     };
     // The clock of the lab is ahead, so the last turn ended after "now".
@@ -200,14 +216,14 @@ fn a_wish_waits_while_something_else_is_open() {
     let id = lab.wish("Dark icons");
     lab.begins(&mut runs);
     lab.is(false, Some("permission"));
-    runs.look(&lab.store, &lab.agents).unwrap();
+    runs.look(&lab.folders(), &lab.store, &lab.agents).unwrap();
     assert!(lab.queue().is_empty());
     // The person edits it at that moment.
     held(&lab.agents.held_wishes).insert(id);
     lab.ends(&mut runs);
     assert!(lab.queue().is_empty());
     held(&lab.agents.held_wishes).clear();
-    runs.look(&lab.store, &lab.agents).unwrap();
+    runs.look(&lab.folders(), &lab.store, &lab.agents).unwrap();
     assert_eq!(lab.queue(), ["Dark icons"]);
 }
 
@@ -222,7 +238,7 @@ fn a_wish_of_an_agent_holds_up_no_other_and_goes_once_it_is_allowed() {
     lab.turn(&mut runs);
     assert!(lab.queue().is_empty() && lab.left() == 1);
     lab.store.allow_wish(&id).unwrap();
-    runs.look(&lab.store, &lab.agents).unwrap();
+    runs.look(&lab.folders(), &lab.store, &lab.agents).unwrap();
     assert!(lab.queue().is_empty(), "a yes is no end of a turn");
     lab.turn(&mut runs);
     assert_eq!(lab.queue(), ["Of the agent"]);
@@ -242,17 +258,17 @@ fn of_two_own_devices_only_the_one_with_the_session_sends() {
     let second = there.wish("Light icons");
     meet();
     here.begins(&mut runs);
-    others.look(&there.store, &there.agents).unwrap();
+    others.look(&there.folders(), &there.store, &there.agents).unwrap();
     here.ends(&mut runs);
-    others.look(&there.store, &there.agents).unwrap();
+    others.look(&there.folders(), &there.store, &there.agents).unwrap();
     assert_eq!((here.queue(), there.queue()), (vec!["Dark icons".to_string()], Vec::new()));
     meet();
     assert_eq!((here.left(), there.left()), (1, 1));
     // "Start now" on the other device: also there this one sends.
     there.store.want_wish(&second, true).unwrap();
-    others.look(&there.store, &there.agents).unwrap();
+    others.look(&there.folders(), &there.store, &there.agents).unwrap();
     meet();
-    runs.look(&here.store, &here.agents).unwrap();
+    runs.look(&here.folders(), &here.store, &here.agents).unwrap();
     meet();
     assert_eq!((messaging::queued(&here.store, "a").unwrap().len(), there.queue().len()), (2, 0));
     assert_eq!((here.left(), there.left()), (0, 0));

@@ -1,6 +1,7 @@
 //! When a session is done with its work, the top wish of its list goes to it as the next message of the person (ADR 0041).
 
-use crate::agents::Agents;
+use crate::agents::{Agents, Folders};
+use crate::app::told;
 use crate::error::Res;
 use crate::graph::agents_working;
 use agentmind::live::now;
@@ -62,7 +63,7 @@ impl Runs {
     }
 
     /// Only once the transcripts were read, or what happened before the start would look new.
-    pub fn look(&mut self, store: &Store, agents: &Agents) -> Res<()> {
+    pub fn look(&mut self, folders: &Folders, store: &Store, agents: &Agents) -> Res<()> {
         let lists = store.wish_lists()?;
         self.0.retain(|session, _| lists.iter().any(|list| list.session == *session));
         if lists.is_empty() {
@@ -74,7 +75,7 @@ impl Runs {
         for list in lists {
             let (id, node) = (list.session.as_str(), format!("session:{}", list.session));
             if let Some(wish) = list.wishes.iter().find(|wish| wish.now && !held.contains(&wish.id)) {
-                run(store, agents, id, &wish.id, true)?;
+                run(folders, store, agents, id, &wish.id, true)?;
                 continue;
             }
             let open = live.get(&node);
@@ -93,16 +94,30 @@ impl Runs {
             if self.goes(id, &look, now())
                 && let Some(next) = next
             {
-                run(store, agents, id, &next.id, false)?;
+                run(folders, store, agents, id, &next.id, false)?;
             }
         }
         Ok(())
     }
 }
 
+/// With the note about the skills that the person names in it.
+pub(crate) fn run_wish(
+    folders: &Folders,
+    store: &Store,
+    agents: &Agents,
+    session: &str,
+    wish: &str,
+    by_person: bool,
+) -> messaging::Res<bool> {
+    messaging::run_wish(store, session, wish, by_person, |words| {
+        told(folders, agents, &format!("session:{session}"), words).unwrap_or_else(|_| words.into())
+    })
+}
+
 /// One that the queue refuses stays on the list.
-fn run(store: &Store, agents: &Agents, session: &str, wish: &str, by_person: bool) -> Res<()> {
-    match messaging::run_wish(store, session, wish, by_person) {
+fn run(folders: &Folders, store: &Store, agents: &Agents, session: &str, wish: &str, by_person: bool) -> Res<()> {
+    match run_wish(folders, store, agents, session, wish, by_person) {
         Ok(_) => agents.wake(),
         Err(e) => {
             eprintln!("agentmind: a wish stays on its list: {e}");
