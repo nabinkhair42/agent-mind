@@ -534,14 +534,19 @@ fn a_message_to_a_free_agent_that_is_slow_stays_in_the_conversation() {
     drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
     drafts.queued("s", 7, "go on");
     let waits = [row(7, "go on")];
-    for now in [1, 9, 10, 90] {
+    for now in [1, 9, 10, 90, 119] {
         assert_eq!(at(&mut drafts, State::Ready, &waits, &[(3, "hello")], now), texts(&[], &["go on"]), "{now}");
     }
-    let mut other = drafts.clone();
+    let (mut other, mut never) = (drafts.clone(), drafts.clone());
     let sending = [Followup { sending: true, ..row(7, "go on") }];
     assert_eq!(at(&mut drafts, State::Working, &sending, &[(3, "hello")], 91), texts(&[], &["go on"]));
     // The agent began with something else, so it waits as any other.
     assert_eq!(at(&mut other, State::Working, &waits, &[(3, "hello")], 91), texts(&["go on"], &[]));
+    // Nobody takes it, so the person gets it back, until somebody does.
+    for now in [120, 121, 900] {
+        assert_eq!(at(&mut never, State::Ready, &waits, &[(3, "hello")], now), texts(&["go on"], &[]), "{now}");
+    }
+    assert_eq!(at(&mut never, State::Working, &sending, &[(3, "hello")], 901), texts(&[], &["go on"]));
 }
 
 #[test]

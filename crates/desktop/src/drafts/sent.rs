@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// In seconds. So long a text comes into the conversation before anybody has taken it, and stays there although the agent
-/// is not free. While the agent is free it stays for good, because a start can take minutes.
+/// is not free. While the agent is free it stays for `SHOWS`, because a start can take a minute and more. Then it waits
+/// on the tray, where the person can change it, remove it or send it now.
 const SOON: i64 = 10;
 
 /// In seconds, how long the first words of a session that started are waited for, on New task too. Another computer
@@ -465,7 +466,7 @@ impl Drafts {
             }
             // What the agent asks first can keep it for long.
             let (soon, asks) = (now - sent.at < SOON, session.needs_you.is_some());
-            let stays = if sent.near { soon || free } else { soon && free && !waits };
+            let stays = if sent.near { soon || free && now - sent.at < SHOWS } else { soon && free && !waits };
             sent.near = edited != Some(q.id) && (taken || !asks && stays);
             sent.begins |= sent.near && free;
             waits |= !taken;
