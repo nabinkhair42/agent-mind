@@ -26,22 +26,30 @@ fn a_draft_keeps_its_pictures_over_a_restart_and_the_conversation_finds_it_by_it
 }
 
 #[test]
-fn the_draft_of_a_wish_keeps_its_pictures_from_being_cleaned_up() {
-    let data = std::env::temp_dir().join(format!("agentmind-wish-draft-{}", std::process::id()));
+fn every_draft_keeps_its_pictures_from_being_cleaned_up() {
+    let data = std::env::temp_dir().join(format!("agentmind-draft-files-{}", std::process::id()));
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::new(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let keep = || agentmind_engine::pictures::keep(&data, &png.get_ref()[..]).unwrap().unwrap();
-    let (wished, sent) = (keep(), keep());
     let old = SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 60 * 60);
-    for copy in [&wished, &sent] {
+    // A wish, the prompt box of a session, New task, the Side chat, an earlier message that is being changed, and the
+    // draft that one of those took the place of. The last copy belongs to nothing any more and may go.
+    let keys = [format!("a{WISH}"), "a".into(), "new-task".into(), format!("a{ASIDE}"), "a edit 7".into()];
+    let copies: Vec<String> = (0..keys.len() + 2).map(|_| keep()).collect();
+    for copy in &copies {
         std::fs::File::options().write(true).open(copy).unwrap().set_modified(old).unwrap();
     }
+    let with = |copy: &String| crate::pictures::with("Look", std::slice::from_ref(copy));
     let mut drafts = Drafts::default();
-    drafts.write(&format!("a{WISH}"), crate::pictures::with("Later", std::slice::from_ref(&wished)));
-    drafts.write("a", crate::pictures::with("Now", std::slice::from_ref(&sent)));
-    drafts.keep_files_of_wishes(&data);
+    for (key, copy) in keys.iter().zip(&copies) {
+        drafts.write(key, with(copy));
+    }
+    drafts.write("b", with(&copies[keys.len()]));
+    drafts.set_aside("b", String::new(), 1);
+    drafts.keep_files_of_drafts(&data);
     let changed = |copy: &String| std::fs::metadata(copy).unwrap().modified().unwrap();
-    assert!(changed(&wished) > old && changed(&sent) == old);
+    let kept: Vec<bool> = copies.iter().map(|copy| changed(copy) > old).collect();
+    assert_eq!(kept, [vec![true; keys.len() + 1], vec![false]].concat());
     let _ = std::fs::remove_dir_all(data);
 }
 

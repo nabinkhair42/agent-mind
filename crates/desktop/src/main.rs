@@ -123,7 +123,7 @@ impl Main {
     fn begin(self: &Rc<Self>, engine: Arc<Backend>, cx: &mut App) {
         let changed = self.changes.0.clone();
         let drafts = Drafts::load();
-        drafts.keep_files_of_wishes(&engine.data());
+        drafts.keep_files_of_drafts(&engine.data());
         engine.start(move || {
             // A full channel means the window already knows it is out of date.
             let _ = changed.try_send(());

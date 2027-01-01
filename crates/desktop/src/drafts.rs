@@ -213,12 +213,12 @@ impl Drafts {
         }
     }
 
-    /// Before the engine cleans up old copies: a wish that is still being written keeps its pictures and files, as a
-    /// saved one does.
-    pub fn keep_files_of_wishes(&self, data: &Path) {
-        let wishes = self.texts.iter().filter(|(key, _)| key.ends_with(WISH));
-        for (_, copy) in
-            wishes.flat_map(|(_, text)| attached::pack(data, text).map(|(_, files)| files).unwrap_or_default())
+    /// Before the engine cleans up old copies: a text that was not sent yet keeps its pictures and files as long as it
+    /// is here, as a saved wish does. Every draft counts, in the prompt box of a session, in New task, in an earlier
+    /// message that is being changed, in the Side chat and in a wish.
+    pub fn keep_files_of_drafts(&self, data: &Path) {
+        let written = self.texts.values().chain(self.aside.values().flatten().map(|(_, text)| text));
+        for (_, copy) in written.flat_map(|text| attached::pack(data, text).map(|(_, files)| files).unwrap_or_default())
         {
             let _ = std::fs::File::options().write(true).open(copy).map(|file| file.set_modified(SystemTime::now()));
         }
