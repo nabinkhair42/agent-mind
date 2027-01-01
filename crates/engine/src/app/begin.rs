@@ -33,15 +33,18 @@ impl App {
                 .map(their_models),
         };
         if !FIRST.contains(&agent) && models.is_ok() {
-            // An older AgentMind there says none.
             let found = match computer {
-                HERE => messaging::task_modes(&homes, agent).unwrap_or_default(),
+                HERE => messaging::task_modes(&homes, agent).map_err(text),
                 _ => self
                     .team
                     .ask(computer, async |team| team.task_modes(computer, agent.name()).await)
-                    .map_or(Vec::new(), |modes| their_modes(modes).all),
+                    .map(|modes| their_modes(modes).all),
             };
-            held(&self.task_modes).insert((computer.into(), agent.name()), found);
+            // No answer is not "none": what was known stays, or else what `start_modes` says.
+            match found {
+                Ok(found) => drop(held(&self.task_modes).insert((computer.into(), agent.name()), found)),
+                Err(e) => eprintln!("agentmind: the modes of {} are not known: {}", agent.name(), hide(&e)),
+            }
         }
         models
     }

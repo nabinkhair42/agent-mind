@@ -576,3 +576,46 @@ fn a_finished_copilot_session_of_another_device_has_the_reason_of_its_own_progra
     assert_eq!(send("terminal"), Able::No(NO_COPILOT.into()));
     assert_eq!(send("editor"), Able::No(keeps(Agent::Copilot, false).unwrap().into()));
 }
+
+#[test]
+fn a_question_for_the_modes_that_fails_takes_none_of_the_known_ones_away() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = std::env::temp_dir().join(format!("agentmind-no-modes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let folders = Folders { data: root.join("data"), opencode_state: root.join("opencode"), ..Folders::default() };
+    std::fs::create_dir_all(&folders.opencode_state).unwrap();
+    std::fs::create_dir_all(&folders.data).unwrap();
+    // A stand-in for OpenCode's server. It has Plan, until it fails for its modes and for nothing else.
+    let fails = Arc::new(AtomicBool::new(false));
+    let broken = fails.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = format!(r#"{{"url": "http://{}", "password": "quokka-77"}}"#, listener.local_addr().unwrap());
+    std::fs::write(folders.opencode_state.join("service.json"), service).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = BufReader::new(stream);
+            let (mut first, mut line) = (String::new(), String::new());
+            stream.read_line(&mut first).unwrap();
+            while line != "\r\n" {
+                line.clear();
+                stream.read_line(&mut line).unwrap();
+            }
+            let modes = first.contains("/api/agent");
+            let status = if modes && broken.load(Ordering::Relaxed) { 500 } else { 200 };
+            let body = if modes { r#"{"data":[{"id":"plan","name":"Plan"}]}"# } else { r#"{"data":[{"id":"m"}]}"# };
+            write!(stream.get_mut(), "HTTP/1.1 {status} Made up\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+                .unwrap();
+        }
+    });
+    let app = App::open(folders).unwrap();
+    let asked = || {
+        app.models(HERE, Agent::OpenCode, None).unwrap();
+        app.modes(HERE, Agent::OpenCode).into_iter().map(|mode| mode.id).collect::<Vec<_>>()
+    };
+    assert_eq!(asked(), ["plan"]);
+    fails.store(true, Ordering::Relaxed);
+    assert_eq!(asked(), ["plan"]);
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
