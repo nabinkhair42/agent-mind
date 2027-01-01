@@ -75,7 +75,7 @@ fn tell_errors(store: &Store) -> Res<()> {
     for (session, said) in turns::take_errors(&store.conn)?.into_iter().filter(|(session, _)| !line::has(session)) {
         let ours: Option<bool> = store.conn.query_row(ours, [&session], |r| r.get(0))?;
         if ours == Some(true) && store.stands(&format!("session:{session}"))? {
-            cut_off::says(store, &session, CONTINUE, Some(&format!("It stopped with an error. {said}")))?;
+            cut_off::says(store, &session, CONTINUE, &format!("It stopped with an error. {said}"))?;
         }
     }
     Ok(())

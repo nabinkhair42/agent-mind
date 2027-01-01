@@ -134,7 +134,8 @@ impl Codex {
             _ => {}
         }
         self.reads(params);
-        match text {
+        // What another session wrote has words of AgentMind around it.
+        match text.lines().find(|line| *line == "waits").unwrap_or(text) {
             "waits" => {}
             "crash" => exit(1),
             "runs" => self.runs("npm test"),

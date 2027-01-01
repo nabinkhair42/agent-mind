@@ -39,8 +39,8 @@ pub(super) const THEIRS: &str =
     "(sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM computer WHERE id = sender AND NOT removed))";
 
 /// Not a question, an answer or the notice of what came of work: no session that its person closed is started for that
-/// alone. For SQL.
-pub(super) const STARTS: &str = "(again IS NOT NULL OR coalesce(told, '') NOT LIKE 'tell:%'
+/// alone. But a turn that one of them began goes on. For SQL.
+pub(super) const STARTS: &str = "(again IS NOT NULL OR mark LIKE '%continues' OR coalesce(told, '') NOT LIKE 'tell:%'
   AND (mark IS NULL OR mark LIKE 'tell:%' OR mark LIKE 'goes on with tell:%'))";
 
 /// It counts as the words of this computer's user. It can be a command, and whoever calls this has looked whether it is one of

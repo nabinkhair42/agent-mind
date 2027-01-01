@@ -20,7 +20,7 @@ pub use goes_on::{before, began_before, named_before, own_words};
 pub use leads::{Act, Lead};
 pub use marks::{LONGEST_NAME, MARKS, MarkThere, Marked, Marks, SessionMark};
 pub(crate) use names::put_names;
-pub use tells::{Done, Given, KEPT, REFUSED, TELL};
+pub use tells::{Done, Given, KEPT, REFUSED, TELL, began_last};
 use upgrade::{clean_again, upgrade};
 pub(crate) use wishes::moved;
 pub use wishes::{End, Wish, WishList, take_wish, wisher};

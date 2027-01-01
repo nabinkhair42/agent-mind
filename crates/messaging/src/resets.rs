@@ -1,7 +1,7 @@
 //! Sessions that ran out of credit in the middle of their work go on by themselves when they have some again, when the
 //! person wants that.
 
-use super::cut_off::says;
+use super::cut_off::continues;
 use super::delivery::change;
 use super::silent::{CONTINUE, QUIET, give_up};
 use super::{Res, SCHEMA, What, note};
@@ -81,16 +81,17 @@ fn again(store: &Store, session: &str, enough: bool) -> Res<()> {
     if enough {
         return give_up(store, session, CONTINUE, "Its limit is over. ", None);
     }
-    says(store, session, CONTINUE, None)
+    change(store, session, |db| continues(db, session))
 }
 
 fn send(store: &Store, session: &str) -> Res<()> {
     change(store, session, |db| {
         // Nothing when the person was quicker, or their words were.
-        let sql = "INSERT INTO follow_up(session, text, at) SELECT session, ?2, unixepoch() FROM turn t
+        let sql = "SELECT EXISTS (SELECT 1 FROM turn t
                    WHERE session = ?1 AND why = 'credit' AND coalesce(go_on, 0) <= unixepoch(paused) AND NOT EXISTS (SELECT 1 FROM follow_up f
-                     WHERE f.session = t.session AND (f.status IN ('waiting', 'sending', 'given') OR f.claimed_at > unixepoch(t.paused)))";
-        if db.execute(sql, [session, CONTINUE])? > 0 {
+                     WHERE f.session = t.session AND (f.status IN ('waiting', 'sending', 'given') OR f.claimed_at > unixepoch(t.paused))))";
+        if db.query_row(sql, [session], |r| r.get(0))? {
+            continues(db, session)?;
             note(db, session, What::Reset, "");
         }
         // So it happens once for each time that the credit ran out, also when the person removes it.
@@ -112,7 +113,8 @@ mod tests {
         store.conn.execute_batch(SCHEMA).unwrap();
         let now: i64 = store.conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).unwrap();
         let stops = |session: &str, why: &str, until: Option<i64>| {
-            store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', ?1, '', '')", [session]).unwrap();
+            store.conn.execute("INSERT OR IGNORE INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', ?1, '', ''), ('message:' || ?1, 'message', 'user', 'Do it', '2026-01-02T03:04:05.000Z')", [session]).unwrap();
+            store.conn.execute("INSERT OR IGNORE INTO edge(src, rel, dst, at) VALUES ('message:' || ?1, 'said_in', 'session:' || ?1, '2026-01-02T03:04:05.000Z')", [session]).unwrap();
             let sql = "INSERT OR REPLACE INTO turn(session, paused, why, until) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'), ?2, ?3)";
             store.conn.execute(sql, (session, why, until.map(|until| now + until))).unwrap();
         };
@@ -163,6 +165,12 @@ mod tests {
         stops("back", "credit", Some(-90));
         go_on_after_reset(&store, now - 3600, |_| false).unwrap();
         assert_eq!(texts("back"), [CONTINUE]);
+        stops("theirs", "credit", Some(-90));
+        let task = agentmind::team::signed("Task", "Other (session:o), tell:1", "Do it").unwrap();
+        store.conn.execute("UPDATE node SET body = ?1 WHERE id = 'message:theirs'", [task]).unwrap();
+        go_on_after_reset(&store, now - 3600, |_| false).unwrap();
+        let theirs = agentmind::team::signed("Follow-up", "Other (session:o)", CONTINUE).unwrap();
+        assert_eq!(texts("theirs"), [theirs], "the work of another session goes on as theirs");
         drop(store); // Windows does not delete an open file.
         std::fs::remove_dir_all(dir).unwrap();
     }

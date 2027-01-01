@@ -66,7 +66,7 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
             }
             Note::Failed => change(store, &session.id, |db| turns::stops(db, &session.id, Why::Error))?,
             Note::Unreached => cut_off::fails(store, &session.id, None, UNREACHED)?,
-            Note::Refused(words) => cut_off::says(store, &session.id, &words, Some(REFUSED_THERE))?,
+            Note::Refused(words) => cut_off::says(store, &session.id, &words, REFUSED_THERE)?,
             Note::Silent(unread) => {
                 let row = unread.map(|key| row(&key)).transpose()?.flatten();
                 cut_off::fails(store, &session.id, row, SILENT)?;

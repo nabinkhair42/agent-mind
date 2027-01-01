@@ -11,7 +11,7 @@ use crate::secrets::clean;
 use crate::steps;
 use crate::team::{Mark, NOT_TYPED, Way, told_agent};
 use crate::turns::{self, Why};
-use rusqlite::{OptionalExtension, Result, params};
+use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
@@ -34,7 +34,7 @@ const PATIENCE: i64 = 12;
 /// Where nothing says that a turn is over, only the time without a sign does.
 const SEEMS: &str = "it seems done: its agent writes down no end, and nothing came for a while";
 
-/// Whether the message at `e.at` is one that AgentMind put into the running turn of the session `?4`. An agent reads such
+/// Whether the message at `e.at` is one that AgentMind put into the running turn of the session `e.dst`. An agent reads such
 /// words between two of its own steps and goes on with the same work, so they neither begin a turn nor end one (issue 116).
 /// `follow_up.now` says that they went into a running turn, here or on the device that has the session, and only
 /// `claim_now` sets it, so it holds for every agent.
@@ -42,8 +42,22 @@ const SEEMS: &str = "it seems done: its agent writes down no end, and nothing ca
 /// `arrived` is the time of the very row in which the agent wrote them down, and is known only once the reader has found
 /// those words again in the transcript. That can be a second after the row itself, and the fault showed in exactly that
 /// second, so until then the moment in which AgentMind handed them over stands: every agent writes them down at once.
-const JOINED: &str = "SELECT 1 FROM follow_up j WHERE j.session = ?4 AND j.now = 1
+const JOINED: &str = "SELECT 1 FROM follow_up j WHERE j.session = substr(e.dst, 9) AND j.now = 1
      AND (j.arrived = e.at OR j.arrived IS NULL AND unixepoch(e.at) BETWEEN j.claimed_at - 2 AND j.claimed_at + 120)";
+
+/// The message with which the last turn of a session here began, and when, in seconds since 1970. One that went into a
+/// running turn began none, unless that turn was over before the agent read it. Needs the table `follow_up`.
+pub fn began_last(conn: &Connection, session: &str) -> Result<Option<(String, i64)>> {
+    conn.prepare_cached(&format!(
+        "SELECT n.body, unixepoch(e.at) FROM edge e JOIN node n ON n.id = e.src
+         WHERE e.dst = 'session:' || ?1 AND e.rel = 'said_in' AND n.label = 'user' AND (NOT EXISTS ({JOINED})
+           OR EXISTS (SELECT 1 FROM turn_time t WHERE t.owner = e.dst AND t.exact AND t.ended < e.at AND t.ended > coalesce(
+             (SELECT max(b.at) FROM edge b JOIN node m ON m.id = b.src WHERE b.dst = e.dst AND b.rel = 'said_in' AND m.label = 'user' AND b.at < e.at), '')))
+         ORDER BY e.at DESC, n.rowid DESC LIMIT 1"
+    ))?
+    .query_row([session], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or_default())))
+    .optional()
+}
 
 pub struct Report {
     pub number: i64,
@@ -258,7 +272,7 @@ impl Store {
                    AND (substr(n.body, 1, length(?3)) <> ?3 OR EXISTS (SELECT 1 FROM edge a JOIN node s ON s.id = a.src
                      WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at))"
             ),
-            &[&node, &began, &NOT_TYPED, &row.session],
+            &[&node, &began, &NOT_TYPED],
         )?;
         // The last one before somebody else wrote: a command in the background that ends begins another turn.
         let end = one(

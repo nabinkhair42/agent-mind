@@ -9,7 +9,7 @@ use agentmind::ingest::Ingester;
 use agentmind::live::{Answer, Did};
 use agentmind::models::Choice;
 use agentmind::store::{States, Store};
-use agentmind::team::Peer;
+use agentmind::team::{Peer, sent_by, teller};
 use agentmind::turns;
 use agentmind_messaging::{
     Agent, Homes, LiveSession, What, coming, commands, continue_here, deliver, end_ours, enqueue, enqueue_command,
@@ -167,6 +167,7 @@ fn codex_runs_on_a_line_of_ours() {
     a_question_comes_to_the_person(&mut lab);
     a_stop_is_checked(&mut lab);
     what_was_cut_off_goes_on(&mut lab);
+    the_work_of_another_session_goes_on_as_theirs(&mut lab);
     an_error_has_a_reason(&mut lab);
     nobody_gets_more_rights(&mut lab);
     the_rights_from_before_an_edit_are_over(&mut lab);
@@ -355,6 +356,29 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     assert_eq!(lab.starts() - before, 4, "once, and three times more");
     assert!(lab.last(&id).contains("cut off three times"));
     assert_eq!(queued(&lab.store, &id).unwrap().pop().unwrap().text, "die", "it can be sent once more");
+}
+
+/// Issue 130.
+fn the_work_of_another_session_goes_on_as_theirs(lab: &mut Lab) {
+    let (other, id) = (lab.finished("read-only"), lab.finished("read-only"));
+    for one in [&other, &id] {
+        lab.says(one, "Begin");
+        lab.look(one);
+    }
+    tell(&lab.store, &lab.homes, Some(&other), "shop", &id, "waits", false).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.turn(&id);
+    let (file, began) = (stand_in::transcript(&lab.homes.codex, &id), Instant::now());
+    while !fs::read_to_string(&file).unwrap().contains("waits") {
+        assert!(began.elapsed() < Duration::from_secs(20));
+    }
+    end_ours();
+    lab.look(&id);
+    assert_eq!(lab.deliver(), 1);
+    lab.rests(&id);
+    let said = lab.said().pop().unwrap();
+    let (name, words) = sent_by("Follow-up", &said).unwrap();
+    assert_eq!((teller(name).unwrap().1, words), (Some(other.as_str()), "Continue"));
 }
 
 fn an_error_has_a_reason(lab: &mut Lab) {

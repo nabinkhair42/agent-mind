@@ -9,7 +9,7 @@ use agentmind::ingest::Ingester;
 use agentmind::live::{Answer, Did, Said};
 use agentmind::models::Choice;
 use agentmind::store::{States, Store};
-use agentmind::team::Peer;
+use agentmind::team::{Peer, sent_by, teller};
 use agentmind_messaging::{
     Agent, Caller, Command, Homes, LiveSession, SILENCE, What, any_claude_account, claude_next, coming, commands,
     continue_here, deliver, end_ours, enqueue, enqueue_command, enqueue_from, enqueue_with, events, finished_commands,
@@ -194,6 +194,7 @@ fn claude_code_runs_on_a_line_of_ours() {
     a_stop_is_checked(&mut lab);
     another_account_is_asked_for(&mut lab);
     what_was_cut_off_goes_on(&mut lab);
+    the_work_of_another_session_goes_on_as_theirs(&mut lab);
     a_session_comes_here_once_the_other_program_lets_go(&mut lab);
     a_session_is_let_go(&mut lab);
     a_program_that_ended_meanwhile_is_started_again(&mut lab);
@@ -863,6 +864,29 @@ fn what_was_cut_off_goes_on(lab: &mut Lab) {
     );
     assert!(lab.last(&id).contains("cut off three times") && !note.exists());
     assert_eq!(queued(&lab.store, &id).unwrap().pop().unwrap().text, "die", "it can be sent once more");
+}
+
+/// Issue 130: never as the words of the person, and the mode that they gave that turn alone is over (issue 126).
+fn the_work_of_another_session_goes_on_as_theirs(lab: &mut Lab) {
+    let (other, id) = (lab.finished(&[]), lab.finished(&[]));
+    tell(&lab.store, &lab.homes, Some(&other), "shop", &id, "waits", false).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.turn(&id);
+    let began = Instant::now();
+    while !lab.read(&format!("projects/shop/{id}.jsonl")).contains("waits") {
+        assert!(began.elapsed() < Duration::from_secs(20));
+    }
+    assert!(!turn_to(&id, "bypassPermissions", Some(Instant::now())).unwrap());
+    end_ours();
+    lab.look(&id);
+    assert_eq!(lab.deliver(), 1);
+    assert!(turn_to(&id, "plan", None).is_err(), "it works on somebody else's words");
+    lab.rests(&id);
+    let said: String = serde_json::from_str(lab.read("said").lines().last().unwrap()).unwrap();
+    let (name, words) = sent_by("Follow-up", &said).unwrap();
+    assert_eq!((teller(name).unwrap().1, words), (Some(other.as_str()), "Continue"));
+    assert!(lab.read("with").lines().last().unwrap().contains(r#""mode":"acceptEdits""#));
+    assert!(!lab.homes.data.join("free").join(&id).exists());
 }
 
 fn silence_is_an_error(lab: &mut Lab) {

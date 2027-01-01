@@ -6,11 +6,13 @@
 use crate::claude::look_again;
 use crate::delivery::{change, confirm, read, set_status, source};
 use crate::line;
+use crate::queue::THEIRS;
 use crate::silent::CONTINUE;
 use crate::{Agent, Res, SCHEMA, is_id};
-use agentmind::store::Store;
+use agentmind::store::{Store, began_last};
+use agentmind::team::{Mark, NOT_TYPED, signed, writer};
 use agentmind::turns;
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
 const TRIES: u32 = 3;
@@ -142,7 +144,8 @@ pub fn go_on(
                 look_again(&session);
                 set_status(store, &session, row, "waiting")?;
             }
-            None => says(store, &session, CONTINUE, enough.then_some(why))?,
+            None if enough => says(store, &session, CONTINUE, why)?,
+            None => change(store, &session, |db| continues(db, &session))?,
         }
     }
     Ok(())
@@ -150,25 +153,138 @@ pub fn go_on(
 
 /// The words that the conversation does not have, or else our own, stand there as failed.
 pub fn fails(store: &Store, session: &str, row: Option<i64>, why: &str) -> Res<()> {
-    let Some(row) = row else { return says(store, session, CONTINUE, Some(why)) };
+    let Some(row) = row else { return says(store, session, CONTINUE, why) };
     set_status(store, session, row, &format!("failed: {why}"))?;
     change(store, session, |db| turns::fails(db, session, why))
 }
 
-/// With `why` they stand there as failed, so that the person sees it and can send them again.
-pub fn says(store: &Store, session: &str, words: &str, why: Option<&str>) -> Res<()> {
+/// They stand there as failed, so that the person sees it and can send them again.
+pub fn says(store: &Store, session: &str, words: &str, why: &str) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
-    let status = why.map_or("waiting".into(), |why| format!("failed: {why}"));
     change(store, session, |db| {
-        let sql = "INSERT INTO follow_up(session, text, at, status) VALUES (?1, ?2, unixepoch(), ?3)";
-        db.execute(sql, [session, words, &status])?;
-        why.map_or(Ok(()), |why| turns::fails(db, session, why))
+        let sql = "INSERT INTO follow_up(session, text, at, status) VALUES (?1, ?2, unixepoch(), 'failed: ' || ?3)";
+        db.execute(sql, [session, words, why])?;
+        turns::fails(db, session, why)
     })
+}
+
+/// "Continue", with the rights of whoever began the last turn: nobody said yes to more. Where nobody can tell who that was,
+/// it counts as the words of another session.
+pub fn continues(db: &Connection, session: &str) -> rusqlite::Result<()> {
+    let (body, at) = began_last(db, session)?.unwrap_or_default();
+    let by = writer(&body).0;
+    // The reader leaves out a command of the person, so only its row says that it came later.
+    let later = format!(
+        "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND computer IS NULL AND status = 'sent' AND now IS NULL
+           AND claimed_at > ?2 AND told IS NULL AND NOT {THEIRS})"
+    );
+    let typed = at > 0 && by.is_none() && !body.starts_with(NOT_TYPED);
+    if typed || db.query_row(&later, params![session, at], |r| r.get(0))? {
+        let sql = "INSERT INTO follow_up(session, text, at) VALUES (?1, ?2, unixepoch())";
+        return db.execute(sql, [session, CONTINUE]).map(drop);
+    }
+    // Without the number of an exchange: this is no message in it.
+    let name = by.map(|name| Mark::of(name).map_or(name, |(mark, _)| &name[..name.len() - mark.len() - 2]));
+    let text = name.and_then(|name| signed("Follow-up", name, CONTINUE));
+    let text = text.or_else(|| signed("Follow-up", "AgentMind", CONTINUE));
+    // An answer and a notice have rights by their mark, see `lead::role`.
+    let sql = format!(
+        "INSERT INTO follow_up(session, text, at, told, sender, led, named, mark)
+         SELECT ?1, ?2, unixepoch(), iif(sender IS NULL, coalesce(told, ''), told), sender, led, named,
+           CASE WHEN mark LIKE '%continues' THEN mark WHEN mark LIKE 'answers %' OR mark LIKE 'end of %' THEN mark || ', continues' ELSE 'continues' END
+         FROM (SELECT 1) LEFT JOIN (SELECT told, sender, led, named, mark FROM follow_up
+           WHERE session = ?1 AND computer IS NULL AND status = 'sent' AND (told IS NOT NULL OR {THEIRS}) AND coalesce(claimed_at, at) <= ?3
+           ORDER BY coalesce(claimed_at, at) DESC, id DESC LIMIT 1)"
+    );
+    db.execute(&sql, params![session, text, at]).map(drop)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delivery::claim;
+
+    #[test]
+    fn a_turn_goes_on_with_the_rights_of_whoever_began_it() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        store.conn.execute_batch(SCHEMA).unwrap();
+        store
+            .conn
+            .execute("INSERT INTO node(id, kind, label, body, at) VALUES ('session:o', 'session', 'o', '', '')", [])
+            .unwrap();
+        let says = |session: &str, text: &str, at: i64| {
+            let sql = "INSERT INTO node(id, kind, label, body, at) VALUES ('message:' || ?1 || ?3, 'message', 'user', ?2, strftime('%Y-%m-%dT%H:%M:%fZ', ?3, 'unixepoch'))";
+            store.conn.execute(sql, params![session, text, at]).unwrap();
+            let sql = "INSERT INTO edge(src, rel, dst, at) SELECT id, 'said_in', 'session:' || ?1, at FROM node WHERE id = 'message:' || ?1 || ?2";
+            store.conn.execute(sql, params![session, at]).unwrap();
+        };
+        // `more` is the SQL of `told, sender, mark, now`.
+        let row = |session: &str, at: i64, more: &str| {
+            let sql = format!(
+                "INSERT INTO follow_up(session, text, status, at, claimed_at, told, sender, mark, now) VALUES (?1, '', 'sent', ?2, ?2, {more})"
+            );
+            store.conn.execute(&sql, params![session, at]).unwrap();
+        };
+        let ended = |session: &str, at: i64| {
+            let sql = "INSERT INTO turn_time(owner, ended, exact) VALUES ('session:' || ?1, strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'unixepoch'), 1)";
+            store.conn.execute(sql, params![session, at]).unwrap();
+        };
+        // Whether it is the person's, who wrote it, and whether it goes into a session without checks.
+        let goes_on = |session: &str| {
+            continues(&store.conn, session).unwrap();
+            let next = claim(&store, session).unwrap().unwrap();
+            set_status(&store, session, next.id, "sent").unwrap();
+            assert_eq!(next.text == CONTINUE, next.by_person(), "{}", next.text);
+            (next.by_person(), next.sender.clone().unwrap_or(next.by.clone()), next.may_go_free())
+        };
+        let (mine, agent) = ((true, String::new(), true), (false, "session:o".to_string(), false));
+        let theirs = signed("Follow-up", "Other (session:o), tell:1", "Do it").unwrap();
+        let tell = "'session:o', NULL, 'tell:1', NULL";
+
+        says("typed", "Do it", 100);
+        assert_eq!(goes_on("typed"), mine);
+        says("told", "Do it", 100);
+        row("told", 200, tell);
+        says("told", &theirs, 201);
+        assert_eq!((goes_on("told"), goes_on("told")), (agent.clone(), agent.clone()), "also the next time");
+        assert!(store.work_given("told").unwrap().iter().all(|work| work.state != "Taken"), "it is no new work");
+        let friend = signed("Follow-up", "Sam", "Do it").unwrap();
+        row("friend", 200, "NULL, 'sam', NULL, NULL");
+        says("friend", &friend, 201);
+        assert_eq!(goes_on("friend"), (false, "sam".into(), false));
+        let end = signed("Follow-up", "AgentMind, end of tell:7 (2)", "It is over").unwrap();
+        row("heard", 200, "'tell:7', NULL, 'end of tell:7 (2)', NULL");
+        says("heard", &end, 201);
+        assert_eq!(goes_on("heard"), (false, "tell:7".into(), true), "it asked for that, also without checks");
+        continues(&store.conn, "heard").unwrap();
+        let starts =
+            format!("SELECT {} FROM follow_up WHERE session = 'heard' AND status = 'waiting'", crate::queue::STARTS);
+        assert!(store.conn.query_row(&starts, [], |r| r.get::<_, bool>(0)).unwrap(), "and it starts again for it");
+
+        // Words in a running turn begin none, whoever wrote them.
+        says("mine", "Do it", 100);
+        row("mine", 200, "'session:o', NULL, 'tell:1', 1");
+        says("mine", &theirs, 201);
+        assert_eq!(goes_on("mine"), mine);
+        row("joined", 100, tell);
+        says("joined", &theirs, 101);
+        row("joined", 200, "NULL, NULL, NULL, 1");
+        says("joined", "And the docs", 201);
+        assert_eq!(goes_on("joined"), agent);
+        says("late", "Do it", 100);
+        ended("late", 199);
+        row("late", 198, "'session:o', NULL, 'tell:1', 1");
+        says("late", &theirs, 201);
+        assert_eq!(goes_on("late"), agent, "the turn was over when they came");
+
+        row("command", 200, tell);
+        says("command", &theirs, 201);
+        row("command", 300, "NULL, NULL, NULL, NULL");
+        assert_eq!(goes_on("command"), mine, "the reader leaves their command out");
+        says("task", &theirs, 100);
+        let nobody = (false, String::new(), false);
+        assert_eq!((goes_on("task"), goes_on("unknown")), (nobody.clone(), nobody));
+    }
 
     #[test]
     fn a_session_that_cannot_be_read_holds_up_no_other() {

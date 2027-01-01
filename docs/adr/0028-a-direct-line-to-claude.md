@@ -11,6 +11,7 @@ So AgentMind runs `claude -p` with JSON rows on its input and output, as it runs
 - **Silence is an error.** When Claude Code waits for its server and nothing comes for ten minutes, the turn has failed and the page says so.
 - **Another account is a question of its own.** The record of a session names the account that it belongs to. When the person is signed in with another one, AgentMind asks once whether the session goes on with that, because its conversation then goes to the other account. After a yes it passes `--allow-account-switch`, which works only this way. A teammate cannot say yes.
 - **Quitting AgentMind ends the turns that it runs.** Closing the window does not. At the next start a turn that was cut off goes on by itself, at most three times in a row.
+- **It goes on with the rights of whoever began it** (issue 130, 2 January 2027), and so does one that ran out of credit, for Codex too. "Continue" for the work of another session or a teammate is signed as theirs and has their limits. A mode that the person gave that turn alone is over. Where nobody can tell who began it, it counts as the work of another session. Until then it went as the person's own words.
 - **Rights stay as they are:** the mode as before, without checks only after a yes ([decision 0016](0016-modes.md)), and questions as in decisions [0019](0019-answer-a-question.md) and [0026](0026-more-answers.md).
 
 ## Considered options

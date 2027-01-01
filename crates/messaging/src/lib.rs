@@ -285,7 +285,7 @@ CREATE TABLE IF NOT EXISTS follow_up(
   noted TEXT, -- what the log has of it last, see `log::follow`
   back INTEGER, -- 1 while the session in `told` hears by itself what comes of it, see `Store::reports`, and 0 when it wants to hear nothing. Of a question: until when a command waits for the answer
   thread TEXT, -- the exchange of two agent sessions, `ask:<id>` or `tell:<id>` with the id of the row that began it, and `@<computer>` when that is on another one
-  mark TEXT, -- what it is in there, see `team::Mark`
+  mark TEXT, -- what it is in there, see `team::Mark`. It ends with `continues` when AgentMind goes on by itself with a turn that somebody else began, see `cut_off::continues`
   began INTEGER, -- 1 when `session` began with it
   led INTEGER, -- 1 when the control room of the session wrote it and showed who it is, see `runs`
   wish INTEGER, -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do

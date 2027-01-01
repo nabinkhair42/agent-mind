@@ -77,6 +77,7 @@ The longest time until the list knew it, measured on one Mac with stand-ins on 2
 - Nothing is sent to a session that waits for its person.
 - **After a stop, an error or used-up credit the queue pauses**, so that no follow-up is lost to the same error. A named time of new credit lets it go on a minute later. Copilot names none. "Continue" works before that time too, because the person may have signed in to another account.
 - **A turn that ended because its program closed is no stop**, but only Claude Code writes down which of the two it was ([how](providers/claude-code.md#stop)). Codex writes `interrupted` for both. For OpenCode and Grok Build nobody knows it. There the queue waits for the person, unless AgentMind ran the turn itself and goes on with it. Copilot has a reason of its own for a stop, and any other counts as an error, which holds the queue too.
+- **The "Continue" that AgentMind sends by itself after a cut-off or a reset has the rights of whoever began the turn**, and is signed as theirs when that was another session or a teammate (`cut_off::continues`, [decision 0028](adr/0028-a-direct-line-to-claude.md)). One that failed stands there as the person's, because only they send it again.
 - Claude Code goes on by itself about 50 seconds after a reset, when it is open in a terminal. So AgentMind waits 60.
 
 A follow-up starts a finished session again. Which ones can go on is on the page of each provider.

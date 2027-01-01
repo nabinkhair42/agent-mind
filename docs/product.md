@@ -131,7 +131,7 @@ The packages [are built on GitHub](adr/0047-packages-built-on-github.md), starte
 - **Everyone in a team can do everything on its computers**, and sees everything there that AgentMind shows. There are no roles and no private sessions. Files open only below the folder of a session, but a terminal is not held there.
 - **The secret filter cannot recognize every secret**, and cannot read a picture or a file.
 - The graph can miss files that an agent changed through shell commands, and commits whose message is not in the command.
-- **Quitting AgentMind ends the turns that it runs.** Closing the window does not. Those of Claude Code and Codex go on at the next start.
+- **Quitting AgentMind ends the turns that it runs.** Closing the window does not. Those of Claude Code and Codex go on at the next start, with the rights of whoever began them.
 - A session that AgentMind runs waits at a question until someone answers it.
 - A session of Copilot, Cursor, Antigravity, Kiro or Grok Build that is open in a window of its own shows as Finished, and nothing goes into it before it [goes on here](adr/0034-continue-here.md).
 - When OpenCode's background server or VS Code ends in the middle of a turn, the session says so and its queue waits for the person. AgentMind starts neither by itself.
