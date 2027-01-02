@@ -251,7 +251,7 @@ impl Render for AllParts {
                         |_, _| {
                             let inner = vec![
                                 Row::Item(Item::new("VS Code", Lucide::Code, |_, _| {})),
-                                Row::Item(Item::new("Terminal", Lucide::Terminal, |_, _| {})),
+                                Row::Item(Item::new("Folder", Lucide::Folder, |_, _| {})),
                             ];
                             vec![
                                 Row::Item(Item::new("Rename", Lucide::Pencil, |_, _| {})),
