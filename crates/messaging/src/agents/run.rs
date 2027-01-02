@@ -7,6 +7,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -114,7 +115,19 @@ pub(crate) fn collect(pipe: Receiver<Vec<u8>>) -> String {
 
 pub type Setup<'a> = &'a dyn Fn(&mut Command) -> std::io::Result<()>;
 
+/// On in the tests of this crate, and switched on by `without_agents`.
+static NO_AGENTS: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// From now on this process starts no program of an agent, as if none were installed. For tests that make the whole
+/// app: its background work asks every agent, and the PATH of a test can still lead to the person's own.
+pub fn without_agents() {
+    NO_AGENTS.store(true, Ordering::Relaxed);
+}
+
 pub fn launch(program: &str, setup: Setup) -> Res<Child> {
+    if NO_AGENTS.load(Ordering::Relaxed) && agent_of(program).is_some() {
+        return Err(Error::NoCommand(program.into()));
+    }
     find(program, setup).map_err(|e| match e.kind() {
         ErrorKind::NotFound => Error::NoCommand(program.into()),
         _ => format!("Could not run {program}: {e}").into(),
@@ -350,7 +363,9 @@ fn folders(agent: Agent) -> Vec<PathBuf> {
     #[cfg(windows)]
     let shell = OsString::new();
     let path = var("PATH").unwrap_or_default();
-    std::env::split_paths(&path).chain(std::env::split_paths(&shell)).chain(installed(&var, agent)).collect()
+    let all = std::env::split_paths(&path).chain(std::env::split_paths(&shell)).chain(installed(&var, agent));
+    // An empty or relative entry would find a program in the folder that AgentMind was started in.
+    all.filter(|folder| folder.is_absolute()).collect()
 }
 
 /// Where installers put the programs, also when no PATH that AgentMind knows names the folder: a login shell of bash on

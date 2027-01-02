@@ -273,6 +273,7 @@ fn what_claudes_app_began_stands_below_its_session_from_the_first_turn_on() {
     let data = std::env::temp_dir().join(format!("agentmind-app-began-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     std::fs::create_dir_all(&data).unwrap();
+    agentmind_engine::app::without_agents();
     let app = App::open(Folders { data: data.clone(), ..Folders::default() }).unwrap();
     let mut store = Store::open(&data.join("graph.db")).unwrap();
     let id = |n: u8| format!("{n:08}-0000-4000-8000-000000000000");

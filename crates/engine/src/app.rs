@@ -89,7 +89,7 @@ pub use agentmind_messaging::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Approval, Blocked, CLAUDE_NEEDED,
     CLAUDE_SILENT, CONTINUE, COPY, Command, Event, FollowUps, Given, MAX_BYTES, OLD_CODEX, Plan, REFUSED, RUNNING,
     Stopped, VSCODE_OFF, Wants, What as Happened, can_answer, codex_update, known_version, loads_alone, no_answer,
-    program, speaker, unsure,
+    program, speaker, unsure, without_agents,
 };
 use agentmind_sync::{self as sync, Deed, Near, Network};
 pub use agentmind_sync::{

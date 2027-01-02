@@ -20,7 +20,7 @@ use run::SHELL_PATH;
 #[cfg(unix)]
 pub use run::shell_path;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
-pub use run::{Program, Programs, Setup, launch, programs, read};
+pub use run::{Program, Programs, Setup, launch, programs, read, without_agents};
 use serde_json::{Value, json};
 pub use start::{RUNNING, start_opencode};
 pub(crate) use start::{SIGNED_OUT, claude, claude_choice, signed_in};
@@ -387,6 +387,15 @@ mod tests {
 
     /// What Codex 0.146.1 answers to `codex queue --thread <id> --message=<text>`, with exit code 2 (issue 143).
     const OLD_CODEX_SAYS: &str = "error: unexpected argument '--thread' found\n\n  tip: to pass '--thread' as a value, use '-- --thread'\n\nUsage: codex [OPTIONS] [PROMPT]\n       codex [OPTIONS] <COMMAND> [ARGS]\n\nFor more information, try '--help'.\n";
+
+    /// Whatever the PATH holds, a test never reaches the person's own agents.
+    #[test]
+    fn no_test_starts_an_agent() {
+        for program in ["claude", "codex", "kiro-cli"] {
+            let refused = launch(program, &|_| Ok(())).unwrap_err();
+            assert!(matches!(refused, Error::NoCommand(_)), "{program}");
+        }
+    }
 
     #[test]
     fn an_unknown_argument_is_said_plainly() {

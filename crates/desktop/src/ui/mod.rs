@@ -320,6 +320,7 @@ impl Shared {
 
     #[cfg(test)]
     pub fn made_up(data: std::path::PathBuf, cx: &mut TestAppContext) -> Self {
+        agentmind_engine::app::without_agents();
         std::fs::create_dir_all(&data).unwrap();
         let folders = agentmind_engine::Folders { data, ..Default::default() };
         Self {

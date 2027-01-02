@@ -47,7 +47,7 @@ pub use agentmind::suggested::Plan;
 pub use agents::shell_path;
 pub use agents::{
     CLAUDE_NEEDED, Program, Programs, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, codex_update,
-    known_version, loads_alone, models, move_mod, programs, remove_mod,
+    known_version, loads_alone, models, move_mod, programs, remove_mod, without_agents,
 };
 pub use approval::{Approval, What as Wants, answer_approval, approvals, plan_approval};
 pub use ask::{
