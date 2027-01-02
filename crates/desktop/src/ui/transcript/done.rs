@@ -3,6 +3,7 @@ use super::rows::{Done, Row, Shown, What, joined};
 use super::{OpenFile, Transcript, todos};
 use crate::theme;
 use crate::ui::files::{leads, small_pictures};
+use crate::ui::links::on_skill;
 use crate::ui::preview::on_rest;
 use crate::ui::{OpenSession, icons, parts, secret, talks};
 use agentmind_desktop::graph::Kind;
@@ -163,7 +164,10 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
             icon(step).with_size(theme::SMALL_ICON).flex_none().text_color(color).into_any_element()
         })
         .child(div().flex_none().text_color(color).child(step.verb.clone()))
-        .when(!step.text.is_empty(), |d| d.child(text.child(secret::line("step", &step.text, cx))))
+        .when(!step.text.is_empty(), |d| match skill_step(step, view, cx) {
+            Some(skill) => d.child(text.flex_none().child(skill)),
+            None => d.child(text.child(secret::line("step", &step.text, cx))),
+        })
         .children(to)
         .when(!step.rest.is_empty(), |d| {
             d.child(
@@ -213,6 +217,27 @@ fn step(place: Div, step: &Shown, rows: &[Row], ix: usize, done: &Done, view: &E
     let lines = (!step.last.is_empty() && came.is_none())
         .then(|| block(cx).ml(theme::SMALL_ICON + theme::CLOSE).child(secret::whole("last", &step.last, cx)));
     place.child(line).children(lines)
+}
+
+/// "the skill tidy", whose name opens its `SKILL.md` and shows its card, as in a message. Only for one that has a file.
+fn skill_step(step: &Shown, view: &Entity<Transcript>, cx: &App) -> Option<AnyElement> {
+    let name = step.text.strip_prefix("the skill ").filter(|_| step.kind == Kind::Used)?;
+    let of = view.read(cx);
+    of.shared.backend.skill_files().contains(name).then_some(())?;
+    let name = SharedString::from(name.to_string());
+    let (card, from, open) =
+        (of.rich.card.clone(), view.clone(), crate::ui::OpenSkill { name: name.to_string(), task: None, paste: None });
+    let link = div().id("skill-step").min_w_0().truncate().child(name.clone());
+    let link = on_skill(parts::reached(link, cx), name.clone(), view, &card)
+        .role(Role::Link)
+        .aria_label(format!("Skill {name}"))
+        .test_support()
+        .cursor_pointer()
+        .hover(|d| d.underline())
+        .on_click(move |_, _, cx| from.update(cx, |_, cx| cx.emit(open.clone())));
+    // The line around it must not fold too.
+    let link = div().min_w_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(link);
+    Some(h_flex().min_w_0().child("the skill ").child(link).into_any_element())
 }
 
 fn icon(step: &Shown) -> Icon {

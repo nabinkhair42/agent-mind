@@ -253,7 +253,8 @@ impl App {
         held(&self.team.skill_files).clone()
     }
 
-    fn with_files(&self, names: impl Iterator<Item = String>) {
+    /// Names that have a `SKILL.md`, as `commands` finds them.
+    pub fn with_files(&self, names: impl Iterator<Item = String>) {
         let mut known = held(&self.team.skill_files);
         let new: Vec<String> = names.filter(|name| !known.contains(name)).collect();
         if !new.is_empty() && known.len() < MOST_SKILLS {

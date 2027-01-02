@@ -3,17 +3,20 @@
 
 use super::files::{Files, InFile, InPicture, Spot};
 use super::transcript::Transcript;
-use super::{OpenSession, Shared, now, preview};
+use super::{OpenSession, OpenSkill, Shared, now, preview, secret};
 use crate::theme;
 use agentmind_desktop::app::shown_path;
 use agentmind_desktop::github::{self, Address, Item, Refused, State};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::{files, pictures, words};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::text::{CaretAffinity, TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +41,8 @@ fn is_footnote(url: &str, body: &str) -> bool {
 enum Leads {
     Web(SharedString),
     Session(Arc<Session>, Box<Shared>, WeakEntity<Transcript>),
+    /// A skill that the list found a `SKILL.md` for.
+    Skill(SharedString, WeakEntity<Transcript>),
 }
 
 impl Leads {
@@ -55,6 +60,10 @@ impl Leads {
             Self::Session(session, _, view) => {
                 let _ = view.update(cx, |_, cx| cx.emit(OpenSession { id: session.id.clone(), hit: None }));
             }
+            Self::Skill(name, view) => {
+                let open = OpenSkill { name: name.to_string(), task: None, paste: None };
+                let _ = view.update(cx, |_, cx| cx.emit(open));
+            }
         }
     }
 
@@ -62,6 +71,7 @@ impl Leads {
         match (self, other) {
             (Self::Web(url), Self::Web(other)) => url == other,
             (Self::Session(session, ..), Self::Session(other, ..)) => session.id == other.id,
+            (Self::Skill(name, _), Self::Skill(other, _)) => name == other,
             _ => false,
         }
     }
@@ -115,6 +125,21 @@ impl Rich {
     }
 }
 
+/// The name of a skill that has a `SKILL.md`: resting on it opens the card, as on a link.
+pub fn on_skill(
+    name: Stateful<Div>,
+    skill: SharedString,
+    view: &Entity<Transcript>,
+    card: &Entity<LinkCard>,
+) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let (now, card, view) = (place.clone(), card.clone(), view.downgrade());
+    name.on_prepaint(move |bounds, _, _| now.set(bounds)).on_hover(move |over, _, cx| {
+        let leads = over.then(|| (Leads::Skill(skill.clone(), view.clone()), place.get()));
+        card.update(cx, |card, cx| card.rest(leads, cx));
+    })
+}
+
 fn place(state: &TextViewState, source: &str, pointer: Point<Pixels>) -> Option<Bounds<Pixels>> {
     let at = state.source_offset_for_point(pointer)?.offset();
     let line = state.bounds_for_source_offset(at, CaretAffinity::Downstream)?;
@@ -150,6 +175,8 @@ pub struct LinkCard {
     icons: HashMap<String, Option<Arc<RenderImage>>>,
     /// When `gh` was found to be missing, or without a login.
     refused: Option<Instant>,
+    /// By name: the folder and what the front matter of the `SKILL.md` says it does. None for one that was not read.
+    skills: HashMap<String, Option<(String, String)>>,
 }
 
 impl Default for LinkCard {
@@ -162,6 +189,7 @@ impl Default for LinkCard {
             faces: HashMap::new(),
             icons: HashMap::new(),
             refused: None,
+            skills: HashMap::new(),
         }
     }
 }
@@ -183,6 +211,9 @@ impl LinkCard {
         self.resting = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST).await;
             let _ = this.update(cx, |this, cx| {
+                if let Leads::Skill(name, view) = &leads {
+                    this.read_skill(name, view, cx);
+                }
                 if let Leads::Web(url) = &leads {
                     if let Some(address) = Address::parse(url) {
                         this.ask(address, cx);
@@ -195,6 +226,33 @@ impl LinkCard {
                 cx.notify();
             });
         });
+    }
+
+    fn read_skill(&mut self, name: &SharedString, view: &WeakEntity<Transcript>, cx: &mut Context<Self>) {
+        let Some(read) = view.read_with(cx, |view, _| view.skill_reader(name)).ok().flatten() else { return };
+        if self.skills.contains_key(name.as_ref()) {
+            return;
+        }
+        let name = name.clone();
+        cx.spawn(async move |this, cx| {
+            let read = cx.background_spawn(async move { read() }).await;
+            let _ = this.update(cx, |this, cx| this.hear_skill(&name, read, cx));
+        })
+        .detach();
+    }
+
+    fn hear_skill(&mut self, name: &str, read: Result<Option<(String, String)>, String>, cx: &mut Context<Self>) {
+        let page = read.ok().flatten().map(|(file, text)| {
+            let folder = std::path::Path::new(&file).parent().map_or(file.clone(), |at| at.to_string_lossy().into());
+            (shown_path(&folder), secret::markdown(&about(&text)))
+        });
+        self.skills.insert(name.into(), page);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
     }
 
     fn linger(&mut self, cx: &mut Context<Self>) {
@@ -285,6 +343,26 @@ impl LinkCard {
     }
 
     /// It is as high while it waits, so nothing jumps.
+    fn skill(&self, name: &str, cx: &App) -> Div {
+        let quiet = cx.theme().muted_foreground;
+        let (folder, about) = self.skills.get(name).cloned().flatten().unwrap_or_default();
+        v_flex()
+            .gap(theme::TIGHT)
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_string()))
+            .when(!about.is_empty(), |d| d.child(div().id("skill-about").line_clamp(3).child(about.clone())))
+            .when(!folder.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("skill-folder")
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme::SMALL)
+                        .text_color(quiet)
+                        .child(folder.clone()),
+                )
+            })
+    }
+
     fn item(&self, address: &Address, item: Option<&Item>, cx: &App) -> Div {
         let theme = cx.theme();
         let blank = |width: Pixels, height: Pixels| {
@@ -383,6 +461,41 @@ impl LinkCard {
     }
 }
 
+fn framed(content: Div, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .w(theme::LINK_CARD_WIDTH)
+        .p(theme::APART)
+        .rounded(theme::CARD_RADIUS)
+        .border_1()
+        .border_color(theme.foreground.opacity(0.08))
+        .bg(theme.popover)
+        .shadow_lg()
+        .text_size(theme::BODY)
+        .line_height(theme::CARD_LINE)
+        .text_color(theme.foreground)
+        .child(content)
+}
+
+/// The `description` of the front matter of a `SKILL.md`, on one line. Empty when there is none.
+fn about(text: &str) -> String {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return String::new();
+    }
+    let mut front = lines.take_while(|line| line.trim() != "---").peekable();
+    while let Some(line) = front.next() {
+        let Some(value) = line.strip_prefix("description:") else { continue };
+        let value = value.trim();
+        if value.starts_with(['>', '|']) {
+            let folded = std::iter::from_fn(|| front.next_if(|line| line.starts_with([' ', '\t']) || line.is_empty()));
+            return folded.map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+        }
+        return value.trim_matches(['"', '\'']).to_string();
+    }
+    String::new()
+}
+
 fn address(url: &str, icon: Option<Arc<RenderImage>>, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let site = h_flex().gap(theme::CLOSE).child(match icon {
@@ -415,20 +528,9 @@ impl Render for LinkCard {
                     Some((at, known)) => self.item(&at, known.item.as_ref(), cx),
                     None => address(url, self.icons.get(files::site(url)).cloned().flatten(), cx),
                 };
-                let theme = cx.theme();
-                div()
-                    .w(theme::LINK_CARD_WIDTH)
-                    .p(theme::APART)
-                    .rounded(theme::CARD_RADIUS)
-                    .border_1()
-                    .border_color(theme.foreground.opacity(0.08))
-                    .bg(theme.popover)
-                    .shadow_lg()
-                    .text_size(theme::BODY)
-                    .line_height(theme::CARD_LINE)
-                    .text_color(theme.foreground)
-                    .child(content)
+                framed(content, cx)
             }
+            Leads::Skill(name, _) => framed(self.skill(name, cx), cx),
         };
         let card = card
             .id("link-card")
@@ -547,6 +649,41 @@ mod tests {
         cx.simulate_click(on_card, Modifiers::default());
         assert!(!wait(0, cx));
         assert_eq!(cx.opened_url().as_deref(), Some("https://a.example/b"));
+    }
+
+    #[test]
+    fn the_description_is_read_from_the_front_matter() {
+        assert_eq!(about("---\nname: tidy\ndescription: \"Sorts the shelves.\"\n---\n# Tidy"), "Sorts the shelves.");
+        assert_eq!(
+            about("---\nname: tidy\ndescription: >-\n  Sorts\n  the shelves.\n\nlicense: x\n---\n"),
+            "Sorts the shelves."
+        );
+        assert_eq!(about("# Tidy\ndescription: not in front matter"), "");
+        assert_eq!(about("---\nname: tidy\n---\ndescription: after"), "");
+    }
+
+    #[gpui_kit::test]
+    fn the_card_of_a_skill_has_its_name_its_description_and_its_folder(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let card = cx.update(|cx| cx.new(|_| LinkCard::default()));
+        let leads = || Some((Leads::Skill("tidy".into(), WeakEntity::new_invalid()), Bounds::default()));
+        let file = std::path::Path::new("shelves").join("tidy").join("SKILL.md");
+        let text = "---\ndescription: Sorts the shelves.\n---\nBody";
+        card.update(cx, |card, cx| {
+            card.hear_skill("tidy", Ok(Some((file.to_string_lossy().into(), text.into()))), cx);
+            card.rest(leads(), cx);
+        });
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        card.read_with(cx, |card, cx| {
+            assert!(card.open.is_some());
+            let (folder, about) = card.skills["tidy"].clone().unwrap();
+            assert_eq!((about.as_str(), folder.ends_with("tidy")), ("Sorts the shelves.", true));
+            let _ = card.skill("tidy", cx);
+        });
+        // One that has no file is never given a card: the chip and the step have no pointer for it.
+        card.update(cx, |card, cx| card.hear_skill("none", Ok(None), cx));
+        card.read_with(cx, |card, _| assert_eq!(card.skills["none"], None));
     }
 
     #[gpui_kit::test]

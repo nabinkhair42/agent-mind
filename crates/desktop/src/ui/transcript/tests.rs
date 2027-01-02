@@ -703,6 +703,85 @@ fn a_skill_that_a_person_named_is_a_chip_in_the_message(cx: &mut TestAppContext)
     assert_eq!(chips(cx), ["Skill ship"], "an agent writes as it likes");
 }
 
+/// Rests the pointer on the chip of `ship`, a skill that the list knows, and tells whether its card opened.
+fn rests_on_the_chip(name: &str, file: bool, cx: &mut TestAppContext) -> bool {
+    let (view, cx) = window(name, Live::default(), cx);
+    view.update(cx, |view, cx| {
+        if file {
+            view.shared.backend.with_files(["ship".to_string()].into_iter());
+        }
+        view.add(
+            Place::Latest,
+            Rows { rows: page([message(10, "user", "learn from /ship")].into()), ..Rows::default() },
+            cx,
+        );
+        view.settle(cx);
+    });
+    cx.run_until_parked();
+    let chip = cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find_all("skill").first().map(|chip| chip.bounds())
+    });
+    cx.simulate_mouse_move(chip.expect("the chip").center(), None, Modifiers::default());
+    cx.executor().advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| view.rich.card.read(cx).is_open())
+}
+
+#[gpui_kit::test]
+fn resting_on_a_skill_with_a_file_opens_its_card(cx: &mut TestAppContext) {
+    assert!(rests_on_the_chip("skill-card", true, cx));
+}
+
+#[gpui_kit::test]
+fn a_skill_without_a_file_has_no_card(cx: &mut TestAppContext) {
+    assert!(!rests_on_the_chip("skill-no-card", false, cx));
+}
+
+fn names_of_skills_in_steps(file: bool, cx: &mut TestAppContext) -> Vec<String> {
+    let (view, cx) = window(if file { "skill-step" } else { "skill-step-none" }, Live::default(), cx);
+    let opened_skills = Rc::new(RefCell::new(Vec::new()));
+    let heard = opened_skills.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, open: &crate::ui::OpenSkill, _| heard.borrow_mut().push(open.name.clone()))
+            .detach()
+    });
+    view.update(cx, |view, cx| {
+        if file {
+            view.shared.backend.with_files(["ship".to_string()].into_iter());
+        }
+        let mut said = message(20, "assistant", "Done.");
+        said.worked = true;
+        let mut rows = page(vec![said]);
+        let steps = opened(20, false, Steps { steps: vec![Step::new(Kind::Used, "the skill ship")], note: None });
+        let line = rows[0].done.as_mut().unwrap();
+        (line.open, line.inner) = (Some(true), steps.clone());
+        rows.splice(1..1, steps);
+        view.add(Place::Latest, Rows { rows, ..Rows::default() }, cx);
+        view.settle(cx);
+    });
+    cx.run_until_parked();
+    let names = cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find_all("skill-step").iter().map(|name| name.bounds()).collect::<Vec<_>>()
+    });
+    assert_eq!(names.len(), usize::from(file), "{names:?}");
+    for name in &names {
+        cx.simulate_click(name.center(), Modifiers::default());
+    }
+    opened_skills.take()
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_skill_in_a_step_opens_it(cx: &mut TestAppContext) {
+    assert_eq!(names_of_skills_in_steps(true, cx), ["ship"]);
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_skill_without_a_file_in_a_step_is_no_link(cx: &mut TestAppContext) {
+    assert!(names_of_skills_in_steps(false, cx).is_empty());
+}
+
 #[gpui_kit::test]
 fn a_long_text_above_the_view_has_its_height_once_it_was_read(cx: &mut TestAppContext) {
     let (view, cx) = window("late", Live::default(), cx);

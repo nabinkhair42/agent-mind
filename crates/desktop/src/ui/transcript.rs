@@ -313,6 +313,15 @@ impl Transcript {
         self.shared.clone()
     }
 
+    /// Reads the `SKILL.md` of `name` as the session finds it, for the card of the skill. None for a sub-agent.
+    pub fn skill_reader(
+        &self,
+        name: &str,
+    ) -> Option<impl FnOnce() -> Result<Option<(String, String)>, String> + use<>> {
+        let (backend, session, name) = (self.shared.backend.clone(), self.session.clone()?, name.to_string());
+        Some(move || backend.skill(&session, &name))
+    }
+
     /// None while the end of the conversation is not loaded.
     pub fn asked(&self) -> Option<Vec<agentmind_desktop::drafts::Asked>> {
         let whole = matches!(self.answer, Some(Ok(()))) && !self.newer;

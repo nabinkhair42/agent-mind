@@ -2,7 +2,7 @@ use super::rows::Row;
 use super::{RunBlock, Transcript};
 use crate::theme;
 use crate::ui::files::{chip, in_line};
-use crate::ui::links::Rich;
+use crate::ui::links::{Rich, on_skill};
 use crate::ui::preview::on_rest;
 use crate::ui::{OpenSession, icons, parts, runs, secret};
 use agentmind_desktop::{mention, ran, talk};
@@ -218,8 +218,10 @@ impl MarkdownPlugin for InSkill {
         // Only one that the list found a `SKILL.md` for opens.
         let file = self.0.read(cx).shared.backend.skill_files().contains(name.as_ref());
         let view = self.0.clone();
+        let card = view.read(cx).rich.card.clone();
         let chip = chip.when(file, |d| {
             let open = crate::ui::OpenSkill { name: name.to_string(), task: None, paste: None };
+            let (d, view) = (on_skill(d, name.clone(), &view, &card), view.clone());
             d.role(Role::Link)
                 .cursor_pointer()
                 .hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover)))
