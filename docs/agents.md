@@ -149,6 +149,10 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 
 **Whose login it is** ([what each one says](providers/README.md#whose-login-it-is)): AgentMind asks the provider's own program when Settings > Providers, its menu on New task or the one of the prompt box is open. A yes is good for five minutes. Nothing here starts a turn or returns a token. No server of the protocol offers `auth/status`.
 
+## A name and the archive at the provider
+
+A name or an archive that the person sets with a click or a key goes on to Codex and OpenCode, in the background, and nowhere else: see [the table](providers/README.md#a-name-and-the-archive-at-the-provider) and [decision 0046](adr/0046-what-belongs-to-a-session.md). `messaging::only_here(agent, change)` is the one answer for each agent, used by the window (the tooltip "Only in AgentMind: ...") and read by a test against that table. Codex is never asked in a thread that another program holds, and the archive of an agent or of AgentMind itself is never sent. A refusal leaves the name here and writes one line in the log of AgentMind.
+
 ## A session that is open elsewhere
 
 "Continue here" needs proof that no other program has the session. [Decision 0034](adr/0034-continue-here.md) has the proof for each provider, and `crates/messaging/src/here.rs` looks for it right before each start. Copilot in the terminal, Kiro 3, Antigravity and Grok Build 1 do not say by themselves that a session is open elsewhere. AgentMind finds out when a message goes, so the button stands at that message.

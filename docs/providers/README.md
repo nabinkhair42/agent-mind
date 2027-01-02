@@ -86,6 +86,38 @@ Fork, editing a message and a branch at an answer work the same on a session of 
 
 The [wish list](../adr/0041-wishes-of-a-session.md) works wherever a follow-up works, so not with Cline. A session of Cursor, Antigravity, Kiro, Copilot or OpenCode gets the next wish only while it is open: these do not write down when a turn ends, and a closed one may have been cut off.
 
+## A name and the archive at the provider
+
+What the person sets in AgentMind with a click or a key also stands at the provider, where it documents a way and the person can undo it there ([decision 0046](../adr/0046-what-belongs-to-a-session.md), note of 3 January 2027). `only_here` in `crates/messaging/src/provider.rs` says it for each agent: the window shows its sentence as a tooltip on Rename and Archive after "Only in AgentMind:", and one test reads this table against it.
+
+| Feature | Claude Code | Codex | OpenCode | Copilot in VS Code | Copilot in a terminal | Cursor | Antigravity | Kiro | Grok Build | Cline |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A name set in AgentMind stands there too | no | yes | yes | no | no | no | no | no | no | no |
+| The archive of AgentMind stands there too | no | yes | yes | no | no | no | no | no | no | no |
+
+- **Codex** takes `thread/name/set`, `thread/archive` and `thread/unarchive` of `codex app-server`. A thread that another program holds is asked in the shared server that has it, or not at all; a thread of AgentMind's own line is never asked. Archive moves its file to `archived_sessions`. Not tried against a real Codex.
+- **OpenCode** takes `PATCH /api/session/<id>` with `{"title": ...}` or `{"archived": true|false}`, answer 204. Source: `packages/server/src/handlers/session.ts`, handler `session.update`, read on 3 January 2027. An empty `title` makes OpenCode write a new one, so AgentMind never sends it. Without a running server nothing is started for it.
+- **Claude Code** takes `-n <name>` only when a session starts, and archives only in its picker by hand. **Copilot** takes `-n` at the start and `/rename` as a prompt. Neither is a way for a session that runs.
+- **Cursor, Antigravity, Kiro and Grok Build** are ACP programs. `session/set_title` is sent only where `initialize` names `sessionCapabilities.title`, and none does (below), so there is nothing to send. ACP has no archive.
+- **Cline** has `cline history update --session-id <id> --title`, but AgentMind only reads Cline, so the name stays here. Not installed here; from its [CLI page](https://docs.cline.bot/cline-cli/cli-reference).
+- What AgentMind puts away itself (finished tasks, sessions whose folder is gone), and what another agent asks for with `agentmind archive`, does not go to the provider.
+- A session of another device is set there: the mark goes to that device as before, and the AgentMind over there tells its provider. One before 0.9.3 does not, so the name stays in AgentMind only.
+- If the provider refuses, the name or the archive stays in AgentMind, nobody is asked, and one line in the log of AgentMind says so.
+
+### What the ACP programs name in `sessionCapabilities`
+
+`initialize` of each, with a made-up home and an empty made-up project, no login, no prompt, 3 January 2027:
+
+| Program | Version | `sessionCapabilities` |
+|---|---|---|
+| `agy acp` | 1.6.5 | `resume`, `close`, `load`, `list`, `additionalDirectories`, `fork` |
+| `kiro-cli acp` | 3.14.0 | none (`{}`), and `loadSession: false` |
+| `cursor-agent acp` | 2026.11.22 | `list` |
+| `grok agent stdio` | 2.0.25 | `list`, `resume`, `close` |
+| `copilot --acp` | not installed here | not known |
+
+None names `title` or `delete`, so `session/set_title` and `session/delete` are not sent to any of them. `crates/messaging/src/acp/session.rs` (`forget`) sends `session/delete` without looking; that is for the second half, Delete.
+
 ## Skills
 
 AgentMind finds a folder with a `SKILL.md` itself ([decision 0054](../adr/0054-a-skill-goes-with-a-note.md)): in the folder of the session and each one above it up to the root of the repository, then in the main checkout of a worktree, and in the home folder. The folders of the chosen agent come first, then `.agents/skills`, then those of the others. One that the agent lists itself wins.
