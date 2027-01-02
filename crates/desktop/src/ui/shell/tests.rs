@@ -1235,3 +1235,17 @@ fn a_closed_menu_of_new_task_gives_the_keyboard_to_its_box(cx: &mut TestAppConte
         assert!(on(cx) == its_box, "{menu}");
     }
 }
+
+#[gpui_kit::test]
+fn needs_you_stands_in_the_sidebar_while_a_session_asks_and_while_its_page_is_open(cx: &mut TestAppContext) {
+    let (shell, cx) = window("needs-you", 800., cx);
+    told(&[at("a", 5, State::Ready)], &shell, cx);
+    assert_eq!(label("Needs you", cx), None);
+    told(&[at("a", 5, State::NeedsYou), at("b", 9, State::Ready)], &shell, cx);
+    assert_eq!(label("Needs you", cx).as_deref(), Some("Needs you, 1"), "the number of the board's column");
+    go(Go::NeedsYou, &shell, cx);
+    told(&[at("a", 5, State::Ready), at("b", 9, State::Ready)], &shell, cx);
+    assert_eq!(label("Needs you", cx).as_deref(), Some("Needs you"), "the page stays, with its row");
+    go(Go::Board, &shell, cx);
+    assert_eq!(label("Needs you", cx), None);
+}

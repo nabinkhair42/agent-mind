@@ -29,6 +29,9 @@ pub struct Question {
     pub(super) left_blocked: Option<String>,
     /// Only this card has the blue button. Below the prompt box it is always there.
     pub chosen: bool,
+    /// Every answer that left, with its question.
+    #[cfg(test)]
+    pub sent: Vec<(String, Answer)>,
 }
 
 /// What the card needs of the place where it stands.
@@ -56,6 +59,8 @@ impl Question {
             blocked: None,
             left_blocked: None,
             chosen: true,
+            #[cfg(test)]
+            sent: Vec::new(),
         }
     }
 

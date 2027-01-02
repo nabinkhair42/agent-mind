@@ -253,7 +253,10 @@ impl NeedsYou {
             let button = parts::small(button).on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(OpenSession { id: id.clone(), hit: None });
             }));
-            let why = why.map(|why| div().flex_1().min_w_0().text_color(quiet).child(secret::whole("why", &why, cx)));
+            let why = why.map(|why| {
+                let words = div().id("why").test_support().flex_1().min_w_0().text_color(quiet);
+                words.child(secret::whole("why-words", &why, cx))
+            });
             h_flex()
                 .px(theme::NEAR)
                 .pb(theme::NEAR)
@@ -349,6 +352,7 @@ impl Render for NeedsYou {
         let empty = cards.is_empty().then(|| {
             div()
                 .id("nothing")
+                .test_support()
                 .role(Role::Status)
                 .pt(theme::WIDE)
                 .text_size(theme::BODY)
@@ -384,3 +388,5 @@ impl Render for NeedsYou {
     }
 }
 
+#[cfg(test)]
+mod tests;

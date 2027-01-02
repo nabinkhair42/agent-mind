@@ -46,6 +46,8 @@ impl Question {
         if session.is_empty() {
             return;
         }
+        #[cfg(test)]
+        self.sent.push((asked.clone(), answer.clone()));
         self.answering = Some(asked.clone());
         let shared = self.shared.clone();
         shared.drafts().forgive(&session);
