@@ -6,7 +6,7 @@ mod colors;
 mod sizes;
 mod terminal;
 
-pub use accents::swatch;
+pub use accents::{sample, swatch};
 use agentmind_desktop::layout::{Accent, Look};
 use colors::config;
 pub use colors::*;

@@ -1,19 +1,17 @@
-use super::super::menu::{CheckForUpdates, ShowUpdates, ToggleStatusBar};
+use super::super::menu::{CheckForUpdates, ShowUpdates};
 use super::super::popup::{Item, Opens, Row};
 use super::super::updates::State;
 use super::super::{EnterJoins, Shared, parts, updates};
 use super::{Page, Settings, card, choice, heading, line, row};
 use crate::theme;
-use agentmind_desktop::layout::{Accent, Look, Tell};
+use agentmind_desktop::layout::Tell;
 use agentmind_desktop::settings::closing_quits;
 use gpui_kit::component::button::{Button, Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
-const ACCENT: &str = "Accent color";
-const STATUS_BAR: &str = "Status bar";
 const AWAKE: &str = "Keep this device awake";
 const PUT_AWAY: &str = "Put finished and gone sessions away";
 const AFTER_RESET: &str = "Continue after a limit resets";
@@ -33,67 +31,15 @@ const AT_ONCE: &str = "Sessions that one session starts, working at once";
 pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let cards = v_flex()
         .gap(theme::NEAR)
-        .child(window(shared.clone(), cx))
-        .child(sessions(shared.clone(), page, cx))
+        .child(versions(shared.clone(), cx))
         .child(notifications(shared.clone(), page, cx))
-        .child(versions(shared.clone(), cx));
+        .child(working(shared.clone(), page, cx))
+        .child(by_itself(shared.clone(), cx));
     v_flex().child(heading(Page::General)).child(cards)
 }
 
-fn window(shared: Shared, cx: &App) -> Div {
-    let (now, accent, bar) = (shared.layout.get().look, shared.layout.get().accent, shared.layout.get().status_bar);
-    let kept = shared.clone();
-    let looks = ToggleGroup::new("look")
-        .accessibility_label("Look")
-        .children(Look::ALL.map(|(name, look)| Toggle::new(name).label(name).checked(look == now)))
-        // A click on the present look would leave none chosen.
-        .on_click(move |chosen, window, cx| {
-            if let Some(ix) = chosen.iter().position(|chosen| *chosen) {
-                shared.look(Look::ALL[ix].1, window, cx);
-            }
-        });
-    let look = line("Look", div(), choice(looks, cx));
-    let color = |(name, one)| {
-        let color = theme::swatch(one, cx.theme());
-        Toggle::new(name)
-            .tooltip(name)
-            .checked(one == accent)
-            .child(div().size(theme::SMALL_ICON).rounded_full().bg(color))
-    };
-    let accents = ToggleGroup::new("accent").accessibility_label(ACCENT).children(Accent::ALL.map(color)).on_click(
-        move |chosen, window, cx| {
-            if let Some(ix) = chosen.iter().position(|chosen| *chosen) {
-                kept.accent(Accent::ALL[ix].1, window, cx);
-            }
-        },
-    );
-    let accent = line(ACCENT, div(), choice(accents, cx));
-    // The shell puts what it knows into the bar when it comes.
-    let bar = Switch::new("status-bar")
-        .accessibility_label(STATUS_BAR)
-        .checked(bar)
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleStatusBar), cx));
-    let bar = line(STATUS_BAR, div(), bar);
-    let closing = closing_quits().then(|| {
-        let note = "Quits AgentMind, because this desktop has no tray. Follow-ups wait until you open it again.";
-        row("closing-note", "Closing the window", Ok(note.into()), div(), cx)
-    });
-    card("Window", None, [look, accent, bar].into_iter().chain(closing).map(IntoElement::into_any_element), None, cx)
-}
-
-fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
+fn working(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let now = shared.layout.get();
-    let kept = shared.clone();
-    let switch = Switch::new("after-reset")
-        .accessibility_label(AFTER_RESET)
-        .checked(now.after_reset.is_some())
-        .on_click(move |on, window, cx| {
-            let since = on.then(crate::ui::now);
-            kept.keep_layout(|layout| layout.after_reset = since, cx);
-            kept.backend.go_on_after_reset(since);
-            window.refresh();
-        });
-    let after = row("after-reset-note", AFTER_RESET, Ok("This uses your credit.".into()), switch, cx);
     let kept = shared.clone();
     let ways = [("Queue", false), ("Send now", true)];
     let ways = ToggleGroup::new("enter")
@@ -115,7 +61,23 @@ fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
         },
     );
     let runs = line(TELL_RUNS, div(), switch);
-    let at_once = at_once(shared.clone(), page);
+    let all = [enter, runs, at_once(shared, page)];
+    card("While you work", None, all.map(IntoElement::into_any_element), None, cx)
+}
+
+fn by_itself(shared: Shared, cx: &App) -> Div {
+    let now = shared.layout.get();
+    let kept = shared.clone();
+    let switch = Switch::new("after-reset")
+        .accessibility_label(AFTER_RESET)
+        .checked(now.after_reset.is_some())
+        .on_click(move |on, window, cx| {
+            let since = on.then(crate::ui::now);
+            kept.keep_layout(|layout| layout.after_reset = since, cx);
+            kept.backend.go_on_after_reset(since);
+            window.refresh();
+        });
+    let after = row("after-reset-note", AFTER_RESET, Ok("This uses your credit.".into()), switch, cx);
     let put_away = put_away(shared.clone(), cx);
     let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
@@ -124,8 +86,12 @@ fn sessions(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
     });
     let awake =
         row("awake-note", AWAKE, Ok("Only while an agent works, and not with the lid closed.".into()), switch, cx);
-    let all = [enter, after, runs, at_once, awake, put_away];
-    card("Sessions", None, all.map(IntoElement::into_any_element), None, cx)
+    let closing = closing_quits().then(|| {
+        let note = "Quits AgentMind, because this desktop has no tray. Follow-ups wait until you open it again.";
+        row("closing-note", "Closing the window", Ok(note.into()), div(), cx)
+    });
+    let all = [after, awake, put_away].into_iter().chain(closing);
+    card("By itself", None, all.map(IntoElement::into_any_element), None, cx)
 }
 
 /// It counts in the graph, so also without a window.

@@ -52,14 +52,19 @@ struct Command {
     does: Does,
 }
 
-static COMMANDS: [Command; 14] = [
+static COMMANDS: [Command; 15] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
     Command { name: "Board", also: "kanban cards overview", does: Does::Board },
     Command { name: "Needs you", also: "waiting questions approvals inbox", does: Does::NeedsYou },
     Command {
         name: "Settings: General",
-        also: "preferences version updates awake sleep continue credit limit reset theme",
+        also: "preferences version updates awake sleep continue credit limit reset",
         does: Does::Settings(Page::General),
+    },
+    Command {
+        name: "Settings: Appearance",
+        also: "preferences theme dark light accent color status bar",
+        does: Does::Settings(Page::Appearance),
     },
     Command { name: "Settings: Keyboard shortcuts", also: "preferences keys", does: Does::Settings(Page::Shortcuts) },
     Command { name: "Settings: Usage", also: "preferences tokens limits", does: Does::Settings(Page::Usage) },

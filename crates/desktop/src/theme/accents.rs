@@ -46,3 +46,10 @@ pub fn swatch(accent: Accent, theme: &Theme) -> Hsla {
     let hex = colors(accent, theme.is_dark()).accent();
     gpui_kit::rgb(u32::from_str_radix(&hex[1..], 16).unwrap_or_default()).into()
 }
+
+/// The page, the sidebar, a card, the text and the accent of a look, for a small picture of the window.
+pub fn sample(accent: Accent, dark: bool) -> [Hsla; 5] {
+    colors(accent, dark)
+        .sample()
+        .map(|hex| gpui_kit::rgb(u32::from_str_radix(&hex[1..7], 16).unwrap_or_default()).into())
+}

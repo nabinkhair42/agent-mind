@@ -1,5 +1,6 @@
 mod accounts;
 mod agents;
+mod appearance;
 mod archived;
 mod computers;
 mod diagnostics;
@@ -35,6 +36,7 @@ pub enum Page {
     Computers,
     Agents,
     General,
+    Appearance,
     Shortcuts,
     Usage,
     Import,
@@ -43,8 +45,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
+        Self::Appearance,
         Self::Shortcuts,
         Self::Usage,
         Self::Computers,
@@ -59,6 +62,7 @@ impl Page {
             Self::Computers => "Devices",
             Self::Agents => "Providers",
             Self::General => "General",
+            Self::Appearance => "Appearance",
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Usage => "Usage",
             Self::Import => "Import",
@@ -71,7 +75,7 @@ impl Page {
     pub fn group(self) -> &'static str {
         match self {
             Self::Computers | Self::Agents => "Connections",
-            Self::General | Self::Shortcuts | Self::Usage => "App",
+            Self::General | Self::Appearance | Self::Shortcuts | Self::Usage => "App",
             Self::Import | Self::Archived | Self::Diagnostics => "Data & privacy",
         }
     }
@@ -81,6 +85,7 @@ impl Page {
             Self::Computers => Icon::new(assets::IconName::Laptop),
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::General => Icon::new(IconName::Settings2),
+            Self::Appearance => Icon::new(assets::IconName::Palette),
             Self::Shortcuts => Icon::new(assets::IconName::Keyboard),
             Self::Usage => Icon::new(assets::IconName::ChartColumn),
             Self::Import => Icon::new(assets::IconName::Download),
@@ -94,6 +99,7 @@ enum View {
     Computers(Entity<Computers>),
     Agents(Entity<Agents>),
     General,
+    Appearance,
     Shortcuts(Entity<Shortcuts>),
     Usage(Entity<Usage>),
     Import(Entity<Imports>),
@@ -149,6 +155,7 @@ impl Settings {
                 View::Agents(cx.new(|cx| Agents::new(self.shared.clone(), self.sessions.clone(), window, cx)))
             }
             Page::General => View::General,
+            Page::Appearance => View::Appearance,
             Page::Shortcuts => View::Shortcuts(cx.new(Shortcuts::new)),
             Page::Usage => View::Usage(cx.new(|cx| Usage::new(self.shared.clone(), window, cx))),
             Page::Import => {
@@ -186,7 +193,12 @@ impl Settings {
             View::Agents(agents) => agents.update(cx, |agents, cx| agents.show(sessions.clone(), cx)),
             View::Archived(archived) => archived.update(cx, |archived, cx| archived.show(sessions.clone(), cx)),
             View::Diagnostics(page) => page.update(cx, |page, cx| page.show(sessions.clone(), cx)),
-            View::Computers(_) | View::General | View::Shortcuts(_) | View::Usage(_) | View::Import(_) => {}
+            View::Computers(_)
+            | View::General
+            | View::Appearance
+            | View::Shortcuts(_)
+            | View::Usage(_)
+            | View::Import(_) => {}
         }
         self.sessions = sessions;
     }
@@ -215,6 +227,7 @@ impl Render for Settings {
             View::Computers(view) => scrolling(view.clone().into_any_element()),
             View::Agents(view) => scrolling(view.clone().into_any_element()),
             View::General => scrolling(general::page(&self.shared, &cx.entity(), cx).into_any_element()),
+            View::Appearance => scrolling(appearance::page(&self.shared, cx).into_any_element()),
             View::Shortcuts(view) => scrolling(view.clone().into_any_element()),
             View::Usage(view) => scrolling(view.clone().into_any_element()),
             View::Import(view) => scrolling(view.clone().into_any_element()),
@@ -340,5 +353,30 @@ fn finish<V: 'static>(
     {
         let _ =
             cx.update(|window, cx| Toast::new("settings", Tone::Bad, "That did not work").about(why).show(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Each setting has one control and stands on one page only.
+    #[test]
+    fn a_setting_stands_on_one_page_only() {
+        let (general, appearance) = (include_str!("general.rs"), include_str!("appearance.rs"));
+        for id in ["ToggleGroup::new(\"look\")", "\"accent\"", "\"status-bar\"", "status-part-"] {
+            assert!(appearance.contains(id) && !general.contains(id), "{id}");
+        }
+        for id in [
+            "\"icon-number\"",
+            "\"needs-you\"",
+            "\"enter\"",
+            "\"tell-runs\"",
+            "\"after-reset\"",
+            "\"awake\"",
+            "\"put-away\"",
+            "\"at-once\"",
+            "\"finished-turns\"",
+        ] {
+            assert!(general.contains(id) && !appearance.contains(id), "{id}");
+        }
     }
 }

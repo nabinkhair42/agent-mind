@@ -75,6 +75,11 @@ impl Colors {
         Self { accent, filled, filled_top, filled_hover, filled_hover_top, bubble, ..self }
     }
 
+    /// What a small picture of the window needs: the page, the sidebar, a card, the text and the accent.
+    pub(super) fn sample(&self) -> [&'static str; 5] {
+        [self.canvas, self.side, self.tray, self.quiet, self.accent]
+    }
+
     pub(super) fn accent(&self) -> &'static str {
         self.accent
     }

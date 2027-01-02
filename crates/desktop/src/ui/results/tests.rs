@@ -43,6 +43,7 @@ fn a_session_stands_once_with_what_was_found_below_it() {
         [
             "# Commands",
             "Dark look",
+            "Settings: Appearance",
             "# Sessions",
             "Dark cart",
             "- a in a",
@@ -106,16 +107,26 @@ fn commands_appear_when_their_words_are_typed() {
         ("accounts", "Settings: Providers"),
         ("computers", "Settings: Devices"),
         ("keys", "Settings: Keyboard shortcuts"),
-        ("theme", "Settings: General"),
+        ("theme", "Settings: Appearance"),
+        ("appearance", "Settings: Appearance"),
+        ("accent", "Settings: Appearance"),
+        ("color", "Settings: Appearance"),
+        ("status bar", "Settings: Appearance"),
         ("board", "Board"),
         ("needs", "Needs you"),
     ] {
         assert_eq!(first(query), Some(page), "{query}");
     }
+    // "Dark look" and "Light look" answer their own words first, and the page stands right behind.
+    for word in ["dark", "light", "look"] {
+        assert!(named(word).contains(&"Settings: Appearance") || word == "look", "{word}");
+    }
+    assert_eq!(named("dark")[..2], ["Dark look", "Settings: Appearance"]);
+    assert!(!named("theme").contains(&"Settings: General"));
     for page in Page::ALL {
         assert!(named(page.name()).contains(&format!("Settings: {}", page.name()).as_str()), "{}", page.name());
     }
-    assert_eq!(named("theme d"), ["Dark look"]);
+    assert_eq!(named("theme d"), ["Dark look", "Settings: Appearance"]);
     assert_eq!(named("settings").len(), Page::ALL.len());
     assert_eq!(named("archived"), ["Settings: Archived sessions"]);
     for nothing in ["", "s", "ook", "new cart"] {
