@@ -397,6 +397,10 @@ fn a_refused_text_comes_back_before_what_was_typed_since() {
         ("mine", None),
         "another session has nothing to do with it"
     );
+    drafts.reworded("s", "one\n\ntwo\n\nthree");
+    assert!(drafts.problem("s").is_some(), "the text is the one that was refused");
+    drafts.reworded("s", "one");
+    assert!(drafts.problem("s").is_none(), "it was about the longer text");
 }
 
 #[test]

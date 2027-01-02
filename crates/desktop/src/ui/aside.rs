@@ -419,7 +419,7 @@ impl Aside {
         let thread = self.thread.read(cx);
         let runs = thread.running.is_some();
         let chooser = self.chooser.read(cx);
-        let (ready, note) = (!chooser.whole(cx).trim().is_empty() && !chooser.adding(), chooser.note());
+        let (ready, note) = (!chooser.whole(cx).trim().is_empty() && !chooser.adding(), chooser.note(cx));
         let label = if runs { "Stop the answer" } else { "Ask on the side" };
         let send = send_button(label, runs || ready, cx)
             .when(runs, |b| b.icon(Icon::empty().path("stop.svg")))

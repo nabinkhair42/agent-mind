@@ -100,7 +100,11 @@ impl Origin {
 }
 
 pub fn too_long(task: &str) -> Option<String> {
-    (task.len() > MAX_BYTES).then(|| "This is too long. Keep it under 30,000 characters.".into())
+    // The limit is in bytes, and a letter of many scripts has several: the number is the one for this text.
+    let fits = || task.char_indices().take_while(|(at, c)| at + c.len_utf8() <= MAX_BYTES).count();
+    (task.len() > MAX_BYTES)
+        .then(fits)
+        .map(|most| format!("This is too long. Keep it under {},{:03} characters.", most / 1000, most % 1000))
 }
 
 /// None also for an empty box, which speaks for itself.

@@ -403,6 +403,10 @@ impl Drafts {
         self.back(key, |s| starts.is_none_or(|starts| s.nr < starts));
         self.stays(key);
         self.trouble(key, why);
+        // While a follow-up is changed, the box has the words of that one.
+        if !self.edits.contains_key(key) {
+            self.is_about_box(key);
+        }
     }
 
     fn back(&mut self, key: &str, these: impl Fn(&Sent) -> bool) {

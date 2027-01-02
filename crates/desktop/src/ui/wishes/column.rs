@@ -313,7 +313,7 @@ impl Column {
         let before =
             matches!(self.writes, Some(Writes::New)).then(|| (Before::In(self.session.id.clone()), self.draft()));
         let surface = with_before(&self.chooser, before, surface);
-        let note = self.chooser.read(cx).note().map(|why| problem(why.to_string(), cx));
+        let note = self.chooser.read(cx).note(cx).map(|why| problem(why.to_string(), cx));
         let cancel = parts::small(parts::normal("cancel-wish", "Cancel"))
             .disabled(self.saving)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));

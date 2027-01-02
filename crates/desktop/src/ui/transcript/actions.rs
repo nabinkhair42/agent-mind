@@ -78,6 +78,7 @@ impl EditBox {
             cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let now = this.chooser.read(cx).whole(cx);
+                    this.failed = None;
                     this.keep(if now == this.was { String::new() } else { now }, cx);
                     cx.notify();
                 }
@@ -125,10 +126,10 @@ impl EditBox {
         }
         cx.notify();
         let (text, named) = (self.chooser.read(cx).whole(cx), self.chooser.read(cx).named(cx));
-        self.failed = too_long(&text);
-        if self.failed.is_some() {
+        if too_long(&text).is_some() {
             return;
         }
+        self.failed = None;
         self.busy = true;
         let choice = {
             let drafts = self.shared.drafts();
@@ -209,6 +210,7 @@ impl Render for EditBox {
             .disabled(!ready)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let buttons = h_flex().flex_none().ml_auto().gap(theme::CLOSE).child(cancel).child(send);
+        let why = self.failed.clone().or_else(|| self.chooser.read(cx).note(cx).map(String::from));
         // The wheel over it still moves the conversation.
         let field = field(ringed, cx)
             .block_mouse_except_scroll()
@@ -218,7 +220,7 @@ impl Render for EditBox {
                     .aria_label(format!("Edit your message. {WARNING}"))
                     .disabled(self.busy),
             )
-            .children(self.failed.clone().map(|why| div().ml(-theme::ROW_SIDE).child(problem(why, cx))))
+            .children(why.map(|why| div().ml(-theme::ROW_SIDE).child(problem(why, cx))))
             .child(h_flex().w_full().flex_wrap().pt(theme::ROW_SIDE).gap(theme::CLOSE).child(note).child(buttons));
         div()
             .w_full()

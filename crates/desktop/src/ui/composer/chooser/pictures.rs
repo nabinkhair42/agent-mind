@@ -8,6 +8,7 @@ use agentmind_desktop::app::App as Backend;
 use agentmind_desktop::drafts::Named;
 use agentmind_desktop::mention;
 use agentmind_desktop::pictures::{self, MOST, Sent, taken, with};
+use agentmind_desktop::task::too_long;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputContent, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
@@ -94,8 +95,9 @@ impl Chooser {
         self.pictures.coming.is_some() || self.pictures.adding.contains(&self.session())
     }
 
-    pub fn note(&self) -> Option<SharedString> {
-        self.pictures.note.clone()
+    /// Why something was not added, or that the text is too long to be sent.
+    pub fn note(&self, cx: &App) -> Option<SharedString> {
+        self.pictures.note.clone().or_else(|| too_long(&self.whole(cx)).map(SharedString::from))
     }
 
     fn tell(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {

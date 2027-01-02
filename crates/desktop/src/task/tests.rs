@@ -239,7 +239,9 @@ fn what_is_in_the_way_is_said_and_an_empty_box_is_not() {
     assert_eq!(obstacle(&here, &some, true, "Fix it"), None);
     assert_eq!(obstacle(&here, &some, false, " "), None);
     assert_eq!(obstacle(&here, &some, false, "Fix it").unwrap(), "Choose a project first.");
-    assert!(obstacle(&here, &some, true, &"x".repeat(MAX_BYTES + 1)).unwrap().contains("too long"));
+    assert!(obstacle(&here, &some, true, &"x".repeat(MAX_BYTES + 1)).unwrap().contains("under 30,000 characters"));
+    // Three bytes each.
+    assert!(too_long(&"क".repeat(MAX_BYTES / 3 + 1)).unwrap().contains("under 10,000 characters"));
     assert!(obstacle(&there, &Ok(vec![]), false, "").unwrap().contains("on Studio"));
     assert_eq!(obstacle(&there, &Err("Studio is offline.".into()), false, "").unwrap(), "Studio is offline.");
 }

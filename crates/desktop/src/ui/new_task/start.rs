@@ -178,7 +178,7 @@ impl NewTask {
 
     pub(super) fn known(&self, cx: &App) -> Option<String> {
         match &self.stage {
-            Stage::Writing => self.chooser.read(cx).note().map(String::from).or_else(|| self.obstacle(cx)),
+            Stage::Writing => self.chooser.read(cx).note(cx).map(String::from).or_else(|| self.obstacle(cx)),
             // Its way is no news. What comes after it is.
             Stage::Starting | Stage::Started(_) => self.next().map(|next| next.trim_start().into()),
         }

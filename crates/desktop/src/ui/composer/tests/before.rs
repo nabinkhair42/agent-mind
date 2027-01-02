@@ -200,7 +200,7 @@ fn chips_and_pictures_come_back_where_they_are_still_there(cx: &mut TestAppConte
     };
     assert_eq!(press(&composer, "up", cx), at("Like this"), "its picture is gone");
     composer.read_with(cx, |composer, cx| {
-        assert_eq!(composer.chooser.read(cx).note().unwrap(), "A picture is no longer here");
+        assert_eq!(composer.chooser.read(cx).note(cx).unwrap(), "A picture is no longer here");
         assert!(!composer.chooser.read(cx).adding());
     });
     assert_eq!(press(&composer, "up", cx), at(text));

@@ -161,6 +161,10 @@ impl Composer {
         else {
             return;
         };
+        // The tray says so already.
+        if task::too_long(&text).is_some() {
+            return;
+        }
         self.chooser.update(cx, |chooser, cx| chooser.settle(cx));
         if let Some(words) = wishes::asked(&text).map(String::from) {
             return self.wish(id, text, words, window, cx);
@@ -281,7 +285,8 @@ impl Composer {
             if another {
                 drafts.give_back(&id, &back.now);
             } else {
-                drafts.edits.insert(id, back);
+                drafts.edits.insert(id.clone(), back);
+                drafts.is_about_box(&id);
             }
         };
         self.hand_over("Your change was not saved.", window, cx, ask, |_, _, _| {}, refused);
@@ -439,8 +444,8 @@ impl Composer {
             let answer = cx.background_spawn(async move { ask() }).await;
             let good = answer.is_ok();
             if let Err(why) = answer {
-                refused(&shared);
                 shared.drafts().trouble(&id, format!("{failed} {}", words::plainly(&why)));
+                refused(&shared);
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(ix) = this.busy.iter().position(|busy| *busy == id) {

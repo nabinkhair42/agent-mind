@@ -491,7 +491,7 @@ impl Render for Composer {
             let drafts = self.shared.drafts();
             let of = |kind: Kind| move |why: String| Trouble { why, kind };
             // Why a picture or a file was not added.
-            let note = self.chooser.read(cx).note().map(|note| note.to_string()).map(of(Kind::Goes));
+            let note = self.chooser.read(cx).note(cx).map(|note| note.to_string()).map(of(Kind::Goes));
             note.or_else(|| words::still(&session).filter(|_| !self.is_stopping()).map(of(Kind::Helps)))
                 .or_else(|| drafts.problem(&session.id).cloned().map(of(Kind::Stays)))
                 .or_else(|| drafts.problem(&add_on(&session)).cloned().map(of(Kind::Helps)))

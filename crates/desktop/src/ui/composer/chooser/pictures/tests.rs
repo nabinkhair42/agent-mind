@@ -40,7 +40,7 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let whole = chooser.read_with(cx, |chooser, cx| chooser.whole(cx));
     assert_eq!(noted(&whole), "[Picture]\n@plan.pdf");
-    assert_eq!(chooser.read_with(cx, |chooser, _| chooser.note()).unwrap(), "Only PNG, JPEG, GIF and WebP pictures");
+    assert_eq!(chooser.read_with(cx, |chooser, cx| chooser.note(cx)).unwrap(), "Only PNG, JPEG, GIF and WebP pictures");
     let copy = &taken(&whole).1[0];
     assert!(std::fs::read(copy).unwrap() == png && Path::new(copy).starts_with(root.join("data")));
 
@@ -51,7 +51,7 @@ fn pictures_stand_above_the_text_and_other_files_in_it(cx: &mut TestAppContext) 
         sent.contains("data") && noted(&sent).contains("@plan.pdf") && !noted(&sent).contains("agentmind-"),
         "{sent}"
     );
-    assert_eq!(chooser.read_with(cx, |chooser, _| chooser.note()).unwrap(), "Only files, not folders");
+    assert_eq!(chooser.read_with(cx, |chooser, cx| chooser.note(cx)).unwrap(), "Only files, not folders");
     add(of("a", None), (0..=MOST).map(|_| picture()).collect(), cx);
     assert!(!chooser.read_with(cx, |chooser, _| chooser.adding()));
 

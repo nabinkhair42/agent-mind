@@ -6,7 +6,7 @@ The box in which a person writes a follow-up or a task. [The rules](../design.md
 
 - It floats over the end of the conversation. **Nothing stands in it but the text, the placeholder and what can be chosen now.** A box that takes nothing has no placeholder, `+`, mode or send button.
 - **One line at a time stands on the tray above it**, a few words with the rest on hover and one button: "Needs the add-on" with "Add it", "Out of credit until 14:05" with another account. It is there only for what the person can do something about. The rest is on hover on the send button.
-- Why something was not sent is red and takes the place of that line. One about the text in the box goes away when that changes. One about something that failed stays, and can be closed when it hides another line.
+- Why something was not sent is red and takes the place of that line. One about the text in the box goes away when that changes, also when the message was refused and came back. That a text is too long is said while it is written, with the number of characters that fit. One about something else that failed stays, and can be closed when it hides another line.
 - **Enter always works and empties the box at once.** When the message could not be handed over, the text comes back.
 - Drafts are kept for each session, also after a restart, with secrets removed. So are those of the Side chat and of a new wish.
 - **The [Side chat](right-panel.md#side-chat) has this box** with the same look, size, growing, lists, chips, pictures, keys and drafts, and only two buttons: the `+` and send, which is Stop while an answer comes (issue 129). The field of a wish keeps its own look and shares the rest.

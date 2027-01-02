@@ -9,7 +9,7 @@ use crate::app::{Followup, Pick, Reply, hide, sent_by};
 use crate::graph::Agent;
 use crate::kept;
 use crate::mention;
-use crate::pictures::{cleaned, noted, split};
+use crate::pictures::{cleaned, noted, split, taken};
 use agentmind_engine::{Folders, attached};
 pub use before::before;
 use choices::{Chosen, ChosenMode};
@@ -304,8 +304,15 @@ impl Drafts {
         self.about.insert(key.into(), text);
     }
 
+    /// What `trouble` said is about the text that stands in the box again.
+    pub fn is_about_box(&mut self, key: &str) {
+        let text = self.edits.get(key).map_or_else(|| self.text(key), |edit| &edit.now).to_string();
+        self.about.insert(key.into(), text);
+    }
+
     pub fn reworded(&mut self, key: &str, now: &str) {
-        if self.about.get(key).is_some_and(|text| text != now) {
+        // The box puts the lines of the pictures to the end.
+        if self.about.get(key).is_some_and(|text| taken(text) != taken(now)) {
             self.forgive(key);
         }
     }
