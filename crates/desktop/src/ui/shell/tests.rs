@@ -1298,6 +1298,12 @@ fn a_new_device_is_asked_once_and_nothing_is_shared_before_the_click(cx: &mut Te
     open(true, cx);
     assert!(asked(cx));
     assert_eq!(label("yes", cx).as_deref(), Some("Share"), "dimmed while nothing is chosen");
+    assert_eq!(label("share-only", cx).as_deref(), Some("Only these projects"), "for a screen reader");
+    assert!(
+        label("share-all", cx).is_some_and(|all| all.starts_with("Everything on this ")),
+        "{:?}",
+        label("share-all", cx)
+    );
     tab_to("share-project:host/shop", cx);
     press("space", cx);
     assert_eq!(label("yes", cx).as_deref(), Some("Share 1 project"), "space checks it");

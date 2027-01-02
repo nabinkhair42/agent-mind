@@ -77,10 +77,7 @@ fn ask(
     if let Some(search) = &search {
         window.observe(search, cx, |_, window, _| window.refresh()).detach();
     }
-    let about = match &before {
-        _ if first => "It is connected. It sees nothing until you choose.".to_string(),
-        now => format!("It {} now.", share::gets(now.as_ref()).replacen("Gets", "gets", 1)),
-    };
+    let about = share::about(first, before.as_ref());
     let shares_some = before.as_ref().is_some_and(|now| now.projects().is_none_or(|ids| !ids.is_empty()));
     let (shown, device) = (choice.clone(), name.clone());
     let body = move |cx: &App| body(&shown, &projects, search.as_ref(), before.as_ref(), &device, cx);
@@ -141,11 +138,16 @@ fn body(
     let now = choice.read(cx);
     let option = |id: &'static str, on: bool, title: String, note: &'static str, everything: bool| {
         let choice = choice.clone();
-        let words = v_flex().child(title).child(div().text_color(quiet).child(note));
-        let radio = Radio::new(id).checked(on).child(words).on_click(move |_, window, cx| {
-            choice.update(cx, |choice, _| choice.everything = everything);
-            window.refresh();
-        });
+        // The kit's radio has its own size of text.
+        let words = v_flex()
+            .text_size(theme::BODY)
+            .child(title.clone())
+            .child(div().text_size(theme::SMALL).text_color(quiet).child(note));
+        let radio =
+            Radio::new(id).accessibility_label(title).checked(on).child(words).on_click(move |_, window, cx| {
+                choice.update(cx, |choice, _| choice.everything = everything);
+                window.refresh();
+            });
         div()
             .p(theme::NEAR)
             .rounded(theme::RADIUS)
@@ -159,7 +161,7 @@ fn body(
         let checked = !now.everything && now.chosen.contains(&project.id);
         let check = Checkbox::new(ElementId::Name(format!("share-{}", project.id).into()))
             .checked(checked)
-            .accessibility_label(project.name.clone())
+            .accessibility_label(project.shown.clone())
             .on_click(move |on, window, cx| {
                 choice.update(cx, |choice, _| {
                     choice.everything = false;
@@ -172,9 +174,10 @@ fn body(
                 window.refresh();
             });
         // A long name gives way, the count never.
-        let name = div().flex_1().min_w_0().truncate().child(project.name.clone());
-        let count = share::sessions(project)
-            .map(|count| div().flex_none().text_color(quiet).font_features(theme::numbers()).child(count));
+        let name = div().flex_1().min_w_0().truncate().child(project.shown.clone());
+        let count = share::sessions(project).map(|count| {
+            div().flex_none().text_size(theme::SMALL).text_color(quiet).font_features(theme::numbers()).child(count)
+        });
         h_flex().min_h(theme::NAV_ROW).gap(theme::NEAR).child(check).child(name).children(count).into_any_element()
     });
     let mut rows: Vec<AnyElement> = rows.collect();
@@ -194,10 +197,12 @@ fn body(
         .bg(theme.muted)
         .children(field)
         .children(rows);
-    let kept = kept_there(before, &now.shared(), projects, device).map(|kept| div().text_color(quiet).child(kept));
+    let kept = kept_there(before, &now.shared(), projects, device)
+        .map(|kept| div().text_size(theme::SMALL).text_color(quiet).child(kept));
     let everything = format!("Everything on {}", share::this_computer());
     v_flex()
         .gap(theme::CLOSE)
+        .text_size(theme::BODY)
         .child(option(
             "share-only",
             !now.everything,
@@ -207,7 +212,7 @@ fn body(
         ))
         .child(list)
         .child(option("share-all", now.everything, everything, "For your own second computer", true))
-        .child(div().pt(theme::CLOSE).text_color(quiet).child(share::trust()))
+        .child(div().pt(theme::CLOSE).text_size(theme::SMALL).text_color(quiet).child(share::trust()))
         .children(kept)
         .into_any_element()
 }

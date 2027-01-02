@@ -5,22 +5,24 @@ fn session(project: &str, at: i64, computer: Option<&str>) -> Arc<Session> {
 }
 
 fn listed() -> Vec<(String, String)> {
-    ["acme/api", "acme/shop", "tax-2026"].map(|name| (format!("project:{name}"), name.to_string())).to_vec()
+    ["github.com/acme/api", "github.com/acme/shop", "tax-2026"]
+        .map(|name| (format!("project:{name}"), name.to_string()))
+        .to_vec()
 }
 
 fn only(ids: &[&str]) -> Shared {
-    Shared::Projects(ids.iter().map(|id| format!("project:{id}")).collect())
+    Shared::Projects(ids.iter().map(|id| format!("project:github.com/{id}")).collect())
 }
 
 #[test]
 fn the_newest_used_comes_first_with_its_sessions_and_those_of_other_devices_count_not() {
     let all = [
-        session("acme/shop", 10, None),
+        session("github.com/acme/shop", 10, None),
         session("tax-2026", 30, None),
-        session("acme/shop", 20, None),
-        session("acme/api", 99, Some("2")),
+        session("github.com/acme/shop", 20, None),
+        session("github.com/acme/api", 99, Some("2")),
     ];
-    let shown: Vec<_> = ordered(listed(), &all).into_iter().map(|p| (p.name.clone(), sessions(&p))).collect();
+    let shown: Vec<_> = ordered(listed(), &all).into_iter().map(|p| (p.shown.clone(), sessions(&p))).collect();
     assert_eq!(
         shown,
         [
@@ -66,9 +68,28 @@ fn taking_a_project_away_says_that_what_was_sent_stays() {
 #[test]
 fn the_search_keeps_the_names_with_every_word() {
     let projects = ordered(listed(), &[]);
-    let names = |typed| matching(&projects, typed).into_iter().map(|p| p.name.as_str()).collect::<Vec<_>>();
+    let names = |typed| matching(&projects, typed).into_iter().map(|p| p.shown.as_str()).collect::<Vec<_>>();
     assert_eq!(names("ACME shop"), ["acme/shop"]);
+    assert_eq!(names("github.com/acme/shop"), ["acme/shop"], "the whole name too");
     assert_eq!(names(""), ["acme/api", "acme/shop", "tax-2026"]);
+}
+
+#[test]
+fn a_project_has_its_short_name_unless_another_one_looks_the_same() {
+    let listed = ["github.com/acme/shop", "gitlab.com/acme/shop", "github.com/acme/api"]
+        .map(|name| (format!("project:{name}"), name.to_string()))
+        .to_vec();
+    let shown: Vec<_> = ordered(listed, &[]).into_iter().map(|p| p.shown).collect();
+    assert_eq!(shown, ["github.com/acme/shop", "gitlab.com/acme/shop", "acme/api"]);
+}
+
+#[test]
+fn the_question_says_what_it_gets_now() {
+    assert_eq!(about(true, None), "It is connected. It sees nothing until you choose.");
+    assert_eq!(about(false, None), "It gets nothing yet.");
+    assert_eq!(about(false, Some(&only(&[]))), "It gets nothing yet.");
+    assert_eq!(about(false, Some(&only(&["acme/shop", "acme/api"]))), "It gets 2 projects now.");
+    assert_eq!(about(false, Some(&Shared::Everything)), "It gets everything now.");
 }
 
 #[test]

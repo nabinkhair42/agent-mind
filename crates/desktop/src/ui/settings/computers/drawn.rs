@@ -4,9 +4,9 @@ use crate::ui::parts::{self, Tone};
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::settings::{Page, card, heading, row};
 use crate::ui::{Back, now};
-use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, only_nearby};
+use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, WHOLE, only_nearby};
 use agentmind_desktop::settings::{beginning, status, time_left};
-use agentmind_desktop::share::{CONNECTING, gets};
+use agentmind_desktop::share::gets;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -221,9 +221,9 @@ impl Computers {
                     (None, Reach::Nearby) if age > CONNECTED => "Without internet, it only works on this network.",
                     _ => "Paste it on the other device.",
                 };
-                (self.invite_note.clone().unwrap_or(Ok(format!("{how} {CONNECTING}").into())), Some(shown))
+                (self.invite_note.clone().unwrap_or(Ok(format!("{how} {WHOLE}").into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok(CONNECTING.into())), None),
+            _ => (self.invite_note.clone().unwrap_or(Ok(WHOLE.into())), None),
         };
         let invite = v_flex()
             .child(row("invite-note", "Invite a device on another network", note, button, cx))
@@ -250,7 +250,7 @@ impl Computers {
             );
         let note = match self.joining {
             true => Ok("Connecting to the other device.".into()),
-            false => self.join_note.clone().unwrap_or(Ok(CONNECTING.into())),
+            false => self.join_note.clone().unwrap_or(Ok(WHOLE.into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
         card(

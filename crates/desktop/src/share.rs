@@ -2,7 +2,7 @@
 
 use crate::app::{Computer, HERE, Reply, THIS_COMPUTER};
 use crate::graph::Session;
-use crate::words::count;
+use crate::words::{self, count};
 use agentmind_engine::Shared;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -12,9 +12,6 @@ mod tests;
 
 /// From this many projects on the list has a field to search it.
 pub const SEARCH_FROM: usize = 10;
-
-/// Beside the code and the invite, where the person connects.
-pub const CONNECTING: &str = "You choose what it gets once it is connected. In that it can do everything: open a terminal, run agents, delete sessions.";
 
 /// "this Mac".
 pub fn this_computer() -> String {
@@ -34,7 +31,10 @@ pub fn trust() -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     pub id: String,
+    /// As the graph has it, with the host: "github.com/acme/shop". The search looks in it.
     pub name: String,
+    /// As the rest of the window shows it, "acme/shop", and the whole name where two would look the same.
+    pub shown: String,
     pub sessions: usize,
 }
 
@@ -49,11 +49,18 @@ pub fn ordered(projects: Vec<(String, String)>, sessions: &[Arc<Session>]) -> Ve
         .into_iter()
         .map(|(id, name)| {
             let (at, sessions) = seen.get(name.as_str()).copied().unwrap_or((i64::MIN, 0));
-            (at, Project { id, name, sessions })
+            (at, Project { id, shown: words::project(&name).to_string(), name, sessions })
         })
         .collect();
     projects.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    projects.into_iter().map(|(_, project)| project).collect()
+    let mut projects: Vec<Project> = projects.into_iter().map(|(_, project)| project).collect();
+    let short: Vec<String> = projects.iter().map(|project| project.shown.clone()).collect();
+    for project in &mut projects {
+        if short.iter().filter(|shown| **shown == project.shown).count() > 1 {
+            project.shown = project.name.clone();
+        }
+    }
+    projects
 }
 
 /// "5 sessions", and nothing where the window knows none.
@@ -67,6 +74,17 @@ pub fn verb(shared: &Shared) -> (String, bool) {
         Shared::Everything => ("Share everything".into(), true),
         Shared::Projects(ids) if ids.is_empty() => ("Share".into(), false),
         Shared::Projects(ids) => (format!("Share {}", count(ids.len(), "project")), true),
+    }
+}
+
+/// Below the title of the question. `first` is the one that comes by itself for a new device.
+pub fn about(first: bool, now: Option<&Shared>) -> String {
+    let gets = gets(now).replacen("Gets", "It gets", 1);
+    let something = now.is_some_and(|now| now.projects().is_none_or(|ids| !ids.is_empty()));
+    match (first, something) {
+        (true, _) => "It is connected. It sees nothing until you choose.".into(),
+        (false, true) => format!("{gets} now."),
+        (false, false) => format!("{gets}."),
     }
 }
 
@@ -87,7 +105,7 @@ pub fn kept_there(before: Option<&Shared>, now: &Shared, projects: &[Project], d
         (Shared::Projects(old), Shared::Projects(new)) => old.difference(new).collect::<Vec<_>>(),
     };
     let names: Vec<&str> =
-        projects.iter().filter(|project| taken.contains(&&project.id)).map(|project| project.name.as_str()).collect();
+        projects.iter().filter(|project| taken.contains(&&project.id)).map(|project| project.shown.as_str()).collect();
     match names.as_slice() {
         [] if taken.is_empty() => None,
         [] => Some(format!("What {device} got of the projects that you take away stays there.")),

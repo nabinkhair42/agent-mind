@@ -1,6 +1,6 @@
 use crate::app::{
     AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Removal,
-    Reply, Step, Why, loads_alone, program,
+    Reply, Step, WHOLE, Why, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
 use crate::import::{Found, Import, Imported, Unread};
@@ -224,7 +224,7 @@ pub fn sharing(here: usize, there: usize, removed: usize) -> String {
         ),
         (true, true) => "Both devices already have a team. Two different teams cannot be connected.".into(),
     };
-    let whole = if here > 1 && there > 1 { joins } else { format!("{joins} {}", crate::share::CONNECTING) };
+    let whole = if here > 1 && there > 1 { joins } else { format!("{joins} {WHOLE}") };
     if removed > 0 && there > 1 {
         format!("{whole} Devices that you removed before will be out of that team.")
     } else {

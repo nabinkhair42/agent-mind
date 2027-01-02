@@ -252,8 +252,8 @@ fn lock_file(folders: &Folders) -> Reply<File> {
 pub const HERE: &str = "here";
 
 /// It stands beside every way to connect, because nothing asks again later (ADR 0045).
-pub const WHOLE: &str =
-    "Whoever you connect can do everything on this computer: open a terminal, run agents, delete sessions.";
+/// Where a person connects a device. What it gets is chosen once it is connected (ADR 0055).
+pub const WHOLE: &str = "You choose what it gets once it is connected. In that it can do everything: open a terminal, run agents, delete sessions.";
 
 pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
     "This Mac"
