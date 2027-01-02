@@ -243,8 +243,8 @@ fn gave_work() -> (Store, i64) {
         let sql = "INSERT INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Work', '', '2026-01-01T00:00:00Z')";
         store.conn.execute(sql, [id]).unwrap();
     }
-    let (number, _) = messaging::tell(&store, &Default::default(), Some("a"), "/work", "session:@1/b", "Fix it", true)
-        .unwrap();
+    let (number, _) =
+        messaging::tell(&store, &Default::default(), Some("a"), "/work", "session:@1/b", "Fix it", true).unwrap();
     let text = messaging::queued(&store, "@1/b").unwrap().remove(0).text;
     store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
     says(&store, "@1/b", "user", &text, 60);

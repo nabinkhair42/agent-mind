@@ -323,7 +323,10 @@ impl Store {
             return ended("Answered", "", end);
         }
         let exact = there.is_some()
-            || self.conn.prepare_cached("SELECT 1 FROM turn_time WHERE owner = ?1 AND exact LIMIT 1")?.exists([node])?;
+            || self
+                .conn
+                .prepare_cached("SELECT 1 FROM turn_time WHERE owner = ?1 AND exact LIMIT 1")?
+                .exists([node])?;
         if next.is_some() && !exact {
             return match said {
                 Some(_) => ended("Answered", "", said),
