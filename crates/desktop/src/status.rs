@@ -30,6 +30,8 @@ pub struct Facts {
     pub awake: bool,
     /// The version that is ready.
     pub update: Option<String>,
+    /// AgentMind lists at least one session.
+    pub sessions: bool,
 }
 
 /// The place of the limit of an agent in `Facts::left`.
@@ -53,9 +55,10 @@ impl Facts {
         first.into_iter().chain(left).chain(last).filter_map(|(part, says)| says.then_some(part)).collect()
     }
 
-    /// Without anything to say there is no row at all, not an empty strip.
+    /// The row is there from the first session on, also when nothing has something to say now: if it came and went
+    /// with what is said, the page would jump by its height with each turn.
     pub fn says(&self) -> bool {
-        !self.parts().is_empty()
+        self.sessions
     }
 
     /// Beside its sign.
@@ -212,9 +215,9 @@ mod tests {
     }
 
     #[test]
-    fn a_first_start_without_anything_to_say_has_no_row() {
+    fn the_row_is_there_from_the_first_session_on_and_not_from_what_is_said() {
         assert!(!Facts::default().says());
-        assert!(Facts { working: 1, ..Facts::default() }.says());
+        assert!(Facts { sessions: true, ..Facts::default() }.says());
     }
 
     #[test]
@@ -226,6 +229,7 @@ mod tests {
             devices: vec![("PC".into(), true)],
             awake: true,
             update: Some("0.9.3".into()),
+            sessions: true,
         };
         let parts = facts.parts();
         assert_eq!(parts, [Part::Update, Part::Need, Part::Left(0), Part::Working, Part::Devices, Part::Awake]);

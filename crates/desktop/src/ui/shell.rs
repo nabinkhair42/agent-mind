@@ -508,6 +508,7 @@ impl Shell {
             devices: backend.computers().into_iter().skip(1).map(|device| (device.name, device.online)).collect(),
             awake: backend.holds_awake(),
             update: self.shared.updates.read(cx).waiting().map(Into::into),
+            sessions: !self.listed.is_empty(),
         };
         self.status.update(cx, |bar, cx| bar.take(facts, cx));
     }

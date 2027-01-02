@@ -1142,8 +1142,8 @@ fn programs_wait_for_the_question_unless_the_person_opens_new_task_or_no_agent_i
 #[gpui_kit::test]
 fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &mut TestAppContext) {
     let (shell, cx) = window("starts", 800., cx);
-    // The status bar comes with the first session that works, and lifts the page by its height.
-    shell.update(cx, |shell, _| shell.shared.layout.set(Layout { status_bar: false, ..Layout::default() }));
+    let before = Overview { sessions: vec![in_shop("session:c")], today: "2026-01-31".into(), ..Overview::default() };
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(Ok(before), window, cx)));
     let (text, at) = ("Fix the cart", now());
     let seen = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
@@ -1166,7 +1166,8 @@ fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &
 
     let started = Arc::new(Session { state: State::Working, ..(*in_shop("session:e")).clone() });
     shell.update(cx, |shell, _| shell.shared.drafts().began("session:e", text.into(), Vec::new(), at));
-    let overview = Overview { sessions: vec![started], today: "2026-01-31".into(), ..Overview::default() };
+    let sessions = vec![in_shop("session:c"), started];
+    let overview = Overview { sessions, today: "2026-01-31".into(), ..Overview::default() };
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.task.update(cx, |task, cx| task.finish(None, window, cx));
@@ -1175,6 +1176,25 @@ fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &
     });
     go(Go::Session("session:e".into()), &shell, cx);
     assert_eq!(seen(cx), starting, "the message, Working and the box stand still");
+}
+
+#[gpui_kit::test]
+fn the_page_keeps_its_height_before_during_and_after_a_turn(cx: &mut TestAppContext) {
+    let (shell, cx) = window("steady", 800., cx);
+    let box_at = |state, cx: &mut VisualTestContext| {
+        let sessions = vec![Arc::new(Session { state, ..(*in_shop("session:c")).clone() })];
+        let overview = Overview { sessions, today: "2026-01-31".into(), ..Overview::default() };
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(Ok(overview), window, cx)));
+        go(Go::Session("session:c".into()), &shell, cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_all("prompt").iter().map(|found| found.bounds()).collect::<Vec<_>>()
+        })
+    };
+    let before = box_at(State::Ready, cx);
+    assert_eq!(before.len(), 1);
+    assert_eq!(box_at(State::Working, cx), before, "the status bar neither comes nor goes with a turn");
+    assert_eq!(box_at(State::Ready, cx), before);
 }
 
 #[gpui_kit::test]
