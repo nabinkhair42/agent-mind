@@ -23,6 +23,8 @@ Why it works this way: [a copy answers](adr/0012-ask-a-session.md), [two session
 
 **`tell` sends nothing to an account at its limit**, and says at once until when. It never chooses another account. Claude Code and Codex tell the limits of the whole account. With every other provider only the session that was refused is known, and mostly without a time. Neither is known of a session on another device, so there the words go. While there is money left beside the subscription, a full window refuses nothing.
 
+**Words for another device that begin with a skill**, as `/tidy` or `$tidy`, go only when the session there lists it (`skill_there` in `crates/engine/src/team.rs`). This device asks for the list only then, for five seconds, and else says "The skill tidy is not on <device>." on the failed message, which its giver hears. Without an answer in that time, and from an older AgentMind, which lists nothing, the words go as they are. A skill named later in the words is not looked for.
+
 ## A session named with `#`
 
 - Nothing tells AgentMind whether a session has its MCP server. So the text is useful without it: a short quote of what `agentmind read` knows, with the time and how to ask.

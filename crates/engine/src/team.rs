@@ -557,6 +557,32 @@ async fn say_now(team: &Team, store: &Mutex<Store>, computer: &str) -> Reply<boo
     Ok(!requests.is_empty())
 }
 
+/// Why the words cannot go: they begin with a skill that the session there does not list. The list is asked for only then,
+/// and for a short time, because it can take ten seconds. Without it, and from an older AgentMind, they go as they are.
+async fn skill_there(team: &Team, store: &Mutex<Store>, computer: &str, session: &str, text: &str) -> Option<String> {
+    let name = named_skill(text)?;
+    let listed = timeout(SKILLS, team.commands(computer, None, session)).await.ok()?.ok()?;
+    let device = || block_in_place(|| held(store).computers().ok()?.into_values().find(|(id, _)| id == computer));
+    missing(name, &listed, &device()?.1)
+}
+
+const SKILLS: Duration = Duration::from_secs(5);
+
+/// The skill with which the words begin, as `/tidy` or `$tidy`, also below the name of the session that wrote them.
+fn named_skill(text: &str) -> Option<&str> {
+    let words = text.split_once(agentmind::team::BELOW).map_or(text, |(_, words)| words);
+    let name = words.trim_start().strip_prefix(['/', '$'])?;
+    let name = &name[..name.find(char::is_whitespace).unwrap_or(name.len())];
+    let fits = |c: char| c.is_alphanumeric() || "-_:.".contains(c);
+    (!name.is_empty() && name.chars().all(fits)).then_some(name)
+}
+
+/// An empty list says nothing: an older AgentMind sends none.
+fn missing(name: &str, listed: &[(String, String)], device: &str) -> Option<String> {
+    let known = listed.is_empty() || listed.iter().any(|(one, _)| one == name);
+    (!known).then(|| format!("The skill {name} is not on {device}."))
+}
+
 /// Until all are handed over, or one is not taken now. That one goes first the next time.
 // shortcut: a large file holds up the later messages for the same computer, send short ones past it when that is felt.
 async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, computer: String, changed: impl Fn()) {
@@ -574,9 +600,12 @@ async fn send_to(team: Arc<Team>, store: Arc<Mutex<Store>>, data: PathBuf, compu
             Err(e) => return eprintln!("agentmind: a follow-up for another computer cannot be read: {e}"),
         };
         changed();
-        let delivery = match give(&team, &data, &computer, &sent.text).await {
-            Ok(text) => team.follow_up(&computer, &sent.request, &sent.session, &text, &sent.choice).await,
-            Err(not_given) => not_given,
+        let delivery = match skill_there(&team, &store, &computer, &sent.session, &sent.text).await {
+            Some(why) => Delivery::Refused(why),
+            None => match give(&team, &data, &computer, &sent.text).await {
+                Ok(text) => team.follow_up(&computer, &sent.request, &sent.session, &text, &sent.choice).await,
+                Err(not_given) => not_given,
+            },
         };
         let outcome = outcome(delivery, sent.again);
         if let Err(e) = block_in_place(|| messaging::tried(&held(&store), &sent, &outcome).map_err(text)) {

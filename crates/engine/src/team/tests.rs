@@ -343,3 +343,15 @@ fn finished_work_from_another_device_is_known_there_as_handed() {
     let given = store.work_given("b").unwrap();
     assert!(given.len() == 1 && given[0].state == "Answered" && given[0].handed.is_some(), "{given:?}");
 }
+
+/// Issue 132: the words went as they were, and nobody said that the skill was missing there.
+#[test]
+fn a_task_with_a_skill_that_another_device_lacks_says_so() {
+    let theirs = agentmind::team::signed("Follow-up", "Work (session:a), tell:1", "$tidy the cart").unwrap();
+    let named = [theirs.as_str(), "/tidy", "  $tidy now", "/tidy:all x", "$HOME/x is full", "Use /tidy", "/"];
+    assert_eq!(named.map(named_skill), [Some("tidy"), Some("tidy"), Some("tidy"), Some("tidy:all"), None, None, None]);
+    let listed = |names: &[&str]| names.iter().map(|name| (name.to_string(), String::new())).collect::<Vec<_>>();
+    assert_eq!(missing("tidy", &listed(&["compact"]), "Ben").unwrap(), "The skill tidy is not on Ben.");
+    assert_eq!(missing("tidy", &listed(&["tidy"]), "Ben"), None);
+    assert_eq!(missing("tidy", &[], "Ben"), None, "an older AgentMind lists nothing");
+}
