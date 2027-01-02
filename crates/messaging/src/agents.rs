@@ -20,7 +20,7 @@ use run::SHELL_PATH;
 #[cfg(unix)]
 pub use run::shell_path;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
-pub use run::{Program, Programs, Setup, launch, programs, read, without_agents};
+pub use run::{Program, Programs, Setup, forget_versions, launch, programs, read, without_agents};
 use serde_json::{Value, json};
 pub use start::{RUNNING, start_opencode};
 pub(crate) use start::{SIGNED_OUT, claude, claude_choice, signed_in};
@@ -160,6 +160,7 @@ pub fn agent(agent: Agent, restart: bool) -> AgentState {
             SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(at, _)| at.elapsed() > KEPT);
         }
         *last = None;
+        forget_versions(agent);
         let state = ask_agent(agent).unwrap_or_else(|e| {
             if matches!(e, Error::NoCommand(_)) { AgentState::NotFound } else { AgentState::Failed(e.to_string()) }
         });
@@ -419,6 +420,74 @@ mod tests {
             std::process::Command::new(&old).args(["queue", "--thread", "a"]).env("OLD", OLD_CODEX_SAYS).output();
         assert_eq!(asked.unwrap().status.code(), Some(2));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Stand-ins for the version and the login shell: the one answers, the other sleeps longer than the limit.
+    #[cfg(unix)]
+    fn stand_in(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agentmind-slow-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(dir.with_extension("asked"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\necho x >> '{}'\n{body}\n", dir.with_extension("asked").display()))
+            .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, file)
+    }
+
+    #[cfg(unix)]
+    static SLOW: Mutex<()> = Mutex::new(());
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_is_remembered_and_a_missing_answer_only_for_a_while() {
+        let _one = SLOW.lock().unwrap_or_else(|e| e.into_inner());
+        // `start` asks the login shell for its PATH: a made-up answer stands in.
+        *SHELL_PATH.lock().unwrap() = Some((Instant::now(), String::new()));
+        let (dir, quick) = stand_in("quick", "echo 'tool 1.2.3'");
+        let asked =
+            |dir: &Path| std::fs::read_to_string(dir.with_extension("asked")).unwrap_or_default().lines().count();
+        let long = Duration::from_secs(60);
+        // Long for one that answers, short for one that hangs.
+        let (limit, short) = (Duration::from_secs(10), Duration::from_millis(400));
+        assert_eq!(run::version_within(&quick, limit, long).as_deref(), Some("1.2.3"));
+        assert_eq!(run::version_within(&quick, limit, Duration::ZERO).as_deref(), Some("1.2.3"));
+        assert_eq!(asked(&dir), 1, "an answer is asked once");
+
+        let (slow, hangs) = stand_in("hangs", "sleep 5");
+        assert_eq!(run::version_within(&hangs, short, long), None);
+        let again = Instant::now();
+        assert_eq!(run::version_within(&hangs, short, long), None);
+        assert!(
+            again.elapsed() < Duration::from_millis(200) && asked(&slow) == 1,
+            "no answer is not asked again at once"
+        );
+        assert_eq!(run::version_within(&hangs, short, Duration::ZERO), None);
+        assert_eq!(asked(&slow), 2, "and is asked again after a while");
+        *SHELL_PATH.lock().unwrap() = None;
+        for dir in [dir, slow] {
+            let _ = std::fs::remove_file(dir.with_extension("asked"));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_login_shell_is_waited_for_once() {
+        let _one = SLOW.lock().unwrap_or_else(|e| e.into_inner());
+        *SHELL_PATH.lock().unwrap() = None;
+        let (dir, shell) = stand_in("shell", "sleep 5");
+        let shell = shell.to_string_lossy().to_string();
+        let limit = Duration::from_millis(300);
+        let first = run::shell_path_of(&shell, limit);
+        assert_eq!(first.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        let again = Instant::now();
+        assert_eq!(run::shell_path_of(&shell, limit).unwrap(), "");
+        assert!(again.elapsed() < limit);
+        *SHELL_PATH.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

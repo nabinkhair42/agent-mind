@@ -418,7 +418,7 @@ fn the_command_to_copy_stands_only_where_the_button_cannot_update() {
     assert_eq!(standing().command.as_deref(), Some("claude update"));
     for offer in [Offer::Update("claude update".into()), Offer::Check("claude update".into()), Offer::Waits(1)] {
         let said = standing().by_button(&offer);
-        assert_eq!((said.command, said.step.as_deref()), (None, Some("Then restart its open sessions.")));
+        assert_eq!((said.command, said.step.as_deref()), (None, Some("Update it, then restart its open sessions.")));
         assert!(said.line.starts_with("Follow-ups need version"));
     }
     let by_hand = Offer::Command("winget upgrade Anthropic.ClaudeCode".into());

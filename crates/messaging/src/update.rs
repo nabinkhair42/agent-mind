@@ -260,6 +260,7 @@ pub fn update(agent: Agent) -> Result<Ran, Failed> {
         How::Unknown(why) => return Err(failed(why)),
     };
     let said = run(step)?;
+    crate::agents::forget_versions(agent);
     let version =
         version(agent).ok_or_else(|| failed("It ran, but the program does not start now. Install it again."))?;
     Ok(Ran { version, said })

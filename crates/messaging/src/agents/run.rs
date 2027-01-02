@@ -201,17 +201,27 @@ fn start(program: &Path, setup: Setup) -> std::io::Result<Child> {
 /// The PATH of the person's login shell, remembered for a while. Empty when the shell did not say.
 #[cfg(unix)]
 pub fn shell_path() -> std::io::Result<String> {
-    let known = || SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, path)| path.clone());
-    if let Some(path) = known() {
+    shell_path_of(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()), QUICK)
+}
+
+/// A shell that is too slow is remembered as an empty PATH, like an answer, so that each start of an agent does not
+/// wait for it again. The one that waited still gets the error.
+#[cfg(unix)]
+pub(super) fn shell_path_of(shell: &str, limit: Duration) -> std::io::Result<String> {
+    let remember =
+        |path: &str| *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), path.into()));
+    if let Some((_, path)) = SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Ok(path);
     }
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
-        Err(e) if e.kind() == ErrorKind::TimedOut => Err(e),
+    match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), limit) {
+        Err(e) if e.kind() == ErrorKind::TimedOut => {
+            remember("");
+            Err(e)
+        }
         out => {
             let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));
             let path = path.unwrap_or_default();
-            *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), path.clone()));
+            remember(&path);
             Ok(path)
         }
     }
@@ -390,11 +400,31 @@ pub(super) fn installed(var: &dyn Fn(&str) -> Option<OsString>, agent: Agent) ->
 }
 
 type Stamp = (Option<SystemTime>, Option<SystemTime>);
-type Versions = HashMap<PathBuf, (Stamp, Option<String>)>;
+/// With when it was asked: no answer is remembered only for `NO_ANSWER_KEPT`.
+type Versions = HashMap<PathBuf, (Stamp, Option<String>, Instant)>;
+const NO_ANSWER_KEPT: Duration = Duration::from_secs(60);
 /// Asked once for each file: an update writes it anew, or the folder that the file leads to.
 static VERSIONS: Mutex<Option<Versions>> = Mutex::new(None);
 
 fn version_of(program: &Path) -> Option<String> {
+    version_within(program, QUICK, NO_ANSWER_KEPT)
+}
+
+/// Remembers an answer until the file changes. A program that did not answer in `limit` (or did not start) counts as
+/// without a version for `kept` only: on a busy computer the next try may be quick, and one that hangs holds up no start.
+/// Forgets what was asked of the copies of `agent`, so the next question goes to the programs: a shim of pnpm, bun or
+/// volta changes the version without touching the file that AgentMind starts.
+pub fn forget_versions(agent: Agent) {
+    let program = crate::acp::program(agent).unwrap_or(agent.name());
+    let mut all = agentmind::store::held(&VERSIONS);
+    if let Some(all) = all.as_mut() {
+        for file in found(program, agent) {
+            all.remove(&file);
+        }
+    }
+}
+
+pub(super) fn version_within(program: &Path, limit: Duration, kept: Duration) -> Option<String> {
     let target = program.canonicalize().unwrap_or_else(|_| program.into());
     // npm writes its files with one old time, and replaces the folder of the package.
     #[cfg(windows)]
@@ -407,8 +437,11 @@ fn version_of(program: &Path) -> Option<String> {
     };
     let at = |file: &Path| file.metadata().and_then(|meta| meta.modified()).ok();
     let stamp = (at(&target), target.parent().and_then(at));
-    let known =
-        |all: &mut HashMap<_, (Stamp, _)>| all.get(program).filter(|(was, _)| *was == stamp).map(|(_, v)| v).cloned();
+    let known = |all: &mut Versions| {
+        all.get(program)
+            .filter(|(was, version, at)| *was == stamp && (version.is_some() || at.elapsed() < kept))
+            .map(|(_, version, _)| version.clone())
+    };
     if let Some(version) = known(agentmind::store::held(&VERSIONS).get_or_insert_default()) {
         return version;
     }
@@ -418,7 +451,7 @@ fn version_of(program: &Path) -> Option<String> {
     });
     let version = asked.ok().and_then(|mut child| {
         let out = read(child.stdout.take());
-        let deadline = Instant::now() + QUICK;
+        let deadline = Instant::now() + limit;
         while child.try_wait().ok()?.is_none() {
             if Instant::now() > deadline {
                 let _ = child.kill();
@@ -429,6 +462,8 @@ fn version_of(program: &Path) -> Option<String> {
         }
         super::version_in(&collect(out))
     });
-    agentmind::store::held(&VERSIONS).get_or_insert_default().insert(program.into(), (stamp, version.clone()));
+    agentmind::store::held(&VERSIONS)
+        .get_or_insert_default()
+        .insert(program.into(), (stamp, version.clone(), Instant::now()));
     version
 }

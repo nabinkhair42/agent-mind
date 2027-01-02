@@ -291,7 +291,7 @@ impl Standing {
         if !matches!(offer, Offer::Update(_) | Offer::Check(_) | Offer::Waits(_)) || self.command.is_none() {
             return self;
         }
-        Self { step: Some("Then restart its open sessions.".into()), command: None, ..self }
+        Self { step: Some("Update it, then restart its open sessions.".into()), command: None, ..self }
     }
 }
 
@@ -509,7 +509,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         FollowUps::UpdateNeeded => step(
             "Update needed",
             &format!("Follow-ups need version {CLAUDE_NEEDED} or later."),
-            "Run this in a terminal. Then restart its open sessions.",
+            "Run this in a terminal. Update it, then restart its open sessions.",
             Some("claude update"),
         ),
         FollowUps::ModMissing => {

@@ -88,8 +88,8 @@ impl UpdateWindow {
             .line_height(relative(theme::READING_LINES))
             // First, because the news can be longer than the window.
             .children(said)
-            .child(words)
-            .children(providers(&all.providers, cx));
+            .children(providers(&all.providers, cx))
+            .child(words);
         let no = parts::normal("later", if out.is_some() || only { "Later" } else { "Close" });
         let no = no.on_click(|_, window, cx| window.close_dialog(cx));
         let next = self.next(cx).filter(|_| !self.after && !only);
