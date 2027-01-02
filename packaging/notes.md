@@ -8,4 +8,5 @@
 - **Skills work with every agent.**
 - **The file tree works as in VS Code**, and a long paste becomes a tile.
 - **A status bar** shows limits and working sessions.
+- **Sessions whose folder is gone** move to the archive by themselves. Search still finds them.
 - Many repairs: no message goes twice, and no text gets lost.
