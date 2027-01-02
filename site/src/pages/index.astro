@@ -92,9 +92,13 @@ const description = 'Each new session starts at zero. With AgentMind your coding
       <p id="agents-title">Works with the agents you have.</p>
       <p class="note">It reads all nine; Cline is only shown.</p>
     </div>
-    <ul>
-      {agents.map(([file, name]) => <li title={file === 'cline' ? 'Cline: only shown, it takes no messages' : name}><Fragment set:html={logos[`../agents/${file}.svg`]} />{name}</li>)}
-    </ul>
+    <div class="belt">
+      {[false, true].map((again) => (
+        <ul aria-hidden={again ? 'true' : undefined}>
+          {agents.map(([file, name]) => <li title={file === 'cline' ? 'Cline: only shown, it takes no messages' : name}><Fragment set:html={logos[`../agents/${file}.svg`]} />{name}</li>)}
+        </ul>
+      ))}
+    </div>
   </section>
 
   <section class="section story" id="sample">

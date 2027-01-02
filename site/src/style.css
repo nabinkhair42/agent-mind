@@ -282,8 +282,12 @@ kbd + kbd { margin-left: 2px }
 .agents { display: grid; grid-template-columns: 240px 1fr; gap: 16px 40px; align-items: center; padding: 28px 40px; color: var(--muted-foreground); font-size: 14px; line-height: 21px; letter-spacing: .015em }
 .agents #agents-title { color: var(--foreground); font-weight: 480 }
 .agents .note { margin-top: 2px; font-size: 13px; line-height: 19px }
-.agents ul { display: flex; flex-wrap: wrap; gap: 12px 28px; padding: 0; list-style: none }
-.agents li { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap }
+/* The logos go by from right to left and fade at both sides. The list stands there twice, so that it goes round without a seam. */
+.belt { display: flex; min-width: 0; overflow: hidden; mask-image: linear-gradient(90deg, #0000, #000 12%, #000 88%, #0000) }
+.agents ul { display: flex; flex: none; justify-content: space-around; min-width: 100%; padding: 0; list-style: none; animation: belt 40s linear infinite }
+.belt:hover ul { animation-play-state: paused }
+@keyframes belt { to { transform: translateX(-100%) } }
+.agents li { display: inline-flex; align-items: center; gap: 8px; padding-inline: 20px; white-space: nowrap }
 .agents svg { width: 18px; height: 18px; flex: none }
 
 /* Worktrees: the title and its sentence side by side. */
@@ -389,4 +393,8 @@ kbd + kbd { margin-left: 2px }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto }
   *, ::details-content, ::after { transition-duration: 0s !important }
+  .belt { mask-image: none }
+  .agents ul { flex: 1; flex-wrap: wrap; justify-content: start; gap: 12px 28px; animation: none }
+  .agents li { padding-inline: 0 }
+  .agents [aria-hidden] { display: none }
 }
