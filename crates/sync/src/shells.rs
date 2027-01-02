@@ -246,9 +246,10 @@ impl Team {
             self.end_shells(|open| Arc::ptr_eq(&open.shell, &away));
         }
         let printed = Arc::<Printed>::default();
-        let (handler, out) = (self.handler.clone(), printed.clone());
-        let started =
-            tokio::task::spawn_blocking(move || handler.shell(&wanted.session, &wanted.mark, wanted.grid, out));
+        let (handler, out, sender) = (self.handler.clone(), printed.clone(), peer.clone());
+        let started = tokio::task::spawn_blocking(move || {
+            handler.shell(&wanted.session, &wanted.mark, wanted.grid, out, &sender)
+        });
         let program = match started.await? {
             Ok(program) => program,
             Err(why) => return Ok(Err(why)),

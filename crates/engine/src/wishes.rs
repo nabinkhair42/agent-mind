@@ -63,7 +63,18 @@ impl Others {
 
     /// Ends when the device cannot be reached, and the next round goes on.
     async fn tell_wishes(&self, team: &Team, store: &Mutex<Store>, data: &Path, computer: &str) -> sync::Res<()> {
-        let all = block_in_place(|| held(store).all_wishes())?;
+        let all = block_in_place(|| {
+            let store = held(store);
+            let mut all = store.all_wishes()?;
+            // A device with chosen projects hears only of the wishes of their sessions (ADR 0055).
+            if let Some(projects) = store.shared_with(computer).projects() {
+                // `writer` is the title of the session itself.
+                all.retain(|wish| {
+                    !wish.session.is_empty() && store.holds(projects, &format!("session:{}", wish.session))
+                });
+            }
+            Ok::<_, rusqlite::Error>(all)
+        })?;
         for wish in self.wishes.left(computer, all.clone()) {
             let text = match give(team, data, computer, &wish.text).await {
                 Ok(text) => text,

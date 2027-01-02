@@ -36,7 +36,14 @@ struct Shells {
 }
 
 impl Handler for Shells {
-    fn shell(&self, session: &str, _: &str, grid: Grid, out: Arc<Printed>) -> Result<Box<dyn Program>, String> {
+    fn shell(
+        &self,
+        session: &str,
+        _: &str,
+        grid: Grid,
+        out: Arc<Printed>,
+        _: &Peer,
+    ) -> Result<Box<dyn Program>, String> {
         if session != "s" {
             return Err("that session is not on this computer".into());
         }

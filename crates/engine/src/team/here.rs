@@ -314,8 +314,17 @@ impl Handler for Here {
         Ok(())
     }
 
-    fn shell(&self, session: &str, mark: &str, grid: Grid, out: Arc<Printed>) -> Reply<Box<dyn Program>> {
+    fn shell(
+        &self,
+        session: &str,
+        mark: &str,
+        grid: Grid,
+        out: Arc<Printed>,
+        sender: &Peer,
+    ) -> Reply<Box<dyn Program>> {
         let session = own(session);
+        // The gate let only a session of its projects through. Issue 80 holds such a terminal in the folder of the session.
+        let _only = held(&self.store).shared_with(&sender.id).projects().is_some();
         let folder = app::folder(&self.store, &session)?;
         let more = app::terminal_of(&held(&self.store), &self.folders.data, &session);
         let start = Start { folder: &folder, more, size: grid.into(), data: &self.folders.data, mark };

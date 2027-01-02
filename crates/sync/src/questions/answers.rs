@@ -1,13 +1,13 @@
 use super::{
     Ask, Changed, Fate, Handler, Live, MAX_ABOUT, MAX_ANSWER, MAX_ASK, MAX_PICTURE, MAX_REQUESTS, NOT_ACCEPTED, News,
-    Next, PACE, check, clean, shorten,
+    Next, PACE, check, clean, gate, shorten,
 };
 use crate::contact::{receive, send};
 use crate::exchange::last_change;
 use crate::{MESSAGE_WAIT, REFUSED, Res, Team};
 use agentmind::live::{Answer, Now};
 use agentmind::store::{Store, held};
-use agentmind::team::Peer;
+use agentmind::team::{Peer, Shared};
 use agentmind_changes::Scope;
 use iroh::endpoint::{Connection, SendStream};
 use serde_json::Value;
@@ -24,8 +24,10 @@ impl Team {
                 break;
             };
             let ask: Ask = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await?;
-            let answer = match check(&ask) {
-                Err(e) => Err(e.to_string()),
+            let id = peer.id.clone();
+            let shared = self.db(move |s| Ok(s.shared_with(&id))).await.unwrap_or_else(|_| Shared::nothing());
+            let answer = match self.gate(&ask, &shared).await {
+                Err(e) => Err(e),
                 Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, id).await,
                 Ok(()) if let Ask::Shell(wanted) = ask => {
                     return self.serve_shell(conn, (&mut tx, &mut rx), peer, wanted).await;
@@ -57,9 +59,10 @@ impl Team {
                 Ok(()) => {
                     let (handler, store) = (self.handler.clone(), self.store.clone());
                     let mut last = listed.take();
-                    let looked_up =
-                        tokio::task::spawn_blocking(move || (look_up(&*handler, &store, &peer, ask, &mut last), last))
-                            .await;
+                    let looked_up = tokio::task::spawn_blocking(move || {
+                        (look_up(&*handler, &store, (&peer, &shared), ask, &mut last), last)
+                    })
+                    .await;
                     let (answer, last) = looked_up
                         .unwrap_or_else(|_| (Err("there was an unexpected problem in AgentMind there".into()), None));
                     listed = last;
@@ -69,6 +72,15 @@ impl Team {
             send(&mut tx, &clean(&answer)?).await?;
         }
         Ok(())
+    }
+
+    /// Before anything here is looked at. See `gate.rs`.
+    async fn gate(&self, ask: &Ask, shared: &Shared) -> Result<(), String> {
+        check(ask).map_err(|e| e.to_string())?;
+        let Some(projects) = shared.projects().cloned() else { return Ok(()) };
+        let (handler, store, named) = (self.handler.clone(), self.store.clone(), gate::named(ask));
+        let passed = tokio::task::spawn_blocking(move || gate::pass(&store, &*handler, &projects, &named));
+        passed.await.unwrap_or_else(|_| Err(gate::NOT_HERE.into()))
     }
 
     /// A removal closes the connection.
@@ -178,7 +190,7 @@ struct Listed {
 fn look_up(
     handler: &dyn Handler,
     store: &Mutex<Store>,
-    peer: &Peer,
+    (peer, shared): (&Peer, &Shared),
     ask: Ask,
     listed: &mut Option<Listed>,
 ) -> Result<Value, String> {
@@ -201,7 +213,10 @@ fn look_up(
                 (request, fate)
             });
             let fates: Vec<_> = fates.collect();
-            let live = handler.live();
+            let mut live = handler.live();
+            if let Some(projects) = shared.projects() {
+                live = gate::limit(&held(store), projects, &peer.id, live);
+            }
             let news: News = (
                 Live {
                     lists_and_moves: true,
@@ -235,7 +250,14 @@ fn look_up(
         Ask::Wish { wish } => serde_json::to_value(handler.wish(&wish, peer)?),
         Ask::Mark { mark } => serde_json::to_value(handler.mark(mark.tidy(), peer)?),
         Ask::Choose { session, pick, on, ago } => serde_json::to_value(handler.choose(&session, pick, on, ago, peer)?),
-        Ask::Suggestions { session, open } => serde_json::to_value(handler.suggestions(&session, &open)?),
+        Ask::Suggestions { session, open } => {
+            let told = handler.suggestions(&session, &open)?;
+            let told = match shared.projects() {
+                Some(projects) => gate::limit_links(&held(store), projects, told),
+                None => told,
+            };
+            serde_json::to_value(told)
+        }
         Ask::Suggested { session, id, start } => serde_json::to_value(handler.suggested(&session, &id, start)?),
         Ask::Lead { session, by, act } => serde_json::to_value(handler.lead(&session, &by, &act, peer)?),
         Ask::Stop { session, turn } => serde_json::to_value(handler.stop(&session, &turn)?),

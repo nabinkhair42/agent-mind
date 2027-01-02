@@ -400,7 +400,14 @@ pub trait Handler: Send + Sync + 'static {
         Err(NOT_ACCEPTED.into())
     }
     /// Starts the person's shell in the folder of that session, which prints into `out`.
-    fn shell(&self, _session: &str, _mark: &str, _grid: Grid, _out: Arc<Printed>) -> Result<Box<dyn Program>, String> {
+    fn shell(
+        &self,
+        _session: &str,
+        _mark: &str,
+        _grid: Grid,
+        _out: Arc<Printed>,
+        _sender: &Peer,
+    ) -> Result<Box<dyn Program>, String> {
         Err(NOT_ACCEPTED.into())
     }
     fn live(&self) -> Live {
