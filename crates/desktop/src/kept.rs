@@ -36,6 +36,9 @@ pub struct Kept {
     pub folded: BTreeSet<String>,
     /// The version whose news the person has seen. Empty before `begin`, and in a file from up to 0.8.9.
     pub news: String,
+    /// The newest version of AgentMind, as `agentmind`, and of each provider, by its name, that was out when the person
+    /// opened the window for updates.
+    pub seen: BTreeMap<String, String>,
     /// The one on the page, when it finished while the person was in another app. Coming back is as good as opening it.
     #[serde(skip)]
     missed: Option<String>,

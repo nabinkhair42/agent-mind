@@ -344,7 +344,7 @@ impl Shared {
             runs: cx.new(|_| runs::Runs::default()),
             clock: Rc::default(),
             wishes: cx.new(|_| Default::default()),
-            updates: cx.new(|cx| updates::Updates::new(None, Rc::default(), None, cx)),
+            updates: cx.new(|cx| updates::Updates::new(None, Rc::default(), None, Default::default(), cx)),
         }
     }
 

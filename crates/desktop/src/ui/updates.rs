@@ -2,9 +2,10 @@ use super::parts::Tone;
 use agentmind_desktop::layout::Layout;
 use agentmind_desktop::update::{NO_RELEASE, New, Program, ProviderUpdate, Ready, Source};
 pub use agentmind_engine::start::VERSION;
+use agentmind_engine::start::newer;
 use gpui_kit::*;
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -38,17 +39,18 @@ pub struct Updates {
     pub state: State,
     /// Issue 144 fills them, and notifies.
     pub providers: Vec<ProviderUpdate>,
-    /// What was out when the person last opened the window for updates. Only while AgentMind runs.
-    seen: BTreeSet<String>,
+    /// As `Kept::seen`.
+    seen: BTreeMap<String, String>,
 }
 
 impl Updates {
     /// Only the app itself has the real `source`: no test and no example asks it. `failed` says why the version that lay
-    /// ready was not installed.
+    /// ready was not installed. `seen` is `Kept::seen`.
     pub fn new(
         source: Option<Source>,
         layout: Rc<Cell<Layout>>,
         failed: Option<String>,
+        seen: BTreeMap<String, String>,
         cx: &mut Context<Self>,
     ) -> Self {
         if source.is_some() {
@@ -61,7 +63,7 @@ impl Updates {
             .detach();
         }
         let state = failed.map_or(State::Unknown, |why| State::Failed(None, why));
-        let (providers, seen) = (Vec::new(), BTreeSet::new());
+        let providers = Vec::new();
         Self { source, program: Program::this(), looking: false, found: None, state, providers, seen }
     }
 
@@ -96,9 +98,9 @@ impl Updates {
     }
 
     /// Each version that is out, AgentMind's and the providers'.
-    fn news(&self) -> impl Iterator<Item = String> + '_ {
-        let providers = self.providers.iter().map(|p| format!("{} {}", p.agent.name(), p.to));
-        self.out().map(|version| format!("agentmind {version}")).into_iter().chain(providers)
+    fn news(&self) -> impl Iterator<Item = (&str, &str)> {
+        let providers = self.providers.iter().map(|p| (p.agent.name(), p.to.as_str()));
+        self.out().map(|version| ("agentmind", version)).into_iter().chain(providers)
     }
 
     /// The dot on the button for updates, while it stands: red for a failed one, blue for a version the person has not
@@ -106,16 +108,24 @@ impl Updates {
     pub fn dot(&self) -> Option<Tone> {
         match self.state {
             State::Failed(..) => Some(Tone::Bad),
-            _ if self.news().any(|news| !self.seen.contains(&news)) => Some(Tone::You),
+            _ if self.news().any(|(who, version)| self.seen.get(who).is_none_or(|seen| newer(version, seen))) => {
+                Some(Tone::You)
+            }
             _ => None,
         }
     }
 
-    /// The person opened the window for updates.
-    pub fn looked(&mut self, cx: &mut Context<Self>) {
-        let news: Vec<_> = self.news().collect();
-        self.seen.extend(news);
+    /// The person opened the window for updates. Returns what to keep.
+    pub fn looked(&mut self, cx: &mut Context<Self>) -> BTreeMap<String, String> {
+        let mut seen = self.seen.clone();
+        for (who, version) in self.news() {
+            if seen.get(who).is_none_or(|before| newer(version, before)) {
+                seen.insert(who.into(), version.into());
+            }
+        }
+        self.seen = seen.clone();
         cx.notify();
+        seen
     }
 
     /// The tooltip of the button for updates.
@@ -262,6 +272,7 @@ pub fn name() -> String {
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use agentmind_desktop::kept::Kept;
     use agentmind_release::{Built, list, public};
     // The kit has a `test` of its own.
     use core::prelude::v1::test;
@@ -297,7 +308,7 @@ mod tests {
     fn updates(source: Source, by_itself: bool, cx: &mut TestAppContext) -> Entity<Updates> {
         cx.executor().allow_parking();
         let layout = Rc::new(Cell::new(Layout { updates: by_itself, ..Layout::default() }));
-        cx.new(|cx| Updates::new(Some(source), layout, None, cx))
+        cx.new(|cx| Updates::new(Some(source), layout, None, BTreeMap::new(), cx))
     }
 
     #[gpui_kit::test]
@@ -395,8 +406,29 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn what_was_seen_outlasts_a_quit(cx: &mut TestAppContext) {
+        let look = |all: &Entity<Updates>, version: &str, cx: &mut TestAppContext| {
+            all.update(cx, |all, cx| {
+                all.source = Some(serve(version).0);
+                all.look(false, cx)
+            });
+            cx.run_until_parked();
+            all.read_with(cx, |all, _| all.dot())
+        };
+        let before = updates(serve("99.0.0").0, false, cx);
+        assert_eq!(look(&before, "99.0.0", cx), Some(Tone::You));
+        let mut kept = Kept::default();
+        kept.seen = before.update(cx, |all, cx| all.looked(cx));
+        let kept: Kept = serde_json::from_slice(&serde_json::to_vec(&kept).unwrap()).unwrap();
+
+        let after = cx.new(|cx| Updates::new(None, Rc::default(), None, kept.seen, cx));
+        assert_eq!(look(&after, "99.0.0", cx), None);
+        assert_eq!(look(&after, "99.0.1", cx), Some(Tone::You));
+    }
+
+    #[gpui_kit::test]
     fn an_app_that_somebody_replaced_stays_replaced(cx: &mut TestAppContext) {
-        let updates = cx.new(|cx| Updates::new(None, Rc::default(), None, cx));
+        let updates = cx.new(|cx| Updates::new(None, Rc::default(), None, BTreeMap::new(), cx));
         updates.update(cx, |updates, cx| {
             updates.turn(State::Replaced("9.0.0".into()), cx);
             // A download that was on its way ends.

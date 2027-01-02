@@ -8,6 +8,7 @@ use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Agent, State};
 use agentmind_desktop::layout::{Front, LastTask, Layout, WhereLeft};
 use agentmind_desktop::task::Picked;
+use agentmind_desktop::update::{ProviderState, ProviderUpdate};
 use gpui_kit::component::{Root, WindowExt as _};
 use gpui_kit::test::TestWindowExt as _;
 use std::rc::Rc;
@@ -699,6 +700,30 @@ fn with_menu(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         };
         menu::handle_asks(all, ask, cx);
     });
+}
+
+#[gpui_kit::test]
+fn opening_the_window_for_updates_takes_the_blue_dot_away_and_keeps_what_was_seen(cx: &mut TestAppContext) {
+    let (shell, cx) = window("seen", 420., cx);
+    with_menu(&shell, cx);
+    let updates = shell.read_with(cx, |shell, _| shell.shared.updates.clone());
+    updates.update(cx, |all, cx| {
+        all.providers.push(ProviderUpdate {
+            agent: Agent::Codex,
+            from: "1.0.0".into(),
+            to: "1.1.0".into(),
+            state: ProviderState::Out,
+            update: Rc::new(|_| {}),
+        });
+        cx.notify();
+    });
+    assert_eq!(updates.read_with(cx, |all, _| all.dot()), Some(Tone::You));
+    cx.update(|window, cx| window.dispatch_action(Box::new(menu::ShowUpdates), cx));
+    wait(cx);
+    assert!(asked(cx));
+    assert_eq!(updates.read_with(cx, |all, _| all.dot()), None);
+    let seen = shell.read_with(cx, |shell, _| shell.shared.kept().seen.clone());
+    assert_eq!(seen.get("codex").map(String::as_str), Some("1.1.0"));
 }
 
 #[gpui_kit::test]

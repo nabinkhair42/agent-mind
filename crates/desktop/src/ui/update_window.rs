@@ -32,7 +32,9 @@ impl UpdateWindow {
         let transcript = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Top, cx));
         let updates = shared.updates.clone();
         if !after {
-            updates.update(cx, |updates, cx| updates.looked(cx));
+            let seen = updates.update(cx, |updates, cx| updates.looked(cx));
+            shared.kept().seen = seen;
+            shared.save_kept(cx);
         }
         let view = cx.new(|cx| Self { updates, after, transcript, rich, focus: cx.focus_handle() });
         let (this, focus, scroll) = (view.downgrade(), view.read(cx).focus.clone(), ScrollHandle::new());
