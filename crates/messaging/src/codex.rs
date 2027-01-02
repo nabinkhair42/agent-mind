@@ -47,7 +47,7 @@ pub fn sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
     }
     let mut all = ours(store, Agent::Codex)?;
     others.retain(|open| all.iter().all(|ours| ours.session != open.session));
-    if !others.is_empty() && !queues(agents::agent(Agent::Codex, false)) {
+    if !others.is_empty() && !queues(agents::programs(Agent::Codex).runs.and_then(|copy| copy.version).as_deref()) {
         // What is written waits, until the session is closed there or a newer Codex is found.
         others.iter_mut().for_each(|open| (open.can_send, open.blocked) = (false, Some(Blocked::OldCodex)));
     }
@@ -158,9 +158,10 @@ pub fn goes_on() -> Result<bool, Blocked> {
     now
 }
 
-/// True where the version cannot be read: then its own answer says what is wrong.
-pub(crate) fn queues(state: AgentState) -> bool {
-    !matches!(state, AgentState::Found { version, .. } if older(&version, QUEUES))
+/// True where the version cannot be read: then its own answer says what is wrong. The version is the remembered one,
+/// which starts nothing while the file stays the same, because this is asked at every look for open sessions.
+pub(crate) fn queues(version: Option<&str>) -> bool {
+    !version.is_some_and(|version| older(version, QUEUES))
 }
 
 fn keeps(state: AgentState) -> Result<bool, Blocked> {

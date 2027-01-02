@@ -410,8 +410,6 @@ fn version_of(program: &Path) -> Option<String> {
     version_within(program, QUICK, NO_ANSWER_KEPT)
 }
 
-/// Remembers an answer until the file changes. A program that did not answer in `limit` (or did not start) counts as
-/// without a version for `kept` only: on a busy computer the next try may be quick, and one that hangs holds up no start.
 /// Forgets what was asked of the copies of `agent`, so the next question goes to the programs: a shim of pnpm, bun or
 /// volta changes the version without touching the file that AgentMind starts.
 pub fn forget_versions(agent: Agent) {
@@ -424,6 +422,8 @@ pub fn forget_versions(agent: Agent) {
     }
 }
 
+/// Remembers an answer until the file changes. A program that did not answer in `limit` (or did not start) counts as
+/// without a version for `kept` only: on a busy computer the next try may be quick, and one that hangs holds up no start.
 pub(super) fn version_within(program: &Path, limit: Duration, kept: Duration) -> Option<String> {
     let target = program.canonicalize().unwrap_or_else(|_| program.into());
     // npm writes its files with one old time, and replaces the folder of the package.

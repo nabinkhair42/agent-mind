@@ -509,7 +509,7 @@ pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> 
         FollowUps::UpdateNeeded => step(
             "Update needed",
             &format!("Follow-ups need version {CLAUDE_NEEDED} or later."),
-            "Run this in a terminal. Update it, then restart its open sessions.",
+            "Run this in a terminal. Then restart its open sessions.",
             Some("claude update"),
         ),
         FollowUps::ModMissing => {

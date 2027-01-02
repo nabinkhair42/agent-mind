@@ -412,9 +412,8 @@ mod tests {
         assert_eq!(run::newest(&[old.clone(), new.clone()]), Some(new.clone()));
         assert_eq!(run::newest(&[new.clone(), old.clone()]), Some(new));
         assert_eq!(run::newest(std::slice::from_ref(&old)), Some(old.clone()));
-        let found = |version: &str| AgentState::Found { version: version.into(), follow_ups: FollowUps::Ready };
-        assert!(!crate::codex::queues(found("0.146.1")));
-        assert!(crate::codex::queues(found("0.149.0")) && crate::codex::queues(AgentState::NotFound));
+        assert!(!crate::codex::queues(Some("0.146.1")));
+        assert!(crate::codex::queues(Some("0.149.0")) && crate::codex::queues(None));
         // It answers like the real one when it is asked anyway.
         let asked =
             std::process::Command::new(&old).args(["queue", "--thread", "a"]).env("OLD", OLD_CODEX_SAYS).output();

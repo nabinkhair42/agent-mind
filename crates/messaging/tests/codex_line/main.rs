@@ -32,7 +32,11 @@ fn main() {
 
 fn codex(args: &[String]) {
     match args[0].as_str() {
-        "--version" => println!("codex-cli 0.180.0"),
+        "--version" => {
+            let asks = Path::new(&env::var("FAKE").unwrap()).join("version-asks");
+            fs::write(&asks, fs::read_to_string(&asks).unwrap_or_default() + "x\n").unwrap();
+            println!("codex-cli 0.180.0")
+        }
         "login" => {}
         "queue" => fs::write(Path::new(&env::var("FAKE").unwrap()).join("queue"), args.join("|")).unwrap(),
         "app-server" => stand_in::app_server(args, env::var("CODEX_HOME").unwrap().into()),
@@ -212,6 +216,9 @@ fn a_session_comes_here_once_its_lock_is_free(lab: &mut Lab) {
         heard.into_iter().any(|fact| fact.live.session == id && fact.moves)
     };
     assert!(moves(lab), "it is open in a program that shares it with nobody");
+    // Each look for open sessions asks whether this Codex queues, and that starts nothing while its file stays.
+    let asks = lab.read("version-asks").lines().count();
+    assert!(moves(lab) && moves(lab) && lab.read("version-asks").lines().count() == asks);
     let starts = lab.starts();
     continue_here(&lab.store, &id, None).unwrap();
     assert!(session_modes(&lab.store, &lab.homes, &id).unwrap().all.len() > 1);

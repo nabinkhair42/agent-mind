@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test ends where something fails")]
 
+#[cfg(unix)]
 use agentmind_messaging::{Agent, HowToUpdate, UpdateStep, how_to_update, update_agent};
 use std::path::PathBuf;
 use std::{env, fs};
