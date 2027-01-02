@@ -121,8 +121,10 @@ impl Team {
             let peer = id.to_string();
             let batch = self.db(move |s| {
                 s.cursor(&peer)?; // Fails once the computer is removed, also by another process.
-                let batch = s.changes(after)?;
+                let batch = s.changes_for(&peer, after)?;
                 let left: i64 = match batch.more {
+                    // How much is left would count the rows of the projects that it does not get.
+                    true if s.shared_with(&peer).projects().is_some() => 1,
                     true => {
                         s.conn.query_row("SELECT count(*) FROM change WHERE seq > ?1", [batch.cursor], |r| r.get(0))?
                     }

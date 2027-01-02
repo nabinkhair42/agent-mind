@@ -33,6 +33,7 @@ use tokio::time::{sleep, timeout};
 mod apart;
 mod files;
 mod kept;
+mod limited;
 mod limits;
 mod nearby;
 mod reconnect;
@@ -205,6 +206,9 @@ impl Net {
     fn quiet_at(&self, at: &str, name: &str, handler: impl Handler) -> Arc<Team> {
         let (lookup, dir, at) = (self.lookup.clone(), self.dir(name), at.parse::<std::net::IpAddr>().unwrap());
         let store = Store::open(&dir.join("graph.db")).unwrap();
+        // These tests are about devices that get everything, as a person's own do. `limited.rs` chooses projects.
+        let all = "CREATE TEMP TRIGGER all_shared AFTER INSERT ON computer BEGIN INSERT OR IGNORE INTO share VALUES (new.id, '*'); END;";
+        store.conn.execute_batch(all).unwrap();
         let network = move |port| {
             let builder = Endpoint::builder(presets::Minimal).portmapper_config(PortmapperConfig::Disabled);
             let builder = builder.clear_ip_transports().bind_addr((at, port)).unwrap();

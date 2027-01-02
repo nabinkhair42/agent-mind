@@ -1,4 +1,5 @@
 use super::computers::number;
+use super::shares::{Shared, holds};
 use crate::accounts::{self, Accounts};
 use crate::error::Res;
 use crate::ingest::Agent;
@@ -66,20 +67,42 @@ impl Store {
     }
 
     pub fn changes(&mut self, after: i64) -> Result<Batch> {
+        self.changes_as(&Shared::Everything, after)
+    }
+
+    /// What `device` gets of the changes: only its projects when its person chose some (ADR 0055).
+    pub fn changes_for(&mut self, device: &str, after: i64) -> Result<Batch> {
+        let shared = self.shared_with(device);
+        self.changes_as(&shared, after)
+    }
+
+    fn changes_as(&mut self, shared: &Shared, after: i64) -> Result<Batch> {
+        let only = shared.projects();
         let tx = self.conn.transaction()?;
         let last: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
         let mut out = Batch { cursor: last.max(after), ..Batch::default() };
-        let known = accounts::added(&tx);
+        // The accounts of this computer stay unnamed for a device that gets only some projects.
+        let known = accounts::added(&tx).filter(|_| only.is_none());
         let mut stmt = tx.prepare_cached("SELECT seq, id FROM change WHERE seq > ?1 ORDER BY seq")?;
         let mut found = stmt.query([after])?;
         let (mut bytes, mut count) = (0, 0);
         while let Some(r) = found.next()? {
             let mut row = read_row(&tx, &r.get::<_, String>(1)?)?;
+            count += 1;
+            // A removal names nothing that could still be looked up, so it cannot be told apart.
+            let hidden = only.is_some_and(|only| row.1.is_none() || !holds(&tx, only, &row.0).unwrap_or(false));
+            if let Some(only) = only {
+                row.2.retain(|[rel, target, _]| match rel.as_str() {
+                    "in" => only.contains(target),
+                    "edited" => only.iter().any(|project| in_project(project, target)),
+                    "started_by" => holds(&tx, only, target).unwrap_or(false),
+                    _ => true,
+                });
+            }
             tell_agent(&tx, &mut row, known.as_ref())?;
             bytes += size(&row);
-            count += 1;
             // The peer would skip anything else.
-            if valid(&row) {
+            if !hidden && valid(&row) {
                 out.rows.push(row);
             }
             if bytes >= MAX_BATCH_BYTES || count >= MAX_BATCH_ROWS {
@@ -213,6 +236,12 @@ fn store_row(tx: &Transaction, n: i64, row: &Row) -> Result<i64> {
             .execute([target])?;
     }
     Ok(size(&read_row(tx, &id)?) as i64 - size(&old) as i64 + 200 * counted)
+}
+
+/// `file:<name>:<path>` of `project:<name>`.
+fn in_project(project: &str, file: &str) -> bool {
+    let (Some(name), Some(rest)) = (project.strip_prefix("project:"), file.strip_prefix("file:")) else { return false };
+    rest.strip_prefix(name).is_some_and(|path| path.starts_with(':'))
 }
 
 fn times((_, text, links): &Row) -> impl Iterator<Item = &str> {

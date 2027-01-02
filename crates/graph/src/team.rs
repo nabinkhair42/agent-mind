@@ -7,11 +7,13 @@
 mod computers;
 mod requests;
 mod rows;
+mod shares;
 
 use crate::store::Store;
 pub use computers::{Apart, MAX_COMPUTERS, Peer, from_computer};
 pub use rows::{Batch, Row, told_agent};
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior};
+pub use shares::Shared;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "
@@ -26,6 +28,24 @@ CREATE TABLE IF NOT EXISTS computer(
 CREATE TABLE IF NOT EXISTS request(
   peer TEXT NOT NULL, id TEXT NOT NULL, reply TEXT, at INTEGER NOT NULL DEFAULT (unixepoch()),
   PRIMARY KEY(peer, id)) WITHOUT ROWID;
+-- What each other computer gets, see `shares.rs`: `*` for everything, or a JSON list of projects. One without a row gets
+-- nothing.
+CREATE TABLE IF NOT EXISTS share(
+  computer TEXT PRIMARY KEY, projects TEXT NOT NULL) WITHOUT ROWID;
+-- A session that comes into a project brings its history along, for a device that gets only that project.
+CREATE TRIGGER IF NOT EXISTS change_moved AFTER INSERT ON edge
+WHEN new.rel = 'in' AND new.src GLOB 'session:[^@]*' AND EXISTS (SELECT 1 FROM share WHERE projects <> '*') BEGIN
+  DELETE FROM change WHERE id IN (SELECT src FROM edge WHERE dst = new.src AND rel IN ('part_of', 'said_in'))
+    OR id IN (SELECT m.src FROM edge a JOIN edge m ON m.dst = a.src AND m.rel = 'said_in' WHERE a.dst = new.src AND a.rel = 'part_of')
+    OR id IN (SELECT c.dst FROM edge c WHERE c.rel = 'committed' AND (c.src = new.src
+      OR c.src IN (SELECT src FROM edge WHERE dst = new.src AND rel = 'part_of')));
+  INSERT INTO change(id) SELECT src FROM edge WHERE dst = new.src AND rel = 'part_of';
+  INSERT INTO change(id) SELECT DISTINCT c.dst FROM edge c WHERE c.rel = 'committed' AND (c.src = new.src
+    OR c.src IN (SELECT src FROM edge WHERE dst = new.src AND rel = 'part_of'));
+  INSERT INTO change(id) SELECT src FROM edge WHERE dst = new.src AND rel = 'said_in' ORDER BY at;
+  INSERT INTO change(id) SELECT m.src FROM edge a JOIN edge m ON m.dst = a.src AND m.rel = 'said_in'
+    WHERE a.dst = new.src AND a.rel = 'part_of' ORDER BY m.at;
+END;
 ";
 
 /// An agent reads these around a teammate's name, before their words: `Task from "Ana"`.
@@ -157,6 +177,10 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
         if tx.execute("INSERT OR IGNORE INTO meta VALUES (?1, '1')", [known])? == 1 {
             tx.execute("UPDATE computer SET cursor = 0", [])?;
         }
+    }
+    // Computers that were connected before the choice existed keep everything.
+    if tx.execute("INSERT OR IGNORE INTO meta VALUES ('chooses_shares', '1')", [])? == 1 {
+        tx.execute("INSERT OR IGNORE INTO share SELECT id, '*' FROM computer", [])?;
     }
     let first: bool = tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM change)", [], |r| r.get(0))?;
     // Numbers go on from the time in microseconds. A graph that was lost, or restored from a backup, would

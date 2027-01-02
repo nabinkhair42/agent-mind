@@ -1,6 +1,7 @@
 use super::{AgentState, App, Computer, HERE, Invited, Link, Looking, Reach, Reply, THIS_COMPUTER, hide, text};
 use crate::graph::Agent;
 use crate::start::{VERSION, newer};
+use agentmind::team::Shared;
 use agentmind_messaging as messaging;
 use agentmind_sync::{self as sync, Near};
 use std::path::Path;
@@ -80,6 +81,25 @@ impl App {
     /// From the whole team and for good. What it already has cannot be taken back.
     pub fn remove(&self, computer: &str) -> Reply<()> {
         self.team.change(async |team| team.remove(computer).await)
+    }
+
+    /// What a connected computer gets of this one: everything, or only some projects (ADR 0055). One that was connected
+    /// before there was a choice gets everything, a new one nothing until its person chooses.
+    pub fn sharing(&self, computer: &str) -> Reply<Shared> {
+        Ok(self.graph()?.store().shared_with(computer))
+    }
+
+    /// Only after a click of the person, also right after connecting. A project that it gets now arrives with its
+    /// history. What it has already stays there, also after a project is taken away (ADR 0004).
+    pub fn share(&self, computer: &str, shared: &Shared) -> Reply<()> {
+        self.graph()?.store().share_with(computer, shared).map_err(text)?;
+        self.team.tell();
+        Ok(())
+    }
+
+    /// The projects of this computer's own sessions to choose from: the id for `share` and the name.
+    pub fn own_projects(&self) -> Reply<Vec<(String, String)>> {
+        self.graph()?.store().own_projects().map_err(text)
     }
 
     /// Can take 10 seconds, but asks the agent's program at most every 5 seconds.

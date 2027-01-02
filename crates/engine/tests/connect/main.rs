@@ -11,7 +11,7 @@ mod terminal;
 
 use agentmind_engine::app::{App, Choice, Compare, HERE, Invited, Link, Overview, Reach, Way, only_nearby};
 use agentmind_engine::graph::Place;
-use agentmind_engine::{Folders, Network};
+use agentmind_engine::{Folders, Network, Shared};
 use files::{files_change, files_cross, files_open};
 use follow_ups::follow_ups_wait;
 use iroh::address_lookup::{AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, MemoryLookup};
@@ -114,7 +114,17 @@ impl Computer {
     /// Team sync starts in the background after `open`, and on a slow computer later than the app waits for it. Until
     /// then nothing is sent.
     fn join(&self, invite: &str) -> Result<String, String> {
-        once_it_runs(|| self.app.join(invite))
+        let joined = once_it_runs(|| self.app.join(invite))?;
+        self.mine();
+        Ok(joined)
+    }
+
+    /// As a person does for their own computers: each one that this one knows gets everything (ADR 0055).
+    fn mine(&self) {
+        until("it knows the other one", 10, || self.app.computers().len() > 1);
+        for other in self.app.computers().into_iter().filter(|c| c.id != HERE) {
+            self.app.share(&other.id, &Shared::Everything).unwrap();
+        }
     }
 
     fn invite(&self) -> Result<String, String> {
@@ -260,6 +270,7 @@ fn on_the_same_network(root: &Path) {
     assert_eq!(timed("join", || ben.join(&pasted).unwrap()), "Ana");
     assert_eq!(ben.app.computers()[1].name, "Ana", "it is there when the call returns");
     until("the other side shows it", 5, || ana.app.computers().get(1).is_some_and(|c| c.name == "Ben"));
+    ana.mine();
     assert_eq!(ana.app.invited(&invite).unwrap(), Invited::Used);
     until("a session of 3 messages is there", 10, || ben.sees(1, 3));
     let seen = Mutex::new(Vec::new());
@@ -316,6 +327,7 @@ fn on_the_same_network(root: &Path) {
     assert!(ben.sees(1, 3) && ana.sees(2, 0), "both keep what they have");
     assert!(ana.join(&ben.invite().unwrap()).unwrap_err().contains("was removed from the team"));
     ben.join(&ana.invite().unwrap()).unwrap();
+    ana.mine();
     until("a new invite lets it in again", 10, || {
         ana.link().is_some_and(|link| link.online()) && ben.link().is_some_and(|link| link.online())
     });
@@ -335,6 +347,7 @@ fn through_a_relay(root: &Path) {
     let invite = timed("invite", || ana.invite().unwrap());
     assert_eq!(ana.app.reach(), Reach::Everywhere);
     timed("join", || ben.join(&invite).unwrap());
+    ana.mine();
     until("the sessions of both are there", 30, || ben.sees(1, 3) && ana.sees(2, 2_000));
     until("both are online", 10, || ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online));
 
@@ -368,6 +381,7 @@ fn a_broken_connection(root: &Path) {
     work(&ana.folders.claude, 1, 3);
     work(&ben.folders.claude, 2, 3);
     ben.join(&ana.invite().unwrap()).unwrap();
+    ana.mine();
     until("both have the session of the other", 20, || {
         ana.sees(2, 3) && ben.sees(1, 3) && ana.link() == Some(Link::Online) && ben.link() == Some(Link::Online)
     });
@@ -454,6 +468,7 @@ fn asleep(root: &Path) {
         assert!(lines.any(|line| line.unwrap().contains(what)), "{what}")
     };
     says(&mut lines, "joined");
+    ana.mine();
     until("both are online and its session is here", 20, || ana.link() == Some(Link::Online) && ana.sees(9, 1));
     let signal = |sleeper: &Sleeper, name: &str| {
         assert!(Command::new("/bin/kill").args([name, &sleeper.0.id().to_string()]).status().unwrap().success())

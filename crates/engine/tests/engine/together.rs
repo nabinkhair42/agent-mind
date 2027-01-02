@@ -5,7 +5,7 @@ use agentmind::store::Store;
 use agentmind_engine::app::{Answered, App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Stage, Way};
 use agentmind_engine::graph::{Agent, Page, Place, State, SubAgentState, Waits};
 use agentmind_engine::live::Doing;
-use agentmind_engine::{Folders, Network};
+use agentmind_engine::{Folders, Network, Shared};
 use agentmind_messaging::{Caller, Wanted};
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -102,6 +102,15 @@ pub fn a_second_computer_joins(here: &Here, ben: &Ben) -> Arc<App> {
     app.set_name("ana").unwrap();
     other.set_name("ben").unwrap();
     assert_eq!(other.join(&app.invite().unwrap()).unwrap(), "ana");
+    // As a person does for their own computers: each gets everything (ADR 0055).
+    for one in [app, &other] {
+        let begun = std::time::Instant::now();
+        while one.computers().len() < 2 {
+            assert!(begun.elapsed().as_secs() < 30, "it knows the other one");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        one.share(&one.computers()[1].id, &Shared::Everything).unwrap();
+    }
     here.until(30, &|find| {
         find(theirs).is_some_and(|s| is_open(&s) && s.computer.as_deref() == Some("ben") && s.blocked.is_none())
     });

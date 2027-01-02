@@ -464,3 +464,153 @@ fn a_message_of_an_agent_is_told_from_one_of_a_person() {
         assert_eq!(Mark::read(odd), None, "{odd}");
     }
 }
+
+/// One session with a message, a sub-agent and its message, a commit and a file, in each project.
+fn projects(store: &mut Store, names: &[&str]) {
+    let tx = store.conn.transaction().unwrap();
+    for name in names {
+        let project = format!("project:host/{name}");
+        put_node(&tx, &project, "project", &format!("host/{name}"), "", AT).unwrap();
+        for (id, kind) in [
+            (format!("session:{name}"), "session"),
+            (format!("message:{name}:1"), "message"),
+            (format!("subagent:{name}:a"), "subagent"),
+            (format!("submessage:{name}:a:1"), "submessage"),
+            (format!("commit:{name}"), "commit"),
+        ] {
+            put_node(&tx, &id, kind, &format!("{name} label"), &format!("{name} text"), AT).unwrap();
+        }
+        put_node(&tx, &format!("file:host/{name}:{name}.rs"), "file", &format!("{name}.rs"), "", AT).unwrap();
+        for (src, rel, dst) in [
+            (format!("session:{name}"), "in", project.clone()),
+            (format!("session:{name}"), "edited", format!("file:host/{name}:{name}.rs")),
+            (format!("session:{name}"), "committed", format!("commit:{name}")),
+            (format!("message:{name}:1"), "said_in", format!("session:{name}")),
+            (format!("subagent:{name}:a"), "part_of", format!("session:{name}")),
+            (format!("submessage:{name}:a:1"), "said_in", format!("subagent:{name}:a")),
+        ] {
+            put_edge(&tx, &src, rel, &dst, AT).unwrap();
+        }
+    }
+    tx.commit().unwrap();
+}
+
+fn only(names: &[&str]) -> Shared {
+    Shared::Projects(names.iter().map(|name| format!("project:host/{name}")).collect())
+}
+
+fn sent_to(from: &mut Store, device: &str, after: i64) -> (String, i64) {
+    let batch = from.changes_for(device, after).unwrap();
+    (serde_json::to_string(&batch.rows).unwrap(), batch.cursor)
+}
+
+#[test]
+fn computers_from_before_the_choice_keep_everything_and_a_new_one_gets_nothing() {
+    let mut a = store();
+    projects(&mut a, &["x", "zprivate"]);
+    assert_eq!(a.shared_with("a"), Shared::nothing(), "connected after the update");
+    a.conn.execute("DELETE FROM meta WHERE key = 'chooses_shares'", []).unwrap();
+    prepare(&mut a.conn).unwrap();
+    assert_eq!(a.shared_with("a"), Shared::Everything, "connected before the update");
+    a.update_team(&["new".into()], &[]).unwrap();
+    assert_eq!(a.shared_with("new"), Shared::nothing());
+    assert!(a.changes_for("new", 0).unwrap().rows.is_empty());
+    assert_eq!(a.changes_for("a", 0).unwrap().rows.len(), a.changes(0).unwrap().rows.len());
+    // A choice that cannot be read gives nothing.
+    a.conn.execute("INSERT INTO share VALUES ('broken', 'not a list')", []).unwrap();
+    assert_eq!(a.shared_with("broken"), Shared::nothing());
+    a.conn.execute_batch("DROP TABLE share").unwrap();
+    assert_eq!(a.shared_with("a"), Shared::nothing());
+}
+
+#[test]
+fn a_device_gets_only_the_rows_of_its_projects() {
+    let mut a = store();
+    projects(&mut a, &["x", "y", "zprivate"]);
+    a.share_with("b", &only(&["x", "y"])).unwrap();
+    let (sent, _) = sent_to(&mut a, "b", 0);
+    assert!(!sent.contains("zprivate"), "{sent}");
+    for id in
+        ["session:x", "message:x:1", "subagent:x:a", "submessage:x:a:1", "commit:x", "session:y", "file:host/x:x.rs"]
+    {
+        assert!(sent.contains(&format!("\"{id}\"")), "{id} in {sent}");
+    }
+    // A session that is also in a private project goes without that link.
+    let tx = a.conn.transaction().unwrap();
+    put_edge(&tx, "session:x", "in", "project:host/zprivate", AT).unwrap();
+    put_edge(&tx, "session:x", "edited", "file:host/zprivate:zprivate.rs", AT).unwrap();
+    put_edge(&tx, "subagent:x:a", "started_by", "subagent:zprivate:a", AT).unwrap();
+    tx.commit().unwrap();
+    let (sent, _) = sent_to(&mut a, "b", 0);
+    assert!(sent.contains("\"session:x\"") && !sent.contains("zprivate"), "{sent}");
+    // A removal in a shared project cannot be told apart from one in a private project.
+    a.conn.execute("DELETE FROM node WHERE id = 'session:zprivate'", []).unwrap();
+    let (sent, _) = sent_to(&mut a, "b", 0);
+    assert!(!sent.contains("zprivate"), "{sent}");
+}
+
+#[test]
+fn a_project_added_later_brings_its_history_and_one_taken_away_sends_nothing_new() {
+    let mut a = store();
+    projects(&mut a, &["x", "y"]);
+    a.share_with("b", &only(&["x"])).unwrap();
+    let (sent, cursor) = sent_to(&mut a, "b", 0);
+    assert!(sent.contains("session:x") && !sent.contains("session:y"));
+    a.share_with("b", &only(&["x", "y"])).unwrap();
+    let (sent, cursor) = sent_to(&mut a, "b", cursor);
+    for id in ["session:y", "message:y:1", "subagent:y:a", "submessage:y:a:1", "commit:y"] {
+        assert!(sent.contains(&format!("\"{id}\"")), "{id} in {sent}");
+    }
+    assert!(!sent.contains("session:x"), "the other project is not sent again: {sent}");
+    a.share_with("b", &only(&["x"])).unwrap();
+    let tx = a.conn.transaction().unwrap();
+    put_node(&tx, "message:y:2", "message", "user", "later", AT).unwrap();
+    put_edge(&tx, "message:y:2", "said_in", "session:y", AT).unwrap();
+    tx.commit().unwrap();
+    let (sent, _) = sent_to(&mut a, "b", cursor);
+    assert!(!sent.contains(":y"), "{sent}");
+    assert!(a.changes(cursor).unwrap().rows.len() == 1, "a device that gets everything still gets it");
+}
+
+#[test]
+fn a_session_that_comes_into_a_shared_project_brings_its_history() {
+    let mut a = store();
+    projects(&mut a, &["x", "y"]);
+    a.share_with("b", &only(&["x"])).unwrap();
+    let (_, cursor) = sent_to(&mut a, "b", 0);
+    // Git names the real project of a session that stood under its folder first.
+    let tx = a.conn.transaction().unwrap();
+    tx.execute("DELETE FROM edge WHERE src = 'session:y' AND rel = 'in'", []).unwrap();
+    put_edge(&tx, "session:y", "in", "project:host/x", AT).unwrap();
+    tx.commit().unwrap();
+    let (sent, cursor) = sent_to(&mut a, "b", cursor);
+    for id in ["session:y", "message:y:1", "subagent:y:a", "submessage:y:a:1", "commit:y"] {
+        assert!(sent.contains(&format!("\"{id}\"")), "{id} in {sent}");
+    }
+    assert!(!sent.contains("\"project:host/y\""), "{sent}");
+    // And one that leaves it counts as in the other one from then on.
+    let tx = a.conn.transaction().unwrap();
+    tx.execute("DELETE FROM edge WHERE src = 'session:x' AND rel = 'in'", []).unwrap();
+    put_edge(&tx, "session:x", "in", "project:host/y", AT).unwrap();
+    put_node(&tx, "message:x:2", "message", "user", "later", AT).unwrap();
+    put_edge(&tx, "message:x:2", "said_in", "session:x", AT).unwrap();
+    tx.commit().unwrap();
+    let (sent, _) = sent_to(&mut a, "b", cursor);
+    assert!(!sent.contains("session:x\"") && !sent.contains("message:x"), "{sent}");
+}
+
+#[test]
+fn own_projects_and_what_belongs_to_them() {
+    let mut a = store();
+    projects(&mut a, &["x", "zprivate"]);
+    let names: Vec<_> = a.own_projects().unwrap().into_iter().map(|(_, name)| name).collect();
+    assert_eq!(names, ["host/x", "host/zprivate"]);
+    let x = only(&["x"]);
+    let x = x.projects().unwrap();
+    for id in ["session:x", "message:x:1", "subagent:x:a", "submessage:x:a:1", "commit:x"] {
+        assert!(a.holds(x, id), "{id}");
+    }
+    for id in ["session:zprivate", "message:zprivate:1", "session:nothing", "session:@1/x", "project:host/x"] {
+        assert!(!a.holds(x, id), "{id}");
+    }
+}

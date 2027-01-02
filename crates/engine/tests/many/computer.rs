@@ -2,7 +2,7 @@
 //! agents, an engine that sends follow-ups or uses a relay of our own, and a comparison of all graphs.
 
 use agentmind_engine::app::{App, Choice, HERE, Nearby, Step};
-use agentmind_engine::{Folders, Network};
+use agentmind_engine::{Folders, Network, Shared};
 use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
 use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey};
@@ -301,6 +301,10 @@ fn ask(words: &[&str]) -> Res<()> {
 }
 
 fn obey(app: &Arc<App>, words: &[&str]) -> Res<String> {
+    // The made-up team is of one person's computers: each gets everything (ADR 0055).
+    for other in app.computers().into_iter().filter(|c| c.id != HERE) {
+        app.share(&other.id, &Shared::Everything)?;
+    }
     Ok(match words {
         ["invite"] => app.invite()?,
         ["join", invite] => app.join(invite)?,
