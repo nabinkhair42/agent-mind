@@ -526,6 +526,7 @@ impl Shell {
         }
         let backend = &self.shared.backend;
         let of = |column| self.listed.iter().filter(move |s| Column::of(s) == column);
+        let shown = self.shared.layout.get();
         let facts = Facts {
             left: status::left(&backend.known_left(), now()),
             need: of(Column::NeedsYou).map(|s| (s.id.clone(), s.title.clone())).collect(),
@@ -534,8 +535,15 @@ impl Shell {
             awake: backend.holds_awake(),
             update: self.shared.updates.read(cx).waiting().map(Into::into),
             sessions: !self.listed.is_empty(),
-        };
+        }
+        .shown(shown.status_limits, shown.status_sessions, shown.status_devices);
         self.status.update(cx, |bar, cx| bar.take(facts, cx));
+    }
+
+    /// A part of the bar was switched on or off in Settings.
+    pub(super) fn retell_status(&mut self, cx: &mut Context<Self>) {
+        self.tell_status(cx);
+        cx.notify();
     }
 
     pub(super) fn toggle_status(&mut self, cx: &mut Context<Self>) {

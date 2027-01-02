@@ -143,6 +143,10 @@ pub struct Layout {
     pub cost: bool,
     /// The status bar at the bottom of the window (issue 131).
     pub status_bar: bool,
+    /// Which parts stand in it (issue 149): the limits, the sessions that need the person or work, the devices online.
+    pub status_limits: bool,
+    pub status_sessions: bool,
+    pub status_devices: bool,
     /// None until the window was moved or got another size.
     pub window: Option<Place>,
 }
@@ -173,6 +177,9 @@ impl Default for Layout {
             put_away: true,
             cost: false,
             status_bar: true,
+            status_limits: true,
+            status_sessions: true,
+            status_devices: true,
             window: None,
         }
     }
@@ -311,6 +318,14 @@ mod tests {
         let read = |file: &str| serde_json::from_str::<Layout>(file).unwrap().status_bar;
         assert!(read(r#"{"sidebar_open":true}"#));
         assert!(!read(r#"{"status_bar":false}"#));
+    }
+
+    #[test]
+    fn a_file_without_the_parts_of_the_status_bar_has_them_all_on() {
+        let l = serde_json::from_str::<Layout>(r#"{"status_bar":true}"#).unwrap();
+        assert!([l.status_limits, l.status_sessions, l.status_devices].iter().all(|on| *on));
+        let l = serde_json::from_str::<Layout>(r#"{"status_devices":false}"#).unwrap();
+        assert_eq!((l.status_limits, l.status_sessions, l.status_devices), (true, true, false));
     }
 
     #[test]

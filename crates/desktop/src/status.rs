@@ -55,6 +55,20 @@ impl Facts {
         first.into_iter().chain(left).chain(last).filter_map(|(part, says)| says.then_some(part)).collect()
     }
 
+    /// Without the parts that the person switched off (Settings, Appearance). Update and the cup fit none of the three and
+    /// stay, but a bar whose three are all off is as if switched off, so it has no row.
+    pub fn shown(self, limits: bool, sessions: bool, devices: bool) -> Self {
+        let none = !(limits || sessions || devices);
+        Self {
+            left: if limits { self.left } else { Vec::new() },
+            need: if sessions { self.need } else { Vec::new() },
+            working: if sessions { self.working } else { 0 },
+            devices: if devices { self.devices } else { Vec::new() },
+            sessions: self.sessions && !none,
+            ..self
+        }
+    }
+
     /// The row is there from the first session on, also when nothing has something to say now: if it came and went
     /// with what is said, the page would jump by its height with each turn.
     pub fn says(&self) -> bool {
@@ -218,6 +232,27 @@ mod tests {
     fn the_row_is_there_from_the_first_session_on_and_not_from_what_is_said() {
         assert!(!Facts::default().says());
         assert!(Facts { sessions: true, ..Facts::default() }.says());
+    }
+
+    #[test]
+    fn a_part_that_is_off_is_gone_and_a_bar_with_all_three_off_has_no_row() {
+        let facts = Facts {
+            left: left(&[of(Agent::Claude, None, NOW, vec![span(300, Some(10), 60, "2027-01-02 13:01")])], NOW),
+            need: vec![("s1".into(), "Fix the cart".into())],
+            working: 3,
+            devices: vec![("PC".into(), true)],
+            awake: true,
+            update: Some("0.9.3".into()),
+            sessions: true,
+        };
+        assert_eq!(facts.clone().shown(true, true, true), facts);
+        assert_eq!(
+            facts.clone().shown(false, true, true).parts(),
+            [Part::Update, Part::Need, Part::Working, Part::Devices, Part::Awake]
+        );
+        assert_eq!(facts.clone().shown(true, false, false).parts(), [Part::Update, Part::Left(0), Part::Awake]);
+        let off = facts.shown(false, false, false);
+        assert!(!off.says());
     }
 
     #[test]

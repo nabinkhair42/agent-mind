@@ -36,7 +36,8 @@ actions!(
         Zoom,
         BringToFront,
         Shortcuts,
-        ToggleStatusBar
+        ToggleStatusBar,
+        TellStatusBar
     ]
 );
 // Nothing handles it, so its item is dimmed.

@@ -1,6 +1,6 @@
 use super::{Shell, window_button, window_buttons};
 use crate::theme;
-use crate::ui::menu::{self, Close, ShowBoard, ToggleStatusBar};
+use crate::ui::menu::{self, Close, ShowBoard, TellStatusBar, ToggleStatusBar};
 use crate::ui::parts::{self, Tone};
 use crate::ui::session_view::SessionView;
 use crate::ui::settings::Page;
@@ -233,6 +233,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.scroll(PAGE, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.fold(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleStatusBar, _, cx| this.toggle_status(cx)))
+            .on_action(cx.listener(|this, _: &TellStatusBar, _, cx| this.retell_status(cx)))
             .when(now.changes.is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &ToggleChanges, window, cx| {
                     this.in_page(cx, |page, cx| page.toggle_changes(window, cx))
