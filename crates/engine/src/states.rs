@@ -49,6 +49,11 @@ pub(crate) fn note_states(
                     let id = format!("session:@{n}/{}", open.session);
                     let paused = open.paused.as_ref().and_then(|paused| Why::named(&paused.why));
                     note(&mut now, id.clone(), open, paused, 0);
+                    // An older AgentMind says no time, and then it ends no work.
+                    if let Some(pause) = open.paused.as_ref().filter(|pause| pause.since.is_some()) {
+                        let said = pause.said.as_deref().map(|said| clean(said).replace('\n', " ").chars().take(300).collect());
+                        now.paused.insert(id.clone(), (pause.why.clone(), pause.since.unwrap_or_default(), said));
+                    }
                     if open.does != Does::default() {
                         now.does.insert(
                             id,

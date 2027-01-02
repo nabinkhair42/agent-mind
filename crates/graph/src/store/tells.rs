@@ -287,7 +287,11 @@ impl Store {
         let ended = |state, why: &str, at: Option<String>| Ok(Stand { ended: at, ..Stand::new(state, why) });
 
         let bare = node.trim_start_matches("session:");
-        let pause = turns::paused(&self.conn)?.remove(bare).filter(|pause| Some(pause.since) >= seconds(began));
+        let theirs = states.and_then(|states| states.paused.get(node)).and_then(|(why, since, said)| {
+            Some(turns::Pause { why: Why::named(why)?, until: None, since: *since, over: false, said: said.clone() })
+        });
+        let pause =
+            turns::paused(&self.conn)?.remove(bare).or(theirs).filter(|pause| Some(pause.since) >= seconds(began));
         // A pause can also come from a later turn.
         if let Some(pause) =
             pause.filter(|pause| [&end, &next].into_iter().all(|at| time(at).is_none_or(|at| at + 2 >= pause.since)))

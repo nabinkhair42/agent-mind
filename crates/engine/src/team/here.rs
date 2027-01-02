@@ -330,8 +330,14 @@ impl Handler for Here {
         let store = held(&self.store);
         let paused = self.agents.paused(&store, &live).unwrap_or_default();
         let coming = messaging::coming(&store).unwrap_or_default();
-        let pause =
-            |id: &str| paused.get(id).map(|pause| sync::Paused { why: pause.why.name().into(), until: pause.until });
+        let pause = |id: &str| {
+            paused.get(id).map(|pause| sync::Paused {
+                why: pause.why.name().into(),
+                until: pause.until,
+                since: Some(pause.since),
+                said: pause.said.clone(),
+            })
+        };
         let mut sessions: Vec<_> = live
             .into_iter()
             .map(|(id, session)| sync::LiveSession {

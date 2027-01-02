@@ -52,7 +52,7 @@ For a command the copy ends after 100 seconds with all that it started, because 
 
 `agentmind read tell:<number>` says it, and `agentmind tasks` (the tool `list_tasks`) says it of all work that a session gave in seven days, what needs a person first (`crates/graph/src/store/tells.rs`). Once its agent has the work, the first of these that is there says how it ended:
 
-1. A stop, an error or used-up credit. Of an error the reason comes too, on one line, when the agent wrote one down or AgentMind's own program of it heard one. In Grok Build's own transcript no reason is known.
+1. A stop, an error or used-up credit. Of an error the reason comes too, on one line, when the agent wrote one down or AgentMind's own program of it heard one, also from another device: that one sends it through the secret filter and at most 300 characters, and the device of the giver filters it again. An older AgentMind there sends no time of the stop, so its stop ends no work, as before. In Grok Build's own transcript no reason is known.
 2. The end of the last turn as the agent wrote it down, before somebody else wrote to it. A session on another device does not send that.
 3. The next message, for an agent that writes no end. Never one that AgentMind itself put into the running turn, whoever wrote it: the agent reads such words between two of its own steps and goes on with the same work, so they are no answer (`follow_up.now`, issue 116). Words of another agent that were not put into a running turn went out because the session rested, so they count like a person's.
 4. Ten seconds without work and words, or two minutes when the agent usually writes an end. Then it says "it seems done".

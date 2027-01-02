@@ -256,6 +256,12 @@ pub struct Paused {
     pub why: String,
     /// When there is credit again, in seconds since 1970, if the agent said it.
     pub until: Option<i64>,
+    /// Since when, in seconds since 1970. An older AgentMind does not say, and the device that asks then ends no work by it.
+    #[serde(default)]
+    pub since: Option<i64>,
+    /// Why the turn ended with an error, in the words of its agent, through the secret filter and on one line.
+    #[serde(default)]
+    pub said: Option<String>,
 }
 
 pub struct Changed {

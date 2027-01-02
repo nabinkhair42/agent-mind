@@ -233,3 +233,48 @@ fn copilots(root: &Path, here: &Here) {
         held(&here.store).conn.execute(source, [folder.join("events.jsonl").to_str().unwrap(), session]).unwrap();
     }
 }
+
+/// The giver of work on one device, with a made-up session `a`, and the session `b` of Ben's device as `@1/b`. Returns
+/// the number of the work, which arrived in `b` a minute ago.
+fn gave_work() -> (Store, i64) {
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    store.update_team(&["ben".into()], &[]).unwrap();
+    for id in ["a", "@1/b"] {
+        let sql = "INSERT INTO node(id, kind, label, body, at) VALUES ('session:' || ?1, 'session', 'Work', '', '2026-01-01T00:00:00Z')";
+        store.conn.execute(sql, [id]).unwrap();
+    }
+    let (number, _) = messaging::tell(&store, &Default::default(), Some("a"), "/work", "session:@1/b", "Fix it", true)
+        .unwrap();
+    let text = messaging::queued(&store, "@1/b").unwrap().remove(0).text;
+    store.conn.execute("UPDATE follow_up SET status = 'sent' WHERE id = ?1", [number]).unwrap();
+    says(&store, "@1/b", "user", &text, 60);
+    (store, number)
+}
+
+/// Seconds ago.
+fn says(store: &Store, session: &str, who: &str, text: &str, ago: i64) {
+    let sql = "INSERT INTO node(id, kind, label, body, at) VALUES ('message:' || ?1 || ?3 || ?4, 'message', ?3, ?2,
+               strftime('%Y-%m-%dT%H:%M:%fZ', unixepoch() - ?4, 'unixepoch'))";
+    store.conn.execute(sql, rusqlite::params![session, text, who, ago]).unwrap();
+    let sql = "INSERT INTO edge(src, rel, dst, at) SELECT id, 'said_in', 'session:' || ?1, at FROM node WHERE id = 'message:' || ?1 || ?2 || ?3";
+    store.conn.execute(sql, rusqlite::params![session, who, ago]).unwrap();
+}
+
+/// What Ben's device says of its session `b`, and what the device of the giver makes of it.
+fn heard_from_ben(there: &Here, store: &Store, number: i64) -> String {
+    let near = [ben(sync::Handler::live(there))];
+    crate::states::note_states(store, &Agents::default(), &near, &mut None).unwrap();
+    store.read(&format!("tell:{number}"), None, "a", "agentmind").unwrap()
+}
+
+/// Issue 132: it was "it seems done".
+#[test]
+fn work_that_failed_on_another_device_says_why_in_the_words_of_its_agent() {
+    let agents = Arc::new(Agents::default());
+    let there = here(&agents);
+    agents.set_open("session:b", sync::LiveSession { session: "b".into(), busy: Some(false), ..Default::default() });
+    agentmind::turns::fails(&held(&there.store).conn, "b", "The made-up tool broke, password=zebrafish1").unwrap();
+    let (store, number) = gave_work();
+    let says = heard_from_ben(&there, &store, number);
+    assert!(says.contains("Failed: The made-up tool broke, password=[secret removed"), "{says}");
+}
