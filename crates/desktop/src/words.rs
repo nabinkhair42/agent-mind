@@ -31,6 +31,14 @@ pub fn importing((done, all): (usize, usize)) -> String {
     format!("Importing your sessions: {done} of {all} files")
 }
 
+/// One line for all sessions whose folder is gone that went to the archive in one step.
+pub fn gone_put_away(count: usize) -> String {
+    match count {
+        1 => "1 session whose folder is gone is in the archive now".into(),
+        _ => format!("{count} sessions whose folder is gone are in the archive now"),
+    }
+}
+
 /// None when nobody told this computer which agent it was.
 pub fn agent(agent: Option<Agent>) -> Option<&'static str> {
     agent.map(Agent::title)

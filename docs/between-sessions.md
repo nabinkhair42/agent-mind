@@ -90,7 +90,7 @@ Every session of this device whose folder is gone goes to the archive too, not o
 - It is not pinned and not in the hand of the window, as above.
 - It was never taken out of the archive: who takes one out wants to keep it. The archive keeps an "out again" mark of each session that was unarchived, and that is enough.
 
-All that go in one look go in one step, in the background: after an update that can be hundreds. The log of each says "Archived by itself, its folder is gone". Nothing comes back by itself, but a message, "Restore worktree" or "Unarchive" bring it back as always. Sessions that no list shows, because they are too old, are not looked at.
+All that go in one look go in one step, in the background: after an update that can be hundreds. The log of each says "Archived by itself, its folder is gone", and the window says it once for all of them, in one quiet toast: "126 sessions whose folder is gone are in the archive now", with Show, which opens Settings > Archived sessions. Nothing comes back by itself, but a message, "Restore worktree" or "Unarchive" bring it back as always. Sessions that no list shows, because they are too old, are not looked at.
 
 ## Which session calls
 

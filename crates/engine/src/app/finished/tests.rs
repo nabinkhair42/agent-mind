@@ -314,7 +314,8 @@ fn hundreds_whose_folder_is_gone_go_in_one_step() {
         held(&app.finished).insert(format!("session:s{n}"), (now_s() - 700, now_s()));
     }
     let began = std::time::Instant::now();
-    assert_eq!(app.put_away_finished().unwrap(), 800, "the window gets one number");
+    assert_eq!(app.put_away_finished().unwrap(), 800);
+    assert_eq!((app.gone_put_away(), app.gone_put_away()), (800, 0), "the window says one line, once");
     eprintln!("800 put away in {:?}", began.elapsed());
     assert_eq!(app.overview().unwrap().marks.unwrap().archived.len(), 800);
     assert_eq!(app.put_away_finished().unwrap(), 0);

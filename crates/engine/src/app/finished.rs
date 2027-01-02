@@ -260,7 +260,14 @@ impl App {
             Ok(())
         });
         store.conn.execute_batch("COMMIT").map_err(text)?;
+        *held(&self.gone_news) += went;
         put.map(|()| went)
+    }
+
+    /// How many sessions whose folder is gone went to the archive since the last call, for one quiet line in the window
+    /// and not one for each.
+    pub fn gone_put_away(&self) -> usize {
+        std::mem::take(&mut held(&self.gone_news))
     }
 
     /// Whether something of its work would be left behind. Asks git, with its hooks and helpers off.

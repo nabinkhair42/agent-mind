@@ -442,6 +442,20 @@ impl Shell {
         }
     }
 
+    /// One quiet line for all sessions whose folder is gone that went to the archive in one step, also hundreds after
+    /// an update. Taking the number only locks a counter.
+    fn tell_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let gone = self.shared.backend.gone_put_away();
+        if gone == 0 || cfg!(test) {
+            return;
+        }
+        let shell = cx.weak_entity();
+        let show = move |window: &mut Window, cx: &mut App| {
+            let _ = shell.update(cx, |this, cx| this.open_settings(Page::Archived, window, cx));
+        };
+        Toast::new("gone", Tone::Calm, words::gone_put_away(gone)).act("Show", show).show(window, cx);
+    }
+
     pub fn show(&mut self, mut overview: Result<Overview, String>, window: &mut Window, cx: &mut Context<Self>) {
         self.trying = false;
         // What was read before is worth more than an error in its place.
@@ -457,6 +471,7 @@ impl Shell {
             self.shared.wishes.update(cx, |list, cx| list.take(overview.wishes.clone(), cx));
             // Before the turns that only begin: one that does not start has not finished.
             notify::see(overview, &self.shared.layout, &self.shared.kept, cx);
+            self.tell_gone(window, cx);
         }
         if let Ok(overview) = &mut overview {
             self.said.clone_from(&overview.sessions);

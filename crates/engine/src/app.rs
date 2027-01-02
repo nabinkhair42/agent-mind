@@ -132,6 +132,8 @@ pub struct App {
     finished: Mutex<finished::Clock>,
     /// See `note_in_hand`. None until the window said it since the start.
     in_hand: Mutex<Option<Vec<String>>>,
+    /// How many sessions whose folder is gone went to the archive since the window asked last.
+    gone_news: Mutex<usize>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -314,6 +316,7 @@ impl App {
             known: Mutex::default(),
             finished: Mutex::default(),
             in_hand: Mutex::default(),
+            gone_news: Mutex::default(),
             seen: Mutex::default(),
             opening: Mutex::default(),
             background: Mutex::default(),

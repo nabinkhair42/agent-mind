@@ -693,3 +693,9 @@ fn a_message_sent_now_has_the_local_time_that_its_record_will_have() {
 fn the_first_import_says_how_far_it_is() {
     assert_eq!(importing((55, 84)), "Importing your sessions: 55 of 84 files");
 }
+
+#[test]
+fn one_line_says_how_many_went_because_their_folder_is_gone() {
+    assert_eq!(gone_put_away(1), "1 session whose folder is gone is in the archive now");
+    assert_eq!(gone_put_away(126), "126 sessions whose folder is gone are in the archive now");
+}
