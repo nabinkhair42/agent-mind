@@ -305,7 +305,8 @@ fn the_update_waits_for_working_sessions_and_never_guesses() {
     let npm = "npm install -g @openai/codex@latest".to_string();
     assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 0), Offer::Update(npm.clone()));
     assert_eq!(offer("0.180.0", Some("0.180.0"), Some(&runs), 0), Offer::Nothing);
-    assert_eq!(offer("0.146.1", None, Some(&runs), 0), Offer::Nothing);
+    assert_eq!(offer("0.146.1", None, Some(&runs), 0), Offer::Check(npm.clone()));
+    assert_eq!(offer("0.146.1", None, None, 0), Offer::Nothing);
     assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 2), Offer::Waits(2));
     let by_hand = HowToUpdate::ByHand("winget upgrade Anthropic.ClaudeCode".into());
     assert_eq!(
@@ -339,4 +340,13 @@ fn only_resting_sessions_of_ours_are_let_go_for_an_update() {
     assert_eq!(resting, ["b"]);
     assert_eq!(working, if cfg!(windows) { 2 } else { 1 });
     assert_eq!(in_the_way(Agent::Claude, &all), (0, Vec::new()));
+}
+
+#[test]
+fn a_run_says_whether_it_changed_the_version() {
+    assert_eq!(ran("1.0", "1.1".into(), None), Doing::Updated("1.1".into()));
+    assert_eq!(ran("1.1", "1.1".into(), None), Doing::Current);
+    assert_eq!(ran("1.1", "1.1".into(), Some("1.1")), Doing::Current);
+    assert!(matches!(ran("1.0", "1.0".into(), Some("1.1")), Doing::Failed(_)));
+    assert_eq!(update_state(&Doing::Current, &Offer::Nothing).as_deref(), Some("Up to date"));
 }

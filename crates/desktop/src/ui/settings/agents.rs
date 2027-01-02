@@ -7,7 +7,7 @@ use crate::theme;
 use agentmind_desktop::app::{AgentState, HowToUpdate};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{
-    Doing, Offer, Standing, absent, change_add_on, in_the_way, offer, standing, update_state, version_text,
+    Doing, Offer, Standing, absent, change_add_on, in_the_way, offer, ran, standing, update_state, version_text,
 };
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
@@ -218,19 +218,20 @@ impl Agents {
         let (offer, doing) = offered(ix, &self.sessions, cx);
         let running = doing == Doing::Updating;
         let runs = match (&offer, self.how(ix, cx)) {
-            (Offer::Update(command), _) => Some(command.clone()),
-            (Offer::Waits(_), Some(HowToUpdate::Runs(step))) => Some(step.shown()),
+            (Offer::Update(command), _) => Some(("Update", command.clone())),
+            (Offer::Check(command), _) => Some(("Check for update", command.clone())),
+            (Offer::Waits(_), Some(HowToUpdate::Runs(step))) => Some(("Update", step.shown())),
             _ => None,
         };
-        let button = runs.map(|runs| {
+        let button = runs.map(|(label, runs)| {
             let sessions = self.sessions.clone();
             let shared = self.shared.clone();
-            parts::starts(parts::small(parts::normal(("update", ix), "Update")), IconName::ArrowDown, running)
+            parts::starts(parts::small(parts::normal(("update", ix), label)), IconName::ArrowDown, running)
                 .disabled(matches!(offer, Offer::Waits(_)) || updating(cx))
                 .tooltip(format!("Runs {runs}"))
                 .on_click(move |_, _, cx| update_provider(&shared, Agent::ALL[ix], &sessions, cx))
         });
-        (button.filter(|_| !matches!(doing, Doing::Updated(_))), offer, doing)
+        (button.filter(|_| !matches!(doing, Doing::Updated(_) | Doing::Current)), offer, doing)
     }
 
     fn how(&self, ix: usize, cx: &App) -> Option<HowToUpdate> {
@@ -465,14 +466,14 @@ pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>],
         let done = done.await;
         cx.update(|cx| {
             let last = cx.default_global::<Last>();
-            last.3[ix] = match done {
-                Ok(now) => {
-                    if let Some(AgentState::Found { version, .. }) = &mut last.0[ix] {
-                        version.clone_from(&now);
-                    }
-                    Doing::Updated(now)
+            last.3[ix] = match (done, &mut last.0[ix]) {
+                (Ok(now), Some(AgentState::Found { version, .. })) => {
+                    let doing = ran(version, now.clone(), last.1[ix].as_deref());
+                    *version = now;
+                    doing
                 }
-                Err(failed) => Doing::Failed(failed),
+                (Ok(now), _) => Doing::Updated(now),
+                (Err(failed), _) => Doing::Failed(failed),
             };
             cx.refresh_windows();
         });

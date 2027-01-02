@@ -39,7 +39,7 @@ The other files there are for AgentMind itself, when it updates.
 - **openSUSE:** `sudo zypper install --allow-unsigned-rpm ./agentmind-<version>-1.x86_64.rpm`
 - **Other Linux:** unpack the file and run `./install.sh` in its folder. It needs no root.
 
-On a Mac and on Windows, AgentMind then updates itself, and takes only what is signed with our key. On Linux it says when a new version is out. While that is on, it also asks npm's public registry, at most every six hours, for the newest version of your agents, and sends nothing else.
+On a Mac and on Windows, AgentMind then updates itself, and takes only what is signed with our key. On Linux it says when a new version is out. While that is on, it also asks npm's public registry, at most every six hours, for the newest version of your agents, and sends nothing else. Settings > Providers updates an agent after your click.
 
 ## What to expect
 

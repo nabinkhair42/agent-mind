@@ -330,6 +330,8 @@ pub enum Doing {
     Nothing,
     Updating,
     Updated(String),
+    /// It ran, and the version stayed.
+    Current,
     Failed(UpdateFailed),
 }
 
@@ -339,6 +341,8 @@ pub enum Offer {
     Nothing,
     /// With the command that it runs, for the tooltip.
     Update(String),
+    /// Its maker names no newest version, so the command itself finds out.
+    Check(String),
     /// Until so many of its sessions are done.
     Waits(usize),
     /// Only in a terminal.
@@ -347,16 +351,30 @@ pub enum Offer {
     Note(&'static str),
 }
 
+/// `newest` is None where nothing says it.
 pub fn offer(installed: &str, newest: Option<&str>, how: Option<&HowToUpdate>, working: usize) -> Offer {
-    if !newest.is_some_and(|newest| behind_newest(installed, newest)) {
-        return Offer::Nothing;
+    let behind = newest.map(|newest| behind_newest(installed, newest));
+    match (behind, how) {
+        (Some(false), _) | (_, None) => Offer::Nothing,
+        (_, Some(HowToUpdate::Runs(_))) if working > 0 => Offer::Waits(working),
+        (Some(_), Some(HowToUpdate::Runs(step))) => Offer::Update(step.shown()),
+        (None, Some(HowToUpdate::Runs(step))) => Offer::Check(step.shown()),
+        (Some(_), Some(HowToUpdate::ByHand(command))) => Offer::Command(command.clone()),
+        (Some(_), Some(HowToUpdate::Unknown(why))) => Offer::Note(why),
+        (None, _) => Offer::Nothing,
     }
-    match how {
-        Some(HowToUpdate::Runs(_)) if working > 0 => Offer::Waits(working),
-        Some(HowToUpdate::Runs(step)) => Offer::Update(step.shown()),
-        Some(HowToUpdate::ByHand(command)) => Offer::Command(command.clone()),
-        Some(HowToUpdate::Unknown(why)) => Offer::Note(why),
-        None => Offer::Nothing,
+}
+
+/// After a run that ended well: the version stays where it was the newest, or where nothing says the newest.
+pub fn ran(before: &str, after: String, newest: Option<&str>) -> Doing {
+    match newest {
+        _ if after != before => Doing::Updated(after),
+        Some(newest) if behind_newest(&after, newest) => Doing::Failed(UpdateFailed {
+            why: format!("It ran, but {after} is still the version that AgentMind finds."),
+            said: String::new(),
+            command: None,
+        }),
+        _ => Doing::Current,
     }
 }
 
@@ -374,6 +392,7 @@ pub fn update_state(doing: &Doing, offer: &Offer) -> Option<String> {
     match (doing, offer) {
         (Doing::Updating, _) => Some("Updating".into()),
         (Doing::Updated(version), _) => Some(format!("Updated to {version}")),
+        (Doing::Current, _) => Some("Up to date".into()),
         (Doing::Failed(failed), _) => Some(failed.why.clone()),
         (_, Offer::Waits(1)) => Some("After 1 session is done".into()),
         (_, Offer::Waits(n)) => Some(format!("After {n} sessions are done")),

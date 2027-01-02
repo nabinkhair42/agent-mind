@@ -127,24 +127,25 @@ A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 
 ## Updates
 
-Settings > Providers shows the version that AgentMind uses and, where its maker publishes one, the newest: `https://registry.npmjs.org/<package>/latest` for Claude Code (`@anthropic-ai/claude-code`), Codex (`@openai/codex`), OpenCode (`opencode-ai`) and Copilot (`@github/copilot`). It is asked when the page opens, at most every six hours while AgentMind runs, with the system's `curl` and nothing but the address, and not at all while updates of AgentMind are off. Antigravity, Kiro, Cursor, Grok Build and Cline publish nowhere that can be asked, so only their version stands.
+Settings > Providers and the window for updates show for each agent the version that AgentMind uses, the newest where its maker publishes one, and a button. The newest comes from `https://registry.npmjs.org/<package>/latest`, asked when the page opens, at most every six hours while AgentMind runs, with the system's `curl` and nothing but the address, and not at all while updates of AgentMind are off. Where nothing says the newest version, the button is "Check for update": it runs the same command, and the row says "Up to date" or "Updated to …" afterwards.
+
+A click runs one command of a fixed list in `crates/messaging/src/update.rs`, chosen by the place of the program: npm, pnpm and bun by their folders (`node_modules/<package>`, pnpm's global folder, `~/.bun`), a Homebrew cask by `Caskroom/<name>` where its maker names that cask, else the agent's own command where it updates that place. WinGet only gets the command to copy, because it may ask for an administrator. Any other place gets no button, and the tooltip says why. It runs without a terminal, with no `sudo` and no question of an administrator: when the command refuses for want of rights, the row gives it to copy. It waits while a session of the agent works, on Windows also while one is open in a terminal, and first lets go of the resting sessions that AgentMind runs. The tooltip of the button names the command, and the output goes through the secret filter before "Show what it said" shows it.
+
+| Provider | Version from | Newest from | Own command, and where | Source |
+|---|---|---|---|---|
+| Claude Code | `claude --version` | npm `@anthropic-ai/claude-code` | `claude update`, for the native installer: `~/.local/share/claude/`, `claude/versions/`, `~/.local/bin/claude.exe`. Casks `claude-code`, `claude-code@latest`; WinGet `Anthropic.ClaudeCode` | [setup](https://code.claude.com/docs/en/setup) |
+| Codex | `codex --version` | npm `@openai/codex` | `codex update`, for the standalone installer: `packages/standalone/`; [before 0.126.0 its installer](codex.md#updates). Cask `codex` | [CLI](https://developers.openai.com/codex/cli), [Codex's own list](https://github.com/openai/codex/blob/main/codex-rs/tui/src/update_action.rs) |
+| OpenCode | `opencode --version` | npm `@opencode/cli` from 2.0, `opencode-ai` before | `opencode upgrade`, for its curl installer: `~/.opencode/bin/` | `opencode upgrade --help` of 2.7.0, [source](https://github.com/anomalyco/opencode/blob/dev/packages/cli/src/commands/handlers/upgrade.ts); not on [its page](https://opencode.ai/docs/cli/) any more |
+| GitHub Copilot | `copilot --version` | npm `@github/copilot` | `copilot update`, for its script: `~/.local/bin/copilot`. Cask `copilot-cli`; WinGet `GitHub.Copilot` | [commands](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), [install](https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli) |
+| Antigravity | `agy --version` | nothing | `agy update`, wherever it lies | `agy update --help` of 1.6.5 ("Update CLI") |
+| Kiro | `kiro-cli --version` | nothing | `kiro-cli update`, wherever it lies | `kiro-cli update --help` of 3.14.0 |
+| Cursor | `cursor-agent --version` | nothing | `cursor-agent update`, wherever it lies | `cursor-agent update --help` of 2026.11.22 |
+| Grok Build | `grok --version` | nothing | `grok update`, wherever it lies | [installation](https://cursor.com/docs/cli/installation), `grok update --help` of 2.0.25 |
+| Cline | `cline --version` | npm `cline` | none: npm, pnpm or bun only. Its extension updates in the editor | [npm](https://www.npmjs.com/package/cline) |
+
+Looked up on 2 January 2027; the `--help` was run with a made-up home folder on a Mac, and no update was run. **Not confirmed:** a page of its maker for the commands of Antigravity, Kiro and Cursor; whether they, `opencode upgrade` or `copilot update` ask a question when there is no terminal (then they fail, and the row says why); whether the Homebrew cask of each has the version that npm names. `kiro-cli update --check` and `grok update --check` would say the newest version, but they ask the maker's server with the person's own settings, so they are not used.
 
 How [T3 Code](https://github.com/pingdotgg/t3code) (MIT) does it, read on 2 January 2027: it runs the program with `--version`, follows its path to the real file, and decides by that path how it was installed ([`maintenanceResolver.ts`](https://github.com/pingdotgg/t3code/blob/main/packages/provider-core/src/server/maintenanceResolver.ts)): the agent's own updater for its own installer's folder, else `npm install -g`, `pnpm add -g`, `bun i -g`, `brew upgrade` by the Cellar or Caskroom in the path. The newest version comes from npm's registry, or Claude Code's own channel at `downloads.claude.ai/claude-code-releases/latest`, and from `brew info` for Homebrew. WinGet, Chocolatey, MacPorts and Nix only get the command to copy. The page says "current → latest" with "Update now", and the state of the run. No code of it is in AgentMind.
-
-A click on Update runs one command of a fixed list in `crates/messaging/src/update.rs`, chosen by the place of the program that AgentMind finds, each as its maker documents it (looked up on 2 January 2027):
-
-| Provider | Place | Command | Source |
-|---|---|---|---|
-| Claude Code | native installer: `~/.local/share/claude/`, `claude/versions/`, `~/.local/bin/claude.exe` | `claude update` | [setup](https://code.claude.com/docs/en/setup) |
-| Claude Code | npm, pnpm, bun | `npm install -g @anthropic-ai/claude-code@latest`, and the same with `pnpm add -g` or `bun install -g` | [setup](https://code.claude.com/docs/en/setup) |
-| Claude Code | Homebrew `Caskroom/claude-code` or `claude-code@latest` | `brew upgrade --cask <that name>` | [setup](https://code.claude.com/docs/en/setup) |
-| Claude Code | WinGet | only shown to copy: `winget upgrade Anthropic.ClaudeCode` | [setup](https://code.claude.com/docs/en/setup) |
-| Codex | standalone installer: `packages/standalone/` | `codex update` | [`codex update`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) |
-| Codex | the same, before 0.126.0 | its installer with `CODEX_NON_INTERACTIVE=1` | [Codex](codex.md#updates) |
-| Codex | npm, pnpm, bun | `npm install -g @openai/codex@latest`, and so on | [CLI](https://developers.openai.com/codex/cli), [Codex's own list](https://github.com/openai/codex/blob/main/codex-rs/tui/src/update_action.rs) |
-| Codex | Homebrew `Caskroom/codex` | `brew upgrade --cask codex` | [CLI](https://developers.openai.com/codex/cli) |
-
-Any other place gets no button. The tooltip of Update names the command. It runs without a terminal, with no `sudo` and no question of an administrator: when the command refuses for want of rights, the row gives it to copy. It waits while a session of the agent works, on Windows also while one is open in a terminal, and first lets go of the resting sessions that AgentMind runs. The output goes through the secret filter before "Show what it said" shows it.
 
 ## Why not
 

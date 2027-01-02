@@ -15,13 +15,15 @@ use std::time::{Duration, Instant};
 /// The owner's limit: the registry is asked at most this often.
 const ASKED: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// Its package in npm's registry, where each of these makers publishes every release.
-fn package(agent: Agent) -> Option<&'static str> {
+/// Its package in npm's registry, where each of these makers publishes every release. OpenCode 2 has another one.
+fn package(agent: Agent, version: &str) -> Option<&'static str> {
     match agent {
         Agent::Claude => Some("@anthropic-ai/claude-code"),
         Agent::Codex => Some("@openai/codex"),
-        Agent::OpenCode => Some("opencode-ai"),
+        Agent::OpenCode if crate::agents::older(version, "2") => Some("opencode-ai"),
+        Agent::OpenCode => Some("@opencode/cli"),
         Agent::Copilot => Some("@github/copilot"),
+        Agent::Cline => Some("cline"),
         _ => None,
     }
 }
@@ -29,7 +31,8 @@ fn package(agent: Agent) -> Option<&'static str> {
 /// None when its maker publishes nowhere that can be asked, or the registry did not answer. Can take ten seconds.
 pub fn newest(agent: Agent) -> Option<String> {
     static LAST: Mutex<BTreeMap<&str, (Instant, Option<String>)>> = Mutex::new(BTreeMap::new());
-    let package = package(agent)?;
+    let version = if agent == Agent::OpenCode { version(agent).unwrap_or_default() } else { String::new() };
+    let package = package(agent, &version)?;
     let known = LAST.lock().unwrap_or_else(|e| e.into_inner()).get(package).cloned();
     if let Some((_, newest)) = known.filter(|(at, _)| at.elapsed() < ASKED) {
         return newest;
@@ -76,10 +79,8 @@ pub enum How {
 /// Every command with which AgentMind changes a program, each as its maker documents it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    /// `claude update` of the native installer, which updates only what it installed.
-    Claude,
-    /// `codex update` of the standalone installer.
-    Codex,
+    /// The agent's own update command.
+    Own(Agent),
     /// Its installer again, for a standalone Codex before `codex update`, as that Codex itself proposes.
     CodexInstaller,
     Npm(&'static str),
@@ -93,8 +94,7 @@ impl Step {
     fn command(self) -> (&'static str, Vec<String>) {
         let latest = |package: &str| format!("{package}@latest");
         match self {
-            Self::Claude => ("claude", vec!["update".into()]),
-            Self::Codex => ("codex", vec!["update".into()]),
+            Self::Own(agent) => (program(agent), own(agent).iter().map(|arg| arg.to_string()).collect()),
             Self::CodexInstaller if cfg!(windows) => (
                 "powershell",
                 ["-NoProfile", "-ExecutionPolicy", "Bypass", "-c", CODEX_INSTALLER].map(Into::into).into(),
@@ -121,59 +121,86 @@ impl Step {
     }
 }
 
+/// The name of its program, which for some is not that of the agent.
+fn program(agent: Agent) -> &'static str {
+    crate::acp::program(agent).unwrap_or(agent.name())
+}
+
+/// Its own update command, from its maker's page or its own `--help` (docs/providers/README.md#updates). Empty for
+/// one that has none.
+fn own(agent: Agent) -> &'static [&'static str] {
+    match agent {
+        Agent::OpenCode => &["upgrade"],
+        Agent::Cline => &[],
+        _ => &["update"],
+    }
+}
+
 /// Reads the disk and may ask the person's shell.
 pub fn how(agent: Agent) -> How {
-    let Some(program) = place(agent.name()).filter(|_| matches!(agent, Agent::Claude | Agent::Codex)) else {
-        return how_at(agent, Path::new(""), Path::new(""), "");
-    };
-    let real = std::fs::canonicalize(&program).unwrap_or(program.clone());
-    how_at(agent, &program, &real, &version(agent).unwrap_or_default())
+    let Some(found) = place(program(agent)) else { return How::Unknown(NOT_HERE) };
+    let real = std::fs::canonicalize(&found).unwrap_or(found.clone());
+    how_at(agent, &found, &real, &version(agent).unwrap_or_default())
 }
 
 /// `found` is where the program was found, `real` the file that it leads to, and `version` what it says it is.
 fn how_at(agent: Agent, found: &Path, real: &Path, version: &str) -> How {
     let paths = [found, real].map(|path| path.to_string_lossy().replace('\\', "/").to_lowercase());
     let has = |part: &str| paths.iter().any(|path| path.contains(part));
-    let (package, cask, own, own_place) = match agent {
+    // Where its own command updates only what its own installer put there, and which Homebrew casks and WinGet
+    // packages its maker names. None: its own command updates it wherever it lies.
+    let (own_place, casks, winget): (Option<&[&str]>, &[&str], _) = match agent {
         Agent::Claude => (
-            "@anthropic-ai/claude-code",
-            &["claude-code", "claude-code@latest"][..],
-            Step::Claude,
-            &["/.local/share/claude/", "/claude/versions/", "/.local/bin/claude.exe"][..],
+            Some(&["/.local/share/claude/", "/claude/versions/", "/.local/bin/claude.exe"]),
+            &["claude-code", "claude-code@latest"],
+            Some("Anthropic.ClaudeCode"),
         ),
-        Agent::Codex => ("@openai/codex", &["codex"][..], Step::Codex, &["/packages/standalone/"][..]),
-        _ => return How::Unknown(""),
+        Agent::Codex => (Some(&["/packages/standalone/"]), &["codex"], None),
+        // Where its script installs without root.
+        Agent::Copilot => (Some(&["/.local/bin/copilot"]), &["copilot-cli"], Some("GitHub.Copilot")),
+        // Its curl installer's folder. `opencode upgrade` also finds npm and the others, but names no version first.
+        Agent::OpenCode => (Some(&["/.opencode/bin/"]), &[], None),
+        Agent::Cline => (Some(&[]), &[], None),
+        Agent::Antigravity | Agent::Kiro | Agent::Cursor | Agent::Grok => (None, &[], None),
     };
-    if has(&format!("/node_modules/{package}/")) || has("/node_modules/.bin/") {
-        return match () {
-            _ if has("/.bun/") => How::Runs(Step::Bun(package)),
-            _ if has("/pnpm/") => How::Runs(Step::Pnpm(package)),
-            // Installed for one project, where a global install would change nothing.
-            _ if has("/node_modules/.bin/") => How::Unknown(OTHER),
-            _ => How::Runs(Step::Npm(package)),
-        };
+    if let Some(package) = package(agent, version) {
+        // A shim of pnpm is a script, and bun links into its own folder: their folders say it.
+        let npm = has(&format!("/node_modules/{package}/"));
+        let pnpm = ["/library/pnpm/", "/.local/share/pnpm/", "/appdata/local/pnpm/", "/pnpm/global/"].map(has);
+        // Installed for one project, where a global install would change nothing.
+        if has("/node_modules/.bin/") {
+            return How::Unknown(OTHER);
+        }
+        if has("/.bun/") && (npm || has("/.bun/bin/")) {
+            return How::Runs(Step::Bun(package));
+        }
+        if pnpm.contains(&true) {
+            return How::Runs(Step::Pnpm(package));
+        }
+        // npm's own `.cmd` on Windows lies beside the package that it starts.
+        let shim = found.extension().is_some_and(|end| end == "cmd")
+            && found.with_file_name("node_modules").join(package).join("package.json").is_file();
+        if npm || shim {
+            return How::Runs(Step::Npm(package));
+        }
     }
-    // npm's own `.cmd` on Windows, beside the package that it starts.
-    if found.extension().is_some_and(|end| end == "cmd")
-        && found.with_file_name("node_modules").join(package).join("package.json").is_file()
-    {
-        return How::Runs(if has("/pnpm/") { Step::Pnpm(package) } else { Step::Npm(package) });
-    }
-    if let Some(cask) = cask.iter().copied().find(|cask| has(&format!("/caskroom/{cask}/"))) {
+    if let Some(cask) = casks.iter().copied().find(|cask| has(&format!("/caskroom/{cask}/"))) {
         return How::Runs(Step::Cask(cask));
     }
-    if own_place.iter().any(|part| has(part)) {
-        let before = own == Step::Codex && crate::agents::older(version, CODEX_UPDATES);
-        return How::Runs(if before { Step::CodexInstaller } else { own });
-    }
-    if agent == Agent::Claude && has("/winget/") {
+    if let Some(id) = winget.filter(|_| has("/winget/")) {
         // Its maker's command. WinGet may ask for an administrator, so only the person runs it.
-        return How::ByHand("winget upgrade Anthropic.ClaudeCode".into());
+        return How::ByHand(format!("winget upgrade {id}"));
+    }
+    let own_here = own_place.is_none_or(|places| places.iter().any(|part| has(part)));
+    if own_here && !own(agent).is_empty() && !has("/caskroom/") && !has("/cellar/") && !has("/winget/") {
+        let before = agent == Agent::Codex && crate::agents::older(version, CODEX_UPDATES);
+        return How::Runs(if before { Step::CodexInstaller } else { Step::Own(agent) });
     }
     How::Unknown(OTHER)
 }
 
 const OTHER: &str = "It was installed in a way that AgentMind does not know. Update it as you installed it.";
+const NOT_HERE: &str = "Its program is not on this device.";
 
 /// What went wrong, in one sentence, and what the command printed.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,7 +211,8 @@ pub struct Failed {
     pub command: Option<String>,
 }
 
-/// Only after a click of the person, one at a time, and never as an administrator. Returns the version that runs now.
+/// Only after a click of the person, one at a time, and never as an administrator. Returns the version that runs now,
+/// which is the same as before when it was the newest.
 /// Can take ten minutes.
 pub fn update(agent: Agent) -> Result<String, Failed> {
     static ONE: Mutex<()> = Mutex::new(());
@@ -197,14 +225,8 @@ pub fn update(agent: Agent) -> Result<String, Failed> {
         }
         How::Unknown(why) => return Err(failed(why)),
     };
-    let before = version(agent);
     run(step)?;
-    let after =
-        version(agent).ok_or_else(|| failed("It ran, but the program does not start now. Install it again."))?;
-    if before.as_deref() == Some(after.as_str()) {
-        return Err(failed(&format!("It ran, but {after} is still the version that AgentMind finds.")));
-    }
-    Ok(after)
+    version(agent).ok_or_else(|| failed("It ran, but the program does not start now. Install it again."))
 }
 
 fn run(step: Step) -> Result<(), Failed> {
@@ -232,7 +254,7 @@ fn run(step: Step) -> Result<(), Failed> {
     } else {
         "The update did not work."
     };
-    let command = if step == Step::Codex { Step::CodexInstaller.shown() } else { step.shown() };
+    let command = if step == Step::Own(Agent::Codex) { Step::CodexInstaller.shown() } else { step.shown() };
     Err(Failed { why: why.into(), said, command: Some(command) })
 }
 
@@ -248,7 +270,8 @@ const CODEX_INSTALLER: &str = if cfg!(windows) {
 };
 
 fn version(agent: Agent) -> Option<String> {
-    let said = crate::agents::run(agent.name(), &["--version"], None, Duration::from_secs(10)).ok()?.checked().ok()?;
+    let said =
+        crate::agents::run(program(agent), &["--version"], None, Duration::from_secs(10)).ok()?.checked().ok()?;
     let word = said
         .split_whitespace()
         .map(|word| word.trim_start_matches('v'))
@@ -333,14 +356,42 @@ mod tests {
             How::Runs(Step::Cask("claude-code@latest"))
         );
         let native = format!("{home}/.local/share/claude/versions/2.1.0");
-        assert_eq!(how_here(Agent::Claude, &format!("{home}/.local/bin/claude"), &native), How::Runs(Step::Claude));
+        assert_eq!(
+            how_here(Agent::Claude, &format!("{home}/.local/bin/claude"), &native),
+            How::Runs(Step::Own(Agent::Claude))
+        );
         let windows = r"C:\Users\ann\.local\bin\claude.exe";
-        assert_eq!(how_here(Agent::Claude, windows, windows), How::Runs(Step::Claude));
+        assert_eq!(how_here(Agent::Claude, windows, windows), How::Runs(Step::Own(Agent::Claude)));
         let standalone = format!("{home}/.codex/packages/standalone/releases/0.180.0/bin/codex");
-        assert_eq!(how_here(Agent::Codex, &format!("{home}/.local/bin/codex"), &standalone), How::Runs(Step::Codex));
+        assert_eq!(
+            how_here(Agent::Codex, &format!("{home}/.local/bin/codex"), &standalone),
+            How::Runs(Step::Own(Agent::Codex))
+        );
         let old = format!("{home}/.codex/packages/standalone/releases/0.125.0/bin/codex");
         let old = how_at(Agent::Codex, Path::new(&format!("{home}/.local/bin/codex")), Path::new(&old), "0.125.0");
         assert_eq!(old, How::Runs(Step::CodexInstaller));
+        let copilot = format!("{home}/.local/bin/copilot");
+        assert_eq!(how_here(Agent::Copilot, &copilot, &copilot), How::Runs(Step::Own(Agent::Copilot)));
+        let cask = "/opt/homebrew/Caskroom/copilot-cli/1.0.0/copilot";
+        assert_eq!(how_here(Agent::Copilot, "/opt/homebrew/bin/copilot", cask), How::Runs(Step::Cask("copilot-cli")));
+        let shim = format!("{home}/Library/pnpm/bin/codex");
+        assert_eq!(how_here(Agent::Codex, &shim, &shim), How::Runs(Step::Pnpm("@openai/codex")));
+        let opencode = format!("{home}/.opencode/bin/opencode");
+        assert_eq!(how_here(Agent::OpenCode, &opencode, &opencode), How::Runs(Step::Own(Agent::OpenCode)));
+        let npm = format!("{home}/.npm-global/lib/node_modules/@opencode/cli/bin/opencode");
+        let two = how_at(Agent::OpenCode, Path::new(&npm), Path::new(&npm), "2.7.0");
+        assert_eq!(two, How::Runs(Step::Npm("@opencode/cli")));
+        let npm = format!("{home}/.npm-global/lib/node_modules/cline/bin/cline");
+        assert_eq!(how_here(Agent::Cline, &npm, &npm), How::Runs(Step::Npm("cline")));
+        for (agent, program) in [
+            (Agent::Cursor, "cursor-agent"),
+            (Agent::Antigravity, "agy"),
+            (Agent::Kiro, "kiro-cli"),
+            (Agent::Grok, "grok"),
+        ] {
+            let found = format!("{home}/.local/bin/{program}");
+            assert_eq!(how_here(agent, &found, &found), How::Runs(Step::Own(agent)));
+        }
         let winget = r"C:\Users\ann\AppData\Local\Microsoft\WinGet\Links\claude.exe";
         assert_eq!(how_here(Agent::Claude, winget, winget), How::ByHand("winget upgrade Anthropic.ClaudeCode".into()));
     }
@@ -354,23 +405,34 @@ mod tests {
         let formula = "/opt/homebrew/Cellar/codex/0.146.1/bin/codex";
         assert_eq!(how_here(Agent::Codex, "/opt/homebrew/bin/codex", formula), How::Unknown(OTHER));
         assert_eq!(how_here(Agent::Claude, "", ""), How::Unknown(OTHER));
+        assert_eq!(how_here(Agent::Copilot, "/usr/local/bin/copilot", "/usr/local/bin/copilot"), How::Unknown(OTHER));
+        assert_eq!(how_here(Agent::Cline, "/usr/local/bin/cline", "/usr/local/bin/cline"), How::Unknown(OTHER));
+        let cask = "/opt/homebrew/Caskroom/grok/1.0.0/grok";
+        assert_eq!(how_here(Agent::Grok, "/opt/homebrew/bin/grok", cask), How::Unknown(OTHER));
     }
 
     #[test]
     fn each_step_is_the_command_of_its_maker() {
-        assert_eq!(Step::Claude.shown(), "claude update");
-        assert_eq!(Step::Codex.shown(), "codex update");
+        assert_eq!(Step::Own(Agent::Claude).shown(), "claude update");
+        assert_eq!(Step::Own(Agent::Codex).shown(), "codex update");
+        assert_eq!(Step::Own(Agent::OpenCode).shown(), "opencode upgrade");
+        assert_eq!(Step::Own(Agent::Cursor).shown(), "cursor-agent update");
+        assert_eq!(Step::Own(Agent::Antigravity).shown(), "agy update");
+        assert_eq!(Step::Own(Agent::Kiro).shown(), "kiro-cli update");
+        assert_eq!(Step::Own(Agent::Grok).shown(), "grok update");
         assert_eq!(Step::Npm("@openai/codex").shown(), "npm install -g @openai/codex@latest");
         assert_eq!(Step::Pnpm("@openai/codex").shown(), "pnpm add -g @openai/codex@latest");
         assert_eq!(Step::Bun("@openai/codex").shown(), "bun install -g @openai/codex@latest");
         assert_eq!(Step::Cask("codex").shown(), "brew upgrade --cask codex");
+        assert_eq!(Step::Own(Agent::Copilot).shown(), "copilot update");
         assert!(Step::CodexInstaller.shown().contains("CODEX_NON_INTERACTIVE=1"));
         assert!(Step::CodexInstaller.shown().contains("https://chatgpt.com/codex/install."));
     }
 
     #[test]
     fn agents_without_a_registry_are_not_asked() {
-        assert_eq!(newest(Agent::Cline), None);
-        assert_eq!(newest(Agent::Kiro), None);
+        for agent in [Agent::Antigravity, Agent::Kiro, Agent::Cursor, Agent::Grok] {
+            assert_eq!(newest(agent), None);
+        }
     }
 }
