@@ -8,7 +8,9 @@ use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::component::input::{Input, MoveLeft, MoveRight};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, tooltip::Tooltip, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
@@ -135,6 +137,9 @@ impl Menu {
             // Until the list was drawn once, nobody knows where its rows stand.
             .when(lit && !lamp, |d| d.bg(light(item.loses, cx)))
             .when(item.about.is_some(), |d| d.h_auto().py(theme::TIGHT))
+            .when_some(item.tip.clone(), |d, tip| {
+                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(theme::MENU_WIDTH).build(window, cx))
+            })
             .children(sign)
             .child(match &item.about {
                 Some(about) => {

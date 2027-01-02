@@ -87,6 +87,8 @@ pub struct Item {
     pub note: Option<SharedString>,
     pub keys: Option<Keystroke>,
     pub about: Option<SharedString>,
+    /// Shown when the pointer rests on the row, for what is true of it and changes nothing in it.
+    pub tip: Option<SharedString>,
     /// The key that takes it while the menu is open.
     pub letter: Option<&'static str>,
     pub now: bool,

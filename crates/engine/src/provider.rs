@@ -3,7 +3,7 @@
 //! line in the log says so.
 
 use agentmind::store::{Marked, Store};
-use agentmind_messaging::{self as messaging, Homes, Kind, Set};
+use agentmind_messaging::{self as messaging, Homes, Set};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
@@ -16,8 +16,8 @@ pub(crate) fn tell(store: &Store, homes: &Homes, session: &str, marked: &Marked)
         Marked::Archived(at) => Set::Archive(at.is_some()),
         _ => return,
     };
-    let kind = if matches!(what, Set::Name(_)) { Kind::Rename } else { Kind::Archive };
-    let Some(agent) = messaging::agent_of(store, session).filter(|agent| messaging::only_here(*agent, kind).is_none())
+    let Some(agent) =
+        messaging::agent_of(store, session).filter(|agent| messaging::only_here(*agent, what.change()).is_none())
     else {
         return;
     };

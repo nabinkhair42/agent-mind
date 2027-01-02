@@ -10,8 +10,8 @@ pub use agentmind::steps::{Kind, Step};
 use agentmind::store::{Store, held};
 pub use agentmind::turns::Rights;
 pub use agentmind::worktree::Worktree;
-pub use agentmind_messaging::Agent;
 pub use agentmind_messaging::facts::cuts_between_turns;
+pub use agentmind_messaging::{Agent, Change, only_here};
 pub(crate) use messages::PAGE;
 pub use messages::{
     Ended, Message, Own, Page, Place, Question, Thought, before, is_ours, messages, node_id, offset, owner, questions,

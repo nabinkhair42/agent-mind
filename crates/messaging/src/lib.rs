@@ -83,7 +83,7 @@ pub use outgoing::{
     FromTeammates, Standing, awaited, ended, enqueue_to, fail_old, from_teammates, joined, move_there, next_for,
     now_there, said_now, standing, status_for, tried, unanswered, unsaid_now,
 };
-pub use provider::{Kind, Set, agent_of, line as provider_line, only_here, set as set_at_provider};
+pub use provider::{Change, Set, agent_of, line as provider_line, only_here, set as set_at_provider};
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
     enqueue_keyed, enqueue_with, finished_commands, forget, go_on, having, hold, move_from, move_to, queued,

@@ -7,7 +7,7 @@ use agentmind::store::Store;
 use serde_json::json;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
+pub enum Change {
     Rename,
     Archive,
 }
@@ -20,8 +20,8 @@ pub enum Set {
 }
 
 impl Set {
-    fn kind(&self) -> Kind {
-        if matches!(self, Self::Name(_)) { Kind::Rename } else { Kind::Archive }
+    pub fn change(&self) -> Change {
+        if matches!(self, Self::Name(_)) { Change::Rename } else { Change::Archive }
     }
 }
 
@@ -30,8 +30,8 @@ impl Set {
 ///
 /// None of the ACP programs that were asked (Antigravity 1.6.5, Kiro 3.14.0, Cursor 2026.11.22, Grok Build 2.0.25)
 /// names `title` in `sessionCapabilities`, so `session/set_title` goes nowhere yet.
-pub fn only_here(agent: Agent, kind: Kind) -> Option<String> {
-    let rename = kind == Kind::Rename;
+pub fn only_here(agent: Agent, change: Change) -> Option<String> {
+    let rename = change == Change::Rename;
     match agent {
         Agent::Codex | Agent::OpenCode => None,
         Agent::Claude if rename => Some("Claude Code takes a name only when a session starts.".into()),
@@ -56,7 +56,7 @@ pub fn agent_of(store: &Store, session: &str) -> Option<Agent> {
 /// stands in AgentMind.
 pub fn set(agent: Agent, homes: &Homes, session: &str, what: &Set) -> Res<()> {
     let session = session.trim_start_matches("session:");
-    if only_here(agent, what.kind()).is_some() || matches!(what, Set::Name(name) if name.trim().is_empty()) {
+    if only_here(agent, what.change()).is_some() || matches!(what, Set::Name(name) if name.trim().is_empty()) {
         return Ok(());
     }
     match (agent, what) {
@@ -72,8 +72,54 @@ pub fn set(agent: Agent, homes: &Homes, session: &str, what: &Set) -> Res<()> {
 
 /// For the log of AgentMind: one line, through the secret filter.
 pub fn line(session: &str, what: &Set, why: &dyn std::fmt::Display) -> String {
-    let what = if what.kind() == Kind::Rename { "name" } else { "archive" };
+    let what = if what.change() == Change::Rename { "name" } else { "archive" };
     let said =
         clean(&format!("agentmind: the {what} of {session} stands here only, its provider did not take it: {why}"));
     said.lines().next().unwrap_or_default().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The table of the docs has the same yes and no as `only_here`.
+    #[test]
+    fn the_table_of_the_docs_says_what_only_here_says() {
+        let page =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/providers/README.md")).unwrap();
+        // Claude Code, Codex, OpenCode, Copilot in VS Code, Copilot in a terminal, Cursor, Antigravity, Kiro, Grok Build, Cline.
+        let columns = [
+            Agent::Claude,
+            Agent::Codex,
+            Agent::OpenCode,
+            Agent::Copilot,
+            Agent::Copilot,
+            Agent::Cursor,
+            Agent::Antigravity,
+            Agent::Kiro,
+            Agent::Grok,
+            Agent::Cline,
+        ];
+        for (row, change) in [
+            ("| A name set in AgentMind stands there too |", Change::Rename),
+            ("| The archive of AgentMind stands there too |", Change::Archive),
+        ] {
+            let cells: Vec<_> = page.lines().find_map(|line| line.strip_prefix(row)).unwrap().split('|').collect();
+            for (agent, cell) in columns.iter().zip(&cells) {
+                assert_eq!(cell.trim() == "yes", only_here(*agent, change).is_none(), "{} {row}", agent.title());
+            }
+        }
+    }
+
+    #[test]
+    fn a_reason_reads_after_only_in_agentmind() {
+        let cursor = only_here(Agent::Cursor, Change::Rename).unwrap();
+        assert_eq!(cursor, "Cursor has no way to rename a session from outside.");
+    }
+
+    #[test]
+    fn the_log_says_it_in_one_line() {
+        let said = line("a", &Set::Name("x".into()), &"no\nmore");
+        assert!(!said.contains('\n') && said.starts_with("agentmind: the name of a stands here only"), "{said}");
+    }
 }

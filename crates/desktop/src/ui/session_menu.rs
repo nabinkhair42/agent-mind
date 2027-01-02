@@ -1,7 +1,7 @@
 use super::popup::{At, Item, Row, Take};
 use super::{Shared, folder, icons};
 use agentmind_desktop::app::{Other, hide};
-use agentmind_desktop::graph::{Agent, Session, State};
+use agentmind_desktop::graph::{Agent, Change, Session, State, only_here};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::kept::{project_pin, stays};
 use agentmind_desktop::task::NO_PROJECT;
@@ -130,7 +130,14 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         let from = from.clone();
         let id = session.id.clone();
         let (name, icon) = face(what, &session.id, shared);
+        let change = match what {
+            What::Rename => Some(Change::Rename),
+            What::Archive => Some(Change::Archive),
+            _ => None,
+        };
+        let tip = session.agent.zip(change).and_then(|(agent, change)| only_here(agent, change));
         Row::Item(Item {
+            tip: tip.map(|why| format!("Only in AgentMind: {why}").into()),
             letter,
             note: why.map(Into::into),
             off: why.is_some(),
