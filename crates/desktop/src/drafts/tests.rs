@@ -483,6 +483,31 @@ fn the_same_words_of_somebody_else_do_not_hide_what_still_waits() {
     assert_eq!(at(&mut drafts, State::Working, &sending, &own, 4), texts(&[], &[]));
 }
 
+/// With the rows of the queue that the engine found the messages to be (issue 110).
+/// Returns the keys of those on their way, which are minus their order at Enter.
+fn linked(drafts: &mut Drafts, queue: &[Followup], said: &[(i64, &str, Option<i64>)]) -> Vec<i64> {
+    let (session, known) = (session("s", 0, State::Working), drafts.known("s"));
+    let asked: Vec<Asked> = said.iter().map(|(key, text, row)| (*key, plain(text), *row)).collect();
+    let look = Look { session: &session, sent: &SENT, queue, known, asked: Some(&asked), today: "", now: 1 };
+    drafts.look(&look).1.into_iter().map(|p| p.key).collect()
+}
+
+#[test]
+fn the_message_that_a_row_became_is_the_one_the_engine_found_and_not_one_of_the_same_words() {
+    let mut drafts = Drafts::default();
+    for (id, text) in [(7, "go on"), (8, "go on"), (9, "and this")] {
+        drafts.leave("s", text.into(), Vec::new(), false, Choice::default(), 0);
+        drafts.queued("s", id, text);
+    }
+    let taken = |id| Followup { sending: true, given: Some(Given::NotStarted), ..row(id, "go on") };
+    let queue = [taken(7), taken(8), Followup { sending: true, ..row(9, "and this") }];
+    assert_eq!(linked(&mut drafts, &queue, &[(1, "go on", Some(8))]), [-1, -3], "the second one went first");
+    let other = [(1, "go on", Some(8)), (2, "and this", Some(99))];
+    assert_eq!(linked(&mut drafts, &queue, &other), [-1, -3], "the same words that another row became");
+    let record = [(1, "go on", Some(8)), (2, "and this", Some(99)), (3, "go on", Some(7)), (4, "and this", Some(9))];
+    assert!(linked(&mut drafts, &queue, &record).is_empty());
+}
+
 #[test]
 fn a_slow_start_does_not_lose_the_first_message() {
     let mut drafts = Drafts::default();

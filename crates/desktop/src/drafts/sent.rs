@@ -519,6 +519,9 @@ impl Drafts {
         // Each message of the record is only one of ours. They can go out in another order than they were written in.
         let mut ours: Vec<_> = list.iter().filter_map(|s| Some(s.seen?.1)).collect();
         let mut places = None;
+        // The engine says which message a row became, and no guess by words goes against that (issue 110).
+        let links: HashMap<i64, i64> =
+            look.asked.into_iter().flatten().filter_map(|(key, _, row)| Some(((*row)?, *key))).collect();
         for sent in list.iter_mut() {
             let queued = row(sent.id);
             let left = left(sent.id);
@@ -544,14 +547,25 @@ impl Drafts {
                 }
                 None => after,
             };
+            let link = sent.id.and_then(|id| links.get(&id).copied());
+            let wrong =
+                |key: &i64| Some(*key) != link && (link.is_some() || links.values().any(|linked| linked == key));
+            if let Some((_, key)) = sent.seen.take_if(|(_, key)| wrong(key)) {
+                ours.retain(|ours| *ours != key);
+            }
+            if let (Some(key), None) = (link, sent.seen) {
+                sent.seen = Some((self.reads, key));
+                ours.push(key);
+            }
             // The record can be read before the queue says that the agent has it.
             if sent.seen.is_none() {
                 let places: &HashMap<_, _> = places.get_or_insert_with(|| {
                     asked.iter().enumerate().rev().map(|(ix, (key, _, _))| (*key, ix)).collect()
                 });
                 let from = places.get(&after).map_or(0, |ix| ix + 1);
-                let mut new =
-                    asked[from..].iter().filter(|(key, _, _)| !ours.contains(key) && !self.over.contains(key));
+                let mut new = asked[from..]
+                    .iter()
+                    .filter(|(key, _, row)| row.is_none() && !ours.contains(key) && !self.over.contains(key));
                 let same = new.clone().find(|(_, words, _)| *words == sent.plain);
                 // The agent can have changed the words, as it does with a command. Else the next message is only ours when it
                 // began the session, or after a while: the words of somebody else can be written down before it.
