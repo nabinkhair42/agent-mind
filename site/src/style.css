@@ -91,7 +91,7 @@ a:focus-visible .wipe::after { clip-path: inset(0) }
 .top { position: sticky; top: 0; z-index: 10; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--background) 88%, transparent); backdrop-filter: blur(12px) }
 .top .wrap { display: flex; align-items: center; gap: 32px; height: 64px; padding-inline: 40px }
 .logo { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; border-radius: var(--radius-md); font-size: 20px; font-weight: 600; letter-spacing: -.02em; text-decoration: none }
-.logo svg { width: 22px; color: var(--ring) }
+.logo svg { width: 22px }
 .top nav { display: flex; gap: 32px; font-size: 14px; line-height: 21px; font-weight: 400; letter-spacing: .017em }
 .top nav a, .bottom nav a { border-radius: 2px; text-decoration: none }
 .logo:focus-visible { outline: none; box-shadow: var(--focus) }
