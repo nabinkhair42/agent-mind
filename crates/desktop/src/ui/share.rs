@@ -78,7 +78,7 @@ fn ask(
         window.observe(search, cx, |_, window, _| window.refresh()).detach();
     }
     let about = share::about(first, before.as_ref());
-    let shares_some = before.as_ref().is_some_and(|now| now.projects().is_none_or(|ids| !ids.is_empty()));
+    let shares_some = share::shares_something(before.as_ref());
     let (shown, device) = (choice.clone(), name.clone());
     let body = move |cx: &App| body(&shown, &projects, search.as_ref(), before.as_ref(), &device, cx);
     let question = asking(format!("What do you share with {name}?"), about, "Share").body(body);

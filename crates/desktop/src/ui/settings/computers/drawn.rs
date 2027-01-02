@@ -6,7 +6,7 @@ use crate::ui::settings::{Page, card, heading, row};
 use crate::ui::{Back, now};
 use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, WHOLE, only_nearby};
 use agentmind_desktop::settings::{beginning, status, time_left};
-use agentmind_desktop::share::gets;
+use agentmind_desktop::share::{gets, shares_something};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -117,8 +117,7 @@ impl Computers {
             let more = Opens::new(("more", ix), "Device", &cx.entity(), entries, button).anchor(Anchor::TopRight);
             let shares = self.shares.get(&other.id);
             // Who closed the question that came by itself finds the way back here.
-            let choose =
-                shares.is_some_and(|now| now.as_ref().and_then(|now| now.projects()).is_none_or(|ids| ids.is_empty()));
+            let choose = shares.is_some_and(|now| !shares_something(now.as_ref()));
             let choose = (choose && busy.is_none()).then(|| {
                 let (asked, name) = (other.clone(), format!("Choose what {} gets", other.name));
                 parts::small(parts::normal(("choose", ix), "Choose"))

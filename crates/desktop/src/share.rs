@@ -80,8 +80,7 @@ pub fn verb(shared: &Shared) -> (String, bool) {
 /// Below the title of the question. `first` is the one that comes by itself for a new device.
 pub fn about(first: bool, now: Option<&Shared>) -> String {
     let gets = gets(now).replacen("Gets", "It gets", 1);
-    let something = now.is_some_and(|now| now.projects().is_none_or(|ids| !ids.is_empty()));
-    match (first, something) {
+    match (first, shares_something(now)) {
         (true, _) => "It is connected. It sees nothing until you choose.".into(),
         (false, true) => format!("{gets} now."),
         (false, false) => format!("{gets}."),
@@ -95,6 +94,11 @@ pub fn gets(shared: Option<&Shared>) -> String {
         Some(Shared::Projects(ids)) if !ids.is_empty() => format!("Gets {}", count(ids.len(), "project")),
         _ => "Gets nothing yet".into(),
     }
+}
+
+/// Whether the device gets anything yet. None is a device whose person has not chosen yet.
+pub fn shares_something(shared: Option<&Shared>) -> bool {
+    shared.is_some_and(|shared| shared.projects().is_none_or(|ids| !ids.is_empty()))
 }
 
 /// Said in the dialog while the new choice takes something away: what was sent of it stays there (ADR 0004).

@@ -50,6 +50,14 @@ fn a_device_says_what_it_gets() {
 }
 
 #[test]
+fn everything_shares_something_and_an_empty_choice_nothing() {
+    assert!(!shares_something(None));
+    assert!(!shares_something(Some(&only(&[]))));
+    assert!(shares_something(Some(&only(&["acme/shop"]))));
+    assert!(shares_something(Some(&Shared::Everything)));
+}
+
+#[test]
 fn taking_a_project_away_says_that_what_was_sent_stays() {
     let projects = ordered(listed(), &[]);
     let kept = |before: Option<&Shared>, now: &Shared| kept_there(before, now, &projects, "Ben's PC");
