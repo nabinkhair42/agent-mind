@@ -10,7 +10,7 @@ use agentmind::store::Store;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// `session` is the graph's id without `session:`, as in `@2/<id>`.
-/// `key` as in `enqueue_named`. It stays on this computer: the other one, of any version, gets the same request as before
+/// `key` as in `enqueue_keyed`. It stays on this computer: the other one, of any version, gets the same request as before
 /// and gives the row a key of its own when it sends it.
 pub fn enqueue_to(store: &Store, session: &str, text: &str, choice: &Choice, key: Option<&str>) -> Res<i64> {
     insert_to(store, session, text, choice, None, key)

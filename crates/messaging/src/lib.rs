@@ -81,9 +81,8 @@ pub use outgoing::{
 };
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
-    enqueue_named, enqueue_with, finished_commands, forget, go_on, having, hold, move_from, move_to, queued,
-    ran_wishes, remove, reword, reword_named, run_wish, send_again, send_now, send_now_from, send_there, standstill,
-    tend,
+    enqueue_keyed, enqueue_with, finished_commands, forget, go_on, having, hold, move_from, move_to, queued,
+    ran_wishes, remove, reword, run_wish, send_again, send_now, send_now_from, send_there, standstill, tend,
 };
 use queue::{check, check_session, offered, signed};
 pub use ready::ready;
@@ -292,7 +291,6 @@ CREATE TABLE IF NOT EXISTS follow_up(
   led INTEGER, -- 1 when the control room of the session wrote it and showed who it is, see `runs`
   wish INTEGER, -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do
   login INTEGER, -- 1 when the person chose the account of the session with it, so it runs under no other one
-  names TEXT, -- the sessions that the person picked with @ in it, one id in each line. Nothing reads them since issue 139
   stopped INTEGER, -- 1 while those behind it stand still because this one failed, at most one in a session, see `set_status`
   node INTEGER); -- rowid of the message of the record that it became, see `delivery::link`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);

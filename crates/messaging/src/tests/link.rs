@@ -103,7 +103,7 @@ fn a_message_read_anew_is_found_again_and_a_freed_rowid_is_nobody_s() {
 fn a_row_keeps_the_key_that_the_window_gave_its_message() {
     let store = memory();
     let key = "0123456789abcdef0123456789abcdef";
-    enqueue_named(&store, "a", "go on", &Choice::default(), &[], Some(key)).unwrap();
+    enqueue_keyed(&store, "a", "go on", &Choice::default(), Some(key)).unwrap();
     assert_eq!(having(&store, &[key.into(), "other".into()]).unwrap(), [key]);
     assert_eq!(claim(&store, "a").unwrap().unwrap().key, key, "taking it makes no other");
     assert_eq!(queued(&store, "a").unwrap()[0].key.as_deref(), Some(key));

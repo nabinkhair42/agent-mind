@@ -132,7 +132,7 @@ fn save(store: &Store, node: &str, text: &str, told: &Told, choice: &Choice) -> 
     if store.owner(node)?.is_some() {
         insert_to(store, bare, text, choice, Some(told), None)
     } else {
-        insert(store, bare, text, None, Some(told), choice, &[], None)
+        insert(store, bare, text, None, Some(told), choice, None)
     }
 }
 

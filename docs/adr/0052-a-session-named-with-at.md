@@ -1,6 +1,6 @@
 # A session named with @ may get work
 
-> Replaced on 2 January 2027 by the change of [decision 0016](0016-modes.md) (issue 139): every session may write to one without checks, so the check of the names and the mark `named` are gone. The window still sends the names with a message, and nothing reads them.
+> Replaced on 2 January 2027 by the change of [decision 0016](0016-modes.md) (issue 139): every session may write to one without checks, so the check of the names, the names that the window gave with a message, and the mark `named` are gone.
 
 The owner wrote to a session "make the @Design Day 1 aware about this problem", and its `tell` was refused, because Design Day 1 worked without checks (31 December 2026, issue 94). The person had just asked for exactly that. This loosens [decision 0036](0036-two-sessions-talk.md) and [decision 0016](0016-modes.md); [decision 0038](0038-the-control-room.md) and [decision 0050](0050-a-session-without-checks-hears-what-it-began.md) stand beside it.
 

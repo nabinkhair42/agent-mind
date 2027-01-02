@@ -135,7 +135,6 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
         ("began", "INTEGER"),
         ("wish", "INTEGER"),
         ("login", "INTEGER"),
-        ("names", "TEXT"),
         ("stopped", "INTEGER"),
         ("node", "INTEGER"),
     ] {

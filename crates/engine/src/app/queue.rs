@@ -69,20 +69,12 @@ impl App {
     /// stays in the queue until that computer says that the agent has it, or why not. From this one on the session
     /// works with the `choice`, one of `session_models`, or the follow-up fails.
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
-        self.send_named(session, message, &[], choice, None)
+        self.send_keyed(session, message, choice, None)
     }
 
-    /// `names` are the sessions that the person picked with @ in it. The session may then write to them (ADR 0052), and
-    /// not yet when it is on another device. `key` is the one that the window gave the message at Enter, by which it knows
-    /// after a restart that the message is in the queue already.
-    pub fn send_named(
-        &self,
-        session: &str,
-        message: &str,
-        names: &[String],
-        choice: &Choice,
-        key: Option<&str>,
-    ) -> Reply<i64> {
+    /// `key` is the one that the window gave the message at Enter, by which it knows after a restart that the message is in
+    /// the queue already.
+    pub fn send_keyed(&self, session: &str, message: &str, choice: &Choice, key: Option<&str>) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
             if let Some(near) = self.team.one(&computer).filter(|near| near.link.apart()) {
@@ -96,14 +88,13 @@ impl App {
             self.team.post();
             return Ok(id);
         }
-        let names: Vec<String> = names.iter().map(|name| bare(name).to_string()).collect();
         let message = &told(&self.folders, &self.agents, session, message)?;
         let command = self.is_command(session, message)?;
         let store = self.graph()?.store();
         let id = if command {
             messaging::enqueue_command(&store, bare(session), message, choice, key)
         } else {
-            messaging::enqueue_named(&store, bare(session), message, choice, &names, key)
+            messaging::enqueue_keyed(&store, bare(session), message, choice, key)
         };
         let id = id.map_err(text)?;
         self.agents.wake();
@@ -165,11 +156,6 @@ impl App {
 
     /// `was` is its text as it was shown.
     pub fn reword(&self, session: &str, id: i64, was: &str, message: &str) -> Reply<()> {
-        self.reword_named(session, id, was, message, &[])
-    }
-
-    /// `names` as in `send_named`.
-    pub fn reword_named(&self, session: &str, id: i64, was: &str, message: &str, names: &[String]) -> Reply<()> {
         let told = match self.elsewhere(session)? {
             Some((computer, _)) => {
                 self.can_go(&computer, message)?;
@@ -179,9 +165,7 @@ impl App {
         };
         let message = &told;
         let command = self.is_command(session, message)?;
-        let names: Vec<String> = names.iter().map(|name| bare(name).to_string()).collect();
-        messaging::reword_named(&self.graph()?.store(), bare(session), id, was, (message, &names), command)
-            .map_err(text)?;
+        messaging::reword(&self.graph()?.store(), bare(session), id, was, message, command).map_err(text)?;
         self.agents.wake();
         Ok(())
     }

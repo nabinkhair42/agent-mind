@@ -1223,7 +1223,7 @@ fn stop_and_send_puts_it_first_once_the_turn_is_over_and_nothing_after_a_failed_
     let backend = composer.read_with(cx, |composer, _| composer.shared.backend.clone());
     let ids: Vec<i64> = ["one", "two", "three"]
         .into_iter()
-        .map(|text| backend.send_named("session:a", text, &[], &Choice::default(), None).unwrap())
+        .map(|text| backend.send_keyed("session:a", text, &Choice::default(), None).unwrap())
         .collect();
     let (a, b, c) = (ids[0], ids[1], ids[2]);
     let store = || agentmind::store::Store::open(&data.join("graph.db")).unwrap();
