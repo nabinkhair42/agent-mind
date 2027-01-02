@@ -198,11 +198,14 @@ _Avoid_: Footer, toolbar
 **Computer**: A machine that runs agents and AgentMind. The window calls it a device.
 _Avoid_: Node, host
 
-**Team**: The computers that share one knowledge graph. Everyone in it sees everything, and can do everything on each of them.
+**Team**: The computers that share one knowledge graph. Each computer chooses for every other one whether it gets everything or only some projects; in those it can do everything.
 _Avoid_: Organization, group
 
 **Connected device**: Another computer of the team. There is one kind.
 _Avoid_: My device, own device, trusted computer, paired
+
+**Shared project**: A project that a computer gives to one connected device. The others do not exist for that device.
+_Avoid_: Shared folder, workspace, permission
 
 **Invite**: A text that adds one computer to a team, once. The **code** is the six digits for the same on one network.
 _Avoid_: Link, key; PIN, password

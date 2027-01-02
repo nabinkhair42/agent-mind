@@ -1,5 +1,7 @@
 # A connected device can do everything here
 
+> Changed by [decision 0055](0055-share-only-chosen-projects.md): a device gets everything, or only the projects that its person chose.
+
 Until now a person could say of a connected computer that it is "My device" ([decision 0017](0017-my-other-computer.md)). Only then its words counted as typed here, and only then it answered questions, opened a terminal or saw the limits of the accounts. All others counted as a teammate's and could do less. The owner wants every feature from every device, without this choice and without a new one in its place (30 and 31 December 2026): "Everything should be shared between two devices. We will work on the restriction later."
 
 So there is one kind of connected device, whether it came by the six digits or by an invite, and whoever sits in front of it. What a session can do on its own device it can do from every other one. The device with the session does the work and says when it cannot.

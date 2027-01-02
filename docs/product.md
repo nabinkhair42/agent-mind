@@ -103,6 +103,7 @@ The session page is for reading. It does not edit, stage or undo changes. Only "
 - Computers [connect directly](adr/0004-direct-team-sync.md) and encrypted, with a six-digit code on one network or an invite from far away. Used between a Mac and a Windows PC on one network. *Through a relay it was tried only on one computer.*
 - See sessions on another computer, send to them, stop them, and start tasks there.
 - [A connected device can do everything here](adr/0045-one-kind-of-connected-device.md) that a person can do at this one: write, answer, stop, delete, copy and change a session, open a terminal, switch the account, and give or allow the control room. Names, moved projects and the archive are the same on all of them, and pins, unread and folding stay of each device. *Tried with made-up devices only.*
+- [Share only chosen projects](adr/0055-share-only-chosen-projects.md) with a device: it gets everything, or a list of projects, and a new device nothing until its person chooses. What is sent and what is asked holds to the list on the computer that shares. *The engine only, tested with made-up devices; the window to choose is planned (issue 138).*
 - Disconnect and reconnect a computer, or remove it for good.
 - Follow-ups for a computer that is off wait for 7 days.
 
