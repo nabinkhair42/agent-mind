@@ -5,6 +5,7 @@ use crate::pictures::cleaned;
 use crate::task::Picked;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::sync::Arc;
 
 /// In seconds. So long a text comes into the conversation before anybody has taken it, and stays there although the agent
@@ -25,6 +26,9 @@ pub type Asked = (i64, Arc<str>, Option<i64>);
 #[derive(Clone, Default, Debug)]
 pub(super) struct Sent {
     nr: i64,
+    /// Given at Enter, and the row of the queue keeps it, so that the window finds it there by this and never by its
+    /// words. Empty for one that the window found in the queue.
+    pub(super) key: String,
     /// None until it is in the queue.
     id: Option<i64>,
     pub(super) text: String,
@@ -238,6 +242,7 @@ impl Drafts {
         let shown = shown(&text, &named);
         let sent = Sent {
             nr: self.count,
+            key: new_key(),
             plain: plain(&shown),
             shown,
             text,
@@ -376,13 +381,12 @@ impl Drafts {
         self.brings.insert(key.into())
     }
 
-    pub fn next(&mut self, key: &str) -> Option<Next> {
+    /// With the key that the row gets.
+    pub fn next(&mut self, key: &str) -> Option<(String, Next)> {
         let mut own = self.sent.get(key).into_iter().flatten().take_while(|s| !s.starts());
-        let next = own.find(|s| s.unqueued()).map(|s| Next {
-            text: s.text.clone(),
-            named: s.named.clone(),
-            now: s.now,
-            choice: s.choice.clone(),
+        let next = own.find(|s| s.unqueued()).map(|s| {
+            let next = Next { text: s.text.clone(), named: s.named.clone(), now: s.now, choice: s.choice.clone() };
+            (s.key.clone(), next)
         });
         if next.is_none() {
             self.brings.remove(key);
@@ -393,9 +397,9 @@ impl Drafts {
     /// `whole` is all that the agent gets.
     pub fn queued(&mut self, key: &str, id: i64, whole: &str) {
         let Some(list) = self.sent.get_mut(key) else { return };
-        // The queue can have been looked at in between.
-        list.retain(|s| s.id != Some(id));
-        if let Some(sent) = list.iter_mut().find(|s| s.unqueued()) {
+        // The queue can have been looked at in between, and then `look` found it by its key already.
+        let at = list.iter().position(|s| s.id == Some(id)).or_else(|| list.iter().position(Sent::unqueued));
+        if let Some(sent) = at.map(|ix| &mut list[ix]) {
             (sent.id, sent.shown) = (Some(id), cleaned(whole));
             sent.plain = plain(&sent.shown);
         }
@@ -475,11 +479,14 @@ impl Drafts {
                 continue;
             }
             let words = plain(&q.text);
+            // It was saved before `queued` heard of it.
+            let ours = |s: &&mut Sent| s.unqueued() && q.key.as_ref().is_some_and(|key| *key == s.key);
+            if let Some(sent) = list.iter_mut().find(ours) {
+                (sent.id, sent.shown, sent.plain) = (Some(q.id), q.text.clone(), words);
+                continue;
+            }
             // The words of an agent are nobody's draft and begin no session, so they are only ever their own row.
             if q.by.is_none() {
-                if list.iter().any(|s| s.unqueued() && s.plain == words) {
-                    continue;
-                }
                 // With another account the session can stay the same, and the engine puts the text that begins it into its
                 // queue, before or after `move_to`, which gives it an id below zero. It stays the one message.
                 let began = |s: &Sent| s.start.is_some() && s.id.is_none_or(|id| id < 0);
@@ -689,6 +696,12 @@ impl Drafts {
         self.settle_mode(session, failed, now);
         (tray, said)
     }
+}
+
+/// 16 random bytes in hex, the form that `take` in messaging gives a row that has none.
+fn new_key() -> String {
+    let random = std::collections::hash_map::RandomState::new();
+    format!("{:016x}{:016x}", random.hash_one(0), random.hash_one(1))
 }
 
 /// How a text stands in the conversation before its agent has it.

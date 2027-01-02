@@ -140,9 +140,9 @@ pub(crate) fn takes(store: &Store, homes: &Homes, node: &str) -> Res<bool> {
 fn save(store: &Store, node: &str, text: &str, told: &Told, choice: &Choice) -> Res<i64> {
     let bare = node.trim_start_matches("session:");
     if store.owner(node)?.is_some() {
-        insert_to(store, bare, text, choice, Some(told))
+        insert_to(store, bare, text, choice, Some(told), None)
     } else {
-        insert(store, bare, text, None, Some(told), choice, &[])
+        insert(store, bare, text, None, Some(told), choice, &[], None)
     }
 }
 

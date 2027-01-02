@@ -249,7 +249,10 @@ fn a_model_that_cannot_be_used_keeps_the_text_until_the_person_decides(cx: &mut 
     composer.update_in(cx, |composer, window, cx| {
         assert_eq!(composer.picked(), None);
         composer.send(false, window, cx);
-        assert_eq!(composer.shared.drafts().clone().next("session:a").map(|next| next.text).as_deref(), Some("Go on"));
+        assert_eq!(
+            composer.shared.drafts().clone().next("session:a").map(|(_, next)| next.text).as_deref(),
+            Some("Go on")
+        );
     });
     let _ = std::fs::remove_dir_all(data);
 }
@@ -364,7 +367,7 @@ fn enter_puts_a_message_into_the_queue_and_the_other_key_into_the_turn(cx: &mut 
             composer.send(other, window, cx);
             // The task that brings it to the engine has not run yet.
             let sent = composer.shared.drafts().clone().next("session:a").unwrap();
-            assert_eq!(sent.now, now, "{enter_joins} {other}");
+            assert_eq!(sent.1.now, now, "{enter_joins} {other}");
             composer.shared.drafts().came_back("session:a", String::new());
             composer.shared.drafts().write("session:a", String::new());
         }

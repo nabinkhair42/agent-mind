@@ -265,8 +265,9 @@ fn a_session_named_with_at_gets_work_without_checks_until_the_next_message_of_it
     free::note(&dir, "b", true).unwrap();
     runs::begins(&dir, "a", "k").unwrap();
     let names = ["b".to_string()];
-    let person =
-        |text: &str, names: &[String]| crate::enqueue_named(&store, "a", text, &Choice::default(), names).unwrap();
+    let person = |text: &str, names: &[String]| {
+        crate::enqueue_named(&store, "a", text, &Choice::default(), names, None).unwrap()
+    };
     let reaches = || {
         let next: serde_json::Value = serde_json::from_str(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
         claude_done(&store, next["id"].as_i64().unwrap(), "sent", "").unwrap();

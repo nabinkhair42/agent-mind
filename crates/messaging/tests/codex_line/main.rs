@@ -255,7 +255,7 @@ fn a_task_and_what_follows_it(lab: &mut Lab) {
     lab.stops(&id);
     a_notice_starts_nothing(lab, &id, &other);
     for command in ["/review the cart", "/ship it"] {
-        enqueue_command(&lab.store, &id, command, &Choice::default()).unwrap();
+        enqueue_command(&lab.store, &id, command, &Choice::default(), None).unwrap();
         assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
         lab.rests(&id);
     }

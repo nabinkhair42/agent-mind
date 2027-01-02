@@ -78,6 +78,19 @@ fn at(
     (tray.into_iter().map(|f| f.text).collect(), pending.into_iter().map(|p| p.text).collect())
 }
 
+/// As a restart gives them back when the queue has none of them.
+fn restarted(drafts: &Drafts) -> Drafts {
+    let mut back = drafts.kept();
+    back.come_back(&[]);
+    back
+}
+
+/// As the engine saves the text that left the box with `text`.
+fn keyed(drafts: &Drafts, id: i64, text: &str) -> Followup {
+    let key = drafts.sent["s"].iter().find(|s| s.text == text).map(|s| s.key.clone());
+    Followup { key, ..row(id, text) }
+}
+
 fn texts(tray: &[&str], said: &[&str]) -> (Vec<String>, Vec<String>) {
     let own = |all: &[&str]| all.iter().map(|text| text.to_string()).collect();
     (own(tray), own(said))
@@ -126,7 +139,7 @@ fn a_chosen_model_holds_until_the_record_shows_it() {
 
     // Once a text left with it, the next ones follow, whatever can be chosen then.
     drafts.leave("s", "next".into(), Vec::new(), false, picked("new").choice(), 0);
-    assert_eq!(drafts.next("s").unwrap().choice, picked("new").choice());
+    assert_eq!(drafts.next("s").unwrap().1.choice, picked("new").choice());
     look(&mut drafts, &old, &[], 0);
     assert_eq!(short(&drafts, Ok(vec![])), "");
     drafts.queued("s", 7, "next");
@@ -259,13 +272,13 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
     assert_eq!((gone(&drafts, &[&plan]), gone(&drafts, &[])), (false, true));
     assert_eq!(look(&mut drafts, &[], 0).as_deref(), Some("plan"), "only the person takes it back");
     let choice = Choice { mode: Some("plan".into()), ..Choice::default() };
-    let leaves = |drafts: &mut Drafts| {
+    let leaves = |drafts: &mut Drafts, id| {
         drafts.leave("s", "next".into(), Vec::new(), false, choice.clone(), 0);
-        drafts.queued("s", 7, "next");
-        look(drafts, &[row(7, "next")], 1)
+        drafts.queued("s", id, "next");
+        look(drafts, &[row(id, "next")], 1)
     };
     // Then the session has begun with it, and can be too busy to take another.
-    assert_eq!(leaves(&mut drafts).as_deref(), Some("plan"));
+    assert_eq!(leaves(&mut drafts, 7).as_deref(), Some("plan"));
     assert_eq!(look(&mut drafts, &[], 2).as_deref(), Some("plan"));
     let mut late = drafts.clone();
     drafts.is_in("s", &is(&ask, false));
@@ -273,9 +286,11 @@ fn a_chosen_mode_holds_until_the_session_is_in_it() {
     drafts.is_in("s", &is(&plan, false));
     assert_eq!(look(&mut drafts, &[], 3), None);
     assert_eq!(look(&mut late, &[], 500), None, "nothing says which it is in");
+    // Once the first one is no longer on its way, whose turn went in the mode.
+    look(&mut drafts, &[], 200);
     drafts.choose_mode("s", plan.clone());
-    leaves(&mut drafts);
-    look(&mut drafts, &[Followup { failed: Some("no".into()), ..row(7, "next") }], 2);
+    leaves(&mut drafts, 8);
+    look(&mut drafts, &[Followup { failed: Some("no".into()), ..row(8, "next") }], 2);
     assert_eq!((drafts.mode("s"), gone(&drafts, &[])), (Some(plan.clone()), true));
     // After a restart the person is asked again before nothing is checked.
     assert_eq!(drafts.kept().mode("s"), Some(plan));
@@ -310,7 +325,7 @@ fn a_text_never_gets_more_rights_than_the_person_chose_for_it() {
         drafts.choose_mode("s", read.clone());
         // An old answer says that the session is in it already.
         drafts.is_in("s", &is(&read, false));
-        assert_eq!(drafts.next("s").map(|next| next.choice), None);
+        assert_eq!(drafts.next("s").map(|(_, next)| next.choice), None);
         assert_eq!(drafts.mode("s"), Some(read.clone()), "the next text has to bring it");
         // Nor does the answer that shows the turn before it.
         look(&mut drafts, &taken, 2);
@@ -413,7 +428,8 @@ fn a_message_to_a_free_session_stands_in_the_conversation_until_the_record_has_i
     let old: Vec<_> = old.into_iter().rev().collect();
     assert_eq!(ready(&mut drafts, &[], &old, 0), texts(&[], &["go on"]), "an older message has the same words");
     // It is in the queue already, but its id is not known yet.
-    assert_eq!(ready(&mut drafts, &[row(7, "go on")], &old, 0), texts(&[], &["go on"]));
+    let saved = keyed(&drafts, 7, "go on");
+    assert_eq!(ready(&mut drafts, std::slice::from_ref(&saved), &old, 0), texts(&[], &["go on"]));
     drafts.queued("s", 7, "go on");
     assert_eq!(ready(&mut drafts, &[row(7, "go on")], &old, 1), texts(&[], &["go on"]));
     let given = Followup { sending: true, given: Some(Given::NotStarted), ..row(7, "go on") };
@@ -524,7 +540,7 @@ fn one_for_now_goes_to_the_conversation_and_an_edited_one_stays_on_the_tray() {
     let mut drafts = Drafts::default();
     drafts.leave("s", "now".into(), Vec::new(), true, Choice::default(), 0);
     assert_eq!(
-        (drafts.next("s").unwrap().now, at(&mut drafts, State::Working, &[], &[], 0)),
+        (drafts.next("s").unwrap().1.now, at(&mut drafts, State::Working, &[], &[], 0)),
         (true, texts(&[], &["now"]))
     );
     drafts.edits.insert("e".into(), Edit { followup: 4, whole: "old".into(), was: "old".into(), now: "new".into() });
@@ -553,11 +569,51 @@ fn a_restart_keeps_the_texts_and_their_chips_but_no_secret() {
     drafts.leave("s", "in @src/cart.rs".into(), Vec::new(), false, Choice::default(), 0);
     drafts.write("s", "password=zebrafish1".into());
     kept::write(&folder.join(FILE), &drafts.kept()).unwrap();
-    let back: Drafts = kept::read(&folder.join(FILE));
+    let mut back: Drafts = kept::read(&folder.join(FILE));
     std::fs::remove_dir_all(folder).unwrap();
+    back.come_back(&[]);
     assert!(back.text("s").starts_with("in @src/cart.rs\n\n") && !back.text("s").contains("zebrafish1"));
     assert_eq!(back.named.keys().collect::<Vec<_>>(), ["@src/cart.rs"], "only what a text names");
     assert!(back.clone().next("s").is_none());
+}
+
+#[test]
+fn after_a_quit_between_the_queue_and_the_window_a_message_does_not_come_back_to_go_twice() {
+    let mut drafts = Drafts::default();
+    for text in ["go on", "and this"] {
+        drafts.leave("s", text.into(), Vec::new(), false, Choice::default(), 0);
+    }
+    drafts.write("s", "half a sentence".into());
+    let keys: Vec<_> = drafts.sent["s"].iter().map(|s| s.key.clone()).collect();
+    assert!(keys[0].len() == 32 && keys[0] != keys[1]);
+    // The first one is in the queue, and the window closed before it heard of it.
+    let mut back = drafts.kept();
+    assert_eq!((back.unsent(), back.text("s")), (keys.clone(), "half a sentence"));
+    back.come_back(&keys[..1]);
+    assert_eq!((back.unsent(), back.text("s")), (vec![], "and this\n\nhalf a sentence"));
+}
+
+#[test]
+fn a_row_is_found_by_the_key_of_its_message_before_the_window_hears_that_it_was_saved() {
+    let mut drafts = Drafts::default();
+    for text in ["go on", "go on"] {
+        drafts.leave("s", text.into(), Vec::new(), false, Choice::default(), 0);
+    }
+    let key = |ix: usize, drafts: &Drafts| Some(drafts.sent["s"][ix].key.clone());
+    // The second one reached the queue first, with words that the engine changed.
+    let second = Followup { key: key(1, &drafts), ..row(8, "$go on") };
+    let pending = |drafts: &mut Drafts, queue: &[Followup]| {
+        let (session, known) = (session("s", 0, State::Ready), drafts.known("s"));
+        let look = Look { session: &session, sent: &[], queue, known, asked: Some(&[]), today: "", now: 1 };
+        drafts.look(&look).1.into_iter().map(|p| (p.key, p.text)).collect::<Vec<_>>()
+    };
+    assert_eq!(pending(&mut drafts, std::slice::from_ref(&second)), [(-2, "$go on".into())]);
+    assert_eq!(drafts.unsaved("s").count(), 1);
+    drafts.queued("s", 8, "$go on");
+    assert_eq!(drafts.unsaved("s").count(), 1, "the first one is not the row of the second");
+    let first = Followup { key: key(0, &drafts), ..row(7, "go on") };
+    assert_eq!(pending(&mut drafts, &[first, second]).len(), 2, "each its own row, and none twice");
+    assert_eq!(drafts.unsaved("s").count(), 0);
 }
 
 #[test]
@@ -622,14 +678,14 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
         assert_eq!(says(&mut drafts, "s", state, &old, 29), there(""), "its way is no news");
         assert_eq!(says(&mut drafts, "s", state, &old, 30), there(LONGER), "however long it takes");
     }
-    assert_eq!(drafts.kept().text("s"), "go on\n\nand test it", "a restart loses nothing");
+    assert_eq!(restarted(&drafts).text("s"), "go on\n\nand test it", "a restart loses nothing");
     let mut failed = drafts.clone();
 
     drafts.runs("s", id);
-    assert_eq!(drafts.kept().text("s"), "and test it", "its agent has the first one");
+    assert_eq!(restarted(&drafts).text("s"), "and test it", "its agent has the first one");
     drafts.write("s", "a draft".into());
     drafts.move_to("s", "new");
-    assert_eq!((drafts.next("new").unwrap().text.as_str(), drafts.text("new")), ("and test it", "a draft"));
+    assert_eq!((drafts.next("new").unwrap().1.text.as_str(), drafts.text("new")), ("and test it", "a draft"));
     drafts.queued("new", 7, "and test it");
     drafts.forget("new", 7);
     assert_eq!(says(&mut drafts, "new", State::Working, &old, 29), (vec![], begins("")));
@@ -641,7 +697,7 @@ fn the_text_for_another_agent_stands_in_the_conversation_from_the_first_moment_u
     failed.did_not_start("s", id, "No.".into());
     assert_eq!(says(&mut failed, "s", State::Ready, &old, 3), (vec![row("go on", "No.")], vec![]));
     assert_eq!(
-        (failed.text("s"), failed.kept().text("s")),
+        (failed.text("s"), restarted(&failed).text("s")),
         ("and test it\n\na draft", "go on\n\nand test it\n\na draft")
     );
     assert_eq!(failed.take_failed("s", id), Some((another(), "go on".into(), Vec::new())));
@@ -703,9 +759,11 @@ fn nobody_else_goes_on_when_only_the_account_changes() {
 fn a_message_that_names_a_session_stands_once_from_the_first_frame() {
     let named = vec![Mentioned { name: "@Fix".into(), id: "session:x".into(), about: None }];
     let whole = format!("As in @Fix\n\n@Fix\n{QUOTED} More:\n> session: session:x\n> title: a\n\nb");
-    for (queue, said) in [(vec![row(7, &whole)], vec![]), (vec![], vec![(4, whole.as_str())])] {
+    for (queued, said) in [(true, vec![]), (false, vec![(4, whole.as_str())])] {
         let mut drafts = Drafts::default();
         drafts.leave("s", "As in @Fix".into(), named.clone(), false, Choice::default(), 0);
+        let key = drafts.sent["s"][0].key.clone();
+        let queue: Vec<_> = queued.then(|| Followup { key: Some(key), ..row(7, &whole) }).into_iter().collect();
         at(&mut drafts, State::Ready, &[], &[], 0);
         let (tray, pending) = at(&mut drafts, State::Ready, &queue, &said, 1);
         assert_eq!(tray.len() + pending.len() + said.len(), 1, "{tray:?} {pending:?}");
@@ -778,7 +836,8 @@ fn a_restart_keeps_who_gets_the_next_text_but_not_without_checks() {
     drafts.others.extend([("a".to_string(), codex.clone()), ("b".to_string(), free.clone())]);
     // One that is on its way, or did not start, comes back into the box.
     drafts.leave_to("c", codex.clone(), "go on".into(), Vec::new(), 0);
-    let back: Drafts = serde_json::from_value(serde_json::to_value(drafts.kept()).unwrap()).unwrap();
+    let mut back: Drafts = serde_json::from_value(serde_json::to_value(drafts.kept()).unwrap()).unwrap();
+    back.come_back(&[]);
     assert_eq!((back.others.get("a"), back.others.get("c"), back.text("c")), (Some(&codex), Some(&codex), "go on"));
     assert_eq!(back.others.get("b"), Some(&Another { mode: None, ..free }));
 }
@@ -817,7 +876,7 @@ fn another_account_begins_with_what_is_chosen_and_the_same_session_can_go_on() {
     drafts.move_to("s", "s");
     assert_eq!(says(&mut drafts), ("go on".into(), String::new(), None));
     assert_eq!((drafts.chosen("s"), drafts.mode("s"), drafts.others.len()), (None, None, 0));
-    assert_eq!(drafts.next("s").unwrap().text, "and test it");
+    assert_eq!(drafts.next("s").unwrap().1.text, "and test it");
     let said = at(&mut drafts, State::Working, &[], &[(4, "go on")], 1).1;
     assert_eq!(said, ["and test it"], "the record has the first one");
 }

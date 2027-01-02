@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use ui::menu::Ask;
 use ui::sidebar::Go;
@@ -124,6 +124,7 @@ impl Main {
         let changed = self.changes.0.clone();
         let drafts = Drafts::load();
         drafts.keep_files_of_drafts(&engine.data());
+        let unsent = drafts.unsent();
         engine.start(move || {
             // A full channel means the window already knows it is out of date.
             let _ = changed.try_send(());
@@ -171,6 +172,15 @@ impl Main {
         };
         if self.first {
             shared.save_kept(cx);
+        }
+        if !unsent.is_empty() {
+            let (backend, drafts) = (shared.backend.clone(), shared.drafts.clone());
+            cx.background_spawn(async move {
+                // Without an answer all of them come back, as before keys: the person sees them and decides.
+                let queued = backend.queued_keys(&unsent).unwrap_or_default();
+                drafts.lock().unwrap_or_else(PoisonError::into_inner).come_back(&queued);
+            })
+            .detach();
         }
         shared.backend.on_archive();
         let main = self.clone();

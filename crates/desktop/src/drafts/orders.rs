@@ -55,6 +55,8 @@ struct Message {
 #[derive(Clone, Default)]
 struct World {
     all: Vec<Message>,
+    /// Of each message, given at Enter.
+    keys: Vec<String>,
     /// In which order the agent got them.
     went: Vec<usize>,
     /// Those that stood in the conversation the last time, by their keys.
@@ -111,6 +113,7 @@ impl World {
             Step::Enter => {
                 self.all.push(Message::default());
                 self.drafts.leave("s", WORDS.into(), Vec::new(), false, Choice::default(), self.now);
+                self.keys.extend(self.drafts.sent["s"].last().map(|s| s.key.clone()));
             }
             Step::Row(ix) => self.all[ix].row = Row::Waits,
             Step::Number(ix) => {
@@ -127,9 +130,13 @@ impl World {
             Step::ReadQueue => {
                 self.known = self.drafts.known("s");
                 self.sent = (0..self.all.len()).filter(|ix| self.all[*ix].row == Row::Sent).map(id).collect();
+                let keys = &self.keys;
                 let rows = self.all.iter_mut().enumerate().filter_map(|(ix, one)| {
                     one.heard |= one.row == Row::Removed && one.number;
-                    let row = Followup { id: id(ix), text: WORDS.into(), at: Some(0), ..Followup::default() };
+                    // A read of the queue tells the window the number too, by the key of the message.
+                    one.number |= matches!(one.row, Row::Waits | Row::Sending);
+                    let key = Some(keys[ix].clone());
+                    let row = Followup { id: id(ix), text: WORDS.into(), at: Some(0), key, ..Followup::default() };
                     match one.row {
                         Row::Waits => Some(row),
                         Row::Sending => Some(Followup { sending: true, given: Some(Given::NotStarted), ..row }),

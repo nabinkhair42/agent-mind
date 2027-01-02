@@ -156,7 +156,7 @@ fn nothing_is_lost_when_an_earlier_message_goes_out_or_the_page_turns(cx: &mut T
             composer.send(false, window, cx);
         });
         cx.run_until_parked();
-        shop.shared.drafts().next("session:a").map(|next| next.text)
+        shop.shared.drafts().next("session:a").map(|(_, next)| next.text)
     };
     assert_eq!(sent(cx).as_deref(), Some("Why?"));
     assert_eq!(press(&composer, "", cx), at(""), "Enter empties the box");

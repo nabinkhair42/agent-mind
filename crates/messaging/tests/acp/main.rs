@@ -251,7 +251,7 @@ fn sessions_run_over_the_protocol() {
             if agent == Agent::Kiro { &["review", "compact"][..] } else { &["review"] },
             "not one that frees it"
         );
-        enqueue_command(&store, session, "/review", &none).unwrap();
+        enqueue_command(&store, session, "/review", &none, None).unwrap();
         deliver(&store, &homes, agent).unwrap();
         assert_eq!((status(session).as_str(), has(name, "prompt /review"), runs(name)), ("sent", 1, 1));
         next();
@@ -359,7 +359,7 @@ fn sessions_run_over_the_protocol() {
             enqueue(&store, session, "later").unwrap();
         }
         if agent == Agent::Kiro {
-            let now = enqueue_command(&store, session, "/compact", &none).unwrap();
+            let now = enqueue_command(&store, session, "/compact", &none, None).unwrap();
             let said = send_now(&store, &homes, session, now).unwrap_err().to_string();
             assert!(said.contains("cannot go into the running one") && has(name, "compact sess_kiro") == 2, "{said}");
             agentmind_messaging::remove(&store, session, now).unwrap();
@@ -660,7 +660,7 @@ fn kiro_compacts(
 ) {
     let asked = format!("compact {session}");
     let send = |text: &str| {
-        enqueue_command(store, session, text, &Choice::default()).unwrap();
+        enqueue_command(store, session, text, &Choice::default(), None).unwrap();
         deliver(store, homes, Agent::Kiro).unwrap();
         status(session)
     };

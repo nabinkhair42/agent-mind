@@ -315,7 +315,7 @@ fn a_command_begins_a_task_and_wakes_a_finished_session(lab: &mut Lab, project: 
 
     let id = lab.finished(&[]);
     assert_eq!(names(finished_commands(&lab.store, &lab.homes, &id).unwrap()), ["ship", "compact"]);
-    enqueue_command(&lab.store, &id, "/ship it", &choice).unwrap();
+    enqueue_command(&lab.store, &id, "/ship it", &choice, None).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
     lab.rests(&id);
     assert!(lab.read("said").ends_with("\"/ship it\"\n"));

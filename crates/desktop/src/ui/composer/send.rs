@@ -476,12 +476,12 @@ pub(super) async fn bring(shared: &Shared, id: &String, page: &WeakEntity<Compos
         return;
     }
     loop {
-        let Some(Next { text, named, now: at_once, choice }) = shared.drafts().next(id) else { return };
+        let Some((key, Next { text, named, now: at_once, choice })) = shared.drafts().next(id) else { return };
         let (backend, to) = (shared.backend.clone(), id.clone());
         let answer = cx
             .background_spawn(async move {
                 let whole = whole(&text, &named, |id| backend.mention(id, from_computer(&to).is_none()))?;
-                let queued = backend.send_named(&to, &whole, &ids(&named), &choice)?;
+                let queued = backend.send_named(&to, &whole, &ids(&named), &choice, Some(&key))?;
                 // It is safe in the queue now. When the turn has just ended, it waits like any other.
                 if at_once && let Err(why) = backend.send_now(&to, queued) {
                     eprintln!("agentmind: a follow-up waits: {why}");

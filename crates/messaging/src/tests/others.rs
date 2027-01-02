@@ -4,9 +4,9 @@ use super::*;
 fn follow_ups_for_another_computer_go_once_and_in_order() {
     let store = with_team(&["one", "two", "three"]);
     assert!(
-        enqueue_to(&store, "s", "here", &Choice::default()).is_err()
-            && enqueue_to(&store, "@9/s", "nobody", &Choice::default()).is_err()
-            && enqueue_to(&store, "@1/s", "!ls", &Choice::default()).is_err()
+        enqueue_to(&store, "s", "here", &Choice::default(), None).is_err()
+            && enqueue_to(&store, "@9/s", "nobody", &Choice::default(), None).is_err()
+            && enqueue_to(&store, "@1/s", "!ls", &Choice::default(), None).is_err()
     );
     assert_eq!(awaited(&store).unwrap(), ["ben"]);
     assert_eq!(next_for(&store, "cy").unwrap(), None);
@@ -88,16 +88,16 @@ fn follow_ups_for_another_computer_end_after_a_week_or_with_its_removal() {
     assert_eq!([fail_old(&store_2).unwrap(), fail_old(&store_2).unwrap()], [1, 0]);
     assert_eq!(statuses(&store_2, "@1/s"), [format!("failed: {UNSURE}")]);
 
-    enqueue_to(&store, "@1/s", "two", &Choice::default()).unwrap();
+    enqueue_to(&store, "@1/s", "two", &Choice::default(), None).unwrap();
     next_for(&store, "ben").unwrap().unwrap();
-    enqueue_to(&store, "@1/s", "three", &Choice::default()).unwrap();
-    enqueue_to(&store, "@2/s", "for cy", &Choice::default()).unwrap();
+    enqueue_to(&store, "@1/s", "three", &Choice::default(), None).unwrap();
+    enqueue_to(&store, "@2/s", "for cy", &Choice::default(), None).unwrap();
     store.update_team(&[], &["ben".into()]).unwrap();
     let now = statuses(&store, "@1/s");
     assert!(now[1].contains("may have arrived") && now[2].contains("was not sent"), "{now:?}");
     assert_eq!(statuses(&store, "@2/s"), ["waiting"]);
     assert!(
-        enqueue_to(&store, "@1/s", "four", &Choice::default())
+        enqueue_to(&store, "@1/s", "four", &Choice::default(), None)
             .unwrap_err()
             .to_string()
             .contains("no longer in the team")
@@ -253,10 +253,10 @@ fn a_command_reaches_the_mod_as_one_also_from_another_device() {
     );
     assert!(offered("/yolo", listed).unwrap_err().to_string().contains("/yolo"));
     assert!(
-        enqueue_command(&store, "a", "compact", &Choice::default()).is_err()
-            && enqueue_command(&store, "a", "//x", &Choice::default()).is_err()
+        enqueue_command(&store, "a", "compact", &Choice::default(), None).is_err()
+            && enqueue_command(&store, "a", "//x", &Choice::default(), None).is_err()
     );
-    let id = enqueue_command(&store, "a", " /compact keep the names\n", &Choice::default()).unwrap();
+    let id = enqueue_command(&store, "a", " /compact keep the names\n", &Choice::default(), None).unwrap();
     reword(&store, "a", id, "/compact keep the names", "/compact now", true).unwrap();
     let next = |store: &Store| {
         serde_json::from_str::<serde_json::Value>(&claude_next(store, "a", false).unwrap().unwrap()).unwrap()

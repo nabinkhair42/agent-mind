@@ -18,19 +18,40 @@ use agentmind::{models, turns};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
+/// Those of `keys` that a row has, see `enqueue_named`.
+pub fn having(store: &Store, keys: &[String]) -> Res<Vec<String>> {
+    store.conn.execute_batch(SCHEMA)?;
+    let mut stmt = store.conn.prepare_cached("SELECT 1 FROM follow_up WHERE key = ?1")?;
+    let mut had = Vec::new();
+    for key in keys {
+        if stmt.exists([key])? {
+            had.push(key.clone());
+        }
+    }
+    Ok(had)
+}
+
 pub fn enqueue(store: &Store, session: &str, text: &str) -> Res<i64> {
     enqueue_with(store, session, text, &Choice::default())
 }
 
 /// From this one on the session works with the `choice`.
 pub fn enqueue_with(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
-    enqueue_named(store, session, text, choice, &[])
+    enqueue_named(store, session, text, choice, &[], None)
 }
 
 /// `names` are the sessions that the person picked with @ in the window. Nothing else may give them.
-pub fn enqueue_named(store: &Store, session: &str, text: &str, choice: &Choice, names: &[String]) -> Res<i64> {
+/// `key` is the one that the window gave it at Enter, see `follow_up.key`.
+pub fn enqueue_named(
+    store: &Store,
+    session: &str,
+    text: &str,
+    choice: &Choice,
+    names: &[String],
+    key: Option<&str>,
+) -> Res<i64> {
     check(text)?;
-    insert(store, session, text, None, None, choice, names)
+    insert(store, session, text, None, None, choice, names, key)
 }
 
 /// Whether the `sender` of a follow-up is a computer that is not connected any more. What comes from one that is counts as typed
@@ -54,7 +75,7 @@ pub fn enqueue_from(store: &Store, session: &str, sender: &Peer, text: &str, cho
         return Err(modes::NOT_YOURS.into());
     }
     let told = agent.or(told.then(Told::default));
-    insert(store, session, &text, Some(&sender.id), told.as_ref(), choice, &[])
+    insert(store, session, &text, Some(&sender.id), told.as_ref(), choice, &[], None)
 }
 
 pub(super) fn may_choose(store: &Store, sender: &Peer, choice: &Choice) -> Res<()> {
@@ -110,9 +131,9 @@ fn again(store: &Store, session: &str, id: i64, there: bool) -> Res<i64> {
 }
 
 /// For Claude Code only one that `commands` names: it can read any other as plain text. For the others `deliver` looks.
-pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice) -> Res<i64> {
+pub fn enqueue_command(store: &Store, session: &str, text: &str, choice: &Choice, key: Option<&str>) -> Res<i64> {
     check_command(text)?;
-    insert(store, session, text.trim(), None, None, choice, &[])
+    insert(store, session, text.trim(), None, None, choice, &[], key)
 }
 
 /// Empty for an agent that reads them as text, or that cannot be asked now. Can take ten seconds.
@@ -384,6 +405,7 @@ pub(super) fn signed(what: &str, name: &str, text: &str) -> Res<String> {
     Ok(signed)
 }
 
+#[expect(clippy::too_many_arguments, reason = "each is a column of the one row")]
 pub(super) fn insert(
     store: &Store,
     session: &str,
@@ -392,6 +414,7 @@ pub(super) fn insert(
     told: Option<&Told>,
     choice: &Choice,
     names: &[String],
+    key: Option<&str>,
 ) -> Res<i64> {
     check_session(session)?;
     // It would wait for nothing.
@@ -404,8 +427,8 @@ pub(super) fn insert(
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = format!(
-            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led, names, named)
-               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}, ?9, nullif(?10, ''), ?11
+            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led, names, named, key)
+               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}, ?9, nullif(?10, ''), ?11, ?12
                WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed)) AND {} RETURNING id",
             room()
         );
@@ -419,7 +442,7 @@ pub(super) fn insert(
         let id = db
             .query_row(
                 &sql,
-                params![session, text, sender, choice, by, thread, mark, kept, led, names.join("\n"), named],
+                params![session, text, sender, choice, by, thread, mark, kept, led, names.join("\n"), named, key],
                 |r| r.get(0),
             )
             .optional()?;
@@ -557,7 +580,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     store.conn.execute_batch(SCHEMA)?;
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT id, session, text, status, sender IS NOT NULL OR told IS NOT NULL, computer, at,
-           iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now, choice
+           iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now, choice, key
          FROM (SELECT * FROM follow_up WHERE status <> 'kept' AND NOT (told IS NOT NULL AND status LIKE 'failed%' AND instr(status, '{}') > 0)) {rest}",
         // Work of another agent that a session without checks refused: that agent hears it, and the person has nothing to do.
         KEPT.replace('\'', "''")
@@ -590,6 +613,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
             until: r.get(7)?,
             again: r.get(8)?,
             choice: chosen(r.get(10)?),
+            key: r.get(11)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

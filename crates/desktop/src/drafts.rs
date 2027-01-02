@@ -141,6 +141,10 @@ pub struct Drafts {
     pub picks: Vec<(String, Pick, bool)>,
     /// By session: who gets its next text, when that is another agent or another account.
     pub others: BTreeMap<String, Another>,
+    /// By session: texts that left the box and were not known to be in the queue when the window closed, with their keys.
+    /// After a restart only those that the queue does not have come back into the box, so none goes twice (S1 of
+    /// review 103).
+    unsent: BTreeMap<String, Vec<(String, String)>>,
     /// By session. The draft waits meanwhile and comes back.
     #[serde(skip)]
     pub edits: BTreeMap<String, Edit>,
@@ -180,13 +184,22 @@ impl Drafts {
     /// Also a text that left the box, until it is safe in the queue.
     fn kept(&self) -> Self {
         let keys = self.texts.keys().chain(self.sent.keys());
-        let text = |key: &String| {
-            (key.clone(), cleaned(&joined(self.unsaved(key).map(|s| s.text.as_str()).chain([self.text(key)]))))
-        };
-        let texts: BTreeMap<_, _> = keys.map(text).filter(|(_, text)| !text.is_empty()).collect();
+        // One that begins a session goes to no queue.
+        let texts: BTreeMap<_, _> =
+            keys.map(|key| (key.clone(), cleaned(self.text(key)))).filter(|(_, text)| !text.is_empty()).collect();
+        // One that begins a session goes to no queue, so it always comes back.
+        let mut unsent = self.unsent.clone();
+        for key in self.sent.keys() {
+            let these = self.unsaved(key).map(|s| (s.key.clone(), cleaned(&s.text)));
+            unsent.entry(key.clone()).or_default().extend(these);
+        }
+        unsent.retain(|_, list| !list.is_empty());
         let mut aside = self.aside.clone();
         aside.values_mut().flatten().for_each(|(_, text)| *text = cleaned(text));
-        let written = || texts.values().chain(aside.values().flatten().map(|(_, text)| text));
+        let written = || {
+            let unsent = unsent.values().flatten().map(|(_, text)| text);
+            texts.values().chain(aside.values().flatten().map(|(_, text)| text)).chain(unsent)
+        };
         let named = self.named.iter().filter(|(name, _)| written().any(|text| text.contains(name.as_str())));
         // The one without checks holds only while the window that asked about it is there.
         let modes = self
@@ -207,9 +220,23 @@ impl Drafts {
             named: named.map(|(name, what)| (name.clone(), what.clone())).collect(),
             aside,
             texts,
+            unsent,
             chosen: self.chosen.clone(),
             modes,
             ..Self::default()
+        }
+    }
+
+    /// The keys of the texts that were on their way to the queue when the window closed.
+    pub fn unsent(&self) -> Vec<String> {
+        self.unsent.values().flatten().map(|(key, _)| key.clone()).collect()
+    }
+
+    /// `queued` are those of `unsent` that the queue has: they went already, and the others come back into the box.
+    pub fn come_back(&mut self, queued: &[String]) {
+        for (key, list) in std::mem::take(&mut self.unsent) {
+            let back = list.iter().filter(|(one, _)| !queued.contains(one)).map(|(_, text)| text.as_str());
+            self.give_back(&key, &joined(back));
         }
     }
 
@@ -217,7 +244,8 @@ impl Drafts {
     /// is here, as a saved wish does. Every draft counts, in the prompt box of a session, in New task, in an earlier
     /// message that is being changed, in the Side chat and in a wish.
     pub fn keep_files_of_drafts(&self, data: &Path) {
-        let written = self.texts.values().chain(self.aside.values().flatten().map(|(_, text)| text));
+        let unsent = self.unsent.values().flatten().map(|(_, text)| text);
+        let written = self.texts.values().chain(self.aside.values().flatten().map(|(_, text)| text)).chain(unsent);
         for (_, copy) in written.flat_map(|text| attached::pack(data, text).map(|(_, files)| files).unwrap_or_default())
         {
             let _ = std::fs::File::options().write(true).open(copy).map(|file| file.set_modified(SystemTime::now()));

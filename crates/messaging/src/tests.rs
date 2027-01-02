@@ -176,7 +176,7 @@ fn with_team(texts: &[&str]) -> Store {
     let mut store = memory();
     store.update_team(&["ben".into(), "cy".into()], &[]).unwrap();
     for text in texts {
-        enqueue_to(&store, "@1/s", text, &Choice::default()).unwrap();
+        enqueue_to(&store, "@1/s", text, &Choice::default(), None).unwrap();
     }
     store
 }

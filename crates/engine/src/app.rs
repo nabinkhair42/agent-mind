@@ -165,6 +165,8 @@ pub struct Followup {
     pub at: Option<i64>,
     /// While it waits on this computer: the local time at which it is given up, as `2026-01-31 14:05`.
     pub until: Option<String>,
+    /// The one that the window gave it at Enter, by which it finds it in the queue.
+    pub key: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

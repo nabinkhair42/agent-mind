@@ -82,8 +82,9 @@ pub use outgoing::{
 };
 pub use queue::{
     Standstill, all_queued, claude_ended, claude_window, command, commands, enqueue, enqueue_command, enqueue_from,
-    enqueue_named, enqueue_with, finished_commands, forget, go_on, hold, move_from, move_to, queued, ran_wishes,
-    remove, reword, reword_named, run_wish, send_again, send_now, send_now_from, send_there, standstill, tend,
+    enqueue_named, enqueue_with, finished_commands, forget, go_on, having, hold, move_from, move_to, queued,
+    ran_wishes, remove, reword, reword_named, run_wish, send_again, send_now, send_now_from, send_there, standstill,
+    tend,
 };
 use queue::{check, check_session, offered, signed};
 pub use ready::ready;
@@ -212,6 +213,8 @@ pub struct Queued {
     pub again: Option<i64>,
     /// What was chosen for it.
     pub choice: Choice,
+    /// The one that the window gave it at Enter, or that it got when it was first sent.
+    pub key: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

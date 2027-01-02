@@ -290,13 +290,13 @@ fn a_finished_session_goes_on_once_as_itself() {
 
     // Only commands that Claude Code has everywhere.
     again();
-    enqueue_command(&store, IDS[3], "/compact keep the names", &Choice::default()).unwrap();
+    enqueue_command(&store, IDS[3], "/compact keep the names", &Choice::default(), None).unwrap();
     assert_eq!(deliver(&store, &homes, Agent::Claude).unwrap(), 1);
     assert!(fs::read_to_string(root.join("got")).unwrap().contains(r#""content":"/compact keep the names""#));
     assert_eq!(last(&store, IDS[3]).status, "sent");
     finish(&mut store, IDS[3]);
     again();
-    enqueue_command(&store, IDS[3], "/made-up", &Choice::default()).unwrap();
+    enqueue_command(&store, IDS[3], "/made-up", &Choice::default(), None).unwrap();
     assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), started()), (0, None));
 
     fs::write(transcript(IDS[4]), row("bypassPermissions", "Fix the cart")).unwrap();

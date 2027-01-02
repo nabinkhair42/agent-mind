@@ -69,12 +69,20 @@ impl App {
     /// stays in the queue until that computer says that the agent has it, or why not. From this one on the session
     /// works with the `choice`, one of `session_models`, or the follow-up fails.
     pub fn send(&self, session: &str, message: &str, choice: &Choice) -> Reply<i64> {
-        self.send_named(session, message, &[], choice)
+        self.send_named(session, message, &[], choice, None)
     }
 
     /// `names` are the sessions that the person picked with @ in it. The session may then write to them (ADR 0052), and
-    /// not yet when it is on another device.
-    pub fn send_named(&self, session: &str, message: &str, names: &[String], choice: &Choice) -> Reply<i64> {
+    /// not yet when it is on another device. `key` is the one that the window gave the message at Enter, by which it knows
+    /// after a restart that the message is in the queue already.
+    pub fn send_named(
+        &self,
+        session: &str,
+        message: &str,
+        names: &[String],
+        choice: &Choice,
+        key: Option<&str>,
+    ) -> Reply<i64> {
         if let Some((computer, _)) = self.elsewhere(session)? {
             self.can_go(&computer, message)?;
             if let Some(near) = self.team.one(&computer).filter(|near| near.link.apart()) {
@@ -83,7 +91,8 @@ impl App {
             if messaging::command(message).is_some() {
                 self.does_all(&computer)?;
             }
-            let id = messaging::enqueue_to(&self.graph()?.store(), bare(session), message, choice).map_err(text)?;
+            let id =
+                messaging::enqueue_to(&self.graph()?.store(), bare(session), message, choice, key).map_err(text)?;
             self.team.post();
             return Ok(id);
         }
@@ -92,14 +101,19 @@ impl App {
         let command = self.is_command(session, message)?;
         let store = self.graph()?.store();
         let id = if command {
-            messaging::enqueue_command(&store, bare(session), message, choice)
+            messaging::enqueue_command(&store, bare(session), message, choice, key)
         } else {
-            messaging::enqueue_named(&store, bare(session), message, choice, &names)
+            messaging::enqueue_named(&store, bare(session), message, choice, &names, key)
         };
         let id = id.map_err(text)?;
         self.agents.wake();
         self.choices.leaves(bare(session), choice);
         Ok(id)
+    }
+
+    /// Those of `keys`, given at Enter, that the queue has.
+    pub fn queued_keys(&self, keys: &[String]) -> Reply<Vec<String>> {
+        messaging::having(&self.graph()?.store(), keys).map_err(text)
     }
 
     /// The person began to write to `session`. Where AgentMind would hand the message to a program of its own, that

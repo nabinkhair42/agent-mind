@@ -8,7 +8,7 @@ fn cancelling_and_sending_at_the_same_moment_has_one_winner() {
     open().update_team(&["ben".into()], &[]).unwrap();
     let mut won = [0, 0];
     for _ in 0..60 {
-        let id = enqueue_to(&open(), "@1/s", "hi", &Choice::default()).unwrap();
+        let id = enqueue_to(&open(), "@1/s", "hi", &Choice::default(), None).unwrap();
         let (a, b) = (open(), open());
         let start = std::sync::Barrier::new(2);
         let (taken, removed) = std::thread::scope(|scope| {
@@ -152,7 +152,7 @@ fn one_that_is_sent_now_joins_the_running_turn_or_goes_first_as_a_normal_one() {
 
     store.update_team(&["sam".into()], &[]).unwrap();
     let theirs = enqueue_from(&store, "a", &sam("Sam"), "hi", &Choice::default()).unwrap();
-    let command = enqueue_command(&store, "a", "/compact", &Choice::default()).unwrap();
+    let command = enqueue_command(&store, "a", "/compact", &Choice::default(), None).unwrap();
     for id in [command, 99] {
         assert!(send_now(&store, &Homes::default(), "a", id).is_err());
     }
