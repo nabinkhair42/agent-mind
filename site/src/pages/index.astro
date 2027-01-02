@@ -54,6 +54,9 @@ const board = {
   src: '/pictures/board-light-1440.webp',
   sizes: '(min-width: 1154px) 991px, (min-width: 761px) calc((100vw - 18px) * .88 - 9px), calc((100vw - 18px) * .92 - 9px)',
 };
+// The nine agents, with the logo of each (src/agents, one shape in the text color). Cline is read only, as the questions say.
+const logos = import.meta.glob('../agents/*.svg', { query: '?raw', import: 'default', eager: true });
+const agents = [['claude', 'Claude Code'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['githubcopilot', 'GitHub Copilot'], ['antigravity', 'Antigravity'], ['kiro', 'Kiro'], ['cursor', 'Cursor'], ['grok', 'Grok Build'], ['cline', 'Cline']];
 const description = 'Each new session starts at zero. With AgentMind your coding agents are a team: what one knows, others can ask.';
 ---
 <Page kind="home" title="AgentMind – Explain it once. Your coding agents as one team." description={description}>
@@ -84,7 +87,15 @@ const description = 'Each new session starts at zero. With AgentMind your coding
     </figure>
   </section>
 
-
+  <section class="agents" aria-labelledby="agents-title">
+    <div>
+      <p id="agents-title">Works with the agents you have.</p>
+      <p class="note">It reads all nine; Cline is only shown.</p>
+    </div>
+    <ul>
+      {agents.map(([file, name]) => <li title={file === 'cline' ? 'Cline: only shown, it takes no messages' : name}><Fragment set:html={logos[`../agents/${file}.svg`]} />{name}</li>)}
+    </ul>
+  </section>
 
   <section class="section story" id="sample">
     <div class="head">

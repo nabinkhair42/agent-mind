@@ -276,6 +276,14 @@ kbd + kbd { margin-left: 2px }
 .slide p { max-width: 46ch; margin-top: 8px; color: #ffffffe0; font-size: 15px; line-height: 22.5px; letter-spacing: .015em }
 .slide .rim { position: absolute; top: 160px; left: 44px; width: max(100%, 560px); border-color: #ffffff4d; background: #ffffff1f }
 
+/* The agents: a thin band between the rails, the sentence and then their logos with their names, in the quiet text color. */
+.agents { display: grid; grid-template-columns: 240px 1fr; gap: 16px 40px; align-items: center; padding: 28px 40px; color: var(--muted-foreground); font-size: 14px; line-height: 21px; letter-spacing: .015em }
+.agents #agents-title { color: var(--foreground); font-weight: 480 }
+.agents .note { margin-top: 2px; font-size: 13px; line-height: 19px }
+.agents ul { display: flex; flex-wrap: wrap; gap: 12px 28px; padding: 0; list-style: none }
+.agents li { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap }
+.agents svg { width: 18px; height: 18px; flex: none }
+
 /* Worktrees: the title and its sentence side by side. */
 
 /* Accordion (shadcn): a chevron that turns, and an answer that opens to its height. */
@@ -342,7 +350,7 @@ kbd + kbd { margin-left: 2px }
 .text .summary { color: var(--foreground); font-size: 18px; line-height: 27px }
 
 @media (max-width: 1040px) {
-  .hero-top, .feature, .feature.flip, .faq { grid-template-columns: 1fr }
+  .hero-top, .feature, .feature.flip, .faq, .agents { grid-template-columns: 1fr }
   .hero-side { padding-top: 0; border-left: 0 }
   .hero-name { padding-bottom: 16px }
   .hero-shot { height: 58vw }
@@ -355,7 +363,7 @@ kbd + kbd { margin-left: 2px }
   .faq h2 { white-space: normal }
 }
 @media (max-width: 760px) {
-  .top .wrap, .bottom .wrap, .section, .hero, .end, .text main { padding-inline: 16px }
+  .top .wrap, .bottom .wrap, .section, .hero, .end, .text main, .agents { padding-inline: 16px }
   .top .wrap { gap: 12px }
   .top nav { display: none }
   .text .timeline li { grid-template-columns: 1fr }
