@@ -252,11 +252,11 @@ impl App {
 
     /// The names of skills that have a `SKILL.md` which a click can open. Only from memory, so the window's thread can ask.
     pub fn skill_files(&self) -> Arc<HashSet<String>> {
-        held(&self.skill_files).clone()
+        held(&self.team.skill_files).clone()
     }
 
     fn with_files(&self, names: impl Iterator<Item = String>) {
-        let mut known = held(&self.skill_files);
+        let mut known = held(&self.team.skill_files);
         let new: Vec<String> = names.filter(|name| !known.contains(name)).collect();
         if !new.is_empty() && known.len() < MOST_SKILLS {
             *known = Arc::new(known.iter().cloned().chain(new).collect());

@@ -123,7 +123,6 @@ pub struct App {
     choices: Arc<Choices>,
     /// Also those from before the last start.
     skills: Mutex<Arc<HashSet<String>>>,
-    skill_files: Mutex<Arc<HashSet<String>>>,
     numbers: Mutex<HashMap<i64, String>>,
     /// Only this engine changes them.
     accounts: Mutex<Accounts>,
@@ -315,7 +314,6 @@ impl App {
             background: Mutex::default(),
             task_modes: Mutex::default(),
             skills: Mutex::default(),
-            skill_files: Mutex::default(),
             _lock: lock,
         }
     }
