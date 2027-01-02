@@ -258,9 +258,9 @@ impl LinkCard {
         read: Result<Option<(String, String)>, String>,
         cx: &mut Context<Self>,
     ) {
-        let page = read.ok().flatten().map(|(file, text)| {
+        let page = read.ok().flatten().map(|(file, about)| {
             let folder = std::path::Path::new(&file).parent().map_or(file.clone(), |at| at.to_string_lossy().into());
-            (shown_path(&folder), secret::markdown(&about(&text)))
+            (shown_path(&folder), secret::markdown(&about))
         });
         self.skills.insert(key, page);
         cx.notify();
@@ -494,25 +494,6 @@ fn framed(content: Div, cx: &App) -> Div {
         .child(content)
 }
 
-/// The `description` of the front matter of a `SKILL.md`, on one line. Empty when there is none.
-fn about(text: &str) -> String {
-    let mut lines = text.lines();
-    if lines.next().map(str::trim) != Some("---") {
-        return String::new();
-    }
-    let mut front = lines.take_while(|line| line.trim() != "---").peekable();
-    while let Some(line) = front.next() {
-        let Some(value) = line.strip_prefix("description:") else { continue };
-        let value = value.trim();
-        if value.starts_with(['>', '|']) {
-            let folded = std::iter::from_fn(|| front.next_if(|line| line.starts_with([' ', '\t']) || line.is_empty()));
-            return folded.map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
-        }
-        return value.trim_matches(['"', '\'']).to_string();
-    }
-    String::new()
-}
-
 fn address(url: &str, icon: Option<Arc<RenderImage>>, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let site = h_flex().gap(theme::CLOSE).child(match icon {
@@ -668,25 +649,13 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://a.example/b"));
     }
 
-    #[test]
-    fn the_description_is_read_from_the_front_matter() {
-        assert_eq!(about("---\nname: tidy\ndescription: \"Sorts the shelves.\"\n---\n# Tidy"), "Sorts the shelves.");
-        assert_eq!(
-            about("---\nname: tidy\ndescription: >-\n  Sorts\n  the shelves.\n\nlicense: x\n---\n"),
-            "Sorts the shelves."
-        );
-        assert_eq!(about("# Tidy\ndescription: not in front matter"), "");
-        assert_eq!(about("---\nname: tidy\n---\ndescription: after"), "");
-    }
-
     #[gpui_kit::test]
     fn the_card_of_a_skill_has_its_name_its_description_and_its_folder(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let card = cx.update(|cx| cx.new(|_| LinkCard::default()));
         let leads = || Some((Leads::Skill("tidy".into(), "a".into(), WeakEntity::new_invalid()), Bounds::default()));
         let file = std::path::Path::new("shelves").join("tidy").join("SKILL.md");
-        let say =
-            |words: &str| Ok(Some((file.to_string_lossy().into(), format!("---\ndescription: {words}\n---\nBody"))));
+        let say = |words: &str| Ok(Some((file.to_string_lossy().into(), words.to_string())));
         let key = |session: &str| (session.to_string(), "tidy".to_string());
         card.update(cx, |card, cx| {
             card.hear_skill(key("a"), say("Sorts the shelves."), cx);

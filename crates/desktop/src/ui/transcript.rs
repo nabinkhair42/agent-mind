@@ -317,13 +317,13 @@ impl Transcript {
         self.session.clone()
     }
 
-    /// Reads the `SKILL.md` of `name` as the session finds it, for the card of the skill. None for a sub-agent.
+    /// The file and the description of `name` as the session finds it, for the card of the skill. None for a sub-agent.
     pub fn skill_reader(
         &self,
         name: &str,
     ) -> Option<impl FnOnce() -> Result<Option<(String, String)>, String> + use<>> {
         let (backend, session, name) = (self.shared.backend.clone(), self.session.clone()?, name.to_string());
-        Some(move || backend.skill(&session, &name))
+        Some(move || backend.skill_card(&session, &name))
     }
 
     /// None while the end of the conversation is not loaded.

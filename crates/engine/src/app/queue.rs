@@ -279,6 +279,20 @@ impl App {
         }
     }
 
+    /// The file and the description of the skill `name` for its card, from the same list as `skill`. On another device
+    /// the words come from what its commands say, which a 0.9.1 answers too, without the folder that we add to twins.
+    pub fn skill_card(&self, session: &str, name: &str) -> Reply<Option<(String, String)>> {
+        let Some((computer, there)) = self.elsewhere(session)? else {
+            let skills = session_skills(&self.folders, &self.agents, session)?;
+            let found = skills.iter().find(|skill| skill.name == name);
+            return Ok(found.map(|skill| (hide(&skill.file.to_string_lossy()), hide(&skill.about))));
+        };
+        let Some((file, _)) = self.skill(session, name)? else { return Ok(None) };
+        let listed = self.commands_there(&computer, None, &there)?;
+        let about = listed.into_iter().find(|command| command.name == name).map(|command| command.about);
+        Ok(Some((file, hide(without_folder(&about.unwrap_or_default())))))
+    }
+
     /// The same for a new task in `folder` of `computer`.
     pub fn task_skill(
         &self,
@@ -623,4 +637,11 @@ pub(super) fn offered(command: Command) -> Option<Command> {
         !name.is_empty() && name.len() <= 100 && !name.contains(char::is_whitespace) && shown_path(&name) == name;
     let about = about.trim().lines().next().unwrap_or_default();
     good.then(|| Command { about: shown_path(about).chars().take(MAX_ABOUT).collect(), name })
+}
+
+/// `with_listed` puts the folder of a skill before its description where another has a like name.
+pub(super) fn without_folder(about: &str) -> &str {
+    let (folder, rest) = about.split_once(" · ").unwrap_or((about, ""));
+    let ours = folder.starts_with(['~', '.']) && folder.ends_with("skills") && !folder.contains(' ');
+    if ours { rest } else { about }
 }

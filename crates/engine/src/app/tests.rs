@@ -506,6 +506,50 @@ fn a_skill_of_another_agent_goes_to_a_task_with_its_path_and_opens_from_our_list
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Issue 147: the page has no front matter, so the card takes the words from the list of skills.
+#[test]
+fn the_card_of_a_skill_says_its_description_for_a_project_skill_and_one_of_the_home_folder() {
+    let root = std::env::temp_dir().join(format!("agentmind-skill-card-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, shop) = (root.join("home"), root.join("shop"));
+    let put = |folder: std::path::PathBuf, front: &str| {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), format!("---\n{front}\n---\n# Body\n")).unwrap();
+    };
+    put(shop.join(".claude").join("skills").join("tidy"), "name: tidy\ndescription: \"Sorts the shelves.\"");
+    put(home.join(".claude").join("skills").join("ship"), "description: >-\n  Ships\n  today.\n\nlicense: x");
+    std::fs::create_dir_all(shop.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let folders =
+        Folders { data: root.join("data"), home: home.clone(), claude: home.join(".claude"), ..Folders::default() };
+    let app = App::open(folders).unwrap();
+    app.graph()
+        .unwrap()
+        .store()
+        .conn
+        .execute(
+            "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('a.jsonl', 0, 'a', ?1, '', 0)",
+            [shop.to_str().unwrap()],
+        )
+        .unwrap();
+
+    let card = |name: &str| app.skill_card("a", name).unwrap().unwrap();
+    let (file, about) = card("tidy");
+    assert!(file.ends_with("SKILL.md") && about == "Sorts the shelves.", "{file} {about}");
+    assert_eq!(card("ship").1, "Ships today.");
+    assert_eq!(app.skill_card("a", "none").unwrap(), None);
+    drop(app); // Windows does not delete an open file.
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_folder_that_we_add_to_a_skill_of_a_like_name_is_not_its_description() {
+    use super::queue::without_folder;
+    assert_eq!(without_folder("~/.claude/skills · Sorts."), "Sorts.");
+    assert_eq!(without_folder(".claude/skills"), "");
+    assert_eq!(without_folder("Sorts · the shelves."), "Sorts · the shelves.");
+}
+
 /// Issue 125: one before 0.9.2 says that Codex goes on there, and still refuses a task for it before its first session.
 #[test]
 fn only_what_another_device_says_it_starts_is_offered_there() {
