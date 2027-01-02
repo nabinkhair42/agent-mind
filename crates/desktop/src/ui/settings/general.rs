@@ -13,28 +13,25 @@ use gpui_kit::*;
 use std::rc::Rc;
 
 const AWAKE: &str = "Keep this device awake";
-const PUT_AWAY: &str = "Put finished and gone sessions away";
+const PUT_AWAY: &str = "Archive finished sessions";
 const AFTER_RESET: &str = "Continue after a limit resets";
 const ENTER: &str = "While the agent works, Enter";
-const TELL_RUNS: &str = "Send the result of Run to the agent";
+const TELL_RUNS: &str = "Tell the agent what Run printed";
 const FINISHED: &str = "Finished turns";
 const NEEDS_YOU: &str = "Needs you";
 const ICON_NUMBER: &str = "Number on the app icon";
 /// Only some docks of Linux take a number.
-const ICON_NOTE: &str = if cfg!(target_os = "linux") {
-    "Sessions that need you and finished ones that you have not looked at. Only docks such as Ubuntu's and KDE's show it."
-} else {
-    "Sessions that need you and finished ones that you have not looked at."
-};
-const AT_ONCE: &str = "Sessions that one session starts, working at once";
+const ICON_NOTE: &str =
+    if cfg!(target_os = "linux") { "Not every dock shows it." } else { "Sessions that need you or finished." };
+const AT_ONCE: &str = "Sessions one session may run at once";
 
 pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
     let cards = v_flex()
         .gap(theme::NEAR)
-        .child(versions(shared.clone(), cx))
         .child(notifications(shared.clone(), page, cx))
         .child(working(shared.clone(), page, cx))
-        .child(by_itself(shared.clone(), cx));
+        .child(by_itself(shared.clone(), cx))
+        .child(versions(shared.clone(), cx));
     v_flex().child(heading(Page::General)).child(cards)
 }
 
@@ -77,19 +74,16 @@ fn by_itself(shared: Shared, cx: &App) -> Div {
             kept.backend.go_on_after_reset(since);
             window.refresh();
         });
-    let after = row("after-reset-note", AFTER_RESET, Ok("This uses your credit.".into()), switch, cx);
+    let after = row("after-reset-note", AFTER_RESET, Ok("Uses your credit.".into()), switch, cx);
     let put_away = put_away(shared.clone(), cx);
     let switch = Switch::new("awake").accessibility_label(AWAKE).checked(now.awake).on_click(move |on, window, cx| {
         shared.keep_layout(|layout| layout.awake = *on, cx);
         shared.backend.stay_awake(*on);
         window.refresh();
     });
-    let awake =
-        row("awake-note", AWAKE, Ok("Only while an agent works, and not with the lid closed.".into()), switch, cx);
-    let closing = closing_quits().then(|| {
-        let note = "Quits AgentMind, because this desktop has no tray. Follow-ups wait until you open it again.";
-        row("closing-note", "Closing the window", Ok(note.into()), div(), cx)
-    });
+    let awake = row("awake-note", AWAKE, Ok("Only while an agent works.".into()), switch, cx);
+    let closing =
+        closing_quits().then(|| row("closing-note", "Closing the window", Ok("Quits AgentMind.".into()), div(), cx));
     let all = [after, awake, put_away].into_iter().chain(closing);
     card("By itself", None, all.map(IntoElement::into_any_element), None, cx)
 }
@@ -104,7 +98,7 @@ fn put_away(shared: Shared, cx: &App) -> Div {
         cx.background_spawn(async move { backend.put_finished_away(on) }).detach();
         window.refresh();
     });
-    let note = "A session that another one began goes to the archive ten minutes after its work is done, unless you wrote in it or its work is not joined yet. So does every session whose folder is gone for ten minutes. A pinned one, one with a draft and the one in front stay.";
+    let note = "Only those that another session started, and those whose folder is gone.";
     row("put-away-note", PUT_AWAY, Ok(note.into()), switch, cx)
 }
 

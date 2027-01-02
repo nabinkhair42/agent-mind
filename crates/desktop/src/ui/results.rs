@@ -58,7 +58,7 @@ static COMMANDS: [Command; 15] = [
     Command { name: "Needs you", also: "waiting questions approvals inbox", does: Does::NeedsYou },
     Command {
         name: "Settings: General",
-        also: "preferences version updates awake sleep continue credit limit reset",
+        also: "preferences version updates awake sleep continue credit limit reset archive icon badge run",
         does: Does::Settings(Page::General),
     },
     Command {
