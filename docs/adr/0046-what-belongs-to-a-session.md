@@ -32,6 +32,7 @@ What the person sets in AgentMind stands at the provider too, where it documents
 - **In the background, one after the other**, after the name stands here. If the provider refuses or cannot be reached, the name or the archive stays here and one line in the log of AgentMind says so.
 - **The home where the session lies**, so the account of a session that went on with another login is the one that is asked.
 - **Another device:** the mark goes to the device with the session, as before, and that device tells its provider when it takes the mark. It is not `act_there`, which is for what an agent asks. An AgentMind before 0.9.3 does not, so there it stays in AgentMind only.
+- **Codex archive, three conditions** (tried with the real Codex 0.180.0, see the providers page): the reader follows the file of a known session between `sessions` and `archived_sessions` by renaming its row, so nothing is read twice; a turn to an archived thread asks `thread/unarchive` first, because Codex refuses it; and a session that works, or has agents that work, is archived in AgentMind only, because Codex would end the work.
 - **Never in our own line while another program holds the thread**: Codex is asked in the shared server that has the thread, or not at all.
 - **Where a provider has no way,** the tooltip of Rename and Archive says so after "Only in AgentMind:".
 - **The other way round is as before:** a name or an archive set at the provider is read from its files and its server.

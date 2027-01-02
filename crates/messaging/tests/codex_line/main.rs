@@ -184,6 +184,7 @@ fn codex_runs_on_a_line_of_ours() {
     nobody_else_writes_in_it(&mut lab);
     a_session_comes_here_once_its_lock_is_free(&mut lab);
     a_name_and_the_archive_stand_at_the_provider(&mut lab);
+    a_turn_in_an_archived_thread_unarchives_it_first(&mut lab);
     every_copy_is_named(&bin);
 
     end_ours();
@@ -210,6 +211,23 @@ fn a_name_and_the_archive_stand_at_the_provider(lab: &mut Lab) {
     let before = lab.read("codex-got");
     assert!(set(lab, &Set::Archive(true)).is_err(), "another program holds it");
     assert_eq!(lab.read("codex-got"), before, "and nothing was asked of Codex");
+}
+
+/// Codex refuses a turn in an archived thread. The reader has followed its file into `archived_sessions`.
+fn a_turn_in_an_archived_thread_unarchives_it_first(lab: &mut Lab) {
+    end_ours();
+    let id = lab.finished("read-only");
+    let file = stand_in::transcript(&lab.homes.codex, &id);
+    let aside = lab.homes.codex.join("archived_sessions");
+    fs::create_dir_all(&aside).unwrap();
+    let moved = aside.join(file.file_name().unwrap());
+    fs::rename(&file, &moved).unwrap();
+    let sql = "UPDATE source SET path = ?1 WHERE session = ?2";
+    lab.store.conn.execute(sql, [moved.to_str().unwrap(), &id]).unwrap();
+    assert_ne!(lab.got("thread/unarchive")["threadId"], json!(id), "not before the turn");
+    lab.says(&id, "go on after the archive");
+    assert_eq!(lab.got("thread/unarchive"), json!({ "threadId": id }));
+    assert!(file.exists() && !moved.exists(), "it lies where it lay");
 }
 
 /// One more where Codex's installer puts it, outside the PATH. Both say the same version, so the first on the PATH runs.

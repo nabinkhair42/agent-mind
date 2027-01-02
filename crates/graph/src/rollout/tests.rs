@@ -301,3 +301,36 @@ fn a_sub_agent_belongs_to_the_session_that_started_it() {
 fn a_first_row_that_is_no_object_starts_no_sub_agent() {
     assert!(started(br#"["subagent"]"#).is_none());
 }
+
+#[test]
+fn a_known_session_follows_its_file_into_the_archive_and_back() {
+    let home = std::env::temp_dir().join(format!("agentmind-rollout-moves-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let day = home.join("sessions/2026/01/02");
+    std::fs::create_dir_all(&day).unwrap();
+    std::fs::create_dir_all(home.join("archived_sessions")).unwrap();
+    let name = format!("rollout-2026-01-02T03-04-05-{A}.jsonl");
+    let (here, aside) = (day.join(&name), home.join("archived_sessions").join(&name));
+    std::fs::write(&here, first(A, None)).unwrap();
+    let other = format!("rollout-2026-01-02T03-04-06-{B}.jsonl");
+    std::fs::write(home.join("archived_sessions").join(&other), first(B, None)).unwrap();
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES (?1, 77, ?2, '', '', 0)";
+    store.conn.execute(sql, [here.to_str().unwrap(), A]).unwrap();
+    let row = || -> (String, i64) {
+        store
+            .conn
+            .query_row("SELECT path, offset FROM source WHERE session = ?1", [A], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    assert!(follow_moves(&store.conn).unwrap().is_empty(), "nothing moved");
+    std::fs::rename(&here, &aside).unwrap();
+    assert_eq!(follow_moves(&store.conn).unwrap(), [aside.clone()]);
+    assert_eq!(row(), (aside.to_string_lossy().into(), 77), "the place read up to is kept");
+    std::fs::rename(&aside, &here).unwrap();
+    assert_eq!(follow_moves(&store.conn).unwrap(), [here.clone()]);
+    assert_eq!(row(), (here.to_string_lossy().into(), 77));
+    let rows: i64 = store.conn.query_row("SELECT count(*) FROM source", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 1, "an archived session that nobody knows stays out");
+    std::fs::remove_dir_all(&home).unwrap();
+}

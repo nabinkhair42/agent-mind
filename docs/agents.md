@@ -151,7 +151,7 @@ A mode says what an agent may do without a question. AgentMind shows the agent's
 
 ## A name and the archive at the provider
 
-A name or an archive that the person sets with a click or a key goes on to Codex and OpenCode, in the background, and nowhere else: see [the table](providers/README.md#a-name-and-the-archive-at-the-provider) and [decision 0046](adr/0046-what-belongs-to-a-session.md). `messaging::only_here(agent, change)` is the one answer for each agent, used by the window (the tooltip "Only in AgentMind: ...") and read by a test against that table. Codex is never asked in a thread that another program holds, and the archive of an agent or of AgentMind itself is never sent. A refusal leaves the name here and writes one line in the log of AgentMind.
+A name or an archive that the person sets with a click or a key goes on to Codex and OpenCode, in the background, and nowhere else: see [the table](providers/README.md#a-name-and-the-archive-at-the-provider) and [decision 0046](adr/0046-what-belongs-to-a-session.md). `messaging::only_here(agent, change)` is the one answer for each agent, used by the window (the tooltip "Only in AgentMind: ...") and read by a test against that table. Codex is never asked in a thread that another program holds, its archive goes there only while nothing of the session works, the reader follows its file into `archived_sessions`, and a turn unarchives it first (see the table), and the archive of an agent or of AgentMind itself is never sent. A refusal leaves the name here and writes one line in the log of AgentMind.
 
 ## A session that is open elsewhere
 

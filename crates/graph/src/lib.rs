@@ -17,6 +17,7 @@ pub mod modes;
 pub mod opencode;
 pub mod pictures;
 mod rollout;
+pub use rollout::follow_moves;
 pub mod secrets;
 pub mod skill_note;
 pub mod steps;

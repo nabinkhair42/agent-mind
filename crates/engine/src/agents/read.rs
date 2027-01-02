@@ -120,6 +120,15 @@ impl<'a> Reader<'a> {
             self.begin_again(last)?;
         }
         let mut all = self.folders.transcripts();
+        // A thread that Codex archived or unarchived has its file in the other place now, see `follow_moves`.
+        match agentmind::follow_moves(&self.store.conn) {
+            Ok(moved) => {
+                let new: Vec<_> =
+                    moved.into_iter().filter(|path| !all.iter().any(|(_, known)| known == path)).collect();
+                all.extend(new.into_iter().map(|path| (Agent::Codex, path)));
+            }
+            Err(e) => eprintln!("agentmind: the files that Codex moved were not followed: {e}"),
+        }
         // Only while much is read: afterwards hardly one changes in a look, and the order does not matter.
         if held(&self.agents.reading).before.is_some() || !self.agents.caught_up() {
             newest_first(&mut all);

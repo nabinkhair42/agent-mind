@@ -1,5 +1,5 @@
 //! A name or an archive that the person sets in AgentMind also stands at the provider, where the provider documents a
-//! way and the person can undo it there (ADR 0021, note of 3 January 2027). Nothing of it deletes.
+//! way and the person can undo it there (ADR 0046, note of 3 January 2027). Nothing of it deletes.
 
 use crate::{Agent, Homes, Res, codex, opencode, source};
 use agentmind::secrets::clean;

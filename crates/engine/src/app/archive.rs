@@ -28,7 +28,9 @@ impl App {
         if from_computer(session).is_none()
             && let Ok(graph) = self.graph()
         {
-            crate::provider::tell(&graph.store(), &self.folders.homes(), session, &marked);
+            let store = graph.store();
+            let works = || crate::provider::works(&store, &self.agents, session);
+            crate::provider::tell(&store, &self.folders.homes(), session, &marked, works);
         }
         self.keep(session, marked)
     }
@@ -168,7 +170,10 @@ mod tests {
         app.mark("session:ses_a", Marked::Name(Some("Tidy".into()))).unwrap();
         assert_eq!(wait(), r#"PATCH /api/session/ses_a HTTP/1.1|{"title":"Tidy"}"#);
         app.mark("session:ses_a", Marked::Project(Some("p".into()))).unwrap();
+        // Archive and Undo at once: the provider hears them one after the other, so the last one stands.
+        app.mark("session:ses_a", Marked::Archived(Some(7))).unwrap();
         app.mark("session:ses_a", Marked::Archived(None)).unwrap();
+        assert_eq!(wait(), r#"PATCH /api/session/ses_a HTTP/1.1|{"archived":true}"#);
         assert_eq!(wait(), r#"PATCH /api/session/ses_a HTTP/1.1|{"archived":false}"#);
         assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing else was said");
         drop(app);

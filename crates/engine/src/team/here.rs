@@ -265,7 +265,9 @@ impl Handler for Here {
             return Err("that session is not on this computer".into());
         }
         // Only the person of another device sets a name or the archive there, and their provider hears it from here.
-        crate::provider::tell(&held(&self.store), &self.folders.homes(), &mark.session, &mark.marked);
+        let store = held(&self.store);
+        let works = || crate::provider::works(&store, &self.agents, &format!("session:{}", mark.session));
+        crate::provider::tell(&store, &self.folders.homes(), &mark.session, &mark.marked, works);
         Ok(self.marks.take(mark))
     }
 

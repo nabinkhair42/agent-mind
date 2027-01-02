@@ -75,6 +75,49 @@ pub(crate) fn forget_archived(tx: &Transaction) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Codex moves the file of a thread between `sessions/<year>/<month>/<day>` and `archived_sessions` when somebody archives
+/// or unarchives it, by a rename that keeps its content. A session that is known follows its file, so that what was
+/// read is not read again and the file opens by its path. Returns the new paths, which lie where nobody collects them
+/// if they are in the archive. One that is not known is no row and stays out.
+pub fn follow_moves(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<PathBuf>> {
+    let rows = conn
+        .prepare_cached("SELECT path FROM source WHERE path LIKE '%rollout-%.jsonl'")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut now = Vec::new();
+    for old in rows.into_iter().map(PathBuf::from).filter(|path| !path.exists()) {
+        let Some(new) = moved(&old) else { continue };
+        // Another row can have it already, for example after an import.
+        if conn.execute(
+            "UPDATE OR IGNORE source SET path = ?1 WHERE path = ?2",
+            [new.to_string_lossy(), old.to_string_lossy()],
+        )? > 0
+        {
+            now.push(new);
+        }
+    }
+    Ok(now)
+}
+
+/// Where the file of `old` is now, in the other one of the two places.
+fn moved(old: &Path) -> Option<PathBuf> {
+    let file = old.file_name()?;
+    let (home, archived) = old.ancestors().find_map(|folder| {
+        let name = folder.file_name()?;
+        (name == "sessions" || name == "archived_sessions").then(|| (folder.parent(), name == "archived_sessions"))
+    })?;
+    let home = home?;
+    let now = if archived {
+        // `rollout-2026-01-02T03-04-05-<id>`: Codex puts it back below its day.
+        let day = file.to_str()?.strip_prefix("rollout-")?.get(..10)?;
+        let (year, month, day) = (day.get(..4)?, day.get(5..7)?, day.get(8..10)?);
+        home.join("sessions").join(year).join(month).join(day).join(file)
+    } else {
+        home.join("archived_sessions").join(file)
+    };
+    now.exists().then_some(now)
+}
+
 pub(crate) fn first_row(path: &Path) -> io::Result<Vec<u8>> {
     let mut first = Vec::new();
     open_alone(path, 0)?.read_until(b'\n', &mut first)?;

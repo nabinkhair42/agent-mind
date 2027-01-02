@@ -203,7 +203,12 @@ pub fn send(
     if !has(&session.session) && is_open(&place.home, &session.session) {
         return elsewhere(place, session, followup);
     }
-    if may_start { line::go_on(store, data, place, session, followup) } else { Err(REFUSED.into()) }
+    if may_start {
+        unarchive_first(store, place, &session.session)?;
+        line::go_on(store, data, place, session, followup)
+    } else {
+        Err(REFUSED.into())
+    }
 }
 
 /// None is the usual account. From now on it works on the session, which stays the same one (ADR 0040). Can take half a
@@ -229,8 +234,10 @@ pub fn go_on_with(homes: &Homes, session: &str, transcript: &str, account: Optio
 /// thread that another program holds is asked in the server that has it, and nowhere else: a second writer would break
 /// its lock, and a thread of our own line is held by a program that this cannot reach.
 pub(crate) fn set_there(homes: &Homes, session: &str, method: &str, params: Value) -> Res<()> {
-    let place = home_of(homes, session);
-    let mut params = params;
+    set_in(&home_of(homes, session), session, method, params)
+}
+
+fn set_in(place: &Place, session: &str, method: &str, mut params: Value) -> Res<()> {
     params["threadId"] = session.into();
     if has(session) || is_open(&place.home, session) {
         let mut host = server::with(&place.home, session)?.ok_or(Blocked::OpenElsewhere)?;
@@ -241,6 +248,16 @@ pub(crate) fn set_there(homes: &Homes, session: &str, method: &str, params: Valu
         Some(why) => Err(format!("Codex refused {method}: {why}").into()),
         None => Ok(()),
     }
+}
+
+/// Codex refuses a turn in an archived thread, and here a session comes back from the archive when something happens in
+/// it. The reader has followed the file into `archived_sessions`, so its path says where it lies.
+fn unarchive_first(store: &Store, place: &Place, session: &str) -> Res<()> {
+    let archived = crate::source(store, session)?.is_some_and(|(path, _)| {
+        let path = Path::new(&path);
+        path.components().any(|part| part.as_os_str() == "archived_sessions") && path.exists()
+    });
+    if archived { set_in(place, session, "thread/unarchive", Value::Object(Default::default())) } else { Ok(()) }
 }
 
 /// The session gets the text only after Codex accepted the `choice`.

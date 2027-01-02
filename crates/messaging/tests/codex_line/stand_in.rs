@@ -239,6 +239,17 @@ pub fn app_server(args: &[String], home: PathBuf) {
                 }
                 opened
             }
+            Some("thread/unarchive") => {
+                let id = params["threadId"].as_str().unwrap();
+                let (back, aside) = (transcript(&codex.home, id), codex.home.join("archived_sessions"));
+                let aside = aside.join(back.file_name().unwrap());
+                // A thread that is not in the archive stays where it is.
+                if aside.exists() {
+                    fs::rename(aside, back).map(|()| json!({})).map_err(|e| e.to_string())
+                } else {
+                    Ok(json!({}))
+                }
+            }
             Some("thread/resume") => codex.open(params["threadId"].as_str().unwrap()),
             Some("thread/read") => {
                 let id = params["threadId"].as_str().unwrap();
