@@ -19,7 +19,7 @@ use gpui_kit::*;
 use std::path::PathBuf;
 
 const NEW: &str = "A new folder of its own in AgentMind, below your documents.";
-const WHAT: &str = "A copy of the project with a branch of its own. What you did not commit comes along when it begins at the branch you are on.";
+const WHAT: &str = "A copy on a branch of its own, with what you did not commit when it begins at your branch.";
 
 impl NewTask {
     fn origin(&self, task::Source { session, at }: &task::Source, cx: &mut Context<Self>) -> Div {

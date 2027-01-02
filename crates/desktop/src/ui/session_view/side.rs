@@ -400,7 +400,7 @@ impl SessionView {
         let body = match (self.shown(cx), &self.failed) {
             (None, _) if self.task.is_some() && self.session.folder.is_none() => {
                 let why = if self.session.computer.is_some() {
-                    "This project is on another device. Its files and changes come with the session."
+                    "Its files and changes come from the other device with the session."
                 } else {
                     "Choose a project to see its files and changes."
                 };

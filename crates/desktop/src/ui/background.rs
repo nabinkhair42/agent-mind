@@ -303,12 +303,8 @@ impl Render for Tasks {
                 return note(title, shown_path(why), cx).into_any_element();
             }
             Some(Ok(all)) if all.is_empty() => {
-                return note(
-                    Some("Nothing in the background"),
-                    "Commands that the agent runs beside its work stand here.",
-                    cx,
-                )
-                .into_any_element();
+                return note(Some("Nothing in the background"), "Commands that the agent runs beside its work.", cx)
+                    .into_any_element();
             }
             Some(Ok(all)) => all.clone(),
         };

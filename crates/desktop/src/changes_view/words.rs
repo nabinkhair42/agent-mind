@@ -237,13 +237,12 @@ pub fn groups(diff: &str) -> Vec<Group> {
     groups
 }
 
-/// Never that the session changed nothing: its work can be on the default branch already.
-pub fn no_files(compare: &Compare, committed: bool) -> &'static str {
+/// Never that the session changed nothing: its work can be on the default branch already, and "Show the commits" stands below then.
+pub fn no_files(compare: &Compare) -> &'static str {
     match compare {
         Compare::Uncommitted => "Everything is committed.",
         Compare::Commit(_) => "This commit did not change any files.",
         Compare::Against(_) => "Nothing is new since that branch.",
-        _ if committed => "Nothing is new since the default branch. The commits show what this session did.",
         _ => "Nothing is new since the default branch.",
     }
 }

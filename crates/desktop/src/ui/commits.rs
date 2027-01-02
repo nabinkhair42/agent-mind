@@ -299,9 +299,7 @@ impl Render for Commits {
             return page.role(Role::Status).aria_label("Reading the commits").child(shape).into_any_element();
         };
         if list.is_empty() {
-            return page
-                .child(note(Some("No commits"), "This session has not committed anything.", cx))
-                .into_any_element();
+            return page.child(note(Some("No commits yet"), "", cx)).into_any_element();
         }
         let lit = Lit::of(&self.focus, self.pointed, window);
         let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {

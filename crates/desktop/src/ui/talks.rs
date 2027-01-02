@@ -513,9 +513,7 @@ impl Render for Talks {
         let empty = match &self.all {
             None => Some(note(None, "What it says to other sessions is being read.", cx)),
             Some(Err(why)) => Some(note(Some("This cannot be read"), shown_path(why), cx)),
-            Some(Ok(all)) if all.is_empty() => {
-                Some(note(Some("No talks"), "Questions and work between this session and others stand here.", cx))
-            }
+            Some(Ok(all)) if all.is_empty() => Some(note(Some("No talks"), "Questions and work between sessions.", cx)),
             Some(Ok(_)) => None,
         };
         if let Some(empty) = empty {

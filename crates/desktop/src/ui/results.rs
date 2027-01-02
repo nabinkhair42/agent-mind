@@ -414,7 +414,7 @@ impl Render for Results {
         }
         if self.rows.is_empty() {
             let failed = self.among.as_ref().and_then(|(_, read)| read.as_ref()?.as_ref().err());
-            let text = failed.cloned().unwrap_or_else(|| "No matches. Try a different search.".into());
+            let text = failed.cloned().unwrap_or_else(|| "No matches".into());
             let empty = div().id("empty").role(Role::Status).w_full().py(theme::WIDE).text_center();
             return empty
                 .text_size(theme::READING)

@@ -321,7 +321,7 @@ impl Changes {
                 Some(note(Some("The changes cannot be read"), why.clone(), cx).child(buttons).into_any_element())
             }
             Some(Ok(shown)) if shown.files.is_empty() => Some(
-                note(Some("No changes"), words::no_files(&self.compare, self.committed), cx)
+                note(Some("No changes"), words::no_files(&self.compare), cx)
                     .children(self.to_commits(cx).map(|button| button.mt(theme::CLOSE)))
                     .into_any_element(),
             ),
