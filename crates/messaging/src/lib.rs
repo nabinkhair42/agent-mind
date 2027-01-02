@@ -39,6 +39,7 @@ pub mod skills;
 mod started;
 mod suggestions;
 mod tell;
+mod update;
 mod vscode;
 
 pub use accounts::Account;
@@ -98,6 +99,7 @@ pub use started::{
 };
 pub use suggestions::{approval_id, click, click_began, click_failed, put_away, starts_cut_off, suggestions};
 pub use tell::{tell, tell_with};
+pub use update::{behind as behind_newest, newest};
 pub use vscode::OFF as VSCODE_OFF;
 
 use agentmind::live::{Answer, Did};

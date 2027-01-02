@@ -28,6 +28,7 @@ The most important page: people connect, name and remove their computers here.
 ## Providers and accounts
 
 - One panel for each agent that is installed or was used here: its version, its logins, and only when something is wrong what it needs with the next step. It opens with what was known the last time and asks again behind it.
+- **Beside the version stands the newest one, when it is newer:** "0.146.1, 0.180.0 is there". Else only the version. [Where it comes from](../providers/README.md#updates); the switch for updates in General turns the question off.
 - The plus in the header of a panel is "Add account" ([decision 0029](../adr/0029-several-accounts.md)), for Claude Code, Codex, Copilot and Grok Build. It asks for nothing and opens the provider's own sign-in in a small terminal. For the others it is dimmed, and its tooltip says why there is one account and what works instead.
 - "Remove the add-on" is behind "..." in the header of Claude Code. "Add it" stands on the panel while it is missing.
 - **An account is called what its login is called**, and nobody can rename it. Where there is room stand the name and the address, and in one line the name, or the address when two accounts have one name. While nobody has answered it says "Looking", then "Not signed in" or that the provider does not say who. [What each provider says](../providers/README.md#whose-login-it-is).

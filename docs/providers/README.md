@@ -125,6 +125,12 @@ AgentMind asks the provider's own program and opens no login file. Without a nam
 
 A login by a key is called "API key" in Claude Code, Codex and OpenCode.
 
+## Updates
+
+Settings > Providers shows the version that AgentMind uses and, where its maker publishes one, the newest: `https://registry.npmjs.org/<package>/latest` for Claude Code (`@anthropic-ai/claude-code`), Codex (`@openai/codex`), OpenCode (`opencode-ai`) and Copilot (`@github/copilot`). It is asked when the page opens, at most every six hours while AgentMind runs, with the system's `curl` and nothing but the address, and not at all while updates of AgentMind are off. Antigravity, Kiro, Cursor, Grok Build and Cline publish nowhere that can be asked, so only their version stands.
+
+How [T3 Code](https://github.com/pingdotgg/t3code) (MIT) does it, read on 2 January 2027: it runs the program with `--version`, follows its path to the real file, and decides by that path how it was installed ([`maintenanceResolver.ts`](https://github.com/pingdotgg/t3code/blob/main/packages/provider-core/src/server/maintenanceResolver.ts)): the agent's own updater for its own installer's folder, else `npm install -g`, `pnpm add -g`, `bun i -g`, `brew upgrade` by the Cellar or Caskroom in the path. The newest version comes from npm's registry, or Claude Code's own channel at `downloads.claude.ai/claude-code-releases/latest`, and from `brew info` for Homebrew. WinGet, Chocolatey, MacPorts and Nix only get the command to copy. The page says "current → latest" with "Update now", and the state of the run. No code of it is in AgentMind.
+
 ## Why not
 
 - ¹ AgentMind only reads Cline: [its server cannot be relied on](cline.md#why-nothing-is-sent).

@@ -121,6 +121,11 @@ impl App {
         }
     }
 
+    /// The newest version that its maker published, asked at most every six hours. Can take ten seconds.
+    pub fn newest_agent(&self, agent: Agent) -> Option<String> {
+        messaging::newest(agent)
+    }
+
     /// Only after the person's click, because it changes their settings. `place` is as in `messaging::add_mod`. Returns
     /// when the open sessions have it, or after 15 seconds.
     pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {

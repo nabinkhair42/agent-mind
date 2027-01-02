@@ -1,6 +1,6 @@
 use crate::app::{
     AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Removal,
-    Reply, Step, WHOLE, Why, loads_alone, program,
+    Reply, Step, WHOLE, Why, behind_newest, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
 use crate::import::{Found, Import, Imported, Unread};
@@ -313,6 +313,14 @@ fn not_started(first: &str, all: usize) -> String {
 pub fn same_login(logins: &[Login], ix: usize) -> bool {
     let email = &logins[ix].who.email;
     !email.is_empty() && logins[..ix].iter().any(|other| other.who.email.eq_ignore_ascii_case(email))
+}
+
+/// "0.146.1, 0.180.0 is there", or only the version while it is the newest or nobody knows.
+pub fn version_text(installed: &str, newest: Option<&str>) -> String {
+    match newest {
+        Some(newest) if behind_newest(installed, newest) => format!("{installed}, {newest} is there"),
+        _ => installed.into(),
+    }
 }
 
 const UNREACHED: &str = "Follow-ups do not reach its open sessions.";

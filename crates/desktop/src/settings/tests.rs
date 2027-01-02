@@ -290,3 +290,10 @@ fn a_login_that_is_there_twice_says_so() {
     let all = ["ana@home.test", "", "Ana@home.test", ""].map(login);
     assert_eq!([0, 1, 2, 3].map(|ix| same_login(&all, ix)), [false, false, true, false]);
 }
+
+#[test]
+fn a_row_names_a_newer_version_only_when_there_is_one() {
+    assert_eq!(version_text("0.146.1", Some("0.180.0")), "0.146.1, 0.180.0 is there");
+    assert_eq!(version_text("0.180.0", Some("0.180.0")), "0.180.0");
+    assert_eq!(version_text("0.180.0", None), "0.180.0");
+}

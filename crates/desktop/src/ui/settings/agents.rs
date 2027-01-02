@@ -6,7 +6,7 @@ use super::{Page, card, finish, heading, row, still_loading};
 use crate::theme;
 use agentmind_desktop::app::AgentState;
 use agentmind_desktop::graph::{Agent, Session};
-use agentmind_desktop::settings::{Standing, absent, change_add_on, standing};
+use agentmind_desktop::settings::{Standing, absent, change_add_on, standing, version_text};
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
@@ -18,10 +18,11 @@ use std::sync::Arc;
 const ANY_ACCOUNT: &str = "Go on with another account";
 
 type Found = [Option<AgentState>; 9];
+type Newest = [Option<String>; 9];
 
-/// What the programs answered the last time, for when the page opens again.
+/// What the programs and their makers answered the last time, for when the page opens again.
 #[derive(Default)]
-struct Last(Found);
+struct Last(Found, Newest);
 
 impl Global for Last {}
 
@@ -30,6 +31,8 @@ pub struct Agents {
     sessions: Vec<Arc<Session>>,
     /// What each agent's program answered. None until it did.
     found: Found,
+    /// The newest version of each, where its maker says.
+    newest: Newest,
     checking: bool,
     /// Something changed while the programs were asked, so their answers can be old.
     again: bool,
@@ -57,6 +60,7 @@ impl Agents {
             shared,
             sessions,
             found: cx.default_global::<Last>().0.clone(),
+            newest: cx.default_global::<Last>().1.clone(),
             checking: false,
             again: false,
             changing: false,
@@ -66,7 +70,28 @@ impl Agents {
             _watch: watch,
         };
         this.check(cx);
+        this.ask_makers(cx);
         this
+    }
+
+    /// Once each time the page opens, and not at all while updates of AgentMind are off.
+    fn ask_makers(&self, cx: &mut Context<Self>) {
+        if !self.shared.layout.get().updates {
+            return;
+        }
+        for (ix, agent) in Agent::ALL.into_iter().enumerate() {
+            let backend = self.shared.backend.clone();
+            let newest = cx.background_spawn(async move { backend.newest_agent(agent) });
+            cx.spawn(async move |this, cx| {
+                let newest = newest.await;
+                cx.update(|cx| cx.default_global::<Last>().1[ix] = newest.clone());
+                let _ = this.update(cx, |this: &mut Self, cx| {
+                    this.newest[ix] = newest;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     pub fn show(&mut self, sessions: Vec<Arc<Session>>, cx: &mut Context<Self>) {
@@ -189,7 +214,7 @@ impl Agents {
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let agent = Agent::ALL[ix];
         let version = match &self.found[ix] {
-            Some(AgentState::Found { version, .. }) => version.clone(),
+            Some(AgentState::Found { version, .. }) => version_text(version, self.newest[ix].as_deref()),
             _ => String::new(),
         };
         let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
