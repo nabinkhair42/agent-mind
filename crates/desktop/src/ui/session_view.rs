@@ -166,6 +166,7 @@ impl SessionView {
                 Did::Aside(question, named) => this.ask_aside(question, named, window, cx),
                 Did::SignIn => cx.emit(Go::Settings(Page::Agents)),
                 Did::Restore => cx.emit(Asked { id: this.session.id.clone(), what: What::Restore, at: None }),
+                Did::Archive => cx.emit(Asked { id: this.session.id.clone(), what: What::Archive, at: None }),
                 Did::OtherAccount(at) => {
                     cx.emit(Asked { id: this.session.id.clone(), what: What::OtherAccount, at: at.clone() })
                 }

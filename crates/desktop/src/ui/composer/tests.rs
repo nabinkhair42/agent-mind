@@ -1285,3 +1285,38 @@ fn stop_and_send_puts_it_first_once_the_turn_is_over_and_nothing_after_a_failed_
     assert_eq!(order(), [a, b, c]);
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn a_session_whose_folder_is_gone_offers_archive_in_place_of_the_box(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-folder-gone-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let archived = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = archived.clone();
+    let _watch = cx.update(|_, cx| {
+        cx.subscribe(&composer, move |_, did: &Did, _| {
+            count.set(count.get() + usize::from(matches!(did, Did::Archive)))
+        })
+    });
+    composer.update(cx, |composer, cx| {
+        let gone = Session {
+            state: State::Closed,
+            agent: Some(Agent::Codex),
+            folder: Some("/none/shop".into()),
+            blocked: Some(Blocked::FolderGone.to_string()),
+            ..Session::clone(composer.session.as_ref().unwrap())
+        };
+        composer.session = Some(Arc::new(gone));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (controls, archive) = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let controls = ["send", "mode", "known"].map(|control| window.find_all(control).len());
+        (controls, window.find_all("archive").len())
+    });
+    assert_eq!((controls, archive), ([0, 0, 0], 1), "one sentence and Archive, and no box");
+    cx.update(|window, cx| window.click("archive", cx));
+    cx.run_until_parked();
+    assert_eq!(archived.get(), 1);
+    let _ = std::fs::remove_dir_all(data);
+}

@@ -193,7 +193,32 @@ fn computer(session: &Session) -> Option<Div> {
 
 impl Composer {
     fn is_gone(session: &Session) -> bool {
-        session.removed.is_some() || session.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)
+        session.removed.is_some() || Self::folder_gone(session)
+    }
+
+    fn folder_gone(session: &Session) -> bool {
+        session.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)
+    }
+
+    /// In place of a box that could send nothing. The menu of the title still has what needs no folder.
+    fn gone(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+        let archived = self.shared.kept().archived.contains_key(&session.id);
+        let archive = (!archived)
+            .then(|| small_button("archive", "Archive", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Archive))));
+        let line = h_flex()
+            .w_full()
+            .min_h(theme::SEND)
+            .pl(theme::NEAR)
+            .gap(theme::CLOSE)
+            .text_color(cx.theme().muted_foreground)
+            .child(div().id("gone").flex_1().min_w_0().role(Role::Status).child("The folder of this session is gone."))
+            .children(archive);
+        let both = field(false, cx)
+            .id("prompt")
+            .test_support()
+            .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))
+            .child(line);
+        placed(both).into_any_element()
     }
 
     /// From the click on, and then for as long as the engine says so.
@@ -482,6 +507,9 @@ impl Render for Composer {
         let (editing, open) = (self.edited().is_some(), self.open());
         let starting = self.starting();
         let other = self.other().filter(|_| !editing && starting.is_none());
+        if other.is_none() && starting.is_none() && session.removed.is_none() && Self::folder_gone(&session) {
+            return self.gone(&session, cx);
+        }
         let works = words::at_work(&session).is_some();
         let (unusable, sure) = match &other {
             // That the session still works comes first, as long as the other reason is a guess.

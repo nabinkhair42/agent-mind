@@ -63,6 +63,8 @@ pub enum Did {
     SignIn,
     /// The person wants the worktree of the session back.
     Restore,
+    /// The folder of the session is gone, and the person puts it away.
+    Archive,
     /// The id that `Login` has.
     OtherAccount(Option<String>),
     /// The person asks this beside the session, and names these. Empty when they only want to see that tab.
