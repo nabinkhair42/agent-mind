@@ -144,6 +144,9 @@ fn upgrade_follow_ups(tx: &Transaction) -> Result<()> {
             tx.execute_batch(&format!("ALTER TABLE follow_up ADD COLUMN {column} {kind}"))?;
         }
     }
+    // Each message that is deleted looks for the rows linked to it, see `follow_up_node_gone` in messaging. Not in its
+    // schema, which also runs on a table of the first version.
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS follow_up_node ON follow_up(node) WHERE node IS NOT NULL")?;
     if lacks("request")? {
         tx.execute_batch(
             "ALTER TABLE follow_up ADD COLUMN computer TEXT; ALTER TABLE follow_up ADD COLUMN request TEXT;

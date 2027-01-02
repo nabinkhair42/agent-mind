@@ -295,6 +295,15 @@ CREATE TABLE IF NOT EXISTS follow_up(
   stopped INTEGER, -- 1 while those behind it stand still because this one failed, at most one in a session, see `set_status`
   node INTEGER); -- rowid of the message of the record that it became, see `delivery::link`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
+-- A transcript that is read anew writes its messages again, and SQLite can give a freed rowid to another one. A message
+-- can also keep its id with other words, as ids of rows that have none count from where they stand in the file. A row
+-- on its way is then found again, and one that was sent has no words left for that and needs no link. The index `follow_up_node` keeps it quick, see `upgrade_follow_ups`.
+CREATE TRIGGER IF NOT EXISTS follow_up_node_gone AFTER DELETE ON node BEGIN
+  UPDATE follow_up SET node = NULL WHERE node = old.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS follow_up_node_changed AFTER UPDATE OF body ON node WHEN old.body <> new.body BEGIN
+  UPDATE follow_up SET node = NULL WHERE node = old.rowid;
+END;
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
   UPDATE follow_up SET status = 'failed: The computer that sent this was removed from the team.'

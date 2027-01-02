@@ -69,3 +69,32 @@ fn one_on_its_way_is_sent_once_found() {
     assert_eq!((statuses(&store, "a"), nodes(&store, "a")), (vec!["sent".into()], vec![Some(last_message(&store))]));
     assert_eq!(queued(&store, "a").unwrap()[0].id, id);
 }
+
+#[test]
+fn a_message_read_anew_is_found_again_and_a_freed_rowid_is_nobody_s() {
+    let store = memory();
+    sent(&store, "a", "one");
+    let second = enqueue(&store, "a", "two").unwrap();
+    claim(&store, "a").unwrap().unwrap();
+    arrive(&store, "a", "one");
+    arrive(&store, "a", "two");
+    link(&store).unwrap();
+    let (one, two) = (last_message(&store) - 1, last_message(&store));
+    assert_eq!(nodes(&store, "a"), [Some(one), Some(two)]);
+    // The newest messages are read again in another order, and SQLite gives out their rowids once more.
+    store
+        .conn
+        .execute_batch("DELETE FROM edge WHERE rel = 'said_in'; DELETE FROM node WHERE kind = 'message'")
+        .unwrap();
+    arrive(&store, "a", "two");
+    arrive(&store, "a", "one");
+    assert_eq!(last_message(&store) - 1, one, "the rowid of `one` is that of `two` now");
+    assert_eq!(nodes(&store, "a"), [None, None], "no row counts a message that it did not become");
+    link(&store).unwrap();
+    assert_eq!(nodes(&store, "a"), [None, Some(one)], "the one that was sent has no words left to be found by");
+    let words = |id: i64| -> String {
+        let sql = "SELECT n.body FROM follow_up f JOIN node n ON n.rowid = f.node WHERE f.id = ?1";
+        store.conn.query_row(sql, [id], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(words(second), "two");
+}
