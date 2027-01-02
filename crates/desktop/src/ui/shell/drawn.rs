@@ -200,7 +200,7 @@ impl Render for Shell {
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| this.fold(window, cx));
         let [at_left, _] = window_buttons(window, cx);
         // Below everything, and drawn from its own picture, so a number that changes draws nothing else.
-        let status = self.shared.layout.get().status_bar.then(|| {
+        let status = (self.shared.layout.get().status_bar && self.status.read(cx).says()).then(|| {
             div().absolute().bottom_0().left_0().w_full().h(theme::STATUS_BAR).child(still(&self.status, window))
         });
         let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();

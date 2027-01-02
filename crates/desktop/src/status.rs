@@ -53,6 +53,11 @@ impl Facts {
         first.into_iter().chain(left).chain(last).filter_map(|(part, says)| says.then_some(part)).collect()
     }
 
+    /// Without anything to say there is no row at all, not an empty strip.
+    pub fn says(&self) -> bool {
+        !self.parts().is_empty()
+    }
+
     /// Beside its sign.
     pub fn words(&self, part: Part) -> String {
         match part {
@@ -204,6 +209,12 @@ mod tests {
         assert_eq!(left(&all, NOW)[0].until.as_deref(), Some("until 14:05"));
         let facts = Facts { left: left(&all, NOW), ..Facts::default() };
         assert_eq!(facts.words(Part::Left(0)), "until 14:05");
+    }
+
+    #[test]
+    fn a_first_start_without_anything_to_say_has_no_row() {
+        assert!(!Facts::default().says());
+        assert!(Facts { working: 1, ..Facts::default() }.says());
     }
 
     #[test]

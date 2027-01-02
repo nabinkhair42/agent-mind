@@ -19,6 +19,10 @@ pub struct StatusBar {
 impl EventEmitter<Go> for StatusBar {}
 
 impl StatusBar {
+    pub fn says(&self) -> bool {
+        self.facts.says()
+    }
+
     /// Draws it again only when something in it changed.
     pub fn take(&mut self, facts: Facts, cx: &mut Context<Self>) {
         if self.facts != facts {

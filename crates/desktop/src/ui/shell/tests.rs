@@ -1142,6 +1142,8 @@ fn programs_wait_for_the_question_unless_the_person_opens_new_task_or_no_agent_i
 #[gpui_kit::test]
 fn a_task_that_starts_shows_its_message_where_the_page_of_its_session_will(cx: &mut TestAppContext) {
     let (shell, cx) = window("starts", 800., cx);
+    // The status bar comes with the first session that works, and lifts the page by its height.
+    shell.update(cx, |shell, _| shell.shared.layout.set(Layout { status_bar: false, ..Layout::default() }));
     let (text, at) = ("Fix the cart", now());
     let seen = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
