@@ -39,6 +39,8 @@ enum Row {
 #[derive(Clone, Copy, PartialEq)]
 enum Does {
     NewTask,
+    Board,
+    NeedsYou,
     Settings(Page),
     Look(Look),
 }
@@ -50,18 +52,28 @@ struct Command {
     does: Does,
 }
 
-static COMMANDS: [Command; 12] = [
+static COMMANDS: [Command; 14] = [
     Command { name: "New task", also: "start", does: Does::NewTask },
+    Command { name: "Board", also: "kanban cards overview", does: Does::Board },
+    Command { name: "Needs you", also: "waiting questions approvals inbox", does: Does::NeedsYou },
     Command {
         name: "Settings: General",
-        also: "preferences version updates awake sleep continue credit limit reset",
+        also: "preferences version updates awake sleep continue credit limit reset theme",
         does: Does::Settings(Page::General),
     },
     Command { name: "Settings: Keyboard shortcuts", also: "preferences keys", does: Does::Settings(Page::Shortcuts) },
-    Command { name: "Settings: Usage", also: "preferences tokens", does: Does::Settings(Page::Usage) },
+    Command { name: "Settings: Usage", also: "preferences tokens limits", does: Does::Settings(Page::Usage) },
     // Looking for computers shows this one to the network, so that is left to the button on the page.
-    Command { name: "Settings: Devices", also: "preferences connect look for", does: Does::Settings(Page::Computers) },
-    Command { name: "Settings: Providers", also: "preferences agents add-on", does: Does::Settings(Page::Agents) },
+    Command {
+        name: "Settings: Devices",
+        also: "preferences connect look for computers",
+        does: Does::Settings(Page::Computers),
+    },
+    Command {
+        name: "Settings: Providers",
+        also: "preferences agents accounts add-on",
+        does: Does::Settings(Page::Agents),
+    },
     Command { name: "Settings: Import", also: "preferences data folder", does: Does::Settings(Page::Import) },
     Command { name: "Settings: Archived sessions", also: "preferences", does: Does::Settings(Page::Archived) },
     Command {
@@ -74,16 +86,27 @@ static COMMANDS: [Command; 12] = [
     Command { name: "System look", also: "theme", does: Does::Look(Look::System) },
 ];
 
+/// At most so many stand above the sessions.
+const ON_TOP: usize = 3;
+
+/// Those where each typed word begins a word of the name or of `also`, the best fit first: a typed word that begins a
+/// word of the name counts more.
 fn commands(query: &str) -> impl Iterator<Item = &'static Command> {
     let query = query.trim().to_lowercase();
-    let fits = move |c: &&Command| {
-        let known = format!("{} {}", c.name, c.also).to_lowercase();
-        query.len() > 1 && query.split_whitespace().all(|typed| known.split(' ').any(|word| word.starts_with(typed)))
+    let begins = |words: &str, typed: &str| words.to_lowercase().split([' ', ':']).any(|word| word.starts_with(typed));
+    let fit = |c: &Command| {
+        let each = query
+            .split_whitespace()
+            .map(|typed| if begins(c.name, typed) { Some(2) } else { begins(c.also, typed).then_some(1) });
+        each.sum::<Option<usize>>().filter(|_| query.len() > 1)
     };
-    COMMANDS.iter().filter(fits)
+    let mut fitting: Vec<_> = COMMANDS.iter().filter_map(|c| Some((fit(c)?, c))).collect();
+    fitting.sort_by_key(|(fit, _)| std::cmp::Reverse(*fit));
+    fitting.into_iter().map(|(_, c)| c)
 }
 
-/// First the sessions whose title matches, then the commands, then those in which only something was found.
+/// First the best commands, then the sessions whose title matches, the other commands, and those sessions in which
+/// only something was found.
 fn arranged(query: &str, titled: &[Arc<Session>], sessions: &[Arc<Session>], found: Vec<Found>) -> Vec<Row> {
     let below = |s: &Arc<Session>, found: Found| {
         let more = (found.more != Some(0)).then(|| Row::More(found.more, s.clone()));
@@ -92,6 +115,12 @@ fn arranged(query: &str, titled: &[Arc<Session>], sessions: &[Arc<Session>], fou
     let order: Vec<String> = found.iter().map(|f| f.session.clone()).collect();
     let mut found: HashMap<String, Found> = found.into_iter().map(|f| (f.session.clone(), f)).collect();
     let mut rows = Vec::new();
+    let mut commands: Vec<Row> = commands(query).map(Row::Command).collect();
+    let rest = commands.split_off(commands.len().min(ON_TOP));
+    if !commands.is_empty() {
+        rows.push(Row::Heading("Commands"));
+        rows.extend(commands);
+    }
     if !titled.is_empty() {
         rows.push(Row::Heading(if query.trim().is_empty() { "Latest sessions" } else { "Sessions" }));
     }
@@ -99,15 +128,14 @@ fn arranged(query: &str, titled: &[Arc<Session>], sessions: &[Arc<Session>], fou
         rows.push(Row::Session(s.clone()));
         rows.extend(found.remove(&s.id).into_iter().flat_map(|found| below(s, found)));
     }
-    let commands: Vec<Row> = commands(query).map(Row::Command).collect();
-    let heading = match (titled.is_empty(), commands.is_empty()) {
+    let heading = match (titled.is_empty(), rest.is_empty()) {
         (true, _) => Some("Sessions"),
         (false, false) => Some("More sessions"),
         (false, true) => None,
     };
-    if !commands.is_empty() {
-        rows.push(Row::Heading("Commands"));
-        rows.extend(commands);
+    if !rest.is_empty() {
+        rows.push(Row::Heading("More commands"));
+        rows.extend(rest);
     }
     let others = order.iter().filter_map(|id| Some((sessions.iter().find(|s| s.id == *id)?, found.remove(id)?)));
     for (ix, (s, found)) in others.enumerate() {
@@ -259,6 +287,8 @@ impl Results {
             Some(Row::File(file)) => cx.emit(ShowFile { path: file.path.clone(), line: None }),
             Some(Row::Command(command)) => match command.does {
                 Does::NewTask => cx.emit(Go::NewTask),
+                Does::Board => cx.emit(Go::Board),
+                Does::NeedsYou => cx.emit(Go::NeedsYou),
                 Does::Settings(page) => cx.emit(Go::Settings(page)),
                 Does::Look(look) => {
                     self.shared.look(look, window, cx);
@@ -318,6 +348,8 @@ impl Results {
             Row::Command(command) => {
                 let icon = match command.does {
                     Does::NewTask => Icon::new(IconName::Plus),
+                    Does::Board => Icon::new(Lucide::SquareKanban),
+                    Does::NeedsYou => Icon::new(IconName::Inbox),
                     Does::Settings(page) => page.icon(),
                     Does::Look(Look::Light) => Icon::new(IconName::Sun),
                     Does::Look(Look::Dark) => Icon::new(IconName::Moon),

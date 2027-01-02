@@ -59,6 +59,8 @@ One menu, below its title, on a right click and by keyboard: Rename, Pin, Move t
 ## Search
 
 - Each session stands once: first those whose title matches, then project, device or agent, then those in which something was found, with at most three lines.
+- **What AgentMind itself does or opens** (issue 146): New task, Board, Needs you, the pages of Settings and the looks. One stands above the sessions as soon as each typed word begins a word of its name or one meant for it: "usage", "limits" or "tokens" for Usage, "dev" or "computers" for Devices, "accounts" for Providers, "keys" for Keyboard shortcuts, "theme" for General, "dark". At most three stand there, the best fit first, where a word of the name counts more; the others follow the sessions whose title matches. What fits only in the middle of a word is not listed, so "cart" has the sessions first. With an empty field nothing changes.
+- The first row is the chosen one, and it stays chosen when what was found comes a moment later.
 - Enter opens the session at that message, commit or file.
 - New task, the pages of Settings and the looks are found too. "Look for devices" does not start from here, because it shows this computer to the network.
 - Cmd+P or Ctrl+P finds a file of the open session's folder.

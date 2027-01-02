@@ -19,7 +19,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - A tab for each open session. [After Quit, an update or a crash](window/sidebar.md#tabs) AgentMind opens where the person left it, with the same tabs. *Tried only in tests.*
 - [One chat](adr/0020-one-chat.md): a conversation that went on with another provider is one row in every list.
 - Sessions in worktrees stand under their project with the branch, also when the worktree is gone.
-- Search over sessions, messages, commits and files, and commands such as New task.
+- Search over sessions, messages, commits and files, and commands such as New task, which stand first when a word of theirs begins with what was typed (0.9.2).
 - [Export](window/sidebar.md#what-a-person-does-with-a-session) a conversation as a Markdown file, without keys. *The dialog was tried on no system yet.*
 - [Delete a session](adr/0021-delete-a-session.md) from AgentMind, here and for the team.
 - Light, dark and system looks, and six accents.
