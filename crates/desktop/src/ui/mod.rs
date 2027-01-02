@@ -1,9 +1,9 @@
 //! The window. It draws from memory only: everything that touches the disk runs in the background.
 
-#[cfg(feature = "driver")]
-pub mod all_parts;
 mod agent_menu;
 mod agents;
+#[cfg(feature = "driver")]
+pub mod all_parts;
 mod aside;
 mod background;
 pub mod badge;

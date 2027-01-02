@@ -294,7 +294,13 @@ pub(super) fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App)
         .children(state)
 }
 
-pub(super) fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
+pub(super) fn row(
+    id: impl Into<ElementId>,
+    name: impl IntoElement,
+    note: Note,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
     line(name, say(id, note, cx), control)
 }
 

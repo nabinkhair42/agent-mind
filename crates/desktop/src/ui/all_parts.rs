@@ -11,12 +11,12 @@ use crate::theme;
 use agentmind_desktop::app::Tokens;
 use agentmind_desktop::layout::Look;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{ToggleGroup, Toggle};
+use gpui_kit::component::TitleBar;
+use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use parts::Tone;
 
@@ -35,7 +35,8 @@ impl AllParts {
 
 /// `name` is what the part is called in the code.
 fn one(name: &'static str, part: impl IntoElement, cx: &App) -> Div {
-    let name = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_family("Paper Mono").child(name);
+    let name =
+        div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_family("Paper Mono").child(name);
     v_flex().gap(theme::CLOSE).child(name).child(part)
 }
 
@@ -54,7 +55,10 @@ impl Render for AllParts {
         let this = cx.entity();
         let dark = cx.theme().is_dark();
         let switch = ToggleGroup::new("look")
-            .children([Toggle::new("Light").label("Light").checked(!dark), Toggle::new("Dark").label("Dark").checked(dark)])
+            .children([
+                Toggle::new("Light").label("Light").checked(!dark),
+                Toggle::new("Dark").label("Dark").checked(dark),
+            ])
             .on_click(move |chosen, window, cx| {
                 let look = if chosen.get(1) == Some(&true) { Look::Dark } else { Look::Light };
                 theme::show(look, Some(window), cx);
@@ -72,7 +76,15 @@ impl Render for AllParts {
         let buttons = section(
             "Buttons",
             [
-                one("parts::main, normal, quiet, danger", wrap().child(parts::main("b1", "Main")).child(parts::normal("b2", "Normal")).child(parts::quiet("b3", "Quiet")).child(parts::danger("b4", "Delete session", cx)), cx),
+                one(
+                    "parts::main, normal, quiet, danger",
+                    wrap()
+                        .child(parts::main("b1", "Main"))
+                        .child(parts::normal("b2", "Normal"))
+                        .child(parts::quiet("b3", "Quiet"))
+                        .child(parts::danger("b4", "Delete session", cx)),
+                    cx,
+                ),
                 one(
                     "parts::small, icon, takes_away, starts, disabled",
                     wrap()
@@ -92,12 +104,21 @@ impl Render for AllParts {
         let controls = section(
             "Controls",
             [
-                one("Switch", wrap().child(Switch::new("sw1").checked(true)).child(Switch::new("sw2").checked(false)), cx),
+                one(
+                    "Switch",
+                    wrap().child(Switch::new("sw1").checked(true)).child(Switch::new("sw2").checked(false)),
+                    cx,
+                ),
                 one(
                     "settings::choice",
                     super::settings::choice(
                         ToggleGroup::new("seg")
-                            .children(["System", "Light", "Dark"].iter().enumerate().map(|(at, name)| Toggle::new(*name).label(*name).checked(at == self.choice)))
+                            .children(
+                                ["System", "Light", "Dark"]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(at, name)| Toggle::new(*name).label(*name).checked(at == self.choice)),
+                            )
                             .on_click({
                                 let this = this.clone();
                                 move |chosen, _, cx| {
@@ -125,10 +146,17 @@ impl Render for AllParts {
                     "Window",
                     None,
                     [
-                        row("r1", "With a line below", Ok("A quiet line that says more.".into()), Switch::new("r1s").checked(true), cx)
-                            .into_any_element(),
+                        row(
+                            "r1",
+                            "With a line below",
+                            Ok("A quiet line that says more.".into()),
+                            Switch::new("r1s").checked(true),
+                            cx,
+                        )
+                        .into_any_element(),
                         line("Without a line", div(), Switch::new("r2s")).into_any_element(),
-                        row("r3", "With a problem", Err("It failed.".into()), parts::normal("r3b", "Try again"), cx).into_any_element(),
+                        row("r3", "With a problem", Err("It failed.".into()), parts::normal("r3b", "Try again"), cx)
+                            .into_any_element(),
                     ],
                     Some("What stands on the tray below."),
                     cx,
@@ -142,8 +170,20 @@ impl Render for AllParts {
             "Card, note, empty, heading",
             [
                 one("panel::card", panel::card(cx).p(theme::NEAR).child("A card"), cx),
-                one("changes_view::note", div().h(px(120.)).child(crate::changes_view::note(Some("No changes"), "Nothing differs from main.", cx)), cx),
-                one("changes_view::strip", crate::changes_view::strip(IconName::Info, "A line below a list.".into(), cx), cx),
+                one(
+                    "changes_view::note",
+                    div().h(px(120.)).child(crate::changes_view::note(
+                        Some("No changes"),
+                        "Nothing differs from main.",
+                        cx,
+                    )),
+                    cx,
+                ),
+                one(
+                    "changes_view::strip",
+                    crate::changes_view::strip(IconName::Info, "A line below a list.".into(), cx),
+                    cx,
+                ),
                 one("command::heading", command::heading("Sessions", cx), cx),
                 one("parts::foot", parts::foot("Showing 20 of 300", cx), cx),
             ],
@@ -156,19 +196,44 @@ impl Render for AllParts {
             [
                 one(
                     "parts::sign (every Tone)",
-                    wrap().children([Tone::You, Tone::Busy, Tone::Good, Tone::Bad, Tone::Calm].map(|tone| parts::sign(tone, cx))),
+                    wrap().children(
+                        [Tone::You, Tone::Busy, Tone::Good, Tone::Bad, Tone::Calm].map(|tone| parts::sign(tone, cx)),
+                    ),
                     cx,
                 ),
                 one(
                     "parts::badge",
-                    wrap().children([(Tone::You, "Needs you"), (Tone::Busy, "Working"), (Tone::Good, "Done"), (Tone::Bad, "Failed"), (Tone::Calm, "Idle")].map(|(tone, word)| parts::badge(tone, word, cx))),
+                    wrap().children(
+                        [
+                            (Tone::You, "Needs you"),
+                            (Tone::Busy, "Working"),
+                            (Tone::Good, "Done"),
+                            (Tone::Bad, "Failed"),
+                            (Tone::Calm, "Idle"),
+                        ]
+                        .map(|(tone, word)| parts::badge(tone, word, cx)),
+                    ),
                     cx,
                 ),
                 one("icons::works", icons::works(theme::ICON, cx.theme().muted_foreground), cx),
-                one("parts::short, money, panel::size", wrap().child(parts::short("n1", 12_400)).child(parts::money("n2", 1_250_000)).child(panel::size(6, 214, 18, cx)), cx),
+                one(
+                    "parts::short, money, panel::size",
+                    wrap()
+                        .child(parts::short("n1", 12_400))
+                        .child(parts::money("n2", 1_250_000))
+                        .child(panel::size(6, 214, 18, cx)),
+                    cx,
+                ),
                 one("parts::tokens", parts::tokens("Tokens", &tokens, cx), cx),
                 one("ProgressCircle", ProgressCircle::new("pc").with_size(theme::SMALL_ICON).value(60.), cx),
-                one("parts::bar", v_flex().gap(theme::CLOSE).child(parts::bar(relative(0.5), cx)).child(parts::bar(relative(0.3), cx)), cx),
+                one(
+                    "parts::bar",
+                    v_flex()
+                        .gap(theme::CLOSE)
+                        .child(parts::bar(relative(0.5), cx))
+                        .child(parts::bar(relative(0.3), cx)),
+                    cx,
+                ),
             ],
             cx,
         );
@@ -184,12 +249,25 @@ impl Render for AllParts {
                         "Menu",
                         &this,
                         |_, _| {
-                            let inner = vec![Row::Item(Item::new("VS Code", Lucide::Code, |_, _| {})), Row::Item(Item::new("Terminal", Lucide::Terminal, |_, _| {}))];
+                            let inner = vec![
+                                Row::Item(Item::new("VS Code", Lucide::Code, |_, _| {})),
+                                Row::Item(Item::new("Terminal", Lucide::Terminal, |_, _| {})),
+                            ];
                             vec![
                                 Row::Item(Item::new("Rename", Lucide::Pencil, |_, _| {})),
-                                Row::Item(Item { note: Some("A second quiet line".into()), ..Item::new("Copy path", Lucide::Copy, |_, _| {}) }),
-                                Row::Item(Item { beside: inner, ..Item::new("Open in", Lucide::ExternalLink, |_, _| {}) }),
-                                Row::Item(Item { off: true, note: Some("Not possible now".into()), ..Item::new("Off", Lucide::Ban, |_, _| {}) }),
+                                Row::Item(Item {
+                                    note: Some("A second quiet line".into()),
+                                    ..Item::new("Copy path", Lucide::Copy, |_, _| {})
+                                }),
+                                Row::Item(Item {
+                                    beside: inner,
+                                    ..Item::new("Open in", Lucide::ExternalLink, |_, _| {})
+                                }),
+                                Row::Item(Item {
+                                    off: true,
+                                    note: Some("Not possible now".into()),
+                                    ..Item::new("Off", Lucide::Ban, |_, _| {})
+                                }),
                                 Row::Rule,
                                 Row::Item(Item { loses: true, ..Item::new("Delete", Lucide::Trash, |_, _| {}) }),
                             ]
@@ -207,8 +285,11 @@ impl Render for AllParts {
                     "parts::asking, asking_to_lose, Content",
                     wrap()
                         .child(open("q1", "Question").on_click(|_, window, cx| {
-                            parts::asking("Stop this session?", "It keeps what it has done.", "Stop session")
-                                .open(window, cx, |_, _| Task::ready(Ok(())))
+                            parts::asking("Stop this session?", "It keeps what it has done.", "Stop session").open(
+                                window,
+                                cx,
+                                |_, _| Task::ready(Ok(())),
+                            )
                         }))
                         .child(open("q2", "Question to lose").on_click(|_, window, cx| {
                             parts::asking_to_lose("Delete this session?", "It is gone for good.", "Delete session")
@@ -218,15 +299,22 @@ impl Render for AllParts {
                 ),
                 one(
                     "parts::Toast (each Tone)",
-                    wrap().children([(Tone::Good, "Done"), (Tone::Bad, "Failed"), (Tone::Calm, "Hint"), (Tone::You, "New"), (Tone::Busy, "Working")].map(
-                        |(tone, word)| {
+                    wrap().children(
+                        [
+                            (Tone::Good, "Done"),
+                            (Tone::Bad, "Failed"),
+                            (Tone::Calm, "Hint"),
+                            (Tone::You, "New"),
+                            (Tone::Busy, "Working"),
+                        ]
+                        .map(|(tone, word)| {
                             open(word, word).on_click(move |_, window, cx| {
                                 let toast = parts::Toast::new(word, tone, word).about("One line about it.");
                                 let toast = if tone == Tone::Calm { toast.act("Undo", |_, _| {}) } else { toast };
                                 toast.show(window, cx)
                             })
-                        },
-                    )),
+                        }),
+                    ),
                     cx,
                 ),
             ],
@@ -235,22 +323,20 @@ impl Render for AllParts {
 
         let files = section(
             "Rows",
-            [
-                one(
-                    "command::row, icon_of, name",
-                    v_flex().children([false, true].map(|lit| {
-                        command::row(
-                            ("file", usize::from(lit)),
-                            lit,
-                            command::icon(command::icon_of("src/cart.ts"), cx).into_any_element(),
-                            command::name("cart.ts", vec![0..4], cx),
-                            Some((command::name("src/checkout", Vec::new(), cx), "2 h".into())),
-                            cx,
-                        )
-                    })),
-                    cx,
-                ),
-            ],
+            [one(
+                "command::row, icon_of, name",
+                v_flex().children([false, true].map(|lit| {
+                    command::row(
+                        ("file", usize::from(lit)),
+                        lit,
+                        command::icon(command::icon_of("src/cart.ts"), cx).into_any_element(),
+                        command::name("cart.ts", vec![0..4], cx),
+                        Some((command::name("src/checkout", Vec::new(), cx), "2 h".into())),
+                        cx,
+                    )
+                })),
+                cx,
+            )],
             cx,
         );
         let note = div()
@@ -258,7 +344,19 @@ impl Render for AllParts {
             .text_color(cx.theme().muted_foreground)
             .child("Not here, because they are drawn by a view with a live session: a row of the sidebar, a tab, a message, a table, a code block, a diff line, the prompt box. There is no select, hover card or progress bar in the code.");
 
-        let body = h_flex().flex_wrap().items_start().gap(theme::NEAR).p(theme::NEAR).child(buttons).child(controls).child(rows).child(boxes).child(marks).child(popups).child(files).child(note);
+        let body = h_flex()
+            .flex_wrap()
+            .items_start()
+            .gap(theme::NEAR)
+            .p(theme::NEAR)
+            .child(buttons)
+            .child(controls)
+            .child(rows)
+            .child(boxes)
+            .child(marks)
+            .child(popups)
+            .child(files)
+            .child(note);
         v_flex()
             .size_full()
             .bg(cx.theme().background)
