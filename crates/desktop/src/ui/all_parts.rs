@@ -330,7 +330,7 @@ impl Render for AllParts {
                         ("file", usize::from(lit)),
                         lit,
                         command::icon(command::icon_of("src/cart.ts"), cx).into_any_element(),
-                        command::name("cart.ts", vec![0..4], cx),
+                        command::name("cart.ts", std::iter::once(0..4).collect(), cx),
                         Some((command::name("src/checkout", Vec::new(), cx), "2 h".into())),
                         cx,
                     )
