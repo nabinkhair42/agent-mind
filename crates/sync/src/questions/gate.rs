@@ -156,6 +156,7 @@ pub(crate) fn limit(store: &Store, projects: &BTreeSet<String>, device: &str, mu
     }
     // The one that a control room wants to lead is named only by its title.
     live.approvals.retain(|wants| wants.leads.is_none() && holds(&wants.session));
+    live.nothing_yet = projects.is_empty();
     live
 }
 

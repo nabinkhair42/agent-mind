@@ -133,6 +133,10 @@ pub struct Live {
     /// It compares a session with another branch, and says how far its commits went. An older AgentMind would hang up.
     #[serde(default)]
     pub compares: bool,
+    /// The device that asks gets nothing of it yet (ADR 0055). Only that: whether a list exists when something is shared is
+    /// not told, because it would say that there are projects that it does not get. An older AgentMind does not say it.
+    #[serde(default)]
+    pub nothing_yet: bool,
     /// It shows what runs in the background of its sessions, ends it, and names their branches. False from one before 0.9.0 that
     /// does not call this device its own, and None from an older one, which would only hang up.
     #[serde(default)]

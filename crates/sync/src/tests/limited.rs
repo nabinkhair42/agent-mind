@@ -271,6 +271,20 @@ async fn a_private_project_shows_nowhere_on_a_device_that_gets_others() {
     let ben_id = ben.id();
     let live = said(ana.answer_to::<Value>(&ben_id, &Ask::Live { about: Vec::new() }).await);
     assert!(live.contains("xs1") && !live.contains(WORD), "{live}");
+    let nothing_yet = async |team: &Team| {
+        let live = said(team.answer_to::<Value>(&ben_id, &Ask::Live { about: Vec::new() }).await);
+        serde_json::from_str::<Value>(&live).unwrap()[0]["nothing_yet"].as_bool()
+    };
+    assert_eq!(nothing_yet(&ana).await, Some(false), "a device with projects does not learn that there is a list");
+    assert_eq!(nothing_yet(&cy).await, Some(false));
+    let (id, one) = (ana.id(), Shared::Projects(["project:host/x".to_string()].into()));
+    ben.db(move |s| Ok(s.share_with(&id, &one)?)).await.unwrap();
+    assert_eq!(nothing_yet(&ana).await, Some(false));
+    let id = ana.id();
+    ben.db(move |s| Ok(s.share_with(&id, &Shared::nothing())?)).await.unwrap();
+    assert_eq!(nothing_yet(&ana).await, Some(true));
+    let (id, back) = (ana.id(), Shared::Projects(["project:host/x", "project:host/y"].map(String::from).into()));
+    ben.db(move |s| Ok(s.share_with(&id, &back)?)).await.unwrap();
     for (private, nothing) in
         asks(&format!("{WORD}1"), &format!("/work/{WORD}")).into_iter().zip(asks(NOT_HERE, "/work/none"))
     {
