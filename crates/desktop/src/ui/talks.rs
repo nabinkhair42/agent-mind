@@ -163,7 +163,7 @@ impl Talks {
         }));
     }
 
-    fn take(&mut self, all: Reply<Vec<Exchange>>, talk: Reply<Option<Option<Talk>>>) {
+    pub(crate) fn take(&mut self, all: Reply<Vec<Exchange>>, talk: Reply<Option<Option<Talk>>>) {
         let chosen = self.known().get(self.selected).map(|one| one.key.clone());
         // What was read before stays when a later look fails.
         if all.is_ok() || self.known().is_empty() {

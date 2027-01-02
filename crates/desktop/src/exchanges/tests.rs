@@ -125,6 +125,21 @@ fn the_tasks_of_a_session_list_what_needs_its_person_first_and_what_is_done_last
         one("tell:5", "Working", 20),
         theirs,
     ];
-    let ids: Vec<_> = tasks(&all, &session("a")).into_iter().map(|one| one.id.as_str()).collect();
+    let to = |other: &str, one: Exchange| Exchange { other: party(other), ..one };
+    let all = all.map(|one| to(&one.id.replace(':', "-"), one));
+    let ids: Vec<_> = tasks(&all, &session("a")).into_iter().map(|(one, _)| one.id.as_str()).collect();
     assert_eq!(ids, ["tell:4", "tell:5", "tell:3", "tell:1"], "no question, and none that another session gave");
+}
+
+#[test]
+fn a_session_that_got_work_four_times_stands_once_with_the_latest() {
+    let all = [
+        one("tell:1", "Answered", 10),
+        one("tell:2", "Answered", 40),
+        one("tell:3", "Failed", 30),
+        Exchange { other: party("c"), ..one("tell:4", "Working", 5) },
+        one("tell:5", "Answered", 20),
+    ];
+    let each: Vec<_> = tasks(&all, &session("a")).into_iter().map(|(one, count)| (one.id.as_str(), count)).collect();
+    assert_eq!(each, [("tell:4", 1), ("tell:2", 4)]);
 }

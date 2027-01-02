@@ -1351,3 +1351,46 @@ fn a_new_device_is_asked_once_and_nothing_is_shared_before_the_click(cx: &mut Te
     assert!(!asked(cx));
     assert_eq!(backend.sharing("ben").unwrap(), Some(Shares::Everything));
 }
+
+#[gpui_kit::test]
+fn the_tasks_of_the_session_panel_have_one_row_for_each_session(cx: &mut TestAppContext) {
+    use agentmind_desktop::app::{Exchange, Party, Said};
+    let (shell, cx) = window("panel-tasks", 800., cx);
+    go(Go::Session("session:a".into()), &shell, cx);
+    let party = |id: &str| Party { session: id.into(), title: "Made up".into(), ..Party::default() };
+    let said =
+        Said { id: 1, first: true, words: "Made-up work".into(), at: 0, state: "Read", end: false, queued: false };
+    let one = |id: &str, state: &str, last_at: i64| Exchange {
+        id: id.into(),
+        key: id.into(),
+        question: false,
+        began: party("session:a"),
+        other: party("session:b"),
+        state: state.into(),
+        why: String::new(),
+        open: true,
+        closed: false,
+        began_at: 0,
+        last_at,
+        said: vec![Said { words: format!("Words of {id}"), ..said.clone() }],
+        done: None,
+    };
+    let at = now() - 600;
+    let all = vec![one("tell:1", "Answered", at - 30), one("tell:2", "Failed", at - 20), one("tell:3", "Answered", at)];
+    let session = shell.read_with(cx, |shell, _| shell.session.clone().unwrap());
+    session.update(cx, |view, cx| {
+        view.talks().update(cx, |talks, _| talks.take(Ok(all), Ok(None)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let rows = cx.update(|window, _| {
+        ["panel-task-tell:1", "panel-task-tell:2", "panel-task-tell:3"].map(|id| window.find_all(id).len())
+    });
+    assert_eq!(rows, [0, 0, 1]);
+    assert_eq!(label("panel-task-tell:3", cx).as_deref(), Some("Coupon, 3 messages, Words of tell:3, Done · 10 min"));
+    click("panel-task-tell:3", cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell.session.as_ref().unwrap().read(cx).session().id.clone()),
+        "session:b"
+    );
+}

@@ -148,6 +148,11 @@ impl SessionView {
         self.card.menu.clone()
     }
 
+    #[cfg(test)]
+    pub fn talks(&self) -> Entity<crate::ui::talks::Talks> {
+        self.talks.clone()
+    }
+
     fn toggle_panel_by(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let down = match click {
             ClickEvent::Mouse(click) => Some(click.down.position),
@@ -281,24 +286,28 @@ impl SessionView {
         let all = self.talks.read(cx).known().to_vec();
         let mine = exchanges::tasks(&all, &session);
         let sessions = self.shared.sessions.borrow().clone();
-        let lines = mine.into_iter().map(|one| {
+        let lines = mine.into_iter().map(|(one, count)| {
             let other = exchanges::other(one, &session);
             let known = exchanges::known(&sessions, other);
             let name = known.as_ref().map_or_else(|| other.title.clone(), |known| known.title.clone());
             let state = exchanges::state(one);
+            let quiet = cx.theme().muted_foreground;
             let drawn = h_flex()
                 .min_w_0()
                 .gap(theme::TIGHT)
                 .child(parts::sign(talks::tone(state), cx))
                 .child(div().min_w_0().child(secret::line("name", &name, cx)))
+                .when(count > 1, |d| d.child(div().flex_none().text_color(quiet).child(format!("×{count}"))))
                 .into_any_element();
+            let ago = words::ago(one.last_at, now());
+            let label = if count > 1 { format!("{name}, {}", words::count(count, "message")) } else { name.clone() };
             Line {
                 drawn: Some(drawn),
                 second: exchanges::last(one),
-                value: state.into(),
+                value: [state, &ago].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · "),
                 about: [name.clone(), exchanges::why(one)].join("\n").trim().into(),
                 opens: known.map(|known| known.id.clone()),
-                ..Line::new(format!("panel-task-{}", one.key), assets::IconName::ArrowLeftRight, name)
+                ..Line::new(format!("panel-task-{}", one.key), assets::IconName::ArrowLeftRight, label)
             }
         });
         self.few("more-tasks", lines.collect(), cx)
