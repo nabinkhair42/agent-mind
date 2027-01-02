@@ -101,7 +101,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
     };
     assert_eq!([asks(true), asks(false)], [1, 0].map(|n| ("The agent wants to run this".to_string(), 3 * n, n)));
     composer.update(cx, |composer, cx| {
-        let mut long = composer.permission.clone().unwrap();
+        let mut long = composer.question.read(cx).permission.clone().unwrap();
         (long.open, long.text) = (true, "cargo publish\n".repeat(80));
         composer.asks(Some(long), false, cx);
     });
@@ -113,7 +113,7 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
             break;
         }
     }
-    let at = |cx: &mut VisualTestContext| composer.read_with(cx, |composer, _| composer.asked.offset().y);
+    let at = |cx: &mut VisualTestContext| composer.read_with(cx, |composer, cx| composer.question.read(cx).asked.offset().y);
     assert_eq!(at(cx), px(0.));
     cx.dispatch_action(crate::ui::PageDown);
     assert!(at(cx) < px(0.));
@@ -175,7 +175,9 @@ pub(super) fn resting<'a>(
     cx.update(gpui_kit::init);
     cx.add_window_view(|window, cx| {
         let mut composer = Composer::new(shared, window, cx);
-        composer.session = Some(Arc::new(Session { id: "session:a".into(), state: State::Ready, ..session }));
+        let session = Session { id: "session:a".into(), state: State::Ready, ..session };
+        composer.question.update(cx, |question, _| question.of(&session));
+        composer.session = Some(Arc::new(session));
         composer
     })
 }
@@ -198,7 +200,7 @@ fn a_question_whose_answer_was_lost_takes_another_one(cx: &mut TestAppContext) {
     composer.update(cx, |composer, cx| composer.asks(Some(question.clone()), true, cx));
     cx.run_until_parked();
     composer.update(cx, |composer, cx| {
-        let asking = composer.asking_words.clone().unwrap();
+        let asking = composer.question.read(cx).asking_words.clone().unwrap();
         asking.update(cx, |asking, _| asking.sent = true);
         composer.asks(Some(question), false, cx);
         assert!(composer.shared.drafts().problem("session:a").unwrap().contains("Answer it again"));
@@ -207,13 +209,13 @@ fn a_question_whose_answer_was_lost_takes_another_one(cx: &mut TestAppContext) {
     // In its own field the key of Send now answers, as Enter does, and sends nothing from the box.
     composer.update_in(cx, |composer, window, cx| {
         composer.input.update(cx, |input, cx| input.set_value("And then?", window, cx));
-        composer.asking_words.clone().unwrap().update(cx, |asking, cx| asking.focus(window, cx));
+        composer.question.read(cx).asking_words.clone().unwrap().update(cx, |asking, cx| asking.focus(window, cx));
     });
     cx.run_until_parked();
     cx.simulate_input("The first");
     composer.update_in(cx, |composer, window, cx| {
         composer.pressed_send_now(window, cx);
-        assert!(composer.asking_words.clone().unwrap().read(cx).sent);
+        assert!(composer.question.read(cx).asking_words.clone().unwrap().read(cx).sent);
         assert_eq!(composer.input.read(cx).value().as_ref(), "And then?");
     });
     let _ = std::fs::remove_dir_all(data);
@@ -552,14 +554,16 @@ fn an_answer_goes_to_the_question_that_was_seen(cx: &mut TestAppContext) {
     let answering = composer.update(cx, |composer, cx| {
         composer.asks(Some(question("b")), true, cx);
         composer
+            .question
+            .read(cx)
             .asking_words
             .clone()
             .unwrap()
             .update(cx, |_, cx| cx.emit(crate::ui::composer::asking::Answered(Vec::new())));
-        composer.answering.clone()
+        composer.question.read(cx).answering.clone()
     });
     assert_eq!(answering, None, "nothing is sent before the event arrived");
-    assert_eq!(composer.read_with(cx, |composer, _| composer.answering.clone()).as_deref(), Some("a"));
+    assert_eq!(composer.read_with(cx, |composer, cx| composer.question.read(cx).answering.clone()).as_deref(), Some("a"));
     let _ = std::fs::remove_dir_all(data);
 }
 

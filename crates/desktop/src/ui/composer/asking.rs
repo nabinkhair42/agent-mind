@@ -28,6 +28,8 @@ pub struct Asking {
     words: Entity<InputState>,
     focus: FocusHandle,
     pub sent: bool,
+    /// Only the chosen card has the blue button.
+    pub chosen: bool,
     _watch: Subscription,
 }
 
@@ -63,6 +65,7 @@ impl Asking {
             words,
             focus: cx.focus_handle().tab_stop(true),
             sent: false,
+            chosen: true,
             _watch: watch,
         };
         asking.turn(0, window, cx);
@@ -415,7 +418,7 @@ impl Render for Asking {
         };
         let foot = (self.open && presses).then(|| {
             let press = small_button("answer-it", press, cx)
-                .primary()
+                .when(self.chosen, |b| b.primary())
                 .disabled(self.sent || !one.takes(&said))
                 .on_click(cx.listener(|this, _, window, cx| this.next(window, cx)));
             h_flex().justify_end().pt(px(2.)).child(press)

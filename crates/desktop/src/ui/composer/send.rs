@@ -231,7 +231,8 @@ impl Composer {
     /// The key of Send now, whichever the person chose. Where nothing can go into a turn it does what Enter does.
     pub(super) fn pressed_send_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let takes = self.session.as_ref().is_some_and(|session| keeper::can(session, Turn::Open).now.yes());
-        if let Some(asking) = self.asking_words.clone().filter(|asking| asking.read(cx).is_written(window, cx)) {
+        let asking = self.question.read(cx).asking().cloned();
+        if let Some(asking) = asking.filter(|asking| asking.read(cx).is_written(window, cx)) {
             asking.update(cx, |asking, cx| asking.next(window, cx));
         } else if takes && self.edited().is_none() {
             self.send_other(window, cx);

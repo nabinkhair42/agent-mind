@@ -11,10 +11,10 @@ pub mod other;
 mod permission;
 mod pieces;
 mod queue;
+mod question;
 mod send;
 mod wish;
 
-use asking::Asking;
 pub use asking::Unsent;
 use chooser::{Chooser, Target};
 use drawn::{NAMES, add_on};
@@ -22,13 +22,15 @@ use other::Switch;
 pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, small_button, tipped, writing};
 use pieces::{hint, outside};
 use queue::Lift;
+pub use question::{Around, Question, Went};
 
 use super::in_context::InContext;
 use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Stopped, Usage};
-use agentmind_desktop::drafts::{Another, Asked, Known, Look, Mentioned, Named, Pending};
+use agentmind_desktop::app::Choice;
+use agentmind_desktop::drafts::{Another, Asked, Known, Look, Mentioned, Named, Next, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::mention;
@@ -138,15 +140,7 @@ pub struct Composer {
     after_stop: Task<()>,
     /// The page saw the turn end, also while the session still counts as working.
     ended: bool,
-    permission: Option<Permission>,
-    /// What the agent's own check stopped, and the one that the person answered or left.
-    blocked: Option<Blocked>,
-    left_blocked: Option<String>,
-    answering: Option<String>,
-    /// The engine says that this answer is on its way.
-    answered: bool,
-    asked: ScrollHandle,
-    asking_words: Option<Entity<Asking>>,
+    question: Entity<Question>,
     holding: Task<()>,
     /// The keyboard brought the cursor here. After a click the caret is enough.
     ringed: bool,
@@ -156,7 +150,7 @@ pub struct Composer {
     adding: bool,
     /// When the program of a session was last asked to be ready.
     readied: Option<(String, Instant)>,
-    _watch: [Subscription; 4],
+    _watch: [Subscription; 5],
 }
 
 impl EventEmitter<Did> for Composer {}
@@ -208,6 +202,12 @@ impl Composer {
         });
         let skill = cx.subscribe(&chooser, |_, _, open: &crate::ui::OpenSkill, cx| cx.emit(open.clone()));
         let came_back = cx.observe_global_in::<CameBack>(window, |this, window, cx| this.refill(window, cx));
+        let question = cx.new(|_| Question::new(shared.clone()));
+        let went = cx.subscribe_in(&question, window, |this, _, went: &Went, window, cx| match went {
+            Went::AllowOnce(text) => this.allow_once(text.clone(), window, cx),
+            Went::GaveBack => this.focus(window, cx),
+            Went::Answered(_) => {}
+        });
         let small = cx.new(|_| Small::new(shared.backend.clone()));
         cx.observe(&small, |_, _, cx| cx.notify()).detach();
         Self {
@@ -256,13 +256,7 @@ impl Composer {
             goes_on_as: None,
             after_stop: Task::ready(()),
             ended: false,
-            permission: None,
-            blocked: None,
-            left_blocked: None,
-            answering: None,
-            answered: false,
-            asked: ScrollHandle::new(),
-            asking_words: None,
+            question,
             holding: Task::ready(()),
             ringed: false,
             focused: false,
@@ -270,7 +264,7 @@ impl Composer {
             switching: false,
             adding: false,
             readied: None,
-            _watch: [watch, back, skill, came_back],
+            _watch: [watch, back, skill, came_back, went],
         }
     }
 
@@ -294,6 +288,7 @@ impl Composer {
         }
         let out = |session: &Session| matches!(session.paused, Some(Paused::Credit { .. }));
         let ran_out = out(&session) && (other || !self.session.as_ref().is_some_and(|session| out(session)));
+        self.question.update(cx, |question, _| question.of(&session));
         self.session = Some(session);
         if ran_out {
             self.ask_accounts(cx);
@@ -553,6 +548,24 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
+        self.question.update(cx, |question, cx| question.asks(permission, answering, cx));
+    }
+
+    pub fn blocks(&mut self, blocked: Option<Blocked>, cx: &mut Context<Self>) {
+        self.question.update(cx, |question, cx| question.blocks(blocked, cx));
+    }
+
+    /// What the agent's check stopped goes as a follow-up. What stands in the box stays there.
+    fn allow_once(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let written = self.shared.drafts().text(&id).to_string();
+        let next = Next { text, named: Vec::new(), now: false, choice: Choice::default() };
+        self.leave(id.clone(), next, window, cx);
+        self.shared.drafts().write(&id, written);
+        self.fill(window, cx);
     }
 
     fn add(&mut self, change: AddOn, cx: &mut Context<Self>) {

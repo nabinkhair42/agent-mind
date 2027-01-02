@@ -3,7 +3,7 @@ use super::pieces::{
     field, fresh_ring, outside, quiet_line, refused, ring, send_button, small_button, tipped, writing,
 };
 use super::send::COMES;
-use super::{Composer, Did, chooser};
+use super::{Around, Composer, Did, chooser};
 use crate::theme;
 use crate::ui::model_menu::{self, Shown};
 use crate::ui::parts;
@@ -483,7 +483,8 @@ impl Render for Composer {
             }
             None => words::notice(&session).filter(|_| starting.is_none()),
         };
-        let notice = notice.filter(|_| !self.permission.as_ref().is_some_and(|asked| asked.answerable()));
+        let asks = self.question.read(cx).permission().is_some_and(|asked| asked.answerable());
+        let notice = notice.filter(|_| !asks);
         // Also below a question: whoever has just chosen that nothing is asked wonders why.
         let notice = unusable.or(notice).or_else(|| self.mode_stays().filter(|_| !editing));
         let sentence = notice.as_ref().filter(|_| waits).map(|notice| notice.whole.clone()).or(sentence);
@@ -496,8 +497,9 @@ impl Render for Composer {
                 .or_else(|| drafts.problem(&session.id).cloned().map(of(Kind::Stays)))
                 .or_else(|| drafts.problem(&add_on(&session)).cloned().map(of(Kind::Helps)))
         };
-        let question = self.question(&session, window, cx);
         let focused = self.input.focus_handle(cx).is_focused(window);
+        let around = Around { above_queue: !self.queue.is_empty(), open, may_take: draft.trim().is_empty() && focused };
+        let question = self.question.update(cx, |question, cx| question.card(&session, &around, window, cx));
         if focused != self.focused {
             (self.focused, self.ringed) = (focused, focused && window.last_input_was_keyboard());
         }
@@ -509,7 +511,6 @@ impl Render for Composer {
         // That line says already that the credit is used up.
         let credit = said && now.other.is_none() && matches!(now.session.paused, Some(Paused::Credit { .. }));
         let held = held.map(|held| if credit { Notice { short: String::new(), ..held } } else { held });
-        let question = question.or_else(|| self.blocked_card(&now.session, cx));
         let tray = self.tray(question, held, told, window, cx);
         // Also where it adds nothing: whether the next agent takes text is known only later, and then the others would move.
         let add = chooser::add_button(&self.chooser, open, cx);

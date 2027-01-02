@@ -1,6 +1,6 @@
-use super::Composer;
 use super::asking::{Answered, Asking};
 use super::pieces::small_button;
+use super::question::{Around, Question, Went};
 use crate::theme;
 use crate::ui::{PAGE, PageDown, PageUp, scroll, secret};
 use agentmind_desktop::graph::{Answer, Permission, Session};
@@ -14,14 +14,14 @@ use std::time::Duration;
 /// Longer than a page takes to hear what the engine knows.
 const PICTURE: Duration = Duration::from_secs(1);
 
-impl Composer {
-    pub fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
+impl Question {
+    pub(super) fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
         if (&self.permission, self.answered) == (&permission, answering) {
             return;
         }
         let same = self.permission.as_ref().map(|asked| &asked.id) == permission.as_ref().map(|asked| &asked.id);
-        if let Some(id) = self.id().filter(|_| same && permission.is_some() && self.answered && !answering) {
-            self.shared.drafts().trouble(&id, "It did not take your answer. Answer it again, or there.".into());
+        if same && permission.is_some() && self.answered && !answering && !self.id.is_empty() {
+            self.shared.drafts().trouble(&self.id, "It did not take your answer. Answer it again, or there.".into());
             self.asking_words.iter().for_each(|asking| asking.update(cx, |asking, _| asking.sent = false));
         }
         if !same {
@@ -42,7 +42,10 @@ impl Composer {
 
     /// `asked` is the question that the person saw. Another one can have come since, and must not get this answer.
     fn permit(&mut self, asked: String, answer: Answer, cx: &mut Context<Self>) {
-        let Some(session) = self.id() else { return };
+        let session = self.id.clone();
+        if session.is_empty() {
+            return;
+        }
         self.answering = Some(asked.clone());
         let shared = self.shared.clone();
         shared.drafts().forgive(&session);
@@ -54,6 +57,7 @@ impl Composer {
             let done = cx.background_spawn(async move { backend.permit(&to, &id, &answer) }).await;
             // From now on the engine says whether the agent has it.
             let Err(why) = done else {
+                let _ = this.update(cx, |_, cx| cx.emit(Went::Answered(asked.clone())));
                 cx.background_executor().timer(PICTURE).await;
                 let _ = this.update(cx, |this, _| this.answering.take_if(|answering| *answering == asked));
                 return;
@@ -74,7 +78,7 @@ impl Composer {
         .detach();
     }
 
-    fn in_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Asking>> {
+    fn in_words(&mut self, may_take: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Asking>> {
         let asked = self.permission.as_ref().filter(|asked| !asked.asks.is_empty() || !asked.reads.is_empty());
         // Codex counts its questions, so another session can have one with the same name.
         let (open, all) = match asked {
@@ -87,13 +91,17 @@ impl Composer {
         let same = self.asking_words.as_ref().map_or(asked.is_none(), |asking| is(asking, cx));
         if !same {
             let gone = self.asking_words.take().is_some_and(|gone| gone.read(cx).has_keyboard(window, cx));
-            let empty = self.chooser.read(cx).whole(cx).trim().is_empty();
             // Never while the person writes.
-            let takes = open && (gone || empty && self.input.focus_handle(cx).is_focused(window));
+            let takes = open && (gone || may_take);
             self.asking_words = asked.map(|asked| {
                 let (id, all, before) = (asked.id.clone(), all.clone(), self.shared.said.clone());
-                let session = self.id().unwrap_or_default();
-                let asking = cx.new(|cx| Asking::new(id, all, open, window, cx).keeps(session, before, window, cx));
+                let session = self.id.clone();
+                let chosen = self.chosen;
+                let asking = cx.new(|cx| {
+                    let mut asking = Asking::new(id, all, open, window, cx).keeps(session, before, window, cx);
+                    asking.chosen = chosen;
+                    asking
+                });
                 let seen = asked.id.clone();
                 cx.subscribe(&asking, move |this, _, Answered(all): &Answered, cx| {
                     this.permit(seen.clone(), Answer::Says(all.clone()), cx)
@@ -103,7 +111,7 @@ impl Composer {
             });
             match &self.asking_words {
                 Some(asking) if takes => asking.update(cx, |asking, cx| asking.focus(window, cx)),
-                None if gone => self.focus(window, cx),
+                None if gone => cx.emit(Went::GaveBack),
                 _ => {}
             }
         }
@@ -113,10 +121,11 @@ impl Composer {
     pub(super) fn question(
         &mut self,
         session: &Session,
+        around: &Around,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let in_words = self.in_words(window, cx);
+        let in_words = self.in_words(around.may_take, window, cx);
         let asked = self.permission.as_ref()?;
         let theme = cx.theme();
         let title = words::wants(asked, session);
@@ -169,7 +178,7 @@ impl Composer {
                         .disabled(done)
                         .on_click(press(Answer::AllowSession))
                 }))
-                .child(small_button("allow", "Allow", cx).primary().disabled(done).on_click(press(Answer::Allow)))
+                .child(small_button("allow", "Allow", cx).when(self.chosen, |b| b.primary()).disabled(done).on_click(press(Answer::Allow)))
         });
         let card = v_flex()
             .id("permission")
@@ -187,6 +196,6 @@ impl Composer {
             .children(lasting)
             .children(answers)
             .children(in_words);
-        Some(card.when(!self.queue.is_empty(), |d| d.border_b_1().border_color(cx.theme().border)).into_any_element())
+        Some(card.when(around.above_queue, |d| d.border_b_1().border_color(cx.theme().border)).into_any_element())
     }
 }

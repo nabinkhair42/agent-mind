@@ -1,0 +1,108 @@
+//! What an agent asks, or what its own check stopped: the same card below the prompt box and on the page Needs you.
+
+use super::asking::Asking;
+use crate::ui::Shared;
+use agentmind_desktop::graph::{Blocked, Permission, Session};
+use gpui_kit::*;
+
+pub enum Went {
+    /// The person allowed what the check stopped, with these words for the agent.
+    AllowOnce(String),
+    /// The agent has the answer to this question, or the person left what was stopped.
+    Answered(String),
+    /// The own words of a question that had the keyboard are gone.
+    GaveBack,
+}
+
+pub struct Question {
+    pub(super) shared: Shared,
+    pub(super) id: String,
+    pub(super) permission: Option<Permission>,
+    /// The engine says that this answer is on its way.
+    pub(super) answered: bool,
+    pub(super) answering: Option<String>,
+    pub(super) asked: ScrollHandle,
+    pub(super) asking_words: Option<Entity<Asking>>,
+    /// What the agent's own check stopped, and the one that the person answered or left.
+    pub(super) blocked: Option<Blocked>,
+    pub(super) left_blocked: Option<String>,
+    /// Only this card has the blue button. Below the prompt box it is always there.
+    pub chosen: bool,
+}
+
+/// What the card needs of the place where it stands.
+pub struct Around {
+    /// Rows of the queue stand below it.
+    pub above_queue: bool,
+    /// The prompt box takes text now.
+    pub open: bool,
+    /// Own words may take the keyboard when they come.
+    pub may_take: bool,
+}
+
+impl EventEmitter<Went> for Question {}
+
+impl Question {
+    pub fn new(shared: Shared) -> Self {
+        Self {
+            shared,
+            id: String::new(),
+            permission: None,
+            answered: false,
+            answering: None,
+            asked: ScrollHandle::new(),
+            asking_words: None,
+            blocked: None,
+            left_blocked: None,
+            chosen: true,
+        }
+    }
+
+    pub fn of(&mut self, session: &Session) {
+        self.id.clone_from(&session.id);
+    }
+
+    pub fn choose(&mut self, chosen: bool, cx: &mut Context<Self>) {
+        if self.chosen != chosen {
+            self.chosen = chosen;
+            self.asking_words.iter().for_each(|asking| asking.update(cx, |asking, cx| (asking.chosen = chosen, cx.notify()).1));
+            cx.notify();
+        }
+    }
+
+    pub fn permission(&self) -> Option<&Permission> {
+        self.permission.as_ref()
+    }
+
+    /// The own words of the question, when it has some.
+    pub fn asking(&self) -> Option<&Entity<Asking>> {
+        self.asking_words.as_ref()
+    }
+
+    /// What the card asks now, so that a change is seen: the name of the question, or of what was stopped.
+    pub fn now_asks(&self) -> Option<&str> {
+        let shown = self.permission.as_ref().map(|asked| asked.id.as_str());
+        shown.or_else(|| self.shown_blocked().map(|blocked| blocked.id.as_str()))
+    }
+
+    /// Whether the card shows something: it has a question, or a stop that the person did not leave.
+    pub fn shows(&self) -> bool {
+        self.permission.is_some() || self.shown_blocked().is_some()
+    }
+
+    pub(super) fn shown_blocked(&self) -> Option<&Blocked> {
+        self.blocked.as_ref().filter(|blocked| self.left_blocked.as_ref() != Some(&blocked.id))
+    }
+
+    /// Both kinds, the question first. None when it shows nothing.
+    pub fn card(
+        &mut self,
+        session: &Session,
+        around: &Around,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let question = self.question(session, around, window, cx);
+        question.or_else(|| self.blocked_card(session, around, cx))
+    }
+}
