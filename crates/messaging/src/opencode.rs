@@ -393,6 +393,18 @@ pub fn stop(state: &Path, session: &str, turn: &str) -> Res<bool> {
     }
 }
 
+/// `PATCH /api/session/<id>` takes `title` and `archived`. An empty title would make OpenCode write a new one, so it is
+/// never sent. No server is started for it: without one the name stays here.
+pub fn update(state: &Path, session: &str, body: Value) -> Res<()> {
+    let server = server(state).ok_or(OFF)?;
+    let (status, answer) =
+        server.request("PATCH", &format!("/api/session/{session}"), Some(&body.to_string())).map_err(plain)?;
+    match status {
+        200..=299 => Ok(()),
+        _ => Err(refused("OpenCode did not take it", status, &answer)),
+    }
+}
+
 /// Only those that run: it forgets one that has ended. Each has what it printed when its id is in `open`.
 pub fn behind(state: &Path, session: &str, open: &[String]) -> Res<Vec<Task>> {
     let Some(server) = server(state) else { return Ok(Vec::new()) };

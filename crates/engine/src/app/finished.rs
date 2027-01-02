@@ -253,7 +253,7 @@ impl App {
             if queued(&store, bare) != Ok(false) {
                 return Ok(());
             }
-            self.mark(&session.id, Marked::Archived(Some(now.max(session.at))))?;
+            self.keep(&session.id, Marked::Archived(Some(now.max(session.at))))?;
             messaging::note(&store.conn, bare, if folder_gone { What::FolderGone } else { What::PutAway }, "");
             held(&self.finished).remove(&session.id);
             went += usize::from(folder_gone);

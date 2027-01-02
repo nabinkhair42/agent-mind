@@ -12,9 +12,10 @@ use agentmind::store::{States, Store};
 use agentmind::team::{Peer, sent_by, teller};
 use agentmind::turns;
 use agentmind_messaging::{
-    Agent, Homes, LiveSession, What, coming, commands, continue_here, deliver, end_ours, enqueue, enqueue_command,
-    enqueue_from, enqueue_with, events, facts, let_go, listen, live_sessions, permit, programs, queued, remove,
-    send_now, session_models, session_modes, start_from, start_in, start_typed, stop, tell, tend,
+    Agent, Homes, LiveSession, Set, What, agent_of, coming, commands, continue_here, deliver, end_ours, enqueue,
+    enqueue_command, enqueue_from, enqueue_with, events, facts, let_go, listen, live_sessions, permit, programs,
+    queued, remove, send_now, session_models, session_modes, set_at_provider, start_from, start_in, start_typed, stop,
+    tell, tend,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -182,11 +183,33 @@ fn codex_runs_on_a_line_of_ours() {
     the_rights_from_before_an_edit_are_over(&mut lab);
     nobody_else_writes_in_it(&mut lab);
     a_session_comes_here_once_its_lock_is_free(&mut lab);
+    a_name_and_the_archive_stand_at_the_provider(&mut lab);
     every_copy_is_named(&bin);
 
     end_ours();
     drop(lab); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// What the person sets in AgentMind goes to Codex by its own requests, and never into a thread that another program holds.
+fn a_name_and_the_archive_stand_at_the_provider(lab: &mut Lab) {
+    end_ours();
+    let id = lab.finished("read-only");
+    let set = |lab: &Lab, what: &Set| set_at_provider(agent_of(&lab.store, &id).unwrap(), &lab.homes, &id, what);
+    set(lab, &Set::Name("Tidy up".into())).unwrap();
+    assert_eq!(lab.got("thread/name/set"), json!({ "threadId": id, "name": "Tidy up" }));
+    set(lab, &Set::Archive(true)).unwrap();
+    assert_eq!(lab.got("thread/archive"), json!({ "threadId": id }));
+    set(lab, &Set::Archive(false)).unwrap();
+    assert_eq!(lab.got("thread/unarchive"), json!({ "threadId": id }));
+    set(lab, &Set::Name("  ".into())).unwrap();
+    assert_eq!(lab.got("thread/name/set")["name"], "Tidy up", "an empty name is not sent");
+
+    let file = fs::File::create(lab.homes.codex.join(format!("thread-writer-locks/{id}.lock"))).unwrap();
+    file.try_lock().unwrap();
+    let before = lab.read("codex-got");
+    assert!(set(lab, &Set::Archive(true)).is_err(), "another program holds it");
+    assert_eq!(lab.read("codex-got"), before, "and nothing was asked of Codex");
 }
 
 /// One more where Codex's installer puts it, outside the PATH. Both say the same version, so the first on the PATH runs.

@@ -21,7 +21,19 @@ impl App {
 
     /// Renames, moves or archives a session of this device or of a connected one, see `marks`. Only changes what is
     /// in memory. Returns `SessionMarks::changes` after it.
+    ///
+    /// This is what the person does. The provider of a session of this device hears a name and the archive too, see
+    /// `provider`; what AgentMind puts away by itself goes by `keep`, which tells nobody.
     pub fn mark(&self, session: &str, marked: Marked) -> Reply<u64> {
+        if from_computer(session).is_none() {
+            if let Ok(graph) = self.graph() {
+                crate::provider::tell(&graph.store(), &self.folders.homes(), session, &marked);
+            }
+        }
+        self.keep(session, marked)
+    }
+
+    pub(super) fn keep(&self, session: &str, marked: Marked) -> Reply<u64> {
         let marks = &self.team.marks;
         if from_computer(session).is_none() {
             return Ok(marks.set(None, bare(session), marked));
@@ -55,7 +67,7 @@ impl App {
         }
         // Asked twice, it must not bring the session back. The clock of another device can be ahead of this one.
         if !overview.marks.as_ref().is_some_and(|marks| marks.archived.contains_key(node)) {
-            self.mark(node, Marked::Archived(Some(crate::marks::now_s().max(session.at))))?;
+            self.keep(node, Marked::Archived(Some(crate::marks::now_s().max(session.at))))?;
             let store = self.graph()?.store();
             messaging::note(&store.conn, node.trim_start_matches("session:"), What::Archived, "");
         }
@@ -111,6 +123,54 @@ mod tests {
         assert_eq!(archived(), ["session:a"], "also without a window");
         let log = app.log(&["session:a".into()]).unwrap().events;
         assert_eq!(log.iter().map(|event| event.what).collect::<Vec<_>>(), [What::Archived]);
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// What the person does reaches the provider; what AgentMind does by itself does not. A stand-in server of OpenCode.
+    #[test]
+    fn only_the_person_sets_a_name_and_the_archive_at_the_provider() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let dir = std::env::temp_dir().join(format!("agentmind-at-provider-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (state, data) = (dir.join("opencode"), dir.join("data"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let service = format!(r#"{{"url":"http://{}","password":"quokka-77"}}"#, listener.local_addr().unwrap());
+        std::fs::write(state.join("service.json"), service).unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = BufReader::new(stream);
+                let (mut head, mut line) = (String::new(), String::new());
+                while stream.read_line(&mut line).unwrap() > 2 {
+                    head += &line;
+                    line.clear();
+                }
+                let length: usize =
+                    head.lines().find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok()).unwrap_or(0);
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).unwrap();
+                told.send(format!("{}|{}", head.lines().next().unwrap(), String::from_utf8_lossy(&body))).unwrap();
+                stream.get_mut().write_all(b"HTTP/1.1 204 Made up\r\nContent-Length: 0\r\n\r\n").unwrap();
+            }
+        });
+        let folders = crate::Folders { data, opencode_state: state, ..Default::default() };
+        let app = App::open_on(folders, Arc::new(|_| unreachable!("no team"))).unwrap();
+        {
+            let store = app.graph().unwrap().store();
+            let sql = "INSERT INTO source(path, offset, session, cwd, title, custom_title) VALUES ('/none/opencode.db', 0, 'ses_a', '/w', '', 0)";
+            store.conn.execute(sql, []).unwrap();
+        }
+        let wait = || heard.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        // By itself: nothing goes there.
+        app.keep("session:ses_a", Marked::Archived(Some(5))).unwrap();
+        app.mark("session:ses_a", Marked::Name(Some("Tidy".into()))).unwrap();
+        assert_eq!(wait(), r#"PATCH /api/session/ses_a HTTP/1.1|{"title":"Tidy"}"#);
+        app.mark("session:ses_a", Marked::Project(Some("p".into()))).unwrap();
+        app.mark("session:ses_a", Marked::Archived(None)).unwrap();
+        assert_eq!(wait(), r#"PATCH /api/session/ses_a HTTP/1.1|{"archived":false}"#);
+        assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing else was said");
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
     }

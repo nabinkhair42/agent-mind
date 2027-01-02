@@ -11,7 +11,7 @@ pub use server::{ELSEWHERE, is_apart, join, listen, note_joins, permit, runs, st
 pub use shared::{Place, share_locks};
 
 use crate::accounts::{self, Account};
-use crate::agents::{self, older};
+use crate::agents::{self, QUICK, ask_codex, older};
 use crate::delivery::Claimed;
 use crate::line::{has, sessions as ours};
 use crate::queue::STARTS;
@@ -223,6 +223,24 @@ pub fn go_on_with(homes: &Homes, session: &str, transcript: &str, account: Optio
     [&place.home, &place.login].into_iter().try_for_each(|home| share_locks(homes, home))?;
     place.lend(session)?;
     Ok(accounts::go_on_with(&homes.data, session, account.map(|account| &*account.id), None)?)
+}
+
+/// A name or the archive, as Codex's app server takes it (`thread/name/set`, `thread/archive`, `thread/unarchive`). A
+/// thread that another program holds is asked in the server that has it, and nowhere else: a second writer would break
+/// its lock, and a thread of our own line is held by a program that this cannot reach.
+pub(crate) fn set_there(homes: &Homes, session: &str, method: &str, params: Value) -> Res<()> {
+    let place = home_of(homes, session);
+    let mut params = params;
+    params["threadId"] = session.into();
+    if has(session) || is_open(&place.home, session) {
+        let mut host = server::with(&place.home, session)?.ok_or(Blocked::OpenElsewhere)?;
+        return host.call(method, params).map(drop);
+    }
+    let answer = ask_codex(accounts::codex(&place.home), method, Some(params), QUICK)?;
+    match answer["error"]["message"].as_str() {
+        Some(why) => Err(format!("Codex refused {method}: {why}").into()),
+        None => Ok(()),
+    }
 }
 
 /// The session gets the text only after Codex accepted the `choice`.

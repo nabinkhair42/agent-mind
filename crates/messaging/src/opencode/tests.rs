@@ -59,6 +59,26 @@ fn serve(name: &str, answer: impl Fn(&str, &str) -> Option<(u16, Value)> + Send 
     dir
 }
 
+#[test]
+fn a_name_and_the_archive_go_to_its_server_by_patch() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let dir = serve("patch", move |line, body| {
+        log.lock().unwrap().push(format!("{line}|{body}"));
+        Some(if line.contains("ses_a") { (204, json!({})) } else { (404, json!({ "message": "made up" })) })
+    });
+    update(&dir, "ses_a", json!({ "title": "Tidy" })).unwrap();
+    update(&dir, "ses_a", json!({ "archived": false })).unwrap();
+    let error = update(&dir, "ses_none", json!({ "archived": true })).unwrap_err().to_string();
+    assert!(error.contains("404") && error.contains("made up"), "{error}");
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen[0], r#"PATCH /api/session/ses_a HTTP/1.1|{"title":"Tidy"}"#);
+    assert_eq!(seen[1], r#"PATCH /api/session/ses_a HTTP/1.1|{"archived":false}"#);
+    std::fs::remove_file(dir.join("service.json")).unwrap();
+    assert_eq!(update(&dir, "ses_a", json!({})).unwrap_err().to_string(), OFF, "no server is started for it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
