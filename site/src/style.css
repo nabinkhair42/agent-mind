@@ -195,9 +195,9 @@ kbd + kbd { margin-left: 2px }
 .hero-top { display: grid; grid-template-columns: 1fr 1fr }
 .hero-name { display: flex; flex-direction: column; justify-content: center; padding: 44px 40px }
 .hero-side { display: flex; flex-direction: column; justify-content: center; padding: 44px 40px; border-left: 1px solid var(--border) }
-.eyebrow { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font: 400 14px/21px var(--mono); letter-spacing: .07em; text-transform: uppercase }
+.eyebrow { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font: 400 14px/21px var(--mono); letter-spacing: .07em }
 .caret { width: 10px; height: 18px; background: var(--ring) }
-.hero h1 { margin-top: 16px; font-size: 56px; line-height: 1.1; font-weight: 440 }
+.hero h1 { margin-top: 16px; font-size: clamp(44px, 5.2vw, 60px); line-height: 1.1; font-weight: 440; letter-spacing: -.02em }
 .hero .lead { max-width: 480px; margin: 0 0 20px; font-size: 16px; line-height: 24px; letter-spacing: .015em }
 .hero .button.lg { height: 48px; padding-inline: 20px }
 .hero-shot { position: relative; height: 660px; margin: 0; overflow: hidden; border-top: 1px solid var(--border) }
