@@ -543,7 +543,7 @@ pub fn fill_updates(shared: &Shared, cx: &mut App) {
 }
 
 /// Asks the programs and their makers without the page, so that the button for updates knows: first when the question
-/// about the import was answered, then and every six hours.
+/// about the import was answered, then every six hours.
 pub fn keep_looking(shared: Shared, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut wait = Duration::from_secs(20);
