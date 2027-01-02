@@ -4,7 +4,7 @@ use crate::choices::{Choices, tidy};
 use crate::files::{self, change};
 use crate::graph;
 use crate::marks::{Marks, last_did};
-use crate::shell::Start;
+use crate::shell::{Hold, Start};
 use crate::states::Works;
 use crate::wanted::Starts;
 use crate::wishes::Told;
@@ -328,7 +328,8 @@ impl Handler for Here {
         let folder = app::folder(&self.store, &session)?;
         let more = app::terminal_of(&held(&self.store), &self.folders.data, &session);
         let start = Start { folder: &folder, more, size: grid.into(), data: &self.folders.data, mark };
-        Ok(Box::new(start.far(out).map_err(text)?))
+        // Free until the control room knows who gets only the project here (issue 138).
+        Ok(Box::new(start.far(out, Hold::Free).map_err(text)?))
     }
 
     fn handed(&self, computer: &str) -> BTreeMap<String, i64> {

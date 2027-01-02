@@ -13,7 +13,7 @@ use polling::{Event, PollMode, Poller};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
 use std::sync::Arc;
@@ -25,7 +25,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
+mod held;
+
+pub use held::cannot;
+
 const PIECE: usize = 64 * 1024;
+
+/// Whether a shell for another device stays in the folder of its session (issue 80).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hold {
+    /// As the person's own terminal, for a device that gets everything here.
+    Free,
+    Held,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size {
@@ -101,13 +113,38 @@ impl Start<'_> {
     }
 
     /// For another device, which draws the screen and answers what a program asks of it.
-    pub(crate) fn far(self, out: Arc<Printed>) -> io::Result<Far> {
+    pub(crate) fn far(self, out: Arc<Printed>, hold: Hold) -> io::Result<Far> {
         // The library wants a screen. Nobody looks at this one.
         let config = Config { scrolling_history: 0, ..Config::default() };
         let small = Size { columns: 2, lines: 1, cell: (1, 1) };
         let screen = Arc::new(FairMutex::new(Term::new(config, &small, VoidListener)));
-        let out = Out(out);
-        self.own(screen, VoidListener, move |bytes| out.0.add(bytes)).map(Far)
+        if hold == Hold::Free {
+            let out = Out(out, None);
+            return self.own(screen, VoidListener, move |bytes| out.0.add(bytes)).map(Far);
+        }
+        if let Some(why) = cannot() {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+        }
+        let scratch = env::temp_dir().join(format!("agentmind-held-{}", random_id()));
+        fs::create_dir(&scratch)?;
+        // From here on it goes with the shell, or with an error.
+        let out = Out(out, Some(scratch.clone()));
+        let (program, args) = self.held(&scratch)?;
+        out.0.add(format!("{}\r\n", held::SEES).as_bytes());
+        let shell = tty::Shell::new(program, args);
+        self.run(Some(shell), HashMap::new(), screen, VoidListener, move |bytes| out.0.add(bytes)).map(Far)
+    }
+
+    /// A fixed shell of the system, which reads none of the person's files, with the marks.
+    fn held(&self, scratch: &Path) -> io::Result<(String, Vec<String>)> {
+        #[cfg(unix)]
+        fs::set_permissions(scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        fs::write(scratch.join(".zshenv"), include_str!("shell/start.zsh"))?;
+        let bash = scratch.join("start.bash");
+        fs::write(&bash, include_str!("shell/start.bash"))?;
+        let bash = bash.to_string_lossy();
+        let after = if cfg!(target_os = "macos") { vec!["-i"] } else { vec!["--rcfile", &bash, "-i"] };
+        held::Border::of(self.folder, scratch)?.command(self.mark, &after)
     }
 
     /// Without a name it is the one that the system has for the person.
@@ -118,10 +155,6 @@ impl Start<'_> {
         ear: T,
         heard: impl FnMut(&[u8]) + Send + 'static,
     ) -> io::Result<EventLoopSender> {
-        // The library would start it in another folder without a word.
-        if !self.folder.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "The folder of this session is gone."));
-        }
         // On a Mac an app that the Dock starts does not have the folders of the person's programs: only a login shell finds
         // them. The library's own way there ends in a program that belongs to the system, which AgentMind could not stop.
         let login = cfg!(target_os = "macos");
@@ -134,10 +167,26 @@ impl Start<'_> {
         let (args, marks) = args.unwrap_or_default();
         let mut all = environment(|name| env::var_os(name).is_some());
         all.extend(marks.into_iter().chain(std::mem::take(&mut self.more)));
+        let shell = shell.map(|shell| tty::Shell::new(shell.into(), args));
+        self.run(shell, all, screen, ear, heard)
+    }
+
+    fn run<T: EventListener + Send + 'static>(
+        self,
+        shell: Option<tty::Shell>,
+        env: HashMap<String, String>,
+        screen: Arc<FairMutex<Term<T>>>,
+        ear: T,
+        heard: impl FnMut(&[u8]) + Send + 'static,
+    ) -> io::Result<EventLoopSender> {
+        // The library would start it in another folder without a word.
+        if !self.folder.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "The folder of this session is gone."));
+        }
         let options = Options {
-            shell: shell.map(|shell| tty::Shell::new(shell.into(), args)),
+            shell,
             working_directory: Some(self.folder.into()),
-            env: all,
+            env,
             #[cfg(windows)]
             escape_args: true,
             ..Options::default()
@@ -235,12 +284,15 @@ impl Program for Far {
     }
 }
 
-/// It goes with the shell, however that ended.
-struct Out(Arc<Printed>);
+/// It goes with the shell, however that ended, and with it the folder of a held shell.
+struct Out(Arc<Printed>, Option<PathBuf>);
 
 impl Drop for Out {
     fn drop(&mut self) {
         self.0.over();
+        if let Some(scratch) = &self.1 {
+            let _ = fs::remove_dir_all(scratch);
+        }
     }
 }
 
@@ -475,5 +527,31 @@ mod tests {
         // Whoever hears it is let go once the shell has ended.
         assert_eq!(said.recv_timeout(Duration::from_secs(15)), Err(RecvTimeoutError::Disconnected));
         fs::remove_dir_all(home).unwrap();
+    }
+    /// The way a device that gets only the project opens one: the first line, the marks, and the border.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_held_terminal_starts_in_its_folder_with_its_marks() {
+        use std::sync::mpsc;
+        let root = env::temp_dir().join(format!("agentmind-held-pty-{}", std::process::id()));
+        let (folder, scratch) = (root.join("project"), root.join("scratch"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&scratch).unwrap();
+        fs::write(root.join("secret.txt"), "made-up-secret").unwrap();
+        let size = Size { columns: 80, lines: 24, cell: (1, 1) };
+        let start = Start { folder: &folder, more: Vec::new(), size, data: &root, mark: "m" };
+        let (program, args) = start.held(&scratch).unwrap();
+        let screen = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
+        let (says, said) = mpsc::channel();
+        let tell = move |bytes: &[u8]| drop(says.send(bytes.to_vec()));
+        let to = start.run(Some(tty::Shell::new(program, args)), HashMap::new(), screen, VoidListener, tell).unwrap();
+        to.send(Msg::Input(b"pwd; cat ../secret.txt; exit\n".as_slice().into())).unwrap();
+        let mut all = String::new();
+        while let Ok(more) = said.recv_timeout(Duration::from_secs(20)) {
+            all.push_str(&String::from_utf8_lossy(&more));
+        }
+        fs::remove_dir_all(&root).unwrap();
+        assert!(all.contains("\x1b]7717;m;C\x07") && all.contains("/project\r\n"), "{all:?}");
+        assert!(all.contains("Operation not permitted") && !all.contains("made-up-secret"), "{all:?}");
     }
 }
