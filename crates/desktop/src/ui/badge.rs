@@ -96,8 +96,7 @@ mod system {
     use objc2_app_kit::NSApplication;
     use objc2_foundation::{NSBundle, NSError, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSetting, UNNotificationSettings,
-        UNUserNotificationCenter,
+        UNAuthorizationOptions, UNNotificationSetting, UNNotificationSettings, UNUserNotificationCenter,
     };
     use std::ptr::NonNull;
     use std::sync::Once;
@@ -140,9 +139,8 @@ mod system {
         let done = RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
             // SAFETY: the system gives a live object for the length of the call.
             let settings = unsafe { settings.as_ref() };
-            // Asking for badges can be answered with "no" while `badgeSetting` still says enabled, so both count.
-            let off = settings.authorizationStatus() == UNAuthorizationStatus::Denied
-                || settings.badgeSetting() == UNNotificationSetting::Disabled;
+            // Only the badge setting counts: a test app saw the number in the Dock with the authorization denied.
+            let off = settings.badgeSetting() == UNNotificationSetting::Disabled;
             super::OFF.store(off, std::sync::atomic::Ordering::Relaxed);
         });
         UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&done);
