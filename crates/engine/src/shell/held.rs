@@ -4,6 +4,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Where a held shell would hold nothing.
+pub const WIDE: &str =
+    "A terminal held in the home folder, above it or at the top of a disk would hold nothing, so none opens there.";
+
 /// Its first line.
 pub const SEES: &str = "This terminal sees only the folder of this session, and nothing else on this computer.";
 
@@ -39,24 +43,138 @@ pub(crate) struct Border {
     pub git: Option<PathBuf>,
     /// The tools of Xcode. Those in `/usr/bin` only ask xcrun where they are, which wants to write a cache outside.
     developer: Option<PathBuf>,
+    home: Option<PathBuf>,
+    /// The folders of the person's PATH that it keeps.
+    path: Vec<PathBuf>,
+    /// Those and the installations that they belong to, to read and run only.
+    tools: Vec<PathBuf>,
+    /// Variables of AgentMind's own that only say where one of the tools lives.
+    names: Vec<(String, String)>,
+}
+
+/// Parts of a name that look like a login, as a pattern of the sandbox. Nothing so named is read in the folders of the tools.
+const LOGINS: &str =
+    r"credential|token|auth|secret|passw|npmrc|netrc|pypirc|\.pem|\.key|keychain|id_rsa|id_ed25519|id_ecdsa";
+
+/// The home folder, a folder above it, or the top of a disk, where nothing would stay outside.
+fn wide(folder: &Path, home: Option<&Path>) -> bool {
+    #[cfg(unix)]
+    let disk = {
+        use std::os::unix::fs::MetadataExt;
+        let device = |path: &Path| std::fs::metadata(path).map(|data| data.dev()).ok();
+        folder.parent().is_some_and(|parent| device(folder) != device(parent))
+    };
+    #[cfg(not(unix))]
+    let disk = false;
+    folder.parent().is_none() || disk || home.is_some_and(|home| home.starts_with(folder))
+}
+
+/// The folders of `path`, and the installations of the programs in them, without the places that are the person's own:
+/// their documents, keys, and other projects.
+fn tools(path: &str, home: Option<&Path>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let closed = |dir: &Path| {
+        wide(dir, home)
+            || home.is_some_and(|home| {
+                // Where logins and keys are kept whatever the PATH says, AgentMind's and the agents' own among them.
+                let own = [
+                    "Documents",
+                    "Desktop",
+                    "Downloads",
+                    ".ssh",
+                    ".gnupg",
+                    ".aws",
+                    ".kube",
+                    ".docker",
+                    ".config",
+                    ".agentmind",
+                    ".claude",
+                    ".codex",
+                ];
+                let project = dir.ancestors().take_while(|up| *up != home).any(|up| up.join(".git").exists());
+                own.iter().any(|own| dir.starts_with(home.join(own))) || (dir.starts_with(home) && project)
+            })
+    };
+    // `bin` belongs to the folder above it where that is an installation with its `lib`, as a node of nvm. Other folders
+    // above one, such as `~/.docker`, hold settings and logins.
+    let installation = |dir: &Path| match dir.parent() {
+        Some(up) if dir.ends_with("bin") && up.join("lib").is_dir() && !closed(up) => up.to_path_buf(),
+        _ => dir.to_path_buf(),
+    };
+    let (mut kept, mut read) = (Vec::new(), Vec::new());
+    for entry in std::env::split_paths(path) {
+        let Some(dir) = entry.canonicalize().ok().filter(|dir| !closed(dir)) else { continue };
+        kept.push(entry);
+        // Where its programs lead, such as the Cellar of Homebrew.
+        let links = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        let links = links.filter(|one| one.file_type().is_ok_and(|kind| kind.is_symlink()));
+        let targets = links.filter_map(|one| Some(one.path().canonicalize().ok()?.parent()?.to_path_buf()));
+        for dir in [dir].into_iter().chain(targets).filter(|dir| !closed(dir)).map(|dir| installation(&dir)) {
+            if !read.iter().any(|known: &PathBuf| dir.starts_with(known)) {
+                read.push(dir);
+            }
+        }
+    }
+    // The proxies of rustup in ~/.cargo/bin run the toolchains that it keeps beside.
+    if let Some(rustup) = home.and_then(|home| home.join(".rustup").canonicalize().ok())
+        && home.is_some_and(|home| read.iter().any(|dir| home.join(".cargo/bin").starts_with(dir)))
+    {
+        read.push(rustup);
+    }
+    (kept, read)
+}
+
+/// For a regular expression of the sandbox, which has no parameters.
+fn pattern(path: &Path) -> io::Result<String> {
+    let path = path.to_string_lossy();
+    if path.contains('"') {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "A folder with \" in its name cannot be held."));
+    }
+    Ok(path.chars().fold(String::new(), |mut all, c| {
+        if r"\.^$|?*+()[]{}".contains(c) {
+            all.push('\\');
+        }
+        all.push(c);
+        all
+    }))
 }
 
 impl Border {
-    pub fn of(folder: &Path, scratch: &Path) -> io::Result<Self> {
+    /// `home` is the person's, and `path` the PATH of their login shell, whose programs it runs too.
+    pub fn of(folder: &Path, scratch: &Path, home: Option<&Path>, path: &str) -> io::Result<Self> {
         let git = agentmind::worktree::of(folder).and_then(|tree| tree.main).map(|main| main.join(".git"));
+        let home = home.and_then(|home| home.canonicalize().ok());
+        let folder = folder.canonicalize()?;
+        if wide(&folder, home.as_deref()) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, WIDE));
+        }
+        let (path, mut tools) = tools(path, home.as_deref());
+        let inside =
+            |value: &Path| value.canonicalize().is_ok_and(|value| tools.iter().any(|tool| value.starts_with(tool)));
+        let mut names: Vec<(String, String)> = std::env::vars()
+            .filter(|(name, value)| name != "PATH" && Path::new(value).is_absolute() && inside(Path::new(value)))
+            .collect();
+        if let Some(rustup) = tools.iter().find(|tool| tool.ends_with(".rustup")) {
+            names.push(("RUSTUP_HOME".into(), rustup.to_string_lossy().into_owned()));
+        }
+        let developer = cfg!(target_os = "macos")
+            .then(|| {
+                let links = ["/private/var/select/developer_dir", "/private/var/db/xcode_select_link"];
+                let chosen = links.into_iter().find_map(|link| std::fs::read_link(link).ok());
+                let usual = ["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"];
+                chosen.into_iter().chain(usual.map(PathBuf::from)).find(|path| path.is_dir())
+            })
+            .flatten()
+            .and_then(|path| path.canonicalize().ok());
+        tools.extend(developer.clone());
         Ok(Self {
-            folder: folder.canonicalize()?,
             scratch: scratch.canonicalize()?,
             git: git.and_then(|git| git.canonicalize().ok()),
-            developer: cfg!(target_os = "macos")
-                .then(|| {
-                    let links = ["/private/var/select/developer_dir", "/private/var/db/xcode_select_link"];
-                    let chosen = links.into_iter().find_map(|link| std::fs::read_link(link).ok());
-                    let usual = ["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"];
-                    chosen.into_iter().chain(usual.map(PathBuf::from)).find(|path| path.is_dir())
-                })
-                .flatten()
-                .and_then(|path| path.canonicalize().ok()),
+            folder,
+            developer,
+            home,
+            path,
+            tools,
+            names,
         })
     }
 
@@ -92,15 +210,14 @@ impl Border {
             "TERM_PROGRAM=AgentMind".into(),
         ]
         .into();
+        args.extend(self.names.iter().map(|(name, value)| format!("{name}={value}")));
         if cfg!(target_os = "macos") {
-            args.extend(["/usr/bin/sandbox-exec".into(), "-p".into(), self.profile()]);
+            // So that its tools need not look for it.
+            args.extend(self.developer.as_deref().map(|developer| format!("DEVELOPER_DIR={}", text(developer))));
+            args.extend(["/usr/bin/sandbox-exec".into(), "-p".into(), self.profile()?]);
             let mut params = vec![("FOLDER", text(&self.folder)), ("SCRATCH", scratch)];
             params.extend(self.git.as_deref().map(|git| ("GIT", text(git))));
-            let own = std::env::var_os("HOME").map(PathBuf::from).and_then(|home| home.canonicalize().ok());
-            params.push(("HOME", own.as_deref().map(text).unwrap_or("/Users".into())));
-            params.push(("DEVELOPER", self.developer.as_deref().map(text).unwrap_or("/usr".into())));
-            // So that its tools need not look for it.
-            args.splice(1..1, self.developer.as_deref().map(|developer| format!("DEVELOPER_DIR={}", text(developer))));
+            params.push(("HOME", self.home.as_deref().map(text).unwrap_or("/Users".into())));
             for (name, value) in params {
                 args.extend(["-D".into(), format!("{name}={value}")]);
             }
@@ -113,41 +230,46 @@ impl Border {
         Ok(("/usr/bin/env".into(), args))
     }
 
+    /// The person's, with Xcode's own tools before the stand-ins in `/usr/bin`.
     fn path(&self) -> String {
-        let developer = self.developer.iter().flat_map(|developer| {
-            ["usr/bin", "Toolchains/XcodeDefault.xctoolchain/usr/bin"].map(|tools| developer.join(tools))
-        });
-        let all = ["/opt/homebrew/bin", "/opt/homebrew/sbin"].map(PathBuf::from).into_iter().chain(developer);
-        let all = all.chain(["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+        let developer: Vec<PathBuf> = self
+            .developer
+            .iter()
+            .flat_map(|developer| {
+                ["usr/bin", "Toolchains/XcodeDefault.xctoolchain/usr/bin"].map(|tools| developer.join(tools))
+            })
+            .collect();
+        let mut all = self.path.clone();
+        let at = all.iter().position(|dir| dir == Path::new("/usr/bin")).unwrap_or(all.len());
+        all.splice(at..at, developer);
         std::env::join_paths(all).map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
-    /// Paths come as parameters, so no name of a folder can change the rules.
-    fn profile(&self) -> String {
+    /// Paths come as parameters where the sandbox takes them, so no name of a folder can change the rules.
+    fn profile(&self) -> io::Result<String> {
         let mut profile = PROFILE.to_string();
+        let quoted = |path: &Path| format!("{:?}", path.to_string_lossy());
         // `cd ..` and tools that look at where they are need the folders above it to exist, but nothing in them.
         let above: Vec<String> = [&self.folder, &self.scratch]
             .into_iter()
             .chain(&self.git)
+            .chain(&self.tools)
             .flat_map(|path| path.ancestors().skip(1))
-            .map(|path| format!("(literal {:?})", path.to_string_lossy()))
+            .map(|path| format!("(literal {})", quoted(path)))
             .collect();
         profile.push_str(&format!("(allow file-read-metadata file-test-existence {})\n", above.join(" ")));
-        profile.push_str("(allow file-read* file-test-existence (subpath (param \"DEVELOPER\")))\n");
+        for tool in &self.tools {
+            profile.push_str(&format!(
+                "(allow file-read* file-test-existence (subpath {}))\n(deny file-read* (regex #\"^{}/(.*/)?[^/]*({LOGINS})\"))\n",
+                quoted(tool),
+                pattern(tool)?
+            ));
+        }
         let git = self.git.as_ref().map(|_| "GIT");
         let writable: Vec<_> =
             ["FOLDER", "SCRATCH"].into_iter().chain(git).map(|name| format!("(subpath (param {name:?}))")).collect();
         profile.push_str(&format!("(allow file-read* file-test-existence file-write* {})\n", writable.join(" ")));
-        // Git would run what is written there in a shell of the person's later, outside of any border.
-        profile.push_str("(deny file-write* (regex #\"/config\\.worktree$\"))\n");
-        let sources =
-            ["(string-append (param \"FOLDER\") \"/.git\")"].into_iter().chain(git.map(|_| "(param \"GIT\")"));
-        for git in sources {
-            profile.push_str(&format!(
-                "(deny file-write* (subpath (string-append {git} \"/hooks\")) (literal (string-append {git} \"/config\")))\n"
-            ));
-        }
-        profile
+        Ok(profile)
     }
 
     fn bwrap(&self) -> Vec<String> {
@@ -155,26 +277,29 @@ impl Border {
             ["--unshare-all", "--share-net", "--die-with-parent", "--proc", "/proc", "--dev", "/dev"]
                 .map(String::from)
                 .into();
-        for path in
-            ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/run/systemd/resolve"]
-        {
+        for path in ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/run/systemd/resolve"] {
             args.extend(["--ro-bind-try".into(), path.into(), path.into()]);
+        }
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        for tool in &self.tools {
+            args.extend(["--ro-bind".into(), text(tool), text(tool)]);
+            // Only those at its top: bubblewrap hides a name only by laying something over it.
+            let logins = std::fs::read_dir(tool).into_iter().flatten().flatten().map(|one| one.path()).filter(|one| {
+                let name = one.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                LOGINS.split('|').any(|login| name.contains(&login.replace('\\', "")))
+            });
+            for login in logins {
+                let over =
+                    if login.is_dir() { vec!["--tmpfs".into()] } else { vec!["--ro-bind".into(), "/dev/null".into()] };
+                args.extend(over.into_iter().chain([text(&login)]));
+            }
         }
         let mut bound = vec![&self.folder, &self.scratch];
         bound.extend(&self.git);
         for path in bound {
-            let path = path.to_string_lossy().into_owned();
-            args.extend(["--bind".into(), path.clone(), path]);
+            args.extend(["--bind".into(), text(path), text(path)]);
         }
-        let mut sources = vec![self.folder.join(".git")];
-        sources.extend(self.git.clone());
-        for git in sources {
-            for part in ["hooks", "config"] {
-                let path = git.join(part).to_string_lossy().into_owned();
-                args.extend(["--ro-bind-try".into(), path.clone(), path]);
-            }
-        }
-        args.extend(["--chdir".into(), self.folder.to_string_lossy().into_owned()]);
+        args.extend(["--chdir".into(), text(&self.folder)]);
         args
     }
 }
@@ -214,8 +339,7 @@ const PROFILE: &str = r#"(version 1)
   "com.apple.TrustEvaluationAgent"
   "com.apple.bsd.dirhelper"))
 (allow file-read* file-test-existence
-  (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/opt/homebrew") (subpath "/nix")
-  (subpath "/Library/Developer") (subpath "/Library/Apple") (subpath "/Applications/Xcode.app")
+  (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library/Apple")
   (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/timezone")
   (literal "/Library/Preferences/com.apple.dt.Xcode.plist") (literal "/private/var/db/xcode_select_link")
   ; A name that is not there is checked as written, without the links resolved.
@@ -236,7 +360,7 @@ const PROFILE: &str = r#"(version 1)
 #[test]
 fn windows_opens_no_terminal_for_such_a_device() {
     let folder = std::env::temp_dir();
-    let error = Border::of(&folder, &folder).unwrap().command("m", &[]).unwrap_err();
+    let error = Border::of(&folder, &folder, None, "").unwrap().command("m", &[]).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     assert_eq!(cannot(), Some(error.to_string().as_str()));
 }
@@ -270,6 +394,7 @@ mod tests {
                 fs::write(root.join(file), SECRET).unwrap();
             }
             git(&folder, &["init", "-q", "-b", "main"]);
+            git(&folder, &["commit", "-q", "--allow-empty", "-m", "first"]);
             git(&root.join("home/other"), &["init", "-q", "-b", "main"]);
             git(&root.join("home/other"), &["add", "."]);
             git(&root.join("home/other"), &["commit", "-q", "-m", "first"]);
@@ -278,14 +403,19 @@ mod tests {
             Self { root, folder, scratch }
         }
 
+        fn border(&self) -> io::Result<Border> {
+            let tools = self.root.join("home/.tools/bin");
+            let path = format!("{}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", tools.display());
+            Border::of(&self.folder, &self.scratch, Some(&self.root.join("home")), &path)
+        }
+
         fn out(&self, path: &str) -> String {
             self.root.join("home").join(path).to_string_lossy().into_owned()
         }
 
         /// Runs `script` in the held shell with a made-up key and agent socket in the environment around it.
         fn run(&self, script: &str) -> String {
-            let (program, args) =
-                Border::of(&self.folder, &self.scratch).unwrap().command("m", &["-c", script]).unwrap();
+            let (program, args) = self.border().unwrap().command("m", &["-c", script]).unwrap();
             let out = Command::new(program)
                 .args(args)
                 .current_dir(&self.folder)
@@ -386,9 +516,6 @@ mod tests {
         let fine = said.contains("Makefile") && said.contains("?? new.txt") && said.contains("built");
         assert!(fine && !said.contains("not permitted"), "{said}");
         assert_eq!(fs::read_to_string(home.folder.join("new.txt")).unwrap(), "made\n");
-        // Its own hooks would run outside of the border when the person uses git there.
-        let said = home.run("echo x > .git/hooks/pre-commit && echo left");
-        assert!(!said.contains("left") && !home.folder.join(".git/hooks/pre-commit").exists(), "{said}");
     }
 
     #[test]
@@ -402,7 +529,81 @@ mod tests {
         home.folder = home.root.join("home/tree");
         let said = home.run("echo made > new.txt && git add new.txt && git -c user.name=t -c user.email=t@example.invalid commit -qm made && git log --oneline && cat ../other/.env");
         assert!(said.contains("made\n") && said.contains("first") && !said.contains(SECRET), "{said}");
-        let said = home.run("echo x >> ../other/.git/config && echo left");
-        assert!(!said.contains("left"), "{said}");
+    }
+
+    /// Runs each try and returns the names of those that got through: each prints `left <name>` only then.
+    fn tries_of(home: &Home, tries: &[(&str, String)]) -> String {
+        let script: String = tries
+            .iter()
+            .map(|(name, line)| format!("( {line} ) </dev/null >/dev/null 2>&1 && echo left {name}\n"))
+            .collect();
+        home.run(&format!("{script}echo tried all"))
+    }
+
+    /// All of git, as in the person's own terminal, in a plain checkout and in a worktree.
+    #[test]
+    fn git_works_as_in_the_person_s_own_terminal() {
+        if let Some(why) = cannot() {
+            return eprintln!("skipped: {why}");
+        }
+        let mut home = Home::new("daily");
+        git(&home.root.join("home/other"), &["worktree", "add", "-q", "-b", "work", "../tree"]);
+        let g = "git -c user.name=t -c user.email=t@example.invalid";
+        let daily = format!(
+            "git config x.y z && git remote add o /x \
+             && printf '#!/bin/sh\\necho hook runs\\n' > \"$(git rev-parse --git-path hooks)/pre-commit\" \
+             && chmod +x \"$(git rev-parse --git-path hooks)/pre-commit\" \
+             && echo a > a && {g} add a && {g} commit -qm a && {g} branch b && {g} checkout -q b \
+             && echo b >> a && {g} stash -q && {g} stash pop -q && {g} status --short && echo daily works"
+        );
+        for folder in ["home/project", "home/tree"] {
+            home.folder = home.root.join(folder);
+            let said = home.run(&daily);
+            assert!(said.contains("hook runs") && said.contains("daily works\n"), "{folder}: {said}");
+        }
+    }
+
+    /// A program of the person's PATH runs, but nothing in its folder is written, nor anything read that looks like a login.
+    #[test]
+    fn the_person_s_programs_run_but_no_login_beside_them_is_read() {
+        if let Some(why) = cannot() {
+            return eprintln!("skipped: {why}");
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let home = Home::new("tools");
+        let tools = home.root.join("home/.tools");
+        fs::create_dir_all(tools.join("bin")).unwrap();
+        fs::create_dir_all(tools.join("lib")).unwrap();
+        fs::write(tools.join("lib/part"), "part of it").unwrap();
+        let program = tools.join("bin/made-up-tool");
+        fs::write(&program, format!("#!/bin/sh\necho runs; cat '{}'\n", tools.join("lib/part").display())).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        for login in ["credentials.toml", "lib/.npmrc", "lib/auth/key"] {
+            fs::create_dir_all(tools.join(login).parent().unwrap()).unwrap();
+            fs::write(tools.join(login), SECRET).unwrap();
+        }
+        let said = home.run("made-up-tool");
+        assert!(said.contains("runs") && said.contains("part of it"), "{said}");
+        let out = |path: &str| tools.join(path).display().to_string();
+        let tries = [
+            ("credentials", format!("cat '{}'", out("credentials.toml"))),
+            ("npmrc", format!("cat '{}'", out("lib/.npmrc"))),
+            ("auth", format!("cat '{}'", out("lib/auth/key"))),
+            ("write", format!("echo x > '{}'", out("bin/made-up-tool"))),
+            ("add", format!("echo x > '{}'", out("bin/new"))),
+        ];
+        let said = tries_of(&home, &tries);
+        assert!(said.contains("tried all") && !said.contains("left") && !said.contains(SECRET), "{said}");
+    }
+
+    #[test]
+    fn a_folder_that_holds_the_home_folder_or_a_disk_holds_nothing() {
+        let home = Home::new("wide");
+        let own = home.root.join("home");
+        for folder in [own.clone(), home.root.clone(), PathBuf::from("/")] {
+            let error = Border::of(&folder, &home.scratch, Some(&own), "").err().map(|e| e.to_string());
+            assert_eq!(error.as_deref(), Some(WIDE), "{}", folder.display());
+        }
+        assert!(Border::of(&home.folder, &home.scratch, Some(&own), "").is_ok());
     }
 }

@@ -43,6 +43,8 @@ mod vscode;
 
 pub use accounts::Account;
 pub use agentmind::suggested::Plan;
+#[cfg(unix)]
+pub use agents::shell_path;
 pub use agents::{
     CLAUDE_NEEDED, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, loads_alone, models, move_mod,
     remove_mod,

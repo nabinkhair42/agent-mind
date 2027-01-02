@@ -137,26 +137,31 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => return other,
     }
-    let known = || SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, path)| path.clone());
-    let path = if let Some(path) = known() {
-        path
-    } else {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
-            Err(e) if e.kind() == ErrorKind::TimedOut => return Err(e),
-            out => {
-                let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));
-                let path = path.unwrap_or_default();
-                *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), path.clone()));
-                path
-            }
-        }
-    };
+    let path = shell_path()?;
     if path.is_empty() {
         // The system would look in the current folder then, which can be a project with a program of that name.
         return Err(ErrorKind::NotFound.into());
     }
     command.env("PATH", path).spawn()
+}
+
+/// The PATH of the person's login shell, remembered for a while. Empty when the shell did not say.
+#[cfg(unix)]
+pub fn shell_path() -> std::io::Result<String> {
+    let known = || SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, path)| path.clone());
+    if let Some(path) = known() {
+        return Ok(path);
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    match agentmind::ingest::output(Command::new(shell).args(["-ilc", "printf '\\n%s' \"$PATH\""]), QUICK) {
+        Err(e) if e.kind() == ErrorKind::TimedOut => Err(e),
+        out => {
+            let path = out.ok().and_then(|o| Some(String::from_utf8_lossy(&o.stdout).lines().last()?.to_string()));
+            let path = path.unwrap_or_default();
+            *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), path.clone()));
+            Ok(path)
+        }
+    }
 }
 
 /// npm installs an agent as a `.cmd` file. That goes through cmd.exe, which refuses line breaks, cuts long text and

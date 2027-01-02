@@ -17,6 +17,8 @@ pub use offers::models;
 pub(crate) use offers::{Cut, ask_claude, ask_codex, client, talk};
 #[cfg(unix)]
 use run::SHELL_PATH;
+#[cfg(unix)]
+pub use run::shell_path;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
 pub use run::{Setup, launch, read};
 use serde_json::{Value, json};

@@ -144,7 +144,14 @@ impl Start<'_> {
         fs::write(&bash, include_str!("shell/start.bash"))?;
         let bash = bash.to_string_lossy();
         let after = if cfg!(target_os = "macos") { vec!["-i"] } else { vec!["--rcfile", &bash, "-i"] };
-        held::Border::of(self.folder, scratch)?.command(self.mark, &after)
+        let home = env::var_os("HOME").map(PathBuf::from);
+        // The programs that the person's own terminal finds.
+        #[cfg(unix)]
+        let path = agentmind_messaging::shell_path().unwrap_or_default();
+        #[cfg(not(unix))]
+        let path = String::new();
+        let path = if path.is_empty() { env::var("PATH").unwrap_or_default() } else { path };
+        held::Border::of(self.folder, scratch, home.as_deref(), &path)?.command(self.mark, &after)
     }
 
     /// Without a name it is the one that the system has for the person.
