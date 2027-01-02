@@ -12,7 +12,7 @@ use crate::steps;
 use crate::team::{BELOW, FOR_AGENT, Mark, NOT_TYPED, Way, told_agent};
 use crate::turns::{self, Why};
 use rusqlite::{Connection, OptionalExtension, Result, params};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
@@ -796,28 +796,60 @@ impl Store {
         if !self.conn.table_exists(None, "follow_up")? {
             return Ok(Vec::new());
         }
+        // Work from another device begins where its mark is the first part of its thread.
         let sql =
-            "SELECT id, told, back, sender IS NOT NULL FROM follow_up WHERE session = ?1 AND told LIKE 'session:%'
-                     AND coalesce(thread, 'tell:' || id) = 'tell:' || id AND (mark IS NULL OR mark LIKE '%tell:%'
-                     AND mark NOT LIKE 'answers %' AND mark NOT LIKE 'end of %')";
-        let rows: Vec<(i64, String, Option<i64>, bool)> = self
+            "SELECT told, back, sender IS NOT NULL, coalesce(thread, 'tell:' || id) FROM follow_up WHERE session = ?1 AND told LIKE 'session:%'
+                     AND (coalesce(thread, 'tell:' || id) = 'tell:' || id OR sender IS NOT NULL AND thread = mark || '@' || sender)
+                     AND (mark IS NULL OR mark LIKE '%tell:%' AND mark NOT LIKE 'answers %' AND mark NOT LIKE 'end of %')";
+        let rows: Vec<(String, Option<i64>, bool, String)> = self
             .conn
             .prepare_cached(sql)?
             .query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_>>()?;
+        let states = if rows.iter().any(|row| row.2) { self.states()? } else { None };
+        let mut all = Vec::new();
+        for (by, back, away, key) in rows {
+            let (state, why, ended) = self.work_state(&key)?;
+            let handed = match away {
+                true => states.as_ref().and_then(|states| states.handed.get(&key).copied()),
+                false => self.handed(&by, ended, back)?,
+            };
+            all.push(Given { state, guessed: why == SEEMS, handed, by });
+        }
+        Ok(all)
+    }
+
+    /// See `Given::handed`, for work of a session here.
+    fn handed(&self, by: &str, ended: Option<i64>, back: Option<i64>) -> Result<Option<i64>> {
         // A report waits in the queue of the giver until it goes, and several of them go as one message.
         let report = "SELECT max(claimed_at) FROM follow_up WHERE session = substr(?1, 9) AND told LIKE 'tell:%'
                         AND mark LIKE 'end of %' AND status = 'sent' AND claimed_at >= ?2";
-        let mut all = Vec::new();
-        for (id, by, back, away) in rows {
-            let (state, why, ended) = self.work_state(&format!("{TELL}{id}"))?;
-            let handed = match (ended, back) {
-                _ if away => None,
-                (Some(ended), Some(0)) => Some(ended),
-                (Some(ended), None) => self.conn.prepare_cached(report)?.query_row(params![by, ended], |r| r.get(0))?,
-                _ => None,
-            };
-            all.push(Given { state, guessed: why == SEEMS, handed, by });
+        Ok(match (ended, back) {
+            (Some(ended), Some(0)) => Some(ended),
+            (Some(ended), None) => self.conn.prepare_cached(report)?.query_row(params![by, ended], |r| r.get(0))?,
+            _ => None,
+        })
+    }
+
+    /// The work that sessions here gave to those of the computer `computer` in the last seven days, and whose giver had
+    /// its end, see `Live::handed` of the crate `sync`.
+    pub fn handed_to(&self, computer: &str) -> Result<BTreeMap<String, i64>> {
+        if !self.conn.table_exists(None, "follow_up")? {
+            return Ok(BTreeMap::new());
+        }
+        let sql = "SELECT id, told, back FROM follow_up WHERE computer = ?1 AND told LIKE 'session:%' AND sender IS NULL
+                     AND coalesce(thread, 'tell:' || id) = 'tell:' || id AND mark LIKE 'tell:%' AND at > unixepoch() - 7 * 86400";
+        let rows: Vec<(i64, String, Option<i64>)> = self
+            .conn
+            .prepare_cached(sql)?
+            .query_map([computer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_>>()?;
+        let mut all = BTreeMap::new();
+        for (id, by, back) in rows {
+            let key = format!("{TELL}{id}");
+            if let Some(at) = self.handed(&by, self.work_state(&key)?.2, back)? {
+                all.insert(key, at);
+            }
         }
         Ok(all)
     }

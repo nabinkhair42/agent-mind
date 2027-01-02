@@ -32,6 +32,8 @@ pub struct States {
     pub paused: BTreeMap<String, (String, i64, Option<String>)>,
     /// When the last turn of a session of another computer ended, as its agent wrote it down. Those here are in `turn_time`.
     pub ended: BTreeMap<String, String>,
+    /// When the giver on another computer had the end of work that a session here got from it, by the `thread` here.
+    pub handed: BTreeMap<String, i64>,
 }
 
 /// Words that say nothing in the name of a session: people say "the cart session".

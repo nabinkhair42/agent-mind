@@ -217,6 +217,7 @@ fn look_up(
                     system: Some(std::env::consts::OS.into()),
                     does_all: true,
                     joined: Some(joined),
+                    handed: handler.handed(&peer.id),
                     ..live
                 },
                 last.map_err(|e| e.to_string())?,

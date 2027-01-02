@@ -309,3 +309,37 @@ fn work_on_another_device_goes_on_after_a_cut_off() {
     let says = heard_from_ben(&there, &store, number);
     assert!(says.contains("> state: Working\n"), "{says}");
 }
+
+/// Issue 132, as 119 on one device: it kept its session there.
+#[test]
+fn finished_work_from_another_device_is_known_there_as_handed() {
+    // The giver's device knows that its session had the end.
+    let (giver, number) = gave_work();
+    let sql = "UPDATE follow_up SET back = 0, ended = 'Answered' || char(10) || strftime('%Y-%m-%dT%H:%M:%fZ') || char(10) WHERE id = ?1";
+    giver.conn.execute(sql, [number]).unwrap();
+    let handed = giver.handed_to("ben").unwrap();
+    assert_eq!(handed.keys().collect::<Vec<_>>(), [&format!("tell:{number}")]);
+
+    // Ben's device has the session that did the work, and calls the giver's device `ann`.
+    let agents = Arc::new(Agents::default());
+    let there = here(&agents);
+    let mut store = Store::open(Path::new(":memory:")).unwrap();
+    store.update_team(&["ann".into()], &[]).unwrap();
+    let _ = messaging::queued(&store, "b");
+    let sql = "INSERT INTO follow_up(session, text, sender, told, status, thread, mark, at)
+               VALUES ('b', '', 'ann', 'session:@1/a', 'sent', ?1 || '@ann', ?1, unixepoch() - 60)";
+    store.conn.execute(sql, [format!("tell:{number}")]).unwrap();
+    says(&store, "b", "user", &format!("from \"Work (session:a), tell:{number}\". Fix it"), 60);
+    says(&store, "b", "assistant", "Both work", 40);
+    let sql = "INSERT INTO turn_time(owner, ended, ms, exact) SELECT dst, at, 1000, 1 FROM edge WHERE src = 'message:bassistant40'";
+    store.conn.execute(sql, []).unwrap();
+    agents.set_open("session:b", sync::LiveSession { session: "b".into(), busy: Some(false), ..Default::default() });
+    let ann = Near {
+        peer: Peer { id: "ann".into(), name: "Ann".into(), synced_at: String::new() },
+        link: Link::Online,
+        live: Live { handed, ..Live::default() },
+    };
+    crate::states::note_states(&store, &there.agents, &[ann], &mut None).unwrap();
+    let given = store.work_given("b").unwrap();
+    assert!(given.len() == 1 && given[0].state == "Answered" && given[0].handed.is_some(), "{given:?}");
+}

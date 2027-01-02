@@ -45,6 +45,7 @@ pub(crate) fn note_states(
             Some(near) => {
                 let looks = near.live.looks.iter().filter_map(|name| Agent::named(name));
                 now.silent.extend(looks.map(|agent| format!("@{n} {}", agent.name())));
+                now.handed.extend(near.live.handed.iter().map(|(key, at)| (format!("{key}@{}", near.peer.id), *at)));
                 for open in &near.live.sessions {
                     let id = format!("session:@{n}/{}", open.session);
                     let paused = open.paused.as_ref().and_then(|paused| Why::named(&paused.why));

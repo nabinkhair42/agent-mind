@@ -69,7 +69,7 @@ The commits and files are those of the transcript in that time, never compared w
 
 A session that another one began goes to the archive of its own device when all of this held without a break (`crates/engine/src/app/finished.rs`, issue 119):
 
-- All work that it got is Answered, and each giver had the end, or wanted none. Failed, stopped, at a limit or needing its person: it stays. Work from another device keeps it, because this device cannot see that giver.
+- All work that it got is Answered, and each giver had the end, or wanted none. Failed, stopped, at a limit or needing its person: it stays. Of work from another device, that device says which givers had the end, and when. An older AgentMind there says nothing, and its work keeps the session.
 - It rests: no turn, nothing in its queue, no command in the background, no question or work of its own open, and it leads nothing.
 - Nobody wrote in it themselves, in AgentMind or where it is open, and it is not pinned on this device. The window tells the engine the pins at its start and at each change, and until it has, nothing goes. Its transcript is read first, and when it cannot be, it stays. An answer to a question or a permission is no writing.
 - In a worktree: nothing is uncommitted, and its commits are in the branch that it began from, also after a rebase (`git cherry`) or a squash (a merge would change nothing). A worktree that is gone counts as nothing left. Elsewhere: every giver said something after it had the end.

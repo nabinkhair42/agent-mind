@@ -322,6 +322,10 @@ impl Handler for Here {
         Ok(Box::new(start.far(out).map_err(text)?))
     }
 
+    fn handed(&self, computer: &str) -> BTreeMap<String, i64> {
+        held(&self.store).handed_to(computer).unwrap_or_default()
+    }
+
     fn live(&self) -> Live {
         const ENDED: &str = "SELECT max(ended) FROM turn_time WHERE owner = ?1 AND exact";
         // First, because an agent that answers in between would be in neither.

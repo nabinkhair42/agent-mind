@@ -144,6 +144,10 @@ pub struct Live {
     /// None from an older AgentMind, where everything from another computer waits for the end of the turn.
     #[serde(default)]
     pub joined: Option<Vec<String>>,
+    /// The work that its sessions gave to those of the computer that asks, as `tell:42` there, with when the giver had its
+    /// end, or the end itself where it wanted none. An older AgentMind does not say, and the work keeps its session.
+    #[serde(default)]
+    pub handed: BTreeMap<String, i64>,
     /// The sessions whose agent does not answer there, so nobody knows what they do. An older AgentMind leaves them out.
     #[serde(default)]
     pub unknown: Vec<String>,
@@ -523,6 +527,10 @@ pub trait Handler: Send + Sync + 'static {
     /// The follow-up of that computer goes into the running turn.
     fn send_now(&self, _queued: &str, _sender: &Peer) -> Result<(), String> {
         Err(NOT_ACCEPTED.into())
+    }
+    /// See `Live::handed`.
+    fn handed(&self, _computer: &str) -> BTreeMap<String, i64> {
+        BTreeMap::new()
     }
     fn unanswered(&self, _computer: &str) -> Vec<String> {
         Vec::new()
