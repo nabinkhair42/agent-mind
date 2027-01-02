@@ -6,6 +6,7 @@ use agentmind_desktop::graph::Session;
 use gpui_kit::{App, Window};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 thread_local! {
     /// The sessions as the sidebar lists them, which the shell gives at every change.
@@ -19,11 +20,36 @@ impl Shared {
     pub fn show_badge(&self, cx: &App) {
         let on = self.layout.get().icon_number;
         let now = LISTED.with_borrow(|listed| count(listed, &self.kept().unread, on));
+        if now > 0 {
+            ask_right();
+        }
         if SHOWN.replace(Some(now)) != Some(now) && !cfg!(test) {
             system::show(now, cx);
         }
     }
 }
+
+/// macOS hides the number of an app that has no right to badges, and the window library asks for alerts and sounds
+/// only. So AgentMind asks once for all three, before the library asks: a right that is asked for once is not asked
+/// for again. The first number or the first message is the moment, not the start.
+pub fn ask_right() {
+    #[cfg(target_os = "macos")]
+    system::ask_right();
+}
+
+/// Reads in the background whether the person has the number off in the system's settings. Windows and Linux have
+/// no such right.
+pub fn look_at_right() {
+    #[cfg(target_os = "macos")]
+    system::look_at_right();
+}
+
+/// True when the system has the number off for AgentMind: the last look of `look_at_right`.
+pub fn off_in_system() -> bool {
+    cfg!(target_os = "macos") && !cfg!(test) && OFF.load(Ordering::Relaxed)
+}
+
+static OFF: AtomicBool = AtomicBool::new(false);
 
 pub fn listed(sessions: Vec<Arc<Session>>) {
     LISTED.set(sessions);
@@ -47,12 +73,57 @@ pub fn at_quit(cx: &App) {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "the settings of the system come as a pointer in a block")]
 mod system {
     use agentmind_desktop::badge::label;
+    use block2::RcBlock;
     use gpui_kit::{App, Window};
     use objc2::MainThreadMarker;
+    use objc2::runtime::Bool;
     use objc2_app_kit::NSApplication;
-    use objc2_foundation::NSString;
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSetting, UNNotificationSettings,
+        UNUserNotificationCenter,
+    };
+    use std::ptr::NonNull;
+    use std::sync::Once;
+
+    /// `UNUserNotificationCenter` ends the program when it has no bundle to belong to, as in `cargo run`.
+    fn in_bundle() -> bool {
+        NSBundle::mainBundle().bundlePath().to_string().ends_with(".app")
+    }
+
+    pub fn ask_right() {
+        static ONCE: Once = Once::new();
+        if !in_bundle() {
+            return;
+        }
+        ONCE.call_once(|| {
+            // Nothing to do with the answer: a no is read again by `look_at_right`.
+            let done = RcBlock::new(|_: Bool, _: *mut NSError| {});
+            UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
+                &done,
+            );
+        });
+    }
+
+    /// The handler comes on a queue of the system, so it only sets a flag.
+    pub fn look_at_right() {
+        if !in_bundle() {
+            return;
+        }
+        let done = RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
+            // SAFETY: the system gives a live object for the length of the call.
+            let settings = unsafe { settings.as_ref() };
+            // Asking for badges can be answered with "no" while `badgeSetting` still says enabled, so both count.
+            let off = settings.authorizationStatus() == UNAuthorizationStatus::Denied
+                || settings.badgeSetting() == UNNotificationSetting::Disabled;
+            super::OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+        });
+        UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&done);
+    }
 
     pub fn show(count: usize, _: &App) {
         let Some(main) = MainThreadMarker::new() else { return };

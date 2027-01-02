@@ -37,7 +37,10 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFCGTypes"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["CMTime"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["CVPixelBuffer"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+# The right to show the number, asked for in the way of Apple. The window library asks for its own two only.
+block2 = "0.6"
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotificationSettings", "UNUserNotificationCenter"] }
 
 # The icon beside the clock, behind which AgentMind goes on without a window.
 [target.'cfg(windows)'.dependencies]

@@ -23,6 +23,9 @@ const ICON_NUMBER: &str = "Number on the app icon";
 /// Only some docks of Linux take a number.
 const ICON_NOTE: &str =
     if cfg!(target_os = "linux") { "Not every dock shows it." } else { "Sessions that need you or finished." };
+const OFF_IN_SYSTEM: &str = "Off in the system's settings.";
+/// The page of Apple for notifications. It has no address for one app, so the person picks AgentMind in the list.
+const SYSTEM_NOTIFICATIONS: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
 const AT_ONCE: &str = "Sessions one session may run at once";
 
 pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
@@ -162,7 +165,16 @@ fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
             window.refresh();
         },
     );
-    let number = row("icon-number-note", ICON_NUMBER, Ok(ICON_NOTE.into()), switch, cx);
+    // Read in the background, so the line comes with the next drawing.
+    super::super::badge::look_at_right();
+    let (note, control) = if super::super::badge::off_in_system() {
+        let open = parts::small(parts::normal("icon-number-system", "Open System Settings"))
+            .on_click(|_, _, cx| cx.open_url(SYSTEM_NOTIFICATIONS));
+        (OFF_IN_SYSTEM, h_flex().gap(theme::CLOSE).child(open).child(switch).into_any_element())
+    } else {
+        (ICON_NOTE, switch.into_any_element())
+    };
+    let number = row("icon-number-note", ICON_NUMBER, Ok(note.into()), control, cx);
     card("Notifications", None, [finished, needs, number].map(IntoElement::into_any_element), None, cx)
 }
 
