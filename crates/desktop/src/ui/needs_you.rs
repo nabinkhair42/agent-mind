@@ -1,9 +1,11 @@
 //! The page Needs you: one card for each session that asks, with what the page of that session shows for it.
 
 use super::composer::{self, Around, Question, Went};
+use super::preview::here;
 use super::{Down, Open, OpenSession, Shared, Up, header, now, panel, parts, secret};
 use crate::theme;
-use agentmind_desktop::graph::{Doing, Session};
+use agentmind_desktop::board::{self, Column};
+use agentmind_desktop::graph::{Doing, Session, State};
 use agentmind_desktop::live::Live;
 use agentmind_desktop::needs_you::{Chosen, SEE, asking};
 use agentmind_desktop::words;
@@ -27,6 +29,8 @@ pub struct NeedsYou {
     /// What the person answered here, by session. Its card stays away until the session asks something else.
     answered: HashMap<String, String>,
     seen: bool,
+    /// Sessions of other devices are there, see `Board::device`.
+    several: bool,
     scroll: ScrollHandle,
     /// Draws the page again once the chosen card may take a key.
     waking: Task<()>,
@@ -34,6 +38,8 @@ pub struct NeedsYou {
 
 struct Card {
     question: Entity<Question>,
+    /// At the start of the chosen card, so that Tab goes on into it.
+    entry: FocusHandle,
     _following: Task<()>,
     _went: Subscription,
 }
@@ -57,6 +63,7 @@ impl NeedsYou {
             chosen: Chosen::default(),
             answered: HashMap::new(),
             seen: false,
+            several: false,
             scroll: ScrollHandle::new(),
             waking: Task::ready(()),
         }
@@ -65,6 +72,7 @@ impl NeedsYou {
     /// `listed` are the sessions of the sidebar and the board.
     pub fn show(&mut self, listed: &[Arc<Session>], window: &mut Window, cx: &mut Context<Self>) {
         self.sessions = asking(listed, now());
+        self.several = listed.iter().any(|s| s.computer.is_some());
         self.answered.retain(|id, _| self.sessions.iter().any(|s| s.id == *id));
         if self.seen {
             self.follow(window, cx);
@@ -123,7 +131,8 @@ impl NeedsYou {
                 }
             });
             cx.observe(&question, |this, _, cx| this.changed(cx)).detach();
-            self.cards.insert(session.id.clone(), Card { question, _following: following, _went: went });
+            let entry = cx.focus_handle().tab_stop(true);
+            self.cards.insert(session.id.clone(), Card { question, entry, _following: following, _went: went });
         }
     }
 
@@ -199,6 +208,24 @@ impl NeedsYou {
         question.update(cx, |question, cx| question.press(&session, window, cx));
     }
 
+    /// Tab leads from the cards into the chosen one, first into its choices, and Escape from there back to the cards.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (key, here) = (&event.keystroke, self.focus.is_focused(window));
+        if key.key == "escape" && !here && self.focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        } else if key.key == "tab" && !key.modifiers.modified() && here {
+            let Some(card) = self.chosen.id.as_ref().and_then(|id| self.cards.get(id)) else { return };
+            if !card.question.update(cx, |question, cx| question.focus_answers(window, cx)) {
+                card.entry.focus(window, cx);
+                window.focus_next(cx);
+            }
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn session(&self, id: &str) -> Option<Arc<Session>> {
         self.sessions.iter().find(|s| s.id == id).cloned()
     }
@@ -220,7 +247,7 @@ impl NeedsYou {
 
     fn card(&self, ix: usize, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.session(id)?;
-        let question = self.cards.get(id)?.question.clone();
+        let (question, entry) = self.cards.get(id).map(|card| (card.question.clone(), card.entry.clone()))?;
         let chosen = self.chosen.id.as_deref() == Some(id);
         let open = words::sending(&session).is_ok();
         let around = Around { above_queue: false, open, may_take: false };
@@ -232,17 +259,32 @@ impl NeedsYou {
         let why = match words::sending(&session) {
             _ if answerable => None,
             Err(why) => Some(why),
+            // What it asks stands above already.
+            Ok(_) if session.state == State::NeedsYou && !session.ours && session.attach.is_none() => {
+                Some(words::answer_there(&session))
+            }
             Ok(_) => words::notice(&session).map(|notice| notice.whole),
         };
         let failed = session.failed.as_deref().filter(|_| session.needs_you.is_none());
         let told = asked.is_none().then(|| {
-            let needs = words::needs(&session).unwrap_or_default().to_string();
             let refused = failed.map(|why| composer::refusal(why, &session));
+            // What the board's card says, and for a failed turn its reason.
+            let said = match board::said(&session, Column::NeedsYou) {
+                _ if failed.is_some() => "",
+                said => said,
+            };
+            let said = if said.trim().is_empty() {
+                secret::line("needs", words::needs(&session).unwrap_or_default(), cx).into_any_element()
+            } else {
+                secret::lines("said", said, 3, cx).into_any_element()
+            };
             v_flex()
+                .id("told")
+                .test_support()
                 .p(theme::NEAR)
                 .gap(theme::CLOSE)
                 .text_size(theme::BODY)
-                .child(secret::line("needs", &needs, cx))
+                .child(said)
                 .children(refused.map(|why| div().text_size(theme::SMALL).child(secret::whole("refused", &why, cx))))
         });
         let trouble = self.shared.drafts().problem(id).cloned().map(|why| composer::problem(why, cx));
@@ -281,11 +323,12 @@ impl NeedsYou {
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenSession { id: id.clone(), hit: None })))
                 .child(secret::line("title", &session.title, cx))
         };
-        let about: Vec<&str> =
-            [words::agent(session.agent), Some(words::project(&session.project)), words::computer(&session)]
-                .into_iter()
-                .flatten()
-                .collect();
+        // As the board names it: this device too, once a session of another one is there.
+        let device = words::computer(&session).map(str::to_string).or_else(|| self.several.then(|| here(&self.shared)));
+        let about: Vec<&str> = [words::agent(session.agent), Some(words::project(&session.project)), device.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
         let head = h_flex()
             .px(theme::CLOSE)
             .pt(theme::TIGHT)
@@ -314,6 +357,7 @@ impl NeedsYou {
             )
             .child(head)
             .child(inner)
+            .when(chosen, |d| d.track_focus(&entry))
             .when(chosen, |d| {
                 d.child(div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(ring))
             });
@@ -367,6 +411,7 @@ impl Render for NeedsYou {
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.enter(window, cx)))
+            .capture_key_down(cx.listener(Self::key))
             .size_full()
             .child(header(title, &self.shared, window, cx))
             .child(

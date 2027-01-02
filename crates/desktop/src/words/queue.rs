@@ -1,5 +1,5 @@
 use super::time::clock;
-use super::{asks, computer, folder, place, program, shown_path, speaker, there, who};
+use super::{answer_there, asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given, Mode,
     Modes, REFUSED, Way, no_answer, unsure,
@@ -201,7 +201,7 @@ pub fn sending(session: &Session) -> Result<Option<String>, String> {
         }
         (State::NeedsYou, _) if session.ours => "Your follow-up waits while the agent needs you.".into(),
         (State::NeedsYou, _) => {
-            format!("{}. Answer it in {}{}.", asks(session).unwrap_or_default(), place(session), there(session))
+            format!("{}. {}", asks(session).unwrap_or_default(), answer_there(session))
         }
         (State::Starting | State::Working | State::Stopping, _) => {
             format!("{who} works. Your follow-up waits until it is done.")

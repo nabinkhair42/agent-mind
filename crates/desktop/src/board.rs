@@ -41,6 +41,15 @@ impl Column {
     }
 }
 
+/// What the card of a session says in this column.
+pub fn said(session: &Session, column: Column) -> &str {
+    match column {
+        Column::NeedsYou if session.needs_you.is_none() => session.followup.as_deref().unwrap_or_default(),
+        Column::NeedsYou => session.latest.ask.as_deref().unwrap_or(&session.latest.line),
+        _ => &session.latest.line,
+    }
+}
+
 /// Latest activity first. Finished shows a week, or everything once a project is chosen or with `all`.
 pub fn columns(sessions: &[Arc<Session>], project: Option<&str>, all: bool, now: i64) -> [Vec<Arc<Session>>; 4] {
     let mut shown: Vec<_> = sessions.iter().filter(|s| project.is_none_or(|p| p == s.project)).collect();

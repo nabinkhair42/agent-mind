@@ -375,6 +375,11 @@ fn place(session: &Session) -> &'static str {
     if session.in_vscode { "VS Code" } else { program(session) }
 }
 
+/// Where a question that AgentMind cannot answer is answered.
+pub fn answer_there(session: &Session) -> String {
+    format!("Answer it in {}{}.", place(session), there(session))
+}
+
 /// " on Ben's Mac". Empty for this computer.
 fn there(session: &Session) -> String {
     computer(session).map_or(String::new(), |name| format!(" on {name}"))

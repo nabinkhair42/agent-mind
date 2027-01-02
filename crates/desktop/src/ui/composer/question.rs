@@ -121,6 +121,13 @@ impl Question {
         open
     }
 
+    /// Its choices, or its own words, take the keyboard. False when it has none that can be answered here.
+    pub fn focus_answers(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(asking) = self.asking_words.clone().filter(|asking| asking.read(cx).is_open()) else { return false };
+        asking.update(cx, |asking, cx| asking.focus(window, cx));
+        true
+    }
+
     /// Whether the person can answer it here.
     pub fn answerable(&self, session: &Session) -> bool {
         let blocked = self.shown_blocked().is_some_and(|blocked| blocked.open && words::sending(session).is_ok());

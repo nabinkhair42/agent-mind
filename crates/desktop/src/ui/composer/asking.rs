@@ -111,6 +111,11 @@ impl Asking {
         }
     }
 
+    /// The person can answer it here.
+    pub(super) fn is_open(&self) -> bool {
+        self.open && !self.sent
+    }
+
     pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx) || self.words.focus_handle(cx).contains_focused(window, cx)
     }

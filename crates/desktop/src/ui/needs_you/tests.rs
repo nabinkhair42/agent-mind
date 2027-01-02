@@ -135,3 +135,34 @@ fn a_card_that_cannot_be_answered_here_says_why_and_opens_the_session(cx: &mut T
     enter(cx);
     assert_eq!((opened.get(), sent(&page, "a", cx).len()), (1, 0));
 }
+
+#[gpui_kit::test]
+fn tab_goes_into_the_chosen_card_and_escape_back_to_the_cards(cx: &mut TestAppContext) {
+    use agentmind_desktop::graph::{AskedQuestion, Choice};
+    let (page, cx) = page("tab", cx);
+    let choices = ["14 days", "30 days"].map(|name| Choice { name: name.into(), ..Choice::default() }).to_vec();
+    let one = AskedQuestion { text: "How many days?".into(), choices, own: true, ..AskedQuestion::default() };
+    let question = Permission { question: true, open: false, asks: vec![one], ..command("q1", false) };
+    asks(&page, "a", Some(command("p1", true)), cx);
+    asks(&page, "b", Some(question), cx);
+    let press = |key: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.press(key, cx));
+        cx.run_until_parked();
+    };
+    let on_page = |cx: &mut VisualTestContext| cx.update(|window, cx| page.read(cx).focus.is_focused(window));
+    let in_choices = |cx: &mut VisualTestContext| {
+        let question = page.read_with(cx, |page, _| page.question("session:b"));
+        cx.update(|window, cx| question.read(cx).asking().unwrap().read(cx).has_keyboard(window, cx))
+    };
+    // The keymap of the window is not loaded here.
+    cx.dispatch_action(Down);
+    press("tab", cx);
+    assert!(in_choices(cx), "the chosen card's choices, not the first card of the page");
+    press("escape", cx);
+    assert!(on_page(cx), "back to the cards, and still on the page");
+    cx.dispatch_action(Up);
+    press("tab", cx);
+    cx.update(|window, _| assert_eq!(window.find_all("deny")[0].try_focused(), Ok(Some(true))));
+    press("escape", cx);
+    assert!(on_page(cx));
+}

@@ -6,7 +6,7 @@ use crate::ui::preview::here;
 use crate::ui::session_menu::{self, Asked, Of, What};
 use crate::ui::{now, panel, secret};
 use agentmind_desktop::app::{Other, Size as Changed, no_answer};
-use agentmind_desktop::board::Column;
+use agentmind_desktop::board::{self, Column};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::{exchanges, words};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
@@ -75,11 +75,7 @@ impl Board {
         let latest = &session.latest;
 
         let (lines, color) = if column == Column::NeedsYou { (3, theme.foreground) } else { (2, quiet) };
-        let said = match column {
-            Column::NeedsYou if session.needs_you.is_none() => session.followup.as_deref().unwrap_or_default(),
-            Column::NeedsYou => latest.ask.as_deref().unwrap_or(&latest.line),
-            _ => &latest.line,
-        };
+        let said = board::said(session, column);
         let waits = column == Column::Working && !session.works();
         let doing = latest.file.as_deref().filter(|_| column == Column::Working && !waits).map(words::short_path);
         let agents = words::agents_working(session);
