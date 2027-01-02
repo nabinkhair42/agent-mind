@@ -217,7 +217,13 @@ impl Composer {
                         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
                 )
                 .child(small_button("remove-draft", "Remove", cx).on_click(cx.listener(|this, _, window, cx| {
-                    this.input.update(cx, |input, cx| input.set_value("", window, cx));
+                    // Also the pictures and files that hang on it, as after a send.
+                    if let Some(id) = this.id() {
+                        this.shared.drafts().write(&id, String::new());
+                        this.fill(window, cx);
+                        this.shared.save_drafts(cx);
+                        cx.notify();
+                    }
                 })))
         });
         let tray = self.tray(None, None, None, window, cx);

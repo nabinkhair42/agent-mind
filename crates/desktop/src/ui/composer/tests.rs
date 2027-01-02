@@ -1372,9 +1372,16 @@ fn enter_on_the_empty_box_sends_the_last_message_of_the_person_that_only_the_wor
 #[gpui_kit::test]
 fn a_session_whose_folder_is_gone_still_shows_what_waits_and_the_draft(cx: &mut TestAppContext) {
     let data = std::env::temp_dir().join(format!("agentmind-gone-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let picture = agentmind::pictures::keep(&data, png.get_ref().as_slice()).unwrap().unwrap();
     let (composer, cx) = resting(&data, Session::default(), cx);
     composer.update_in(cx, |composer, window, cx| {
-        composer.input.update(cx, |input, cx| input.set_value("A half written thought", window, cx));
+        let draft = agentmind_desktop::pictures::with("A half written thought", &[picture]);
+        composer.shared.drafts().write("session:a", draft);
+        composer.fill(window, cx);
+        assert!(composer.chooser.read(cx).has_pictures());
         let gone = Session {
             state: State::Closed,
             agent: Some(Agent::Codex),
@@ -1397,5 +1404,9 @@ fn a_session_whose_folder_is_gone_still_shows_what_waits_and_the_draft(cx: &mut 
     cx.update(|window, cx| window.click("remove-draft", cx));
     cx.run_until_parked();
     assert_eq!(count(cx, "kept-draft"), 0);
+    composer.update(cx, |composer, cx| {
+        assert!(!composer.chooser.read(cx).has_pictures(), "the picture went with the text");
+        assert_eq!(composer.shared.drafts().text("session:a"), "");
+    });
     let _ = std::fs::remove_dir_all(data);
 }
