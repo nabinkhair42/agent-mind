@@ -138,6 +138,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let layout = shared.layout.get();
+        super::badge::opened(window);
         let reading = Self::read_on(changes, window, cx);
         cx.spawn(async move |this, cx| {
             loop {
@@ -574,6 +575,8 @@ impl Shell {
         all.extend(self.sessions.iter().filter_map(|session| session.earlier_one()));
         self.listed = self.shared.kept().listed(&self.sessions);
         let listed = self.listed.clone();
+        super::badge::listed(listed.clone());
+        self.shared.show_badge(cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed.clone(), now, cx));
         self.needs.update(cx, |needs, cx| needs.show(&listed, window, cx));
         self.arrange(cx);

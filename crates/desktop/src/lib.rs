@@ -3,6 +3,7 @@
 pub use agentmind_engine::{BODY, app, github, graph, import, keeper, live, shell, worktrees};
 pub mod agents;
 pub mod aside;
+pub mod badge;
 pub mod board;
 pub mod chart;
 pub mod drafts;

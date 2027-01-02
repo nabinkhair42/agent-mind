@@ -31,7 +31,7 @@ serde_json.workspace = true
 # Both come with the window library anyway: they show the message about the app.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSPanel", "NSResponder"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSDockTile", "NSPanel", "NSResponder"] }
 # The player of the system, and the frames that the window takes from it.
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-media", "AVAsset", "AVAssetTrack", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVPlayerItemTrack", "AVVideoComposition", "AVVideoSettings", "objc2-core-video"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFCGTypes"] }
@@ -42,8 +42,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSD
 # The icon beside the clock, behind which AgentMind goes on without a window.
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.21", default-features = false }
-# The player of the system. The window library brings both.
-windows = { version = "0.62", features = ["Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
+# The window's handle for the number on the taskbar button. The window library brings it.
+raw-window-handle = "0.6"
+# The player of the system, and the number on the taskbar button. The window library brings both.
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
 # The version in the list of installed apps.
 windows-registry = "0.6.1"
@@ -53,6 +55,8 @@ windows-registry = "0.6.1"
 # Finds GStreamer, which may not be there. The window library brings it.
 libloading = "0.8"
 ksni = { version = "0.3.9", default-features = false, features = ["async-io"] }
+# The number on the app icon in the docks that take one.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [build-dependencies]
 embed-resource = "3.0"

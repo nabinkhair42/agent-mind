@@ -4,6 +4,7 @@ mod agent_menu;
 mod agents;
 mod aside;
 mod background;
+pub mod badge;
 mod board;
 mod command;
 mod commits;
@@ -461,6 +462,8 @@ impl Shared {
 
     /// Not in a test, which would write over what the person has.
     pub fn save_kept(&self, cx: &App) {
+        // Every change of the unread marks comes here.
+        self.show_badge(cx);
         if cfg!(test) {
             return;
         }

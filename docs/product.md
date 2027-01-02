@@ -26,6 +26,7 @@ Every line here is built and has passing tests, unless it says "planned". Tests 
 - Menus of the app on macOS and Windows. Linux has none on purpose.
 - [A status bar](window/sidebar.md#status-bar), on at first since 0.9.2: what is left of the limits, who needs the person and who works, devices online, whether this computer is kept awake, and an update that is ready. *Filmed with made-up data on a Mac only.*
 - Notifications when a session finished, stopped or needs the person. *No real one was seen yet on any system.*
+- A number on the app icon: sessions that need the person and unread finished ones, with a switch in Settings, General (issue 141). *Nobody has seen it on a real Dock, taskbar or Linux dock yet.*
 
 ### Reading a session
 

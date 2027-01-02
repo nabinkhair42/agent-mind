@@ -211,6 +211,7 @@ impl Main {
             async {}
         })
         .detach();
+        ui::badge::at_quit(cx);
         // On a Mac the Dock opens a closed window again, and elsewhere the icon in the tray. Without one, closing quits.
         cx.set_quit_mode(QuitMode::Default);
         #[cfg(any(windows, target_os = "linux"))]

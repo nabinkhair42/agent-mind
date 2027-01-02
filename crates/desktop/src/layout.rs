@@ -134,6 +134,8 @@ pub struct Layout {
     pub tell_runs: bool,
     pub tell_finished: Tell,
     pub tell_needs: bool,
+    /// The number on the app icon (issue 141).
+    pub icon_number: bool,
     /// How many sessions that one began may work at the same time.
     pub at_once: u8,
     /// A task that another session began goes to the archive by itself once its work is over.
@@ -168,6 +170,7 @@ impl Default for Layout {
             tell_runs: true,
             tell_finished: Tell::Behind,
             tell_needs: true,
+            icon_number: true,
             at_once: 4,
             put_away: true,
             cost: false,

@@ -282,6 +282,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "raw-window-handle",
  "rust-embed",
  "serde",
  "serde_json",
@@ -289,6 +290,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-registry 0.6.1",
+ "zbus 5.19.0",
 ]
 
 [[package]]

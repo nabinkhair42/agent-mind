@@ -21,6 +21,13 @@ const ENTER: &str = "While the agent works, Enter";
 const TELL_RUNS: &str = "Send the result of Run to the agent";
 const FINISHED: &str = "Finished turns";
 const NEEDS_YOU: &str = "Needs you";
+const ICON_NUMBER: &str = "Number on the app icon";
+/// Only some docks of Linux take a number.
+const ICON_NOTE: &str = if cfg!(target_os = "linux") {
+    "Sessions that need you and finished ones that you have not looked at. Only docks such as Ubuntu's and KDE's show it."
+} else {
+    "Sessions that need you and finished ones that you have not looked at."
+};
 const BY_ITSELF: &str = "Update automatically";
 const AT_ONCE: &str = "Sessions that one session starts, working at once";
 
@@ -181,14 +188,23 @@ fn notifications(shared: Shared, page: &Entity<Settings>, cx: &App) -> Div {
         .accessibility_label(format!("{FINISHED}: {name}"));
     let menu = Opens::new("finished-turns", FINISHED, page, rows, button).anchor(Anchor::TopRight);
     let finished = line(FINISHED, div(), menu);
+    let kept = shared.clone();
     let switch = Switch::new("needs-you").accessibility_label(NEEDS_YOU).checked(now.tell_needs).on_click(
         move |on, window, cx| {
-            shared.keep_layout(|layout| layout.tell_needs = *on, cx);
+            kept.keep_layout(|layout| layout.tell_needs = *on, cx);
             window.refresh();
         },
     );
     let needs = line(NEEDS_YOU, div(), switch);
-    card("Notifications", None, [finished, needs].map(IntoElement::into_any_element), None, cx)
+    let switch = Switch::new("icon-number").accessibility_label(ICON_NUMBER).checked(now.icon_number).on_click(
+        move |on, window, cx| {
+            shared.keep_layout(|layout| layout.icon_number = *on, cx);
+            shared.show_badge(cx);
+            window.refresh();
+        },
+    );
+    let number = row("icon-number-note", ICON_NUMBER, Ok(ICON_NOTE.into()), switch, cx);
+    card("Notifications", None, [finished, needs, number].map(IntoElement::into_any_element), None, cx)
 }
 
 fn versions(shared: Shared, cx: &App) -> Div {
