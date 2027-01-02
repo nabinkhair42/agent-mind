@@ -1,11 +1,11 @@
-use super::super::Shared;
 use super::super::menu::{TellStatusBar, ToggleStatusBar};
+use super::super::{Shared, icons};
 use super::{Page, card, choice, heading, line};
 use crate::theme;
 use agentmind_desktop::layout::{Accent, Look};
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 const LOOK: &str = "Look";
@@ -59,11 +59,22 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
                     window.dispatch_action(Box::new(TellStatusBar), cx);
                     window.refresh();
                 });
-            rows.push(line(PARTS[ix], div(), switch).pl(theme::WIDE));
+            let name = h_flex().gap(theme::TIGHT).child(sign(ix, cx)).child(PARTS[ix]);
+            rows.push(line(name, div(), switch).pl(theme::WIDE));
         }
     }
     let card = card("Window", None, rows.into_iter().map(IntoElement::into_any_element), None, cx);
     v_flex().child(heading(Page::Appearance)).child(card)
+}
+
+/// The sign that the part has in the bar, so it is known again there. All are as wide, so the names stand below each other.
+fn sign(ix: usize, cx: &App) -> AnyElement {
+    let (quiet, size) = (theme::label(cx.theme()), theme::SMALL_ICON);
+    match ix {
+        0 => Page::Usage.icon().with_size(size).text_color(quiet).into_any_element(),
+        1 => icons::still_works(size, quiet).into_any_element(),
+        _ => icons::computer(false).with_size(size).text_color(quiet).into_any_element(),
+    }
 }
 
 /// Three small pictures of the window with their names. The chosen one has the ring of chosen things.
