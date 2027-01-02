@@ -42,7 +42,8 @@ enum Leads {
     Web(SharedString),
     Session(Arc<Session>, Box<Shared>, WeakEntity<Transcript>),
     /// A skill that the list found a `SKILL.md` for.
-    Skill(SharedString, WeakEntity<Transcript>),
+    /// With the session that read it: two projects can have a skill of the same name.
+    Skill(SharedString, String, WeakEntity<Transcript>),
 }
 
 impl Leads {
@@ -60,7 +61,7 @@ impl Leads {
             Self::Session(session, _, view) => {
                 let _ = view.update(cx, |_, cx| cx.emit(OpenSession { id: session.id.clone(), hit: None }));
             }
-            Self::Skill(name, view) => {
+            Self::Skill(name, _, view) => {
                 let open = OpenSkill { name: name.to_string(), task: None, paste: None };
                 let _ = view.update(cx, |_, cx| cx.emit(open));
             }
@@ -71,7 +72,7 @@ impl Leads {
         match (self, other) {
             (Self::Web(url), Self::Web(other)) => url == other,
             (Self::Session(session, ..), Self::Session(other, ..)) => session.id == other.id,
-            (Self::Skill(name, _), Self::Skill(other, _)) => name == other,
+            (Self::Skill(name, of, _), Self::Skill(other, there, _)) => (name, of) == (other, there),
             _ => false,
         }
     }
@@ -135,7 +136,8 @@ pub fn on_skill(
     let place = Rc::new(Cell::new(Bounds::default()));
     let (now, card, view) = (place.clone(), card.clone(), view.downgrade());
     name.on_prepaint(move |bounds, _, _| now.set(bounds)).on_hover(move |over, _, cx| {
-        let leads = over.then(|| (Leads::Skill(skill.clone(), view.clone()), place.get()));
+        let session = view.read_with(cx, |view, _| view.session_id()).ok().flatten().unwrap_or_default();
+        let leads = over.then(|| (Leads::Skill(skill.clone(), session, view.clone()), place.get()));
         card.update(cx, |card, cx| card.rest(leads, cx));
     })
 }
@@ -176,7 +178,7 @@ pub struct LinkCard {
     /// When `gh` was found to be missing, or without a login.
     refused: Option<Instant>,
     /// By name: the folder and what the front matter of the `SKILL.md` says it does. None for one that was not read.
-    skills: HashMap<String, Option<(String, String)>>,
+    skills: HashMap<(String, String), Option<(String, String)>>,
 }
 
 impl Default for LinkCard {
@@ -210,43 +212,57 @@ impl LinkCard {
         self.put_away(cx);
         self.resting = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST).await;
+            let read = this.update(cx, |this, cx| {
+                let read = match &leads {
+                    Leads::Skill(name, session, view) => {
+                        let read = view.read_with(cx, |view, _| view.skill_reader(name)).ok().flatten();
+                        read.map(|read| ((session.clone(), name.to_string()), read))
+                    }
+                    _ => None,
+                };
+                // A skill's card opens with its words, so it does not grow. Where they are known it opens now, and
+                // the words are read again for the next rest.
+                let known = read.as_ref().is_none_or(|(key, _)| this.skills.contains_key(key));
+                if known {
+                    this.show(&leads, place, cx);
+                }
+                read.map(|read| (known, read))
+            });
+            let Ok(Some((known, (key, read)))) = read else { return };
+            let read = cx.background_spawn(async move { read() }).await;
             let _ = this.update(cx, |this, cx| {
-                if let Leads::Skill(name, view) = &leads {
-                    this.read_skill(name, view, cx);
+                this.hear_skill(key, read, cx);
+                if !known {
+                    this.show(&leads, place, cx);
                 }
-                if let Leads::Web(url) = &leads {
-                    if let Some(address) = Address::parse(url) {
-                        this.ask(address, cx);
-                    }
-                    if url.starts_with("https://") {
-                        this.visit(files::site(url), cx);
-                    }
-                }
-                this.open = Some((leads, place));
-                cx.notify();
             });
         });
     }
 
-    fn read_skill(&mut self, name: &SharedString, view: &WeakEntity<Transcript>, cx: &mut Context<Self>) {
-        let Some(read) = view.read_with(cx, |view, _| view.skill_reader(name)).ok().flatten() else { return };
-        if self.skills.contains_key(name.as_ref()) {
-            return;
+    fn show(&mut self, leads: &Leads, place: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if let Leads::Web(url) = leads {
+            if let Some(address) = Address::parse(url) {
+                self.ask(address, cx);
+            }
+            if url.starts_with("https://") {
+                self.visit(files::site(url), cx);
+            }
         }
-        let name = name.clone();
-        cx.spawn(async move |this, cx| {
-            let read = cx.background_spawn(async move { read() }).await;
-            let _ = this.update(cx, |this, cx| this.hear_skill(&name, read, cx));
-        })
-        .detach();
+        self.open = Some((leads.clone(), place));
+        cx.notify();
     }
 
-    fn hear_skill(&mut self, name: &str, read: Result<Option<(String, String)>, String>, cx: &mut Context<Self>) {
+    fn hear_skill(
+        &mut self,
+        key: (String, String),
+        read: Result<Option<(String, String)>, String>,
+        cx: &mut Context<Self>,
+    ) {
         let page = read.ok().flatten().map(|(file, text)| {
             let folder = std::path::Path::new(&file).parent().map_or(file.clone(), |at| at.to_string_lossy().into());
             (shown_path(&folder), secret::markdown(&about(&text)))
         });
-        self.skills.insert(name.into(), page);
+        self.skills.insert(key, page);
         cx.notify();
     }
 
@@ -342,10 +358,10 @@ impl LinkCard {
         .detach();
     }
 
-    /// It is as high while it waits, so nothing jumps.
-    fn skill(&self, name: &str, cx: &App) -> Div {
+    fn skill(&self, name: &str, session: &str, cx: &App) -> Div {
         let quiet = cx.theme().muted_foreground;
-        let (folder, about) = self.skills.get(name).cloned().flatten().unwrap_or_default();
+        let (folder, about) =
+            self.skills.get(&(session.to_string(), name.to_string())).cloned().flatten().unwrap_or_default();
         v_flex()
             .gap(theme::TIGHT)
             .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_string()))
@@ -363,6 +379,7 @@ impl LinkCard {
             })
     }
 
+    /// It is as high while it waits, so nothing jumps.
     fn item(&self, address: &Address, item: Option<&Item>, cx: &App) -> Div {
         let theme = cx.theme();
         let blank = |width: Pixels, height: Pixels| {
@@ -530,7 +547,7 @@ impl Render for LinkCard {
                 };
                 framed(content, cx)
             }
-            Leads::Skill(name, _) => framed(self.skill(name, cx), cx),
+            Leads::Skill(name, session, _) => framed(self.skill(name, session, cx), cx),
         };
         let card = card
             .id("link-card")
@@ -666,24 +683,27 @@ mod tests {
     fn the_card_of_a_skill_has_its_name_its_description_and_its_folder(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let card = cx.update(|cx| cx.new(|_| LinkCard::default()));
-        let leads = || Some((Leads::Skill("tidy".into(), WeakEntity::new_invalid()), Bounds::default()));
+        let leads = || Some((Leads::Skill("tidy".into(), "a".into(), WeakEntity::new_invalid()), Bounds::default()));
         let file = std::path::Path::new("shelves").join("tidy").join("SKILL.md");
-        let text = "---\ndescription: Sorts the shelves.\n---\nBody";
+        let say =
+            |words: &str| Ok(Some((file.to_string_lossy().into(), format!("---\ndescription: {words}\n---\nBody"))));
+        let key = |session: &str| (session.to_string(), "tidy".to_string());
         card.update(cx, |card, cx| {
-            card.hear_skill("tidy", Ok(Some((file.to_string_lossy().into(), text.into()))), cx);
+            card.hear_skill(key("a"), say("Sorts the shelves."), cx);
             card.rest(leads(), cx);
         });
         cx.executor().advance_clock(Duration::from_millis(500));
         cx.run_until_parked();
         card.read_with(cx, |card, cx| {
             assert!(card.open.is_some());
-            let (folder, about) = card.skills["tidy"].clone().unwrap();
+            let (folder, about) = card.skills[&key("a")].clone().unwrap();
             assert_eq!((about.as_str(), folder.ends_with("tidy")), ("Sorts the shelves.", true));
-            let _ = card.skill("tidy", cx);
+            assert!(!card.skills.contains_key(&key("b")), "a skill of the same name in another project");
+            let _ = card.skill("tidy", "a", cx);
         });
-        // One that has no file is never given a card: the chip and the step have no pointer for it.
-        card.update(cx, |card, cx| card.hear_skill("none", Ok(None), cx));
-        card.read_with(cx, |card, _| assert_eq!(card.skills["none"], None));
+        // Read again at the next rest: a changed file shows its new words.
+        card.update(cx, |card, cx| card.hear_skill(key("a"), say("Sorts the drawers."), cx));
+        card.read_with(cx, |card, _| assert_eq!(card.skills[&key("a")].as_ref().unwrap().1, "Sorts the drawers."));
     }
 
     #[gpui_kit::test]

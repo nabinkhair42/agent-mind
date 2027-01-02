@@ -313,6 +313,10 @@ impl Transcript {
         self.shared.clone()
     }
 
+    pub fn session_id(&self) -> Option<String> {
+        self.session.clone()
+    }
+
     /// Reads the `SKILL.md` of `name` as the session finds it, for the card of the skill. None for a sub-agent.
     pub fn skill_reader(
         &self,

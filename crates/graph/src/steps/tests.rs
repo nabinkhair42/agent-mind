@@ -2,6 +2,7 @@ mod opened;
 mod pictures;
 
 use super::stretch::Found;
+use super::tools::codex_item;
 use super::*;
 use crate::ingest::{Agent, Ingester};
 use crate::store::Store;
@@ -197,6 +198,39 @@ fn a_tool_is_known_by_the_names_of_every_agent() {
         [titled("**Counting**\n\nIn cents."), titled("**Bold** words first")],
         [("Counting", "In cents."), ("", "**Bold** words first")]
     );
+}
+
+#[test]
+fn a_skill_is_used_when_its_file_is_only_read_or_its_tool_is_called_by_any_of_the_nine_agents() {
+    let known = |name: &str, input: Value| {
+        let (kind, text) = tool(name, &input);
+        format!("{kind:?} {text}")
+    };
+    let used = "Used the skill tidy";
+    let file = "/none/home/.agents/skills/tidy/SKILL.md";
+    assert_eq!(known("Read", json!({"file_path": file})), used, "Claude Code, Cline and Cursor write Read");
+    assert_eq!(known("Skill", json!({"skill":"tidy"})), used, "Claude Code's own tool");
+    assert_eq!(known("read", json!({"filePath": file})), used, "OpenCode");
+    assert_eq!(known("view", json!({"path": file})), used, "Copilot");
+    assert_eq!(known("view_file", json!({"AbsolutePath": file})), used, "Antigravity");
+    assert_eq!(known("read_file", json!({"path": file})), used, "Kiro and Grok Build");
+    assert_eq!(known("activate_skill", json!({"name":"tidy"})), used, "documented for Gemini CLI");
+    assert_eq!(known("exec_command", json!({"cmd": format!("sed -n '1,200p' {file}")}).to_string().into()), used);
+    let codex = json!({"type":"CommandExecution","command":["bash","-lc","cat x"],"parsed_cmd":[{"type":"read","cmd":"cat x","name":"SKILL.md","path":file}]});
+    let item = codex_item(&codex).unwrap();
+    assert_eq!((item.kind, item.about.as_str()), (Kind::Used, "the skill tidy"), "Codex");
+    // Only a step that does nothing else, and only a skill.
+    for (name, input) in [
+        ("Read", json!({"file_path":"/none/tidy/README.md"})),
+        ("Read", json!({"file_path":"SKILL.md"})),
+        ("Edit", json!({"file_path": file})),
+        ("Bash", json!({"command": format!("cat {file} | head")})),
+        ("Bash", json!({"command": format!("cat {file} /none/a.rs")})),
+        ("Bash", json!({"command": format!("rm {file}")})),
+    ] {
+        assert!(!known(name, input.clone()).contains("the skill"), "{name} {input}");
+    }
+    assert_eq!(known("Edit", json!({"file_path": file})), format!("Changed {file}"));
 }
 
 #[test]

@@ -83,7 +83,8 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         "task" | "agent" | "subagent" | "spawnagent" => {
             (Kind::Asked, field(&["description", "task", "message", "prompt"]))
         }
-        "skill" => (
+        // Gemini CLI documents `activate_skill` with `name`, Cline's docs name `use_skill` but not its fields.
+        "skill" | "useskill" | "activateskill" => (
             Kind::Used,
             Some(field(&["skill", "name"]))
                 .filter(|skill| !skill.is_empty())
@@ -127,12 +128,44 @@ pub fn tool(name: &str, input: &Value) -> (Kind, String) {
         }
         _ => (Kind::Used, String::new()),
     };
+    // Most agents have no tool for a skill: they read its file.
+    let (kind, text) = match skill_read(kind, &text) {
+        Some(folder) => (Kind::Used, format!("the skill {folder}")),
+        None => (kind, text),
+    };
     let kind = if text.is_empty() && name.eq_ignore_ascii_case("webfetch") { Kind::Used } else { kind };
     // `mcp__<server>__<tool>` is a tool of another program.
     if text.is_empty() && kind == Kind::Used {
         (kind, name.trim_start_matches("mcp__").replace("__", " "))
     } else {
         (kind, text)
+    }
+}
+
+/// The folder of the skill, for a step that only reads `<folder>/SKILL.md`: by a tool for files, or by a command that
+/// does nothing else (`cat`, `sed -n 1,200p`, `Get-Content`). Any other command, or a second file, is no such step.
+fn skill_read(kind: Kind, text: &str) -> Option<&str> {
+    fn folder(path: &str) -> Option<&str> {
+        let mut parts = path.rsplit(['/', '\\']);
+        (parts.next()? == "SKILL.md").then_some(())?;
+        parts.next().filter(|folder| !folder.is_empty() && *folder != "~")
+    }
+    match kind {
+        Kind::Read => folder(text.trim_matches(['"', '\''])),
+        Kind::Ran if !text.contains(['|', '&', ';', '<', '>', '$', '`', '(', '\n']) => {
+            let mut words = text.split_whitespace();
+            let reader = words.next()?.to_ascii_lowercase();
+            ["cat", "sed", "head", "tail", "less", "more", "bat", "type", "get-content", "gc"]
+                .contains(&reader.as_str())
+                .then_some(())?;
+            let mut files = words
+                .filter(|word| !word.starts_with('-'))
+                .map(|word| word.trim_matches(['"', '\'']))
+                .filter(|word| !word.chars().all(|c| c.is_ascii_digit() || ",p+".contains(c)));
+            let (file, rest) = (files.next()?, files.next());
+            rest.is_none().then(|| folder(file)).flatten()
+        }
+        _ => None,
     }
 }
 

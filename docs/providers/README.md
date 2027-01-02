@@ -104,6 +104,8 @@ AgentMind finds a folder with a `SKILL.md` itself ([decision 0054](../adr/0054-a
 
 Looked up on 1 January 2027. A skill that the agent does not read goes with the path of its `SKILL.md`, which can lie outside the folder of the session: Claude Code asks before it reads there unless its mode allows it, Codex reads anywhere in its sandbox, and for the others nothing is documented, so they may ask.
 
+**A skill that was used is named in the conversation** for every agent (issue 147): a step that only reads `<folder>/SKILL.md`, by a tool for files or by `cat`, `sed`, `head`, `tail`, `less`, `more`, `bat`, `type` or `Get-Content` alone, says "Used the skill `<folder>`", and so does a tool that is a skill's own: `Skill` of Claude Code, `activate_skill` with `name` (documented for [Gemini CLI](https://geminicli.com/docs/tools/activate-skill), not for Antigravity) and Cline's `use_skill` (its docs name the tool, but not its fields, so only `skill` or `name` count). A step that changes a `SKILL.md`, reads another file as well or pipes it stays as it is. Copilot, Kiro, Cursor and Grok Build document no tool for it, so they show up only by their read of the file. **What an agent writes down nothing of is not shown**: one that holds a skill in its prompt without a read leaves no step. Only the read tools of the fixtures were tried, not a real skill of each agent.
+
 ## Whose login it is
 
 AgentMind asks the provider's own program and opens no login file. Without a name the address stands in its place, and without both it says so.

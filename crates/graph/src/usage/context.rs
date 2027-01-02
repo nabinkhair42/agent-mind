@@ -236,10 +236,11 @@ impl Tally {
 
     fn calls(&mut self, id: &Value, name: &Value, input: &Value) {
         let name = name.as_str().unwrap_or_default();
-        let part = match tool(name, input).0 {
+        let (kind, about) = tool(name, input);
+        let part = match kind {
             Kind::Ran => Part::Shell,
             Kind::Read | Kind::Changed => Part::Files,
-            _ if name.eq_ignore_ascii_case("skill") => Part::Skills,
+            _ if name.eq_ignore_ascii_case("skill") || about.starts_with("the skill ") => Part::Skills,
             _ => Part::Tools,
         };
         self.writes(part, input);
