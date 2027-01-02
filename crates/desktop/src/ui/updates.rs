@@ -1,17 +1,14 @@
 use super::parts::Tone;
-use agentmind_desktop::layout::Layout;
 use agentmind_desktop::update::{NO_RELEASE, New, Program, ProviderUpdate, Ready, Source};
 pub use agentmind_engine::start::VERSION;
 use agentmind_engine::start::newer;
 use gpui_kit::*;
-use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::time::Duration;
 
 /// Not while the first sessions are being read.
 const FIRST: Duration = Duration::from_secs(20);
-const AGAIN: Duration = Duration::from_secs(6 * 60 * 60);
+const AGAIN: Duration = Duration::from_secs(60 * 60);
 
 pub enum State {
     /// Nobody has looked, or looking by itself failed.
@@ -48,7 +45,6 @@ impl Updates {
     /// ready was not installed. `seen` is `Kept::seen`.
     pub fn new(
         source: Option<Source>,
-        layout: Rc<Cell<Layout>>,
         failed: Option<String>,
         seen: BTreeMap<String, String>,
         cx: &mut Context<Self>,
@@ -56,7 +52,7 @@ impl Updates {
         if source.is_some() {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(FIRST).await;
-                while this.update(cx, |this, cx| layout.get().updates.then(|| this.look(true, cx))).is_ok() {
+                while this.update(cx, |this, cx| this.look(true, cx)).is_ok() {
                     cx.background_executor().timer(AGAIN).await;
                 }
             })
@@ -305,22 +301,15 @@ mod tests {
         (Source::new(&format!("{address}/list"), &public(&SECRET)).unwrap(), asked)
     }
 
-    fn updates(source: Source, by_itself: bool, cx: &mut TestAppContext) -> Entity<Updates> {
+    fn updates(source: Source, cx: &mut TestAppContext) -> Entity<Updates> {
         cx.executor().allow_parking();
-        let layout = Rc::new(Cell::new(Layout { updates: by_itself, ..Layout::default() }));
-        cx.new(|cx| Updates::new(Some(source), layout, None, BTreeMap::new(), cx))
+        cx.new(|cx| Updates::new(Some(source), None, BTreeMap::new(), cx))
     }
 
     #[gpui_kit::test]
-    fn it_looks_by_itself_unless_the_person_does_not_want_that(cx: &mut TestAppContext) {
+    fn it_looks_by_itself(cx: &mut TestAppContext) {
         let (source, asked) = serve("99.0.0");
-        let off = updates(source.clone(), false, cx);
-        cx.executor().advance_clock(FIRST + AGAIN);
-        cx.run_until_parked();
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
-        assert!(matches!(off.read_with(cx, |all, _| all.words()), Ok(words) if words.is_empty()));
-
-        let on = updates(source, true, cx);
+        let on = updates(source, cx);
         cx.executor().advance_clock(FIRST - Duration::from_secs(1));
         cx.run_until_parked();
         assert_eq!(asked.load(Ordering::SeqCst), 0);
@@ -337,7 +326,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_person_who_asks_gets_an_answer_and_a_look_by_itself_takes_nothing_away(cx: &mut TestAppContext) {
         let (source, asked) = serve(VERSION);
-        let all = updates(source, false, cx);
+        let all = updates(source, cx);
         all.update(cx, |all, cx| {
             all.look(true, cx);
             // While that look is on its way.
@@ -363,7 +352,7 @@ mod tests {
     #[gpui_kit::test]
     fn before_the_first_public_release_only_a_click_says_so(cx: &mut TestAppContext) {
         let (source, asked) = serve_as("404 Not Found", VERSION);
-        let all = updates(source, true, cx);
+        let all = updates(source, cx);
         cx.executor().advance_clock(FIRST);
         cx.run_until_parked();
         assert_eq!(asked.load(Ordering::SeqCst), 1);
@@ -375,7 +364,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_blue_dot_waits_until_the_person_looked_and_comes_with_the_next_version(cx: &mut TestAppContext) {
-        let all = updates(serve("99.0.0").0, false, cx);
+        let all = updates(serve("99.0.0").0, cx);
         assert_eq!(all.read_with(cx, |all, _| all.dot()), None);
         all.update(cx, |all, cx| all.look(false, cx));
         cx.run_until_parked();
@@ -395,7 +384,7 @@ mod tests {
                 from: "1.0.0".into(),
                 to: "1.1.0".into(),
                 state: agentmind_desktop::update::ProviderState::Out,
-                update: Rc::new(|_| {}),
+                update: std::rc::Rc::new(|_| {}),
             });
             assert_eq!((all.dot(), all.tip().as_str()), (Some(Tone::You), "Update to AgentMind 99.0.1"));
             all.looked(cx);
@@ -415,20 +404,20 @@ mod tests {
             cx.run_until_parked();
             all.read_with(cx, |all, _| all.dot())
         };
-        let before = updates(serve("99.0.0").0, false, cx);
+        let before = updates(serve("99.0.0").0, cx);
         assert_eq!(look(&before, "99.0.0", cx), Some(Tone::You));
         let mut kept = Kept::default();
         kept.seen = before.update(cx, |all, cx| all.looked(cx));
         let kept: Kept = serde_json::from_slice(&serde_json::to_vec(&kept).unwrap()).unwrap();
 
-        let after = cx.new(|cx| Updates::new(None, Rc::default(), None, kept.seen, cx));
+        let after = cx.new(|cx| Updates::new(None, None, kept.seen, cx));
         assert_eq!(look(&after, "99.0.0", cx), None);
         assert_eq!(look(&after, "99.0.1", cx), Some(Tone::You));
     }
 
     #[gpui_kit::test]
     fn an_app_that_somebody_replaced_stays_replaced(cx: &mut TestAppContext) {
-        let updates = cx.new(|cx| Updates::new(None, Rc::default(), None, BTreeMap::new(), cx));
+        let updates = cx.new(|cx| Updates::new(None, None, BTreeMap::new(), cx));
         updates.update(cx, |updates, cx| {
             updates.turn(State::Replaced("9.0.0".into()), cx);
             // A download that was on its way ends.

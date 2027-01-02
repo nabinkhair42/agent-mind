@@ -144,7 +144,7 @@ impl Main {
             backend.start_at_once(most).and(backend.put_finished_away(put_away)).and(backend.note_pins(&pinned))
         })
         .detach();
-        let updates = cx.new(|cx| Updates::new(Source::find(), layout.clone(), failed, kept.seen.clone(), cx));
+        let updates = cx.new(|cx| Updates::new(Source::find(), failed, kept.seen.clone(), cx));
         let shared = ui::Shared {
             backend: engine,
             drafts: Arc::new(Mutex::new(drafts)),

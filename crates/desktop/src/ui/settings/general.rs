@@ -28,7 +28,6 @@ const ICON_NOTE: &str = if cfg!(target_os = "linux") {
 } else {
     "Sessions that need you and finished ones that you have not looked at."
 };
-const BY_ITSELF: &str = "Update automatically";
 const AT_ONCE: &str = "Sessions that one session starts, working at once";
 
 pub fn page(shared: &Shared, page: &Entity<Settings>, cx: &App) -> Div {
@@ -216,28 +215,14 @@ fn versions(shared: Shared, cx: &App) -> Div {
         Some(_) => see(parts::main("update", "Show update")),
         None => see(parts::quiet("news", "What is new")),
     };
-    // Nothing looks by itself and nothing was said yet.
-    let off = now.can_look() && !shared.layout.get().updates && matches!(now.state, State::Unknown);
     let look = (now.can_look() && now.out().is_none()).then(|| {
-        let button = parts::small(parts::normal("look", if off { "Check now" } else { "Check for updates" }));
+        let button = parts::small(parts::normal("look", "Check for updates"));
         parts::starts(button, assets::IconName::CircleArrowDown, matches!(now.state, State::Checking))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(CheckForUpdates), cx))
     });
-    let note = match now.words() {
-        _ if off => Ok("Updates are off. AgentMind does not look for new versions.".into()),
-        words => words.map(Into::into).map_err(Into::into),
-    };
+    let note = now.words().map(Into::into).map_err(Into::into);
     let buttons = h_flex().flex_none().gap(theme::CLOSE).child(news).children(look);
     // As high without the line below the name, which comes and goes.
     let version = row("version-note", updates::name(), note, buttons, cx).min_h(theme::SETTING_ROW + theme::CLOSE);
-    let by_itself = now.can_look().then(|| {
-        let on = shared.layout.get().updates;
-        let switch =
-            Switch::new("updates").accessibility_label(BY_ITSELF).checked(on).on_click(move |on, window, cx| {
-                shared.keep_layout(|layout| layout.updates = *on, cx);
-                window.refresh();
-            });
-        line(BY_ITSELF, div(), switch)
-    });
-    card("AgentMind", None, std::iter::once(version).chain(by_itself).map(IntoElement::into_any_element), None, cx)
+    card("AgentMind", None, [version].map(IntoElement::into_any_element), None, cx)
 }

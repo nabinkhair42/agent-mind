@@ -389,16 +389,6 @@ pub fn offer(installed: &str, newest: Option<&str>, how: Option<&HowToUpdate>, w
     }
 }
 
-/// The newest version and how it is updated. npm is asked only while updates are on; how it is updated asks nobody,
-/// so every agent has a button also without them.
-pub fn asked_of_makers(
-    npm: bool,
-    newest: impl FnOnce() -> Option<String>,
-    how: impl FnOnce() -> HowToUpdate,
-) -> (Option<String>, HowToUpdate) {
-    (if npm { newest() } else { None }, how())
-}
-
 /// The quiet line of a row when an older copy of the program than the one that runs lies in another folder.
 pub fn older_note((version, folder): &(String, String)) -> String {
     format!("An older one, {version}, is still in {folder}. Your terminal may start that one.")

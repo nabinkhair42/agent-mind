@@ -123,7 +123,6 @@ pub struct Layout {
     pub side_by_side: bool,
     pub wrap: bool,
     pub file_list: bool,
-    pub updates: bool,
     /// This device does not go to sleep by itself while an agent works.
     pub awake: bool,
     /// Since when sessions that run out of credit go on by themselves once they have some again, in seconds since 1970.
@@ -163,7 +162,6 @@ impl Default for Layout {
             side_by_side: false,
             wrap: false,
             file_list: true,
-            updates: true,
             awake: false,
             after_reset: None,
             enter_joins: false,
@@ -313,6 +311,11 @@ mod tests {
         let read = |file: &str| serde_json::from_str::<Layout>(file).unwrap().status_bar;
         assert!(read(r#"{"sidebar_open":true}"#));
         assert!(!read(r#"{"status_bar":false}"#));
+    }
+
+    #[test]
+    fn an_old_file_that_switched_updates_off_still_opens() {
+        assert!(serde_json::from_str::<Layout>(r#"{"updates":false,"wrap":true}"#).unwrap().wrap);
     }
 
     #[test]

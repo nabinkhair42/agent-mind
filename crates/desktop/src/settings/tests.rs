@@ -394,16 +394,6 @@ fn the_window_for_updates_lists_only_what_a_click_can_change() {
 }
 
 #[test]
-fn without_updates_npm_is_not_asked_and_every_button_checks() {
-    use crate::app::{HowToUpdate, UpdateStep};
-    let runs = || HowToUpdate::Runs(UpdateStep::Own(Agent::Grok));
-    let (newest, how) = asked_of_makers(false, || panic!("npm was asked"), runs);
-    assert_eq!((newest.as_deref(), &how), (None, &runs()));
-    assert_eq!(offer("2.0.25", newest.as_deref(), Some(&how), 0), Offer::Check("grok update".into()));
-    assert_eq!(asked_of_makers(true, || Some("2.1.0".into()), runs).0.as_deref(), Some("2.1.0"));
-}
-
-#[test]
 fn an_older_copy_in_another_folder_is_said_quietly() {
     assert_eq!(
         older_note(&("0.146.1".into(), "~/.npm-global/bin".into())),

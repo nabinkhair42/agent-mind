@@ -24,3 +24,7 @@ A newer version can also come as a package, while the old one runs. Then the new
 - Whoever has the private key can put a program on every computer. Whoever loses it can never send an update again: people then need a new package. A second key would need a version that knows both.
 - On Linux the system's package manager owns the files, so the window only says that a version is out.
 - The graph has to open in an older and a newer version. So a change to it only adds: a table, or a column with a default. Text that an older version read is cleaned with the older version's secret rules, and stays so until the rules change again.
+
+## Note, 3 January 2027
+
+The switch "Update automatically" is gone. With it off (issue 148) AgentMind never looked, so after 0.9.2 nobody saw a button and nothing said why. AgentMind now always looks, 20 seconds after the start and then every hour (the list is 2 KB), so the button is there soon after a release; the agents are asked of npm every six hours. A `desktop.json` that still says `"updates": false` opens, and the value counts for nothing. A look that fails, for example without internet, is quiet and is tried again with the next one.

@@ -7,8 +7,8 @@ use crate::theme;
 use agentmind_desktop::app::{AgentState, HowToUpdate};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{
-    Doing, Offer, Standing, absent, asked_of_makers, change_add_on, in_the_way, offer, older_note, opened, said,
-    settle, standing, update_state, version_text, window_state,
+    Doing, Offer, Standing, absent, change_add_on, in_the_way, offer, older_note, opened, said, settle, standing,
+    update_state, version_text, window_state,
 };
 use agentmind_desktop::update::ProviderUpdate;
 use agentmind_desktop::words::{self, AddOn};
@@ -87,15 +87,12 @@ impl Agents {
         this
     }
 
-    /// Once each time the page opens. While updates of AgentMind are off, npm is not asked, and every button checks.
+    /// Once each time the page opens.
     fn ask_makers(&self, cx: &mut Context<Self>) {
-        let npm = self.shared.layout.get().updates;
         for (ix, agent) in Agent::ALL.into_iter().enumerate() {
             let backend = self.shared.backend.clone();
             let newest = cx.background_spawn(async move {
-                let (newest, how) =
-                    asked_of_makers(npm, || backend.newest_agent(agent), || backend.how_to_update(agent));
-                (newest, how, backend.older_copy(agent))
+                (backend.newest_agent(agent), backend.how_to_update(agent), backend.older_copy(agent))
             });
             cx.spawn(async move |this, cx| {
                 let (newest, how, older) = newest.await;
@@ -546,14 +543,14 @@ pub fn fill_updates(shared: &Shared, cx: &mut App) {
 }
 
 /// Asks the programs and their makers without the page, so that the button for updates knows: first when the question
-/// about the import was answered, then every six hours, and never while updates are off.
+/// about the import was answered, then and every six hours.
 pub fn keep_looking(shared: Shared, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut wait = Duration::from_secs(20);
         loop {
             cx.background_executor().timer(wait).await;
             wait = Duration::from_secs(60);
-            if shared.held.get() || !shared.layout.get().updates {
+            if shared.held.get() {
                 continue;
             }
             let asked = Agent::ALL.map(|agent| {
