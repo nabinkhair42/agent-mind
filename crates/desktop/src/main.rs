@@ -87,6 +87,11 @@ fn main() {
                 cx.set_quit_mode(QuitMode::LastWindowClosed);
             }
         }
+        // Only a test build has the page of all parts (ui/all_parts.rs).
+        #[cfg(feature = "driver")]
+        if std::env::var_os("AGENTMIND_ALL_PARTS").is_some() {
+            return open(None, cx, |window, cx| cx.new(|cx| ui::all_parts::AllParts::new(window, cx)));
+        }
         main.open(None, cx);
     });
 }

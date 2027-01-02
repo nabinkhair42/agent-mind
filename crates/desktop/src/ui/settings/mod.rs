@@ -253,7 +253,7 @@ pub(super) fn choice(choices: ToggleGroup, cx: &App) -> Div {
 }
 
 /// Err for a problem.
-type Note = Result<SharedString, SharedString>;
+pub(super) type Note = Result<SharedString, SharedString>;
 
 fn heading(page: Page) -> Div {
     let name = div()
@@ -265,7 +265,7 @@ fn heading(page: Page) -> Div {
     v_flex().pt(theme::NEAR).pb(theme::WIDE).child(name)
 }
 
-fn card(
+pub(super) fn card(
     name: impl IntoElement,
     state: Option<AnyElement>,
     rows: impl IntoIterator<Item = AnyElement>,
@@ -286,7 +286,7 @@ fn on_tray(cx: &App) -> Div {
     h_flex().px(theme::NEAR).gap(theme::NEAR).text_size(theme::SMALL).text_color(cx.theme().muted_foreground)
 }
 
-fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
+pub(super) fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
     on_tray(cx)
         .min_h(theme::NAV_ROW)
         .pb(theme::TIGHT)
@@ -294,12 +294,12 @@ fn named(name: impl IntoElement, state: Option<AnyElement>, cx: &App) -> Div {
         .children(state)
 }
 
-fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
+pub(super) fn row(id: impl Into<ElementId>, name: impl IntoElement, note: Note, control: impl IntoElement, cx: &App) -> Div {
     line(name, say(id, note, cx), control)
 }
 
 /// In a narrow window the control goes below.
-fn line(name: impl IntoElement, below: impl IntoElement, control: impl IntoElement) -> Div {
+pub(super) fn line(name: impl IntoElement, below: impl IntoElement, control: impl IntoElement) -> Div {
     let text = v_flex()
         .flex_1()
         .min_w(theme::SETTING)
