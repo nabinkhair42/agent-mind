@@ -467,6 +467,14 @@ fn busy(session: &Session) -> Option<String> {
     }
 }
 
+/// Whether a message waits only because the agent works: nothing else holds it back, so Send now has no other reason to refuse.
+pub fn waits_on_work(session: &Session) -> bool {
+    notice(session).is_none()
+        && lacks(session).is_none()
+        && !session.paused.as_ref().is_some_and(|_| !session.is_closed() || session.goes_on)
+        && busy(session).is_some()
+}
+
 /// Whether new words of the person go to the agent now, and into no turn that runs. They end a pause, but not one for
 /// credit.
 pub fn goes_at_once(session: &Session) -> bool {

@@ -5,13 +5,17 @@ use agentmind_desktop::app::{Choice, Followup, from_computer, is_elsewhere};
 use agentmind_desktop::drafts::{Edit, Mentioned, Next, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::keeper::{self, Turn};
+use agentmind_desktop::words::Notice;
 use agentmind_desktop::{queue, task, wishes, words};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// A second press of Enter within this time after the one that queued a message is a double press.
+const DOUBLE: Duration = Duration::from_millis(500);
 
 /// How often a follow-up is held while somebody edits it. It ends by itself after 30 seconds.
 const HOLD: Duration = Duration::from_secs(10);
@@ -215,6 +219,7 @@ impl Composer {
 
     pub(super) fn leave(&mut self, id: String, next: Next, window: &mut Window, cx: &mut Context<Self>) {
         let Next { text, named, now: at_once, choice } = next;
+        self.left_at = (!at_once).then(Instant::now);
         self.shared.drafts().leave(&id, text, named, at_once, choice, now());
         self.fill(window, cx);
         self.shared.save_drafts(cx);
@@ -226,6 +231,41 @@ impl Composer {
     fn bring(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let (shared, page) = (self.shared.clone(), cx.weak_entity());
         cx.spawn_in(window, async move |_, cx| bring(&shared, &id, &page, cx).await).detach();
+    }
+
+    /// Enter. In an empty box (and the key of Send now the same), where a message waits only because the agent works, it is Send now for that message, once for
+    /// each press: not for the press that queued it, and not while the key is held.
+    pub(super) fn pressed_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chooser.read(cx).whole(cx).trim().is_empty() {
+            return self.send(false, window, cx);
+        }
+        self.send_waiting(window, cx);
+    }
+
+    fn send_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let double = self.left_at.is_some_and(|at| at.elapsed() < DOUBLE);
+        if self.enter_held || double || self.is_busy() {
+            return;
+        }
+        if let Some(next) = self.enter_target() {
+            self.send_now(next, window, cx);
+        }
+    }
+
+    /// The message that Enter sends from an empty box: the last that the person wrote, when the running turn takes it and
+    /// nothing but the work of the agent holds it back.
+    pub(super) fn enter_target(&self) -> Option<i64> {
+        let mode = self.mode_now();
+        let goes: Vec<_> = self.queue.iter().map(|f| self.goes_with(f, mode.as_deref())).collect();
+        self.enter_row(&goes).map(|ix| self.queue[ix].id)
+    }
+
+    pub(super) fn enter_row(&self, goes: &[Option<Result<(), Notice>>]) -> Option<usize> {
+        self.session.as_ref().filter(|s| words::waits_on_work(s) && self.edited().is_none())?;
+        let own = self.other().is_none() && self.starting().is_none();
+        let theirs = |f: &Followup| f.from.is_none() && f.by.is_none() && f.failed.is_none() && !f.sending;
+        own.then(|| self.queue.iter().zip(goes).rposition(|(f, goes)| theirs(f) && matches!(goes, Some(Ok(())))))
+            .flatten()
     }
 
     /// The key of Send now, whichever the person chose. Where nothing can go into a turn it does what Enter does.
@@ -243,16 +283,12 @@ impl Composer {
         }
     }
 
-    /// The other way than Enter, and from an empty box the first follow-up that waits goes now.
+    /// The other way than Enter, and from an empty box the follow-up that Enter would send goes now.
     fn send_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chooser.read(cx).whole(cx).trim().is_empty() {
             return self.send(true, window, cx);
         }
-        let next =
-            self.queue.iter().find(|f| self.goes_now(f) == Some(Ok(()))).map(|f| f.id).filter(|_| !self.is_busy());
-        if let Some(next) = next {
-            self.send_now(next, window, cx);
-        }
+        self.send_waiting(window, cx);
     }
 
     /// The box goes back to the draft at once, and when the new words are refused, to them.

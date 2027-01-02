@@ -154,6 +154,12 @@ pub struct Composer {
     adding: bool,
     /// When the program of a session was last asked to be ready.
     readied: Option<(String, Instant)>,
+    /// A key of Enter is held down now, so that it sends nothing from an empty box.
+    enter_held: bool,
+    /// When an Enter put a message on the tray: the next one within half a second is a double press.
+    left_at: Option<Instant>,
+    /// The empty box says "Enter again to send it now".
+    again: bool,
     _watch: [Subscription; 5],
 }
 
@@ -195,7 +201,7 @@ impl Composer {
                 this.shared.save_drafts(cx);
                 cx.notify();
             }
-            InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
+            InputEvent::PressEnter { shift: false, .. } => this.pressed_enter(window, cx),
             _ => {}
         });
         // The person may come back from a terminal, where they signed in or installed it.
@@ -254,6 +260,9 @@ impl Composer {
             pressed: -1,
             checking: Task::ready(()),
             turn: None,
+            enter_held: false,
+            left_at: None,
+            again: false,
             nameless: Some(Instant::now()),
             naming: Task::ready(()),
             stopping: None,

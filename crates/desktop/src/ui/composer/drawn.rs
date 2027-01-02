@@ -517,6 +517,12 @@ impl Render for Composer {
             None => (self.unusable().filter(|_| !editing && starting.is_none()), None),
         };
         let draft = self.chooser.read(cx).whole(cx);
+        let again = draft.trim().is_empty() && self.enter_target().is_some();
+        if again != self.again {
+            self.again = again;
+            let words = if again { "Enter again to send it now" } else { "Write a follow-up" };
+            self.input.update(cx, |input, cx| input.set_placeholder(words, window, cx));
+        }
         let (sentence, takes) = match () {
             // What the present agent waits for or cannot do does not matter to the next one.
             _ if other.is_some() => (None, true),
@@ -629,6 +635,9 @@ impl Render for Composer {
             .test_support()
             .key_context("Prompt")
             .on_action(cx.listener(|this, _: &SendNow, window, cx| this.pressed_send_now(window, cx)))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| {
+                this.enter_held = event.is_held;
+            }))
             .w_full()
             .max_w(theme::MEASURE)
             .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))

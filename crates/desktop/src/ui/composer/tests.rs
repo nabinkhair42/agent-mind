@@ -1320,3 +1320,51 @@ fn a_session_whose_folder_is_gone_offers_archive_in_place_of_the_box(cx: &mut Te
     assert_eq!(archived.get(), 1);
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn enter_on_the_empty_box_sends_the_last_message_of_the_person_that_only_the_work_holds_back(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-again-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let waits = |id: i64, from: Option<&str>| Followup {
+        id,
+        text: format!("text {id}"),
+        editable: true,
+        from: from.map(Into::into),
+        at: Some(now()),
+        ..Followup::default()
+    };
+    composer.update(cx, |composer, cx| {
+        let works = Session {
+            state: State::Working,
+            joins: true,
+            agent: Some(Agent::Codex),
+            ..Session::clone(composer.session.as_ref().unwrap())
+        };
+        composer.session = Some(Arc::new(works));
+        composer.queue = vec![waits(7, None), waits(8, None), waits(9, Some("session:other"))];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    composer.update_in(cx, |composer, window, cx| {
+        assert!(composer.again, "the empty box says so");
+        // The press that put the message there, and a key that is held, send nothing.
+        composer.left_at = Some(std::time::Instant::now());
+        composer.pressed_enter(window, cx);
+        assert_eq!(composer.pressed, -1);
+        composer.left_at = None;
+        composer.enter_held = true;
+        composer.pressed_enter(window, cx);
+        assert_eq!(composer.pressed, -1);
+        // What another session sent is never taken.
+        composer.enter_held = false;
+        composer.pressed_enter(window, cx);
+        assert_eq!(composer.pressed, 8);
+        // Where something else holds it back, Enter sends nothing.
+        (composer.busy, composer.pressed) = (Vec::new(), -1);
+        let paused = Session { paused: Some(Paused::Stopped), ..Session::clone(composer.session.as_ref().unwrap()) };
+        composer.session = Some(Arc::new(paused));
+        composer.pressed_enter(window, cx);
+        assert_eq!(composer.pressed, -1);
+    });
+    let _ = std::fs::remove_dir_all(data);
+}

@@ -32,6 +32,8 @@ struct Row<'a> {
     starts: Option<Notice>,
     /// The running turn takes it, and whether it is the first one, which Send now's key sends.
     joins: Option<bool>,
+    /// Enter sends it from an empty box.
+    enters: bool,
     waits: String,
     says: String,
     /// Why the person here cannot change it, and whether it can be removed all the same.
@@ -43,6 +45,7 @@ struct Whole {
     count: usize,
     movable: usize,
     first: Option<usize>,
+    enters: Option<usize>,
 }
 
 impl Row<'_> {
@@ -82,6 +85,7 @@ impl Composer {
             lifted: self.lift.as_ref().is_some_and(|lift| lift.id == id),
             starts,
             joins,
+            enters: whole.enters == Some(ix),
             waits,
             says,
             fixed: words::fixed(followup),
@@ -340,7 +344,7 @@ impl Composer {
         let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id))
             .disabled(self.is_busy() && !self.runs(id));
         let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
-        let words = words::READS_IT;
+        let words = if row.enters { "Send now (Enter)" } else { words::READS_IT };
         Some(if first {
             parts::keyed(button, words, &SendNow, cx).into_any_element()
         } else {
@@ -475,7 +479,8 @@ impl Composer {
         let mode = self.mode_now();
         let goes: Vec<_> = self.queue.iter().map(|f| self.goes_with(f, mode.as_deref())).collect();
         let first = goes.iter().position(|goes| matches!(goes, Some(Ok(()))));
-        let whole = Whole { count, movable: self.queue.iter().filter(|f| queue::movable(f)).count(), first };
+        let enters = self.enter_row(&goes);
+        let whole = Whole { count, movable: self.queue.iter().filter(|f| queue::movable(f)).count(), first, enters };
         // Only the rows within a height of the list from what shows are built, and the others keep the height that they had: with
         // some hundred follow-ups, building each one made every frame slow (issue 127). The rows beyond the edges let the
         // keyboard go on.
