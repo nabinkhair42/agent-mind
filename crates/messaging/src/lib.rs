@@ -99,7 +99,10 @@ pub use started::{
 };
 pub use suggestions::{approval_id, click, click_began, click_failed, put_away, starts_cut_off, suggestions};
 pub use tell::{tell, tell_with};
-pub use update::{behind as behind_newest, newest};
+pub use update::{
+    Failed as UpdateFailed, How as HowToUpdate, Step as UpdateStep, behind as behind_newest, how as how_to_update,
+    newest, update as update_agent,
+};
 pub use vscode::OFF as VSCODE_OFF;
 
 use agentmind::live::{Answer, Did};

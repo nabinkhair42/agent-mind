@@ -1,7 +1,13 @@
-//! The newest version of each agent, from where its maker publishes it (docs/providers/README.md#updates).
+//! The newest version of each agent, from where its maker publishes it, and its update
+//! (docs/providers/README.md#updates).
+//!
+//! Only `update` changes something on the computer, and only with a command of `Step`. Nothing of a transcript, a
+//! project or another device goes into it: the path of the program only decides which of them.
 
 use crate::Agent;
+use crate::agents::run_set;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -57,6 +63,200 @@ fn version_in(answer: &[u8]) -> Option<String> {
     version.chars().all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c)).then(|| version.into())
 }
 
+/// How the program of an agent is updated, by the place where it lies.
+#[derive(Clone, Debug, PartialEq)]
+pub enum How {
+    Runs(Step),
+    /// Only in a terminal, with this command: it needs an administrator, or it is not sure that it works.
+    ByHand(String),
+    /// AgentMind does not know how: what its maker offers, in one sentence.
+    Unknown(&'static str),
+}
+
+/// Every command with which AgentMind changes a program, each as its maker documents it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// `claude update` of the native installer, which updates only what it installed.
+    Claude,
+    /// `codex update` of the standalone installer.
+    Codex,
+    Npm(&'static str),
+    Pnpm(&'static str),
+    Bun(&'static str),
+    /// A Homebrew cask, by the name in its folder.
+    Cask(&'static str),
+}
+
+impl Step {
+    fn command(self) -> (&'static str, Vec<String>) {
+        let latest = |package: &str| format!("{package}@latest");
+        match self {
+            Self::Claude => ("claude", vec!["update".into()]),
+            Self::Codex => ("codex", vec!["update".into()]),
+            Self::Npm(package) => ("npm", vec!["install".into(), "-g".into(), latest(package)]),
+            Self::Pnpm(package) => ("pnpm", vec!["add".into(), "-g".into(), latest(package)]),
+            Self::Bun(package) => ("bun", vec!["install".into(), "-g".into(), latest(package)]),
+            Self::Cask(name) => ("brew", vec!["upgrade".into(), "--cask".into(), name.into()]),
+        }
+    }
+
+    /// As the person would type it.
+    pub fn shown(self) -> String {
+        let (program, args) = self.command();
+        [program.to_string()].into_iter().chain(args).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// Reads the disk and may ask the person's shell.
+pub fn how(agent: Agent) -> How {
+    match place(agent.name()) {
+        Some(program) => how_at(agent, &program, &std::fs::canonicalize(&program).unwrap_or(program.clone())),
+        None => how_at(agent, Path::new(""), Path::new("")),
+    }
+}
+
+/// `found` is where the program was found, and `real` the file that it leads to.
+fn how_at(agent: Agent, found: &Path, real: &Path) -> How {
+    let paths = [found, real].map(|path| path.to_string_lossy().replace('\\', "/").to_lowercase());
+    let has = |part: &str| paths.iter().any(|path| path.contains(part));
+    let (package, cask, own, own_place) = match agent {
+        Agent::Claude => (
+            "@anthropic-ai/claude-code",
+            &["claude-code", "claude-code@latest"][..],
+            Step::Claude,
+            &["/.local/share/claude/", "/claude/versions/", "/.local/bin/claude.exe"][..],
+        ),
+        Agent::Codex => ("@openai/codex", &["codex"][..], Step::Codex, &["/packages/standalone/"][..]),
+        _ => return How::Unknown(""),
+    };
+    if has(&format!("/node_modules/{package}/")) || has("/node_modules/.bin/") {
+        return match () {
+            _ if has("/.bun/") => How::Runs(Step::Bun(package)),
+            _ if has("/pnpm/") => How::Runs(Step::Pnpm(package)),
+            // Installed for one project, where a global install would change nothing.
+            _ if has("/node_modules/.bin/") => How::Unknown(OTHER),
+            _ => How::Runs(Step::Npm(package)),
+        };
+    }
+    // npm's own `.cmd` on Windows, beside the package that it starts.
+    if found.extension().is_some_and(|end| end == "cmd")
+        && found.with_file_name("node_modules").join(package).join("package.json").is_file()
+    {
+        return How::Runs(if has("/pnpm/") { Step::Pnpm(package) } else { Step::Npm(package) });
+    }
+    if let Some(cask) = cask.iter().copied().find(|cask| has(&format!("/caskroom/{cask}/"))) {
+        return How::Runs(Step::Cask(cask));
+    }
+    if own_place.iter().any(|part| has(part)) {
+        return How::Runs(own);
+    }
+    if agent == Agent::Claude && has("/winget/") {
+        // Its maker's command. WinGet may ask for an administrator, so only the person runs it.
+        return How::ByHand("winget upgrade Anthropic.ClaudeCode".into());
+    }
+    How::Unknown(OTHER)
+}
+
+const OTHER: &str = "It was installed in a way that AgentMind does not know. Update it as you installed it.";
+
+/// What went wrong, in one sentence, and what the command printed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed {
+    pub why: String,
+    pub said: String,
+    /// What the person can run in a terminal instead.
+    pub command: Option<String>,
+}
+
+/// Only after a click of the person, one at a time, and never as an administrator. Returns the version that runs now.
+/// Can take ten minutes.
+pub fn update(agent: Agent) -> Result<String, Failed> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let failed = |why: &str| Failed { why: why.into(), said: String::new(), command: None };
+    let Ok(_one) = ONE.try_lock() else { return Err(failed("Another update runs. Try again when it is done.")) };
+    let step = match how(agent) {
+        How::Runs(step) => step,
+        How::ByHand(command) => {
+            return Err(Failed { command: Some(command), ..failed("It can only be updated in a terminal.") });
+        }
+        How::Unknown(why) => return Err(failed(why)),
+    };
+    let before = version(agent);
+    run(step)?;
+    let after =
+        version(agent).ok_or_else(|| failed("It ran, but the program does not start now. Install it again."))?;
+    if before.as_deref() == Some(after.as_str()) {
+        return Err(failed(&format!("It ran, but {after} is still the version that AgentMind finds.")));
+    }
+    Ok(after)
+}
+
+fn run(step: Step) -> Result<(), Failed> {
+    let (program, args) = step.command();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let set = |command: &mut Command| {
+        // Without a terminal and a helper for passwords, sudo refuses at once instead of asking.
+        command.env_remove("SUDO_ASKPASS");
+    };
+    let done = run_set(program, &args, &set, Duration::from_secs(10 * 60)).map_err(|e| Failed {
+        why: e.to_string(),
+        said: String::new(),
+        command: Some(step.shown()),
+    })?;
+    let said = agentmind::secrets::clean(format!("{}\n{}", done.out, done.err).trim());
+    if done.ok {
+        return Ok(());
+    }
+    let low = said.to_lowercase();
+    let why = if ["eacces", "eperm", "permission denied", "access is denied", "not permitted", "sudo"]
+        .iter()
+        .any(|word| low.contains(word))
+    {
+        "It needs an administrator, which AgentMind never is. Run this in a terminal."
+    } else if matches!(step, Step::Codex) && low.contains("unrecognized subcommand") {
+        "This Codex cannot update itself yet. Run its installer again in a terminal."
+    } else {
+        "The update did not work."
+    };
+    let command = if matches!(step, Step::Codex) { CODEX_INSTALL.into() } else { step.shown() };
+    Err(Failed { why: why.into(), said, command: Some(command) })
+}
+
+/// From the maker's page, developers.openai.com/codex/cli.
+const CODEX_INSTALL: &str = if cfg!(windows) {
+    r#"powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex""#
+} else {
+    "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+};
+
+fn version(agent: Agent) -> Option<String> {
+    let said = crate::agents::run(agent.name(), &["--version"], None, Duration::from_secs(10)).ok()?.checked().ok()?;
+    let word = said
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('v'))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
+    Some(word.trim_end_matches(['.', ',']).into())
+}
+
+/// The first of that name in the PATH, else in the one of the person's shell, as `agents::run` finds it.
+fn place(program: &str) -> Option<PathBuf> {
+    let names: Vec<String> = if cfg!(windows) {
+        ["exe", "cmd"].iter().map(|end| format!("{program}.{end}")).collect()
+    } else {
+        vec![program.into()]
+    };
+    let first = |paths: &std::ffi::OsStr| {
+        std::env::split_paths(paths)
+            .filter(|folder| folder.is_absolute())
+            .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
+            .find(|file| file.is_file())
+    };
+    let found = first(&std::env::var_os("PATH").unwrap_or_default());
+    #[cfg(unix)]
+    let found = found.or_else(|| first(crate::agents::shell_path().ok()?.as_ref()));
+    found
+}
+
 fn curl() -> std::path::PathBuf {
     match std::env::consts::OS {
         "windows" => std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into()))
@@ -83,6 +283,66 @@ mod tests {
         assert!(!behind("0.180.0", "0.180.0"));
         assert!(!behind("0.181.0", "0.180.0"));
         assert!(!behind("", "0.180.0"));
+    }
+
+    fn how_here(agent: Agent, found: &str, real: &str) -> How {
+        how_at(agent, Path::new(found), Path::new(real))
+    }
+
+    #[test]
+    fn the_place_of_the_program_says_how_it_is_updated() {
+        let home = "/home/ann";
+        let npm = format!("{home}/.npm-global/lib/node_modules/@openai/codex/bin/codex.js");
+        assert_eq!(
+            how_here(Agent::Codex, &format!("{home}/.npm-global/bin/codex"), &npm),
+            How::Runs(Step::Npm("@openai/codex"))
+        );
+        let pnpm = format!("{home}/.local/share/pnpm/global/5/node_modules/@openai/codex/bin/codex.js");
+        assert_eq!(
+            how_here(Agent::Codex, &format!("{home}/.local/share/pnpm/codex"), &pnpm),
+            How::Runs(Step::Pnpm("@openai/codex"))
+        );
+        let bun = format!("{home}/.bun/install/global/node_modules/@anthropic-ai/claude-code/cli.js");
+        assert_eq!(
+            how_here(Agent::Claude, &format!("{home}/.bun/bin/claude"), &bun),
+            How::Runs(Step::Bun("@anthropic-ai/claude-code"))
+        );
+        let cask = "/opt/homebrew/Caskroom/codex/0.146.1/codex-aarch64-apple-darwin";
+        assert_eq!(how_here(Agent::Codex, "/opt/homebrew/bin/codex", cask), How::Runs(Step::Cask("codex")));
+        let cask = "/opt/homebrew/Caskroom/claude-code@latest/2.1.0/claude";
+        assert_eq!(
+            how_here(Agent::Claude, "/opt/homebrew/bin/claude", cask),
+            How::Runs(Step::Cask("claude-code@latest"))
+        );
+        let native = format!("{home}/.local/share/claude/versions/2.1.0");
+        assert_eq!(how_here(Agent::Claude, &format!("{home}/.local/bin/claude"), &native), How::Runs(Step::Claude));
+        let windows = r"C:\Users\ann\.local\bin\claude.exe";
+        assert_eq!(how_here(Agent::Claude, windows, windows), How::Runs(Step::Claude));
+        let standalone = format!("{home}/.codex/packages/standalone/releases/0.180.0/bin/codex");
+        assert_eq!(how_here(Agent::Codex, &format!("{home}/.local/bin/codex"), &standalone), How::Runs(Step::Codex));
+        let winget = r"C:\Users\ann\AppData\Local\Microsoft\WinGet\Links\claude.exe";
+        assert_eq!(how_here(Agent::Claude, winget, winget), How::ByHand("winget upgrade Anthropic.ClaudeCode".into()));
+    }
+
+    #[test]
+    fn an_unknown_place_gets_no_command() {
+        assert_eq!(how_here(Agent::Codex, "/usr/local/bin/codex", "/usr/local/bin/codex"), How::Unknown(OTHER));
+        // A copy of one project, and a formula that its maker does not name.
+        let project = "/home/ann/work/node_modules/.bin/codex";
+        assert_eq!(how_here(Agent::Codex, project, project), How::Unknown(OTHER));
+        let formula = "/opt/homebrew/Cellar/codex/0.146.1/bin/codex";
+        assert_eq!(how_here(Agent::Codex, "/opt/homebrew/bin/codex", formula), How::Unknown(OTHER));
+        assert_eq!(how_here(Agent::Claude, "", ""), How::Unknown(OTHER));
+    }
+
+    #[test]
+    fn each_step_is_the_command_of_its_maker() {
+        assert_eq!(Step::Claude.shown(), "claude update");
+        assert_eq!(Step::Codex.shown(), "codex update");
+        assert_eq!(Step::Npm("@openai/codex").shown(), "npm install -g @openai/codex@latest");
+        assert_eq!(Step::Pnpm("@openai/codex").shown(), "pnpm add -g @openai/codex@latest");
+        assert_eq!(Step::Bun("@openai/codex").shown(), "bun install -g @openai/codex@latest");
+        assert_eq!(Step::Cask("codex").shown(), "brew upgrade --cask codex");
     }
 
     #[test]

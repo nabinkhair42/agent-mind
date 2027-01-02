@@ -1,6 +1,6 @@
 use crate::app::{
-    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, INVITE_LIFE, Link, Login, MAX_NAME, Over, Removal,
-    Reply, Step, WHOLE, Why, behind_newest, loads_alone, program,
+    AgentState, App, CLAUDE_NEEDED, Computer, FollowUps, HERE, HowToUpdate, INVITE_LIFE, Link, Login, MAX_NAME, Over,
+    Removal, Reply, Step, UpdateFailed, WHOLE, Why, behind_newest, loads_alone, program,
 };
 use crate::graph::{Agent, Session};
 use crate::import::{Found, Import, Imported, Unread};
@@ -320,6 +320,63 @@ pub fn version_text(installed: &str, newest: Option<&str>) -> String {
     match newest {
         Some(newest) if behind_newest(installed, newest) => format!("{installed}, {newest} is there"),
         _ => installed.into(),
+    }
+}
+
+/// The update of one agent, as the window knows it. The same for the page Providers and the window for updates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Doing {
+    #[default]
+    Nothing,
+    Updating,
+    Updated(String),
+    Failed(UpdateFailed),
+}
+
+/// What the row of an agent offers for its update.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Offer {
+    Nothing,
+    Update,
+    /// Until so many of its sessions are done.
+    Waits(usize),
+    /// Only in a terminal.
+    Command(String),
+    /// Why AgentMind cannot, for the tooltip.
+    Note(&'static str),
+}
+
+pub fn offer(installed: &str, newest: Option<&str>, how: Option<&HowToUpdate>, working: usize) -> Offer {
+    if !newest.is_some_and(|newest| behind_newest(installed, newest)) {
+        return Offer::Nothing;
+    }
+    match how {
+        Some(HowToUpdate::Runs(_)) if working > 0 => Offer::Waits(working),
+        Some(HowToUpdate::Runs(_)) => Offer::Update,
+        Some(HowToUpdate::ByHand(command)) => Offer::Command(command.clone()),
+        Some(HowToUpdate::Unknown(why)) => Offer::Note(why),
+        None => Offer::Nothing,
+    }
+}
+
+/// Its sessions here that keep its program running while the person waits, and those that AgentMind lets go first.
+/// Windows cannot replace a program that runs at all.
+pub fn in_the_way(agent: Agent, sessions: &[Arc<Session>]) -> (usize, Vec<String>) {
+    let here = || sessions_here(agent, sessions).filter(|s| s.is_open());
+    let resting = |s: &Session| s.ours && s.rests();
+    let working = here().filter(|s| s.works() || cfg!(windows) && !resting(s)).count();
+    (working, here().filter(|s| resting(s)).map(|s| s.id.clone()).collect())
+}
+
+/// "Updating", "Updated to 0.180.0", "After 2 sessions are done", why it failed, or nothing.
+pub fn update_state(doing: &Doing, offer: &Offer) -> Option<String> {
+    match (doing, offer) {
+        (Doing::Updating, _) => Some("Updating".into()),
+        (Doing::Updated(version), _) => Some(format!("Updated to {version}")),
+        (Doing::Failed(failed), _) => Some(failed.why.clone()),
+        (_, Offer::Waits(1)) => Some("After 1 session is done".into()),
+        (_, Offer::Waits(n)) => Some(format!("After {n} sessions are done")),
+        _ => None,
     }
 }
 

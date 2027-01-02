@@ -126,6 +126,32 @@ impl App {
         messaging::newest(agent)
     }
 
+    /// Reads the disk and may ask the person's shell.
+    pub fn how_to_update(&self, agent: Agent) -> messaging::HowToUpdate {
+        messaging::how_to_update(agent)
+    }
+
+    /// Only after a click of the person. First lets go of `resting`, sessions that AgentMind runs and that wait for
+    /// nothing, because no program of the agent may run while it is replaced: Windows refuses that, and a Mac would mix two
+    /// versions. Returns the version that runs now. Can take ten minutes.
+    pub fn update_agent(&self, agent: Agent, resting: &[String]) -> Result<String, messaging::UpdateFailed> {
+        let failed = |why: String| messaging::UpdateFailed { why, said: String::new(), command: None };
+        let live = self.agents.keeper.live();
+        if live.values().any(|s| s.agent == agent.name() && s.busy == Some(true)) {
+            return Err(failed("Wait until its sessions are done.".into()));
+        }
+        for session in resting {
+            self.let_go(session, false).map_err(failed)?;
+        }
+        let done = messaging::update_agent(agent).map_err(|e| messaging::UpdateFailed {
+            why: hide(&e.why),
+            said: hide(&e.said),
+            command: e.command,
+        });
+        self.agents.wake();
+        done
+    }
+
     /// Only after the person's click, because it changes their settings. `place` is as in `messaging::add_mod`. Returns
     /// when the open sessions have it, or after 15 seconds.
     pub fn add_claude_mod(&self, place: Option<(&Path, &Path)>) -> Reply<()> {

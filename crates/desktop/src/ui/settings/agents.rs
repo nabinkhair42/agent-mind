@@ -4,14 +4,17 @@ use super::super::{Shared, icons::mark};
 use super::accounts::Accounts;
 use super::{Page, card, finish, heading, row, still_loading};
 use crate::theme;
-use agentmind_desktop::app::AgentState;
+use agentmind_desktop::app::{AgentState, HowToUpdate};
 use agentmind_desktop::graph::{Agent, Session};
-use agentmind_desktop::settings::{Standing, absent, change_add_on, standing, version_text};
+use agentmind_desktop::settings::{
+    Doing, Offer, Standing, absent, change_add_on, in_the_way, offer, standing, update_state, version_text,
+};
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -20,9 +23,10 @@ const ANY_ACCOUNT: &str = "Go on with another account";
 type Found = [Option<AgentState>; 9];
 type Newest = [Option<String>; 9];
 
-/// What the programs and their makers answered the last time, for when the page opens again.
+/// What the programs and their makers answered the last time, how each is updated, and its update. Kept for when the
+/// page opens again, and the same for the window for updates.
 #[derive(Default)]
-struct Last(Found, Newest);
+struct Last(Found, Newest, [Option<HowToUpdate>; 9], [Doing; 9]);
 
 impl Global for Last {}
 
@@ -34,6 +38,8 @@ pub struct Agents {
     /// The newest version of each, where its maker says.
     newest: Newest,
     checking: bool,
+    /// The agent whose update failed and shows what its command printed.
+    said: Option<usize>,
     /// Something changed while the programs were asked, so their answers can be old.
     again: bool,
     /// The add-on is being added or removed, and why that did not work the last time.
@@ -62,6 +68,7 @@ impl Agents {
             found: cx.default_global::<Last>().0.clone(),
             newest: cx.default_global::<Last>().1.clone(),
             checking: false,
+            said: None,
             again: false,
             changing: false,
             failed: None,
@@ -81,10 +88,14 @@ impl Agents {
         }
         for (ix, agent) in Agent::ALL.into_iter().enumerate() {
             let backend = self.shared.backend.clone();
-            let newest = cx.background_spawn(async move { backend.newest_agent(agent) });
+            let newest =
+                cx.background_spawn(async move { (backend.newest_agent(agent), backend.how_to_update(agent)) });
             cx.spawn(async move |this, cx| {
-                let newest = newest.await;
-                cx.update(|cx| cx.default_global::<Last>().1[ix] = newest.clone());
+                let (newest, how) = newest.await;
+                cx.update(|cx| {
+                    let last = cx.default_global::<Last>();
+                    (last.1[ix], last.2[ix]) = (newest.clone(), Some(how));
+                });
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     this.newest[ix] = newest;
                     cx.notify();
@@ -202,6 +213,20 @@ impl Agents {
         .detach();
     }
 
+    /// The button of its update, what it offers, and how far it is.
+    fn update(&self, ix: usize, cx: &mut Context<Self>) -> (Option<Button>, Offer, Doing) {
+        let (offer, doing) = offered(ix, &self.sessions, cx);
+        let running = doing == Doing::Updating;
+        let button = matches!(offer, Offer::Update | Offer::Waits(_)).then(|| {
+            let sessions = self.sessions.clone();
+            let shared = self.shared.clone();
+            parts::starts(parts::small(parts::normal(("update", ix), "Update")), IconName::ArrowDown, running)
+                .disabled(matches!(offer, Offer::Waits(_)) || updating(cx))
+                .on_click(move |_, _, cx| update_provider(&shared, Agent::ALL[ix], &sessions, cx))
+        });
+        (button.filter(|_| !matches!(doing, Doing::Updated(_))), offer, doing)
+    }
+
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
         parts::starts(
             parts::small(parts::normal(("again", ix), "Check again")),
@@ -213,18 +238,34 @@ impl Agents {
 
     fn agent(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let agent = Agent::ALL[ix];
+        let (update, offer, doing) = self.update(ix, cx);
         let version = match &self.found[ix] {
             Some(AgentState::Found { version, .. }) => version_text(version, self.newest[ix].as_deref()),
             _ => String::new(),
         };
-        let version = div().text_color(cx.theme().muted_foreground).font_features(theme::numbers()).child(version);
+        let mut version = div()
+            .id(("version", ix))
+            .text_color(cx.theme().muted_foreground)
+            .font_features(theme::numbers())
+            .child(version);
+        if let Offer::Note(why) = offer {
+            version = version.tooltip(move |window, cx| Tooltip::new(why).build(window, cx));
+        }
         let name = named(agent, cx).child(version);
         let Standing { needs, line, step, command, add_on } =
             self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
         let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
-        let command = command.map(|command| {
+        let failed_update = match &doing {
+            Doing::Failed(failed) => Some(failed.clone()),
+            _ => None,
+        };
+        let by_hand = match &offer {
+            Offer::Command(command) => Some(command.clone()),
+            _ => failed_update.as_ref().and_then(|failed| failed.command.clone()),
+        };
+        let command_block = |id: &'static str, command: String, theme: &gpui_kit::component::Theme| {
             h_flex()
                 .gap(theme::CLOSE)
                 .pl(theme::NEAR)
@@ -241,13 +282,15 @@ impl Agents {
                         .child(command.clone()),
                 )
                 .child(
-                    Clipboard::new(("copy", ix))
+                    Clipboard::new((id, ix))
                         .small()
                         .accessibility_label("Copy the command")
                         .tooltip("Copy")
                         .value(command),
                 )
-        });
+        };
+        let command = command.map(|command| command_block("copy", command, theme));
+        let update_command = by_hand.map(|command| command_block("copy-update", command, theme));
         // Without its program nobody can sign in. It mostly is there, so the panel has its height from the start.
         let found = matches!(self.found[ix], None | Some(AgentState::Found { .. }));
         let accounts = self.accounts.iter().find(|(of, _)| *of == agent && found).map(|(_, accounts)| accounts.clone());
@@ -268,7 +311,7 @@ impl Agents {
         });
         // In the middle above the larger ones of the rows.
         let aside = (theme::BUTTON - theme::SMALL_BUTTON) / 2.;
-        let buttons = h_flex().mr(aside).gap(theme::TIGHT).children(add).children(more);
+        let buttons = h_flex().mr(aside).gap(theme::TIGHT).children(update).children(add).children(more);
         let state = h_flex()
             .flex_none()
             .gap(theme::NEAR)
@@ -286,6 +329,31 @@ impl Agents {
                 .on_click(cx.listener(move |this, _, window, cx| this.change(change, window, cx)))
                 .flex_none()
         });
+        let state_of_update = update_state(&doing, &offer).map(|state| {
+            let show = failed_update.as_ref().filter(|failed| !failed.said.is_empty()).map(|_| {
+                let open = self.said == Some(ix);
+                parts::small(parts::quiet(("said", ix), if open { "Hide what it said" } else { "Show what it said" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.said = if this.said == Some(ix) { None } else { Some(ix) };
+                        cx.notify();
+                    }))
+            });
+            let color = if failed_update.is_some() { theme::danger(cx.theme()) } else { cx.theme().foreground };
+            let state = div().id(("update-state", ix)).role(Role::Status).text_color(color).child(state);
+            h_flex().flex_wrap().gap_x(theme::APART).child(state).children(show)
+        });
+        let said_text = failed_update.filter(|_| self.said == Some(ix)).map(|failed| {
+            div()
+                .id(("update-said", ix))
+                .max_h(px(240.))
+                .overflow_y_scroll()
+                .p(theme::NEAR)
+                .rounded(theme::RADIUS)
+                .bg(cx.theme().muted)
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_size(theme::SMALL)
+                .child(failed.said)
+        });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
         let failed = failed
             .map(|why| div().id("add-on-error").role(Role::Alert).text_color(theme::danger(cx.theme())).child(why));
@@ -298,6 +366,14 @@ impl Agents {
                 .children(command)
                 .children(failed)
         });
+        let updating = (state_of_update.is_some() || update_command.is_some()).then(|| {
+            v_flex()
+                .py(theme::NEAR)
+                .gap(theme::CLOSE)
+                .children(state_of_update)
+                .children(update_command)
+                .children(said_text)
+        });
         // Only the question in a session switches it on.
         let any = (agent == Agent::Claude && self.any_account).then(|| {
             let switch = Switch::new("any-account")
@@ -308,9 +384,90 @@ impl Agents {
             row("any-account-note", ANY_ACCOUNT, Ok(note.into()), switch, cx).into_any_element()
         });
         let accounts = accounts.map(|accounts| accounts.into_any_element());
-        let rows = said.map(|said| said.into_any_element()).into_iter().chain(accounts).chain(any);
+        let rows = said.map(|said| said.into_any_element()).into_iter();
+        let rows = rows.chain(updating.map(|updating| updating.into_any_element())).chain(accounts).chain(any);
         card(name, Some(state.into_any_element()), rows, None, cx)
     }
+}
+
+/// What the row of the agent at `ix` offers, and its update, from what the page Providers knows.
+fn offered(ix: usize, sessions: &[Arc<Session>], cx: &App) -> (Offer, Doing) {
+    let Some(last) = cx.try_global::<Last>() else { return (Offer::Nothing, Doing::Nothing) };
+    let offered = match &last.0[ix] {
+        Some(AgentState::Found { version, .. }) => {
+            offer(version, last.1[ix].as_deref(), last.2[ix].as_ref(), in_the_way(Agent::ALL[ix], sessions).0)
+        }
+        _ => Offer::Nothing,
+    };
+    (offered, last.3[ix].clone())
+}
+
+fn updating(cx: &App) -> bool {
+    cx.try_global::<Last>().is_some_and(|last| last.3.contains(&Doing::Updating))
+}
+
+/// A provider with an update, for the list Providers in the window for updates: the same state and the same click as on
+/// the page Providers. `state` is what the row says, as there.
+#[expect(dead_code, reason = "the window for updates takes these when issue 145 is joined")]
+pub struct ProviderRow {
+    pub agent: Agent,
+    pub from: String,
+    pub to: String,
+    pub offer: Offer,
+    pub state: Option<String>,
+}
+
+#[expect(dead_code, reason = "the window for updates takes these when issue 145 is joined")]
+pub fn provider_rows(sessions: &[Arc<Session>], cx: &App) -> Vec<ProviderRow> {
+    let Some(last) = cx.try_global::<Last>() else { return Vec::new() };
+    let rows = Agent::ALL.into_iter().enumerate().filter_map(|(ix, agent)| {
+        let Some(AgentState::Found { version, .. }) = &last.0[ix] else { return None };
+        let (offer, doing) = offered(ix, sessions, cx);
+        let to = match &doing {
+            Doing::Updated(to) => to.clone(),
+            _ => last.1[ix].clone()?,
+        };
+        let state = update_state(&doing, &offer);
+        (offer != Offer::Nothing || doing != Doing::Nothing).then(|| ProviderRow {
+            agent,
+            from: version.clone(),
+            to,
+            offer,
+            state,
+        })
+    });
+    rows.collect()
+}
+
+/// What a click on Update does, here and in the window for updates. Only one at a time, and never while a session of
+/// the agent works.
+pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>], cx: &mut App) {
+    let ix = Agent::ALL.iter().position(|one| *one == agent).unwrap_or_default();
+    let (working, resting) = in_the_way(agent, sessions);
+    if working > 0 || updating(cx) {
+        return;
+    }
+    cx.default_global::<Last>().3[ix] = Doing::Updating;
+    cx.refresh_windows();
+    let backend = shared.backend.clone();
+    let done = cx.background_spawn(async move { backend.update_agent(agent, &resting) });
+    cx.spawn(async move |cx| {
+        let done = done.await;
+        cx.update(|cx| {
+            let last = cx.default_global::<Last>();
+            last.3[ix] = match done {
+                Ok(now) => {
+                    if let Some(AgentState::Found { version, .. }) = &mut last.0[ix] {
+                        version.clone_from(&now);
+                    }
+                    Doing::Updated(now)
+                }
+                Err(failed) => Doing::Failed(failed),
+            };
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 pub(super) fn named(agent: Agent, cx: &App) -> Div {
@@ -319,6 +476,10 @@ pub(super) fn named(agent: Agent, cx: &App) -> Div {
 
 impl Render for Agents {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An update from the window for updates changes these too.
+        if let Some(last) = cx.try_global::<Last>() {
+            (self.found, self.newest) = (last.0.clone(), last.1.clone());
+        }
         let (mut here, mut others) = (Vec::new(), Vec::new());
         // One with sessions here has a panel whatever its program answers. The first that may have none keeps those
         // below it waiting, so none jumps from one place to another.

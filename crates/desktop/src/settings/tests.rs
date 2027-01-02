@@ -297,3 +297,42 @@ fn a_row_names_a_newer_version_only_when_there_is_one() {
     assert_eq!(version_text("0.180.0", Some("0.180.0")), "0.180.0");
     assert_eq!(version_text("0.180.0", None), "0.180.0");
 }
+
+#[test]
+fn the_update_waits_for_working_sessions_and_never_guesses() {
+    use crate::app::{HowToUpdate, UpdateFailed};
+    let runs = HowToUpdate::Runs(crate::app::UpdateStep::Npm("@openai/codex"));
+    assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 0), Offer::Update);
+    assert_eq!(offer("0.180.0", Some("0.180.0"), Some(&runs), 0), Offer::Nothing);
+    assert_eq!(offer("0.146.1", None, Some(&runs), 0), Offer::Nothing);
+    assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 2), Offer::Waits(2));
+    let by_hand = HowToUpdate::ByHand("winget upgrade Anthropic.ClaudeCode".into());
+    assert_eq!(
+        offer("2.0.0", Some("2.1.0"), Some(&by_hand), 0),
+        Offer::Command("winget upgrade Anthropic.ClaudeCode".into())
+    );
+    assert_eq!(
+        offer("2.0.0", Some("2.1.0"), Some(&HowToUpdate::Unknown("as you installed it")), 0),
+        Offer::Note("as you installed it")
+    );
+
+    assert_eq!(update_state(&Doing::Nothing, &Offer::Waits(2)).as_deref(), Some("After 2 sessions are done"));
+    assert_eq!(update_state(&Doing::Updated("0.180.0".into()), &Offer::Nothing).as_deref(), Some("Updated to 0.180.0"));
+    let failed = UpdateFailed { why: "The update did not work.".into(), said: String::new(), command: None };
+    assert_eq!(update_state(&Doing::Failed(failed), &Offer::Update).as_deref(), Some("The update did not work."));
+    assert_eq!(update_state(&Doing::Nothing, &Offer::Update), None);
+}
+
+#[test]
+fn only_resting_sessions_of_ours_are_let_go_for_an_update() {
+    let of = |id: &str, state: State, ours: bool| {
+        let mut s = (*session(id, false)).clone();
+        (s.agent, s.state, s.ours) = (Some(Agent::Codex), state, ours);
+        Arc::new(s)
+    };
+    let all = [of("a", State::Working, false), of("b", State::Ready, true), of("c", State::Ready, false)];
+    let (working, resting) = in_the_way(Agent::Codex, &all);
+    assert_eq!(resting, ["b"]);
+    assert_eq!(working, if cfg!(windows) { 2 } else { 1 });
+    assert_eq!(in_the_way(Agent::Claude, &all), (0, Vec::new()));
+}

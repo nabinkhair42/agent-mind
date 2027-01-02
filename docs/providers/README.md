@@ -131,6 +131,20 @@ Settings > Providers shows the version that AgentMind uses and, where its maker 
 
 How [T3 Code](https://github.com/pingdotgg/t3code) (MIT) does it, read on 2 January 2027: it runs the program with `--version`, follows its path to the real file, and decides by that path how it was installed ([`maintenanceResolver.ts`](https://github.com/pingdotgg/t3code/blob/main/packages/provider-core/src/server/maintenanceResolver.ts)): the agent's own updater for its own installer's folder, else `npm install -g`, `pnpm add -g`, `bun i -g`, `brew upgrade` by the Cellar or Caskroom in the path. The newest version comes from npm's registry, or Claude Code's own channel at `downloads.claude.ai/claude-code-releases/latest`, and from `brew info` for Homebrew. WinGet, Chocolatey, MacPorts and Nix only get the command to copy. The page says "current → latest" with "Update now", and the state of the run. No code of it is in AgentMind.
 
+A click on Update runs one command of a fixed list in `crates/messaging/src/update.rs`, chosen by the place of the program that AgentMind finds, each as its maker documents it (looked up on 2 January 2027):
+
+| Provider | Place | Command | Source |
+|---|---|---|---|
+| Claude Code | native installer: `~/.local/share/claude/`, `claude/versions/`, `~/.local/bin/claude.exe` | `claude update` | [setup](https://code.claude.com/docs/en/setup) |
+| Claude Code | npm, pnpm, bun | `npm install -g @anthropic-ai/claude-code@latest`, and the same with `pnpm add -g` or `bun install -g` | [setup](https://code.claude.com/docs/en/setup) |
+| Claude Code | Homebrew `Caskroom/claude-code` or `claude-code@latest` | `brew upgrade --cask <that name>` | [setup](https://code.claude.com/docs/en/setup) |
+| Claude Code | WinGet | only shown to copy: `winget upgrade Anthropic.ClaudeCode` | [setup](https://code.claude.com/docs/en/setup) |
+| Codex | standalone installer: `packages/standalone/` | `codex update` | [`codex update`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) |
+| Codex | npm, pnpm, bun | `npm install -g @openai/codex@latest`, and so on | [CLI](https://developers.openai.com/codex/cli), [Codex's own list](https://github.com/openai/codex/blob/main/codex-rs/tui/src/update_action.rs) |
+| Codex | Homebrew `Caskroom/codex` | `brew upgrade --cask codex` | [CLI](https://developers.openai.com/codex/cli) |
+
+Any other place gets no button. It runs without a terminal, with no `sudo` and no question of an administrator: when the command refuses for want of rights, the row gives it to copy. It waits while a session of the agent works, on Windows also while one is open in a terminal, and first lets go of the resting sessions that AgentMind runs. The output goes through the secret filter before "Show what it said" shows it.
+
 ## Why not
 
 - ¹ AgentMind only reads Cline: [its server cannot be relied on](cline.md#why-nothing-is-sent).

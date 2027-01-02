@@ -117,3 +117,7 @@ The command for an update is the one that Codex names itself by how it was insta
 ## On Windows
 
 npm installs Codex as `codex.cmd`. cmd.exe refuses line breaks, stops at 8,191 characters, and can run a `node.exe` that lies in the project. So AgentMind reads which file the script starts, and starts that itself. Any other `.cmd` is refused. When such a Codex does not answer in time, only its Node program is ended, and the one behind it can go on.
+
+## Updates
+
+`codex update` exists only since late April 2026, and finds by itself how Codex was installed. An older Codex does not know it, so AgentMind runs it only for the standalone installer's copy, which is newer, and the command of the package manager for the others. When it refuses anyway, the row gives the installer to copy: `curl -fsSL https://chatgpt.com/codex/install.sh | sh` ([CLI](https://developers.openai.com/codex/cli)). [What runs for each place](README.md#updates).
