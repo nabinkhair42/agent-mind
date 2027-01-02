@@ -74,7 +74,7 @@ const githubMark = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.5
     <script>
       // The license opens over the page; without JavaScript the link goes to the file on GitHub.
       const license = document.getElementById('license');
-      document.querySelector('[data-dialog=license]')?.addEventListener('click', (event) => { event.preventDefault(); license.showModal(); });
+      document.querySelectorAll('[data-dialog=license]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); license.showModal(); }));
       // A click beside it closes it, also where the browser does not know `closedby` yet.
       license.addEventListener('click', (event) => { if (event.target === license) license.close(); });
     </script>
