@@ -7,7 +7,8 @@ use super::{Composer, Did, hint, outside, shelf, small_button};
 use crate::theme;
 use crate::ui::{MoveEarlier, MoveLater, SendNow, parts, secret};
 use agentmind_desktop::app::{Blocked, Followup, is_elsewhere, no_answer};
-use agentmind_desktop::graph::{Session, State};
+use agentmind_desktop::graph::{Agent, Session, State};
+use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::words::Notice;
 use agentmind_desktop::{pictures, queue, words};
 use gpui_kit::base::motion::{Transition, transition};
@@ -337,7 +338,8 @@ impl Composer {
     }
 
     fn join(&self, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
-        let (first, id) = (row.joins?, row.followup.id);
+        let id = row.followup.id;
+        let Some(first) = row.joins else { return self.stop_and_send_button(row, cx) };
         let button = parts::starts(small_button("send-now", "Send now", cx), IconName::ArrowUp, self.runs(id))
             .disabled(self.is_busy() && !self.runs(id));
         let button = button.on_click(cx.listener(move |this, _, window, cx| this.send_now(id, window, cx)));
@@ -347,6 +349,29 @@ impl Composer {
         } else {
             button.tooltip(words).into_any_element()
         })
+    }
+
+    /// In the place of "Send now" where the running turn cannot take it (issue 133). No key does it: from an empty box the
+    /// key of Send now never stops a turn.
+    fn stop_and_send_button(&self, row: &Row, cx: &Context<Self>) -> Option<AnyElement> {
+        let (followup, session) = (row.followup, self.session.as_ref()?);
+        let own = followup.from.is_none() && followup.by.is_none() && followup.failed.is_none() && !followup.sending;
+        let stops = self.turn.is_some() && !self.ended && keeper::can(session, Turn::Named).stop.yes();
+        if !own || !stops || !takes_after_stop(session) {
+            return None;
+        }
+        let (id, going) = (followup.id, self.sends_first());
+        let name = if going == Some(id) { "Stopping" } else { "Stop and send" };
+        let waits = going.is_some() || self.is_switching() || self.is_stopping();
+        let about = format!("Stops what {} does now, and sends this", words::speaker(session.agent));
+        let button = small_button("stop-and-send", name, cx)
+            .disabled(waits || self.is_busy() && !self.runs(id))
+            .on_click(cx.listener(move |this, _, window, cx| this.stop_and_send(id, window, cx)));
+        Some(
+            parts::starts(button, IconName::ArrowUp, going == Some(id) || self.runs(id))
+                .tooltip(about)
+                .into_any_element(),
+        )
     }
 
     fn followup(
@@ -505,4 +530,10 @@ impl Composer {
                 .child(said)
         })
     }
+}
+
+/// An open session of these takes nothing after a stop until its person writes there, see `facts::waits_there`, where
+/// AgentMind does not run it. Then "Stop and send" would only stop.
+fn takes_after_stop(session: &Session) -> bool {
+    session.closed || session.ours || !matches!(session.agent, Some(Agent::Claude | Agent::Codex))
 }

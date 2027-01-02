@@ -40,6 +40,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Begins the sentence when "Stop and send" could not stop the turn.
+const NOT_STOPPED: &str = "It waits, because the turn could not be stopped.";
+
 pub enum Did {
     /// A text left the box, so the conversation goes to its end.
     Left,
@@ -382,6 +385,13 @@ impl Composer {
             let said = cx.background_spawn(async move { backend.stop_turn(&session, &name) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.stopping.take_if(|stopping| *stopping == turn);
+                // Then nothing goes first: the row waits on in its place.
+                if let Err(why) = &said
+                    && this.sends_first().is_some()
+                {
+                    this.goes_on_as = None;
+                    this.shared.drafts().trouble(&id, format!("{NOT_STOPPED} {}", words::plainly(why)));
+                }
                 // A stop that failed cut nothing off, and the turn goes on to its end.
                 this.stopped(said.unwrap_or(Stopped::Over), window, cx);
                 cx.notify();

@@ -171,7 +171,7 @@ impl Composer {
     }
 
     /// From the click on, and then for as long as the engine says so.
-    fn is_stopping(&self) -> bool {
+    pub(super) fn is_stopping(&self) -> bool {
         let session = self.session.as_ref().is_some_and(|session| session.state == State::Stopping);
         session || self.turn.is_some() && self.stopping == self.turn
     }

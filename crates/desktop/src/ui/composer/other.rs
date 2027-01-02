@@ -29,12 +29,20 @@ const LOOK: Duration = Duration::from_millis(100);
 /// How long the record may take to say that a stopped turn was cut off, where only the agent of the session knows.
 pub(super) const WRITTEN: Duration = Duration::from_secs(5);
 
-/// After "Switch now": who goes on with the session once its turn has stopped, and what the stop said about that turn.
+/// After "Switch now" or "Stop and send": what goes once the turn has stopped, and what the stop said about that turn.
 #[derive(Clone)]
 pub(super) struct Switch {
-    pub next: Another,
+    pub next: After,
     /// None until the stop answers.
     pub said: Option<Stopped>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) enum After {
+    /// Who goes on with the session.
+    Other(Box<Another>),
+    /// The follow-up that goes first (issue 133).
+    Send(i64),
 }
 
 type Turn = Box<dyn Fn(&mut Composer, &mut Context<Composer>)>;
@@ -295,7 +303,13 @@ impl Composer {
     /// Stops the turn, and then the chosen one goes on with the session by itself, see `switched`. Only on a click: it
     /// stops work.
     pub(super) fn switch_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.goes_on_as = self.other().map(|next| Switch { next, said: None });
+        self.goes_on_as = self.other().map(|next| Switch { next: After::Other(Box::new(next)), said: None });
+        self.stop(window, cx);
+    }
+
+    /// Stops the turn, and then this follow-up goes before all others, see `switched`. Only on a click: it stops work.
+    pub(super) fn stop_and_send(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.goes_on_as = Some(Switch { next: After::Send(followup), said: None });
         self.stop(window, cx);
     }
 
@@ -322,7 +336,8 @@ impl Composer {
     /// Once the stopped turn is over, with the word that a cut-off session goes on with. Nothing goes out where the stop
     /// cut nothing off, because the turn had ended by itself before it got there, or ran on to its end: then the chosen
     /// one only stays chosen for the next message (issue 130). Not when the person has chosen otherwise since. What
-    /// waits and what is in the box stay, as with any other start of that one.
+    /// waits and what is in the box stay, as with any other start of that one. A follow-up of "Stop and send" goes also
+    /// where the turn had ended by itself: the session rests, as the person wanted. A stop that failed never gets here.
     pub(super) fn switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone().filter(|session| words::at_work(session).is_none()) else { return };
         let Some(switch) = self.goes_on_as.clone() else { return };
@@ -332,14 +347,28 @@ impl Composer {
             return;
         }
         self.goes_on_as = None;
-        if said != Stopped::Over && self.other().as_ref() == Some(&switch.next) && self.starting().is_none() {
-            self.begin(switch.next, CONTINUE.into(), Vec::new(), window, cx);
+        match switch.next {
+            After::Send(followup) => self.send_first(followup, window, cx),
+            After::Other(next)
+                if said != Stopped::Over && self.other().as_ref() == Some(&*next) && self.starting().is_none() =>
+            {
+                self.begin(*next, CONTINUE.into(), Vec::new(), window, cx)
+            }
+            After::Other(_) => {}
         }
         cx.notify();
     }
 
     pub(super) fn is_switching(&self) -> bool {
-        self.goes_on_as.is_some()
+        self.goes_on_as.as_ref().is_some_and(|switch| matches!(switch.next, After::Other(_)))
+    }
+
+    /// The follow-up of "Stop and send" whose turn has not stopped yet.
+    pub(super) fn sends_first(&self) -> Option<i64> {
+        match self.goes_on_as.as_ref()?.next {
+            After::Send(followup) => Some(followup),
+            After::Other(_) => None,
+        }
     }
 
     /// When that fails and nobody looks at the page, a toast says it.

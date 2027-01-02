@@ -1172,3 +1172,107 @@ fn open_in<'a>(
         composer
     })
 }
+
+/// Issue 133: a row that the running turn cannot take has "Stop and send", only where the stop reaches the turn and the
+/// session takes the follow-up after it, and only for what the person wrote.
+#[gpui_kit::test]
+fn stop_and_send_stands_only_where_the_session_takes_it_after_the_stop(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-stop-send-rows-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let row =
+        |id: i64| Followup { id, text: format!("text {id}"), editable: true, at: Some(now()), ..Followup::default() };
+    let told =
+        Followup { from: Some("Cart (session)".into()), by: Some("Cart (session:c-1) in shop".into()), ..row(3) };
+    let mut buttons = |session: Session, turn: Option<&str>| {
+        composer.update(cx, |composer, cx| {
+            composer.session = Some(Arc::new(Session { state: State::Working, stops: true, ..session }));
+            composer.works(turn.map(String::from), false, cx);
+            composer.queue = vec![row(1), row(2), told.clone()];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| (window.find_all("stop-and-send").len(), window.find_all("send-now").len()))
+    };
+    let closed = Session { agent: Some(Agent::Claude), closed: true, ..Session::default() };
+    assert_eq!(buttons(closed.clone(), Some("t")), (2, 0), "not for the words of an agent");
+    assert_eq!(buttons(closed.clone(), None), (0, 0), "no stop reaches a turn without a name");
+    assert_eq!(buttons(Session { joins: true, ..closed.clone() }, Some("t")), (0, 2), "the turn takes them");
+    let open = Session { agent: Some(Agent::Codex), ..Session::default() };
+    assert_eq!(buttons(open.clone(), Some("t")), (0, 0), "an open Codex takes nothing after a stop");
+    assert_eq!(buttons(Session { ours: true, ..open }, Some("t")), (2, 0), "but one that AgentMind runs does");
+    let _ = std::fs::remove_dir_all(data);
+}
+
+/// Issue 133: once the stopped turn is over, the follow-up goes first and the others keep their order, whatever the stop
+/// said. A stop that failed leaves all as it was, and says why.
+#[gpui_kit::test]
+fn stop_and_send_puts_it_first_once_the_turn_is_over_and_nothing_after_a_failed_stop(cx: &mut TestAppContext) {
+    use agentmind::turns::{self, Why};
+    let data = std::env::temp_dir().join(format!("agentmind-stop-send-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let session = Session { agent: Some(Agent::Claude), closed: true, stops: true, ..Session::default() };
+    let (composer, cx) = resting(&data, session, cx);
+    let backend = composer.read_with(cx, |composer, _| composer.shared.backend.clone());
+    let ids: Vec<i64> = ["one", "two", "three"]
+        .into_iter()
+        .map(|text| backend.send_named("session:a", text, &[], &Choice::default(), None).unwrap())
+        .collect();
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    let store = || agentmind::store::Store::open(&data.join("graph.db")).unwrap();
+    let order = || backend.detail("session:a").unwrap().queue.into_iter().map(|f| f.id).collect::<Vec<_>>();
+    let rests = Session::clone(composer.read_with(cx, |composer, _| composer.session.clone().unwrap()).as_ref());
+    let works = Session { state: State::Working, ..rests.clone() };
+    // The page shows the queue as it is, and the turn runs.
+    let runs = |cx: &mut VisualTestContext| {
+        let queue = backend.detail("session:a").unwrap().queue;
+        composer.update_in(cx, |composer, window, cx| {
+            composer.show(Arc::new(works.clone()), window, cx);
+            composer.works(Some("t".into()), false, cx);
+            composer.queue = queue;
+        });
+    };
+
+    runs(cx);
+    // Nothing of the made-up session can be stopped.
+    composer.update_in(cx, |composer, window, cx| composer.stop_and_send(c, window, cx));
+    cx.run_until_parked();
+    composer.update(cx, |composer, _| {
+        assert_eq!(composer.sends_first(), None);
+        let said = composer.shared.drafts().problem("session:a").cloned().unwrap_or_default();
+        assert!(said.starts_with(NOT_STOPPED), "{said}");
+    });
+    assert_eq!(order(), [a, b, c], "a failed stop sends nothing and moves nothing");
+
+    let send = |id: i64,
+                said: Stopped,
+                paused: Option<Paused>,
+                composer: &mut Composer,
+                window: &mut Window,
+                cx: &mut Context<Composer>| {
+        composer.goes_on_as = Some(other::Switch { next: other::After::Send(id), said: None });
+        composer.stopped(said, window, cx);
+        assert_eq!(composer.sends_first(), Some(id), "the turn still runs");
+        composer.show(Arc::new(Session { paused, ..rests.clone() }), window, cx);
+    };
+    runs(cx);
+    turns::stops(&store().conn, "a", Why::Stopped).unwrap();
+    composer.update_in(cx, |composer, window, cx| send(c, Stopped::Cut, Some(Paused::Stopped), composer, window, cx));
+    cx.run_until_parked();
+    assert_eq!(order(), [c, a, b], "cut off");
+    assert!(turns::went_on(&store().conn, "a").unwrap(), "the stop holds back none of them");
+
+    runs(cx);
+    composer.update_in(cx, |composer, window, cx| send(b, Stopped::Over, None, composer, window, cx));
+    cx.run_until_parked();
+    assert_eq!(order(), [b, c, a], "the turn had ended by itself, and the session rests");
+
+    // Where its agent alone says how the turn ended, the record has its moment, as after "Switch now".
+    runs(cx);
+    composer.update_in(cx, |composer, window, cx| send(a, Stopped::Unsure, None, composer, window, cx));
+    cx.run_until_parked();
+    assert_eq!(order(), [b, c, a], "nobody says yet how it ended");
+    cx.executor().advance_clock(other::WRITTEN);
+    cx.run_until_parked();
+    assert_eq!(order(), [a, b, c]);
+    let _ = std::fs::remove_dir_all(data);
+}

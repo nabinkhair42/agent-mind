@@ -16,10 +16,12 @@ What had led to the other default must not come back: a message that waits an ho
 
 **The keys changed on 1 January 2027.** Cmd+Enter on a Mac and Ctrl+Enter elsewhere, in place of Cmd or Ctrl+Shift+Enter, which goes on working. The owner wanted the keys that people know from other agents. Where Enter queues, these are the most common ones: [Claude Code](https://code.claude.com/docs/en/interactive-mode), [Cursor](https://cursor.com/docs/agent/overview), [Grok Build](https://docs.x.ai/build/keyboard-shortcuts), [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/desktop/crates/opencode-ui/src/keymap/mod.rs) and [T3 Code](https://github.com/pingdotgg/t3code/blob/main/packages/shared/src/keybindings.ts) (read on that day). Codex differs: its extension has [Cmd or Ctrl+Shift+Enter](https://learn.chatgpt.com/docs/ide/settings/). On a Mac Ctrl+Enter works too, as in the terminal of Claude Code.
 
+**Added on 2 January 2027.** A message that waits can always be sent now. The owner had to stop a turn by hand for a prompt that the turn could not take: "That new prompt cannot be forcefully submitted, right? There was a Send Now button for the queued prompt, right?" Where a row has no "Send now", because the running turn cannot take it (another mode, model or effort, a command, or an agent that takes nothing into a running turn), it has "Stop and send" in the same place. Its tooltip names the cost, and no question comes before it, because "Continue" lets the turn go on. It goes by what [the stop](0014-stop-one-turn.md) says, as "Switch now" does: once the turn is over the message goes first, with its own mode and model, and the pause of that stop ends for it and for those behind it. Nothing goes when the stop fails. Where AgentMind cannot stop the turn, or the open session takes nothing after a stop, there is no button. No key does it, so a key never stops a turn by accident.
+
 ## Considered options
 
 - **Sending into the running turn by default**, as in the Codex terminal: rejected at first for the reasons above, and chosen from 28 to 31 December 2026.
-- **One button that joins where it can and interrupts where it cannot**: rejected, because users of other products report lost work from exactly that.
+- **One button that joins where it can and interrupts where it cannot**: rejected, because users of other products report lost work from exactly that. "Stop and send" is a button of its own, with its own name, and stands only where "Send now" cannot.
 
 ## Consequences
 

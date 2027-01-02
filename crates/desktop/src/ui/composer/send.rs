@@ -354,6 +354,23 @@ impl Composer {
         self.pressed = followup;
     }
 
+    /// After "Stop and send": before every other one that waits, with its own choice, and the pause of that stop ends
+    /// as after any message that the person sends. Those behind it keep their order.
+    pub(super) fn send_first(&mut self, followup: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        // One that is being sent stays before it, so nothing goes twice.
+        let first = self.queue.first().map(|f| f.id).filter(|first| *first != followup);
+        let backend = self.shared.backend.clone();
+        let ask = move || {
+            if first.is_some() {
+                backend.move_followup(&id, followup, first)?;
+            }
+            backend.go_on(&id)
+        };
+        self.hand_over("It waits, because it could not go first.", window, cx, ask, |_, _, _| {}, |_| {});
+        self.pressed = followup;
+    }
+
     /// Lets a queue go on that stopped with its agent.
     pub(super) fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.id() else { return };
