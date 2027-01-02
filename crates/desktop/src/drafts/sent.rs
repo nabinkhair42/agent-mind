@@ -526,7 +526,10 @@ impl Drafts {
         // Each message of the record is only one of ours. They can go out in another order than they were written in.
         let mut ours: Vec<_> = list.iter().filter_map(|s| Some(s.seen?.1)).collect();
         let mut places = None;
-        // The engine says which message a row became, and no guess by words goes against that (issue 110).
+        // The engine says which message a row became, and no guess by words goes against that (issue 110). It links only
+        // the rows of sessions on this device, as only this one reads their transcripts as they grow. For a session on
+        // another device, of any version, the window still guesses by words: the status question sends no link yet (step
+        // 5 of issue 110). A follow-up that an older device sends here is linked here like any other.
         let links: HashMap<i64, i64> =
             look.asked.into_iter().flatten().filter_map(|(key, _, row)| Some(((*row)?, *key))).collect();
         for sent in list.iter_mut() {
