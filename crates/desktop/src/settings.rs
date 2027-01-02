@@ -122,9 +122,8 @@ pub fn removing(agent: Agent, removal: Removal, team: bool) -> Result<(String, S
         return Err(format!("Nothing of {name} can go now.{stay}"));
     }
     let from = if team { ", here and on all connected devices" } else { " on this device" };
-    let about = format!(
-        "They go from AgentMind{from}. {name} keeps its own files, and you can import them again by switching it on.{stay}"
-    );
+    let about =
+        format!("They go from AgentMind{from}. {name} keeps its files; switch it on to import them again.{stay}");
     let title = format!("Remove the sessions of {name} from AgentMind?");
     Ok((title, about, format!("Remove {}", count(removal.goes, "session"))))
 }

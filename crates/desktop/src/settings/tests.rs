@@ -209,7 +209,7 @@ fn the_import_says_how_far_it_is_and_what_it_found() {
         (title.as_str(), about.as_str(), verb.as_str()),
         (
             "Remove the sessions of Claude Code from AgentMind?",
-            "They go from AgentMind, here and on all connected devices. Claude Code keeps its own files, and you can import them again by switching it on.",
+            "They go from AgentMind, here and on all connected devices. Claude Code keeps its files; switch it on to import them again.",
             "Remove 87 sessions"
         )
     );

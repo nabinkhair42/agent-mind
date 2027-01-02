@@ -171,7 +171,7 @@ impl Agents {
 
     fn ask_to_remove(&self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let about = "Follow-ups then wait until a Claude Code session is closed. You can add it again here.";
+        let about = "Follow-ups wait until a Claude Code session is closed. You can add it again.";
         parts::asking_to_lose("Remove the add-on?", about, "Remove add-on").open(window, cx, move |_, cx| {
             this.update(cx, |this, cx| {
                 this.changing = true;

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const ADD: &str = "Add account";
-const ABOUT: &str = "It starts without your settings, skills and MCP servers.";
+const ABOUT: &str = "Starts without your settings, skills and MCP servers.";
 
 /// None is the usual account, as in `Login`.
 type Id = Option<String>;
@@ -153,8 +153,7 @@ impl Accounts {
         let folder = cx.background_spawn(async move { backend.account_folder(agent, &asked) });
         cx.spawn_in(window, async move |this, cx| {
             let folder = folder.await.map(|folder| shown_path(&folder.to_string_lossy())).unwrap_or_default();
-            let about =
-                format!("AgentMind only forgets it. Its login and its sessions stay on this device, in {folder}");
+            let about = format!("AgentMind only forgets it. Its login and sessions stay in {folder}");
             let act = move |_: &mut Window, cx: &mut App| {
                 let id = id.clone();
                 this.update(cx, |this, cx| {

@@ -177,9 +177,7 @@ impl Archived {
             Some((session, at)) => self.session(ix, session, *at, window, cx),
             None => {
                 let text = match self.count {
-                    0 => {
-                        "Nothing is archived. To archive a session, open it and choose Archive in the menu on its title."
-                    }
+                    0 => "Nothing is archived. Archive a session from the menu on its title.",
                     _ => "No archived session matches.",
                 };
                 say("none", Ok(text.into()), cx).px(theme::NEAR).py(theme::NEAR).into_any_element()
