@@ -81,6 +81,7 @@ impl Composer {
     }
 
     /// Whether the running turn takes this follow-up, or why it takes only others.
+    #[cfg(test)]
     pub(super) fn goes_now(&self, followup: &Followup) -> Option<Result<(), Notice>> {
         self.goes_with(followup, self.mode_now().as_deref())
     }
