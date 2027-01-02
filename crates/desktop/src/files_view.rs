@@ -101,6 +101,8 @@ struct Skill {
     file: SharedString,
     /// None while it is read, with the words of the error when it cannot be.
     text: Option<Result<(Entity<TextViewState>, SharedString), SharedString>>,
+    /// Its own, so that reading a file of the folder never drops it, and it never drops one. It ends with the page.
+    _task: Task<()>,
 }
 
 impl Focusable for FilesView {
@@ -176,8 +178,8 @@ impl FilesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.skill = Some(Skill { name: name.clone().into(), file: SharedString::default(), text: None });
-        self.file_task = cx.spawn_in(window, async move |this, cx| {
+        let asked = SharedString::from(name.clone());
+        let task = cx.spawn_in(window, async move |this, cx| {
             let read = cx.background_spawn(async move { read() }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(skill) = this.skill.as_mut().filter(|skill| skill.name == name) else { return };
@@ -193,6 +195,7 @@ impl FilesView {
                 cx.notify();
             });
         });
+        self.skill = Some(Skill { name: asked, file: SharedString::default(), text: None, _task: task });
         cx.notify();
     }
 
@@ -220,7 +223,7 @@ impl FilesView {
                     .child(shown_path(&skill.file).to_string()),
             );
         let body = match &skill.text {
-            None => div(),
+            None => note(None, "The skill is being read.", cx),
             Some(Err(why)) => note(None, why.clone(), cx),
             Some(Ok((text, words))) => {
                 let text = prose(
@@ -850,5 +853,79 @@ mod tests {
         });
         assert_eq!(covers(cx), Some((1, false)));
         let _ = std::fs::remove_dir_all(root); // Windows does not delete an open file.
+    }
+
+    /// A folder with a file, and the view on it.
+    fn with_a_file<'a>(
+        name: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (std::path::PathBuf, Entity<FilesView>, &'a mut VisualTestContext) {
+        let root = std::env::temp_dir().join(format!("agentmind-skill-{name}-{}", std::process::id()));
+        let shared = Shared::made_up(root.join("data"), cx);
+        let folder = root.join("shop");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("cart.txt"), "one\n").unwrap();
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let rich = Rich::new(cx);
+            let talk = cx.new(|cx| Transcript::new(shared.clone(), rich, ListAlignment::Top, cx));
+            FilesView::new(shared, talk, window, cx)
+        });
+        view.update_in(cx, |view, window, cx| view.show(Some(Root::Here(folder)), "session:a", window, cx));
+        (root, view, cx)
+    }
+
+    fn open_skill(view: &Entity<FilesView>, cx: &mut VisualTestContext) {
+        view.update_in(cx, |view, window, cx| {
+            view.open_skill("deploy".into(), || Ok(Some(("deploy/SKILL.md".into(), "Ship it".into()))), window, cx)
+        });
+    }
+
+    fn skill_read(view: &Entity<FilesView>, cx: &mut VisualTestContext) -> bool {
+        view.read_with(cx, |view, _| view.skill.as_ref().is_some_and(|skill| matches!(skill.text, Some(Ok(_)))))
+    }
+
+    #[gpui_kit::test]
+    fn a_skill_clicked_while_a_file_is_open_is_read(cx: &mut TestAppContext) {
+        let (root, view, cx) = with_a_file("clicked", cx);
+        view.update_in(cx, |view, window, cx| view.open("cart.txt".into(), None, window, cx));
+        cx.run_until_parked();
+        // As the click does: the skill, then the files again.
+        open_skill(&view, cx);
+        view.update_in(cx, |view, window, cx| view.refresh(window, cx));
+        cx.run_until_parked();
+        assert!(skill_read(&view, cx));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_while_a_skill_is_read_keeps_it(cx: &mut TestAppContext) {
+        let (root, view, cx) = with_a_file("refresh", cx);
+        view.update_in(cx, |view, window, cx| view.open("cart.txt".into(), None, window, cx));
+        cx.run_until_parked();
+        open_skill(&view, cx);
+        // An agent changes the open file meanwhile.
+        std::fs::write(root.join("shop/cart.txt"), "two\n").unwrap();
+        view.update_in(cx, |view, window, cx| view.refresh(window, cx));
+        cx.run_until_parked();
+        assert!(skill_read(&view, cx));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[gpui_kit::test]
+    fn a_file_that_was_being_read_stands_there_after_a_skill(cx: &mut TestAppContext) {
+        let (root, view, cx) = with_a_file("back", cx);
+        view.update_in(cx, |view, window, cx| view.open("cart.txt".into(), None, window, cx));
+        open_skill(&view, cx);
+        cx.run_until_parked();
+        view.update_in(cx, |view, window, cx| {
+            view.skill = None;
+            view.refresh(window, cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.shown.as_ref().map(|shown| shown.path.as_str()), Some("cart.txt"));
+        });
+        let _ = std::fs::remove_dir_all(root);
     }
 }
