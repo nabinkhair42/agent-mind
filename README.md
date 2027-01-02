@@ -7,7 +7,7 @@ You lead several agents at once: Claude Code in a terminal, Codex in its app, on
 - **One session leads.** Make it the control room: it gives each task to a session of its own, hears the result, and keeps the goals in view.
 - **Or start a session for each task, and let them ask each other.** The one that builds the website asks the one that wrote the API how sign-in works, and that one answers.
 - **Go on with another account or another agent** in the same conversation.
-- **Bring your team.** You see the sessions of the people you connect, and they see yours.
+- **Bring your team.** You see the sessions that the people you connect share with you, and they see the projects that you choose.
 
 ![The board, and at the left the sessions that one session leads. All names and texts are made up.](docs/board.png)
 
@@ -20,7 +20,7 @@ It is a native app in Rust, free, under the MIT license.
 
 ## Install
 
-Take the file for your system from [the newest release](https://github.com/nabinkhair42/agent-mind/releases/latest). `<version>` is its number, such as 0.9.1.
+Take the file for your system from [the newest release](https://github.com/nabinkhair42/agent-mind/releases/latest). `<version>` is its number, such as 0.9.2.
 
 | System | File |
 |---|---|
@@ -45,7 +45,7 @@ On a Mac and on Windows, AgentMind then updates itself, and takes only what is s
 
 **This is an early version.** One person uses it every day on a Mac and a Windows PC. Much of it was tested only with made-up sessions: [the product page](docs/product.md) says so line by line. Linux never ran on a real desktop, nor two computers in different houses.
 
-- **Whoever you connect can do everything on your computer**: see your sessions, run agents, open a terminal, delete sessions. Connect only people whom you would let sit at it. You can remove one at any time.
+- **You choose what a connected computer gets**: some projects, or everything. A new one gets nothing until you choose. In what you share, a person can do everything: run agents, answer them, delete sessions. Their terminal stays in the folder of the project, but an agent can read your whole computer, so share only with people you trust. You can take a project away or remove a computer at any time.
 - Secrets are taken out before anything is stored, but no filter finds every secret.
 - **Not there:** a Mac with an Intel chip, Windows on ARM, phones.
 
