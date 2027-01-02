@@ -11,7 +11,7 @@ use agentmind::models::Choice;
 use agentmind::store::Store;
 use agentmind::team::Peer;
 use agentmind_messaging::{
-    Agent, Blocked, Homes, KEPT, claude_done, claude_next, deliver, end_ours, enqueue, enqueue_command, enqueue_from,
+    Agent, Blocked, Homes, claude_done, claude_next, deliver, end_ours, enqueue, enqueue_command, enqueue_from,
     enqueue_with, live_sessions, queued, remove, session_models, session_modes, tell,
 };
 use serde_json::json;
@@ -302,7 +302,8 @@ fn a_finished_session_goes_on_once_as_itself() {
     fs::write(transcript(IDS[4]), row("bypassPermissions", "Fix the cart")).unwrap();
     let sam = Peer { id: "sam".into(), name: "Sam".into(), synced_at: String::new() };
     from_stranger(&store, IDS[4], &sam, "one");
-    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, "default"));
+    // A teammate's words run in the mode of the session (issue 139).
+    assert_eq!((deliver(&store, &homes, Agent::Claude).unwrap(), mode().as_str()), (1, "bypassPermissions"));
     while live_sessions(&store, &homes, Agent::Claude).unwrap()[0].busy == Some(true) {}
     let theirs = args().last().unwrap().clone();
     reader.file(&mut store, Agent::Claude, &transcript(IDS[4])).unwrap();
@@ -334,28 +335,11 @@ fn a_finished_session_goes_on_once_as_itself() {
         (goes(&mut store).as_deref(), session_modes(&store, &homes, free).unwrap().now.unwrap().name),
         (Some("bypassPermissions"), "Bypass permissions".into())
     );
-    let refused = format!("failed: {KEPT}");
+    // Words of a teammate and of another agent run in the mode of the session (issue 139).
     from_stranger(&store, free, &sam, "from Sam");
-    assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "a teammate");
-    assert!(
-        tell(&store, &homes, None, "/made/up", free, "from an agent", false).unwrap_err().to_string().contains(KEPT)
-    );
-    let before = Homes::default();
-    tell(&store, &before, None, "/made/up", free, "from an agent", false).unwrap();
-    assert_eq!((goes(&mut store), last(&store, free).status), (None, refused.clone()), "another agent");
-    let alive = format!("data/claude/{free}.alive");
-    write(&alive, "joins 2");
-    from_stranger(&store, free, &sam, "again");
-    tell(&store, &before, None, "/made/up", free, "again", false).unwrap();
-    enqueue(&store, free, "from here").unwrap();
-    let next = claude_next(&store, free, false).unwrap().unwrap();
-    assert!(
-        next.contains("from here")
-            && queued(&store, free).unwrap().iter().rev().skip(1).take(2).all(|q| q.status == refused),
-        "{next}"
-    );
-    claude_done(&store, last(&store, free).id, "sent", "").unwrap();
-    fs::remove_file(root.join(&alive)).unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"), "a teammate");
+    tell(&store, &homes, None, "/made/up", free, "from an agent", false).unwrap();
+    assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"), "another agent");
     enqueue_with(&store, free, "six", &plan("acceptEdits")).unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("acceptEdits"));
     from_stranger(&store, free, &sam, "from Sam");
@@ -366,7 +350,7 @@ fn a_finished_session_goes_on_once_as_itself() {
     enqueue(&store, free, "seven").unwrap();
     assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
     from_stranger(&store, free, &sam, "from Sam");
-    assert_eq!((goes(&mut store), last(&store, free).status), (None, refused));
+    assert_eq!(goes(&mut store).as_deref(), Some("bypassPermissions"));
     fs::write(root.join("started"), "{}").unwrap();
 
     assert!(

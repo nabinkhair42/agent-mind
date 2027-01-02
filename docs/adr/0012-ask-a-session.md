@@ -16,7 +16,7 @@ Such a piece of work has a number, as in `tell:42`, which the asking agent gets 
 
 - It comes only while that session is open, since 29 December also in the middle of a turn. It starts no session that its person closed. One that is opened again within seven days hears it then.
 - After twelve hours it hears how far the work is, and then no more. Until then AgentMind keeps the program of a session open that it runs itself.
-- It is signed as the words of an agent, and approves nothing. A session that works without checks gets none, by the rule for everything that its person did not write.
+- It is signed as the words of an agent, and approves nothing. A session that works without checks got none until 2 January 2027, when [decision 0016](0016-modes.md) took that rule back.
 - It does not count among the ten in an hour. Two sessions still cannot go on for ever, because each new piece of work counts.
 - When a session has no credit for an answer, the message and the command say how to read in the graph what it knew.
 
@@ -24,7 +24,7 @@ Such a piece of work has a number, as in `tell:42`, which the asking agent gets 
 
 - It goes into the running turn after the present step, by the way of "Send now" ([decision 0007](0007-send-now.md)). The turn is neither stopped nor started again.
 - Where the agent takes nothing into a turn, or the session waits for its person, it stands first in the queue, behind what other agents wrote before it. It never overtakes what the person sends now or what is on its way, and it ends no pause.
-- A teammate's agent waits as before, and a session without checks refuses as before.
+- A teammate's agent waits as before. A session without checks refused until 2 January 2027, and takes it since.
 - A notice whose session was closed before it went waits there, and never starts it alone.
 - The words below the message fit a running turn: go on with the present work, use news or an answer right away, and do new work after the present task or give it to a sub-agent.
 - A question belongs into `ask`. In `tell` it is answered late or never, and the help and the text behind a tagged session say so.

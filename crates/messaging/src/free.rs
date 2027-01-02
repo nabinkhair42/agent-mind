@@ -1,16 +1,14 @@
 //! The sessions that AgentMind put into a mode without checks after their person said yes (ADR 0016). Such a session goes on
-//! in it with the words of that person. What another agent writes never runs there, and a copy asks again.
+//! in it, also with what another session writes to it, and a copy asks again.
 
-use crate::delivery::{Claimed, source};
-use crate::{Agent, Error, Homes, Res, acp, claude, codex, data_folder, vscode};
+use crate::delivery::source;
+use crate::{Agent, Error, Res, acp, claude, codex, data_folder};
 use agentmind::live::seconds;
 use agentmind::models::Choice;
 use agentmind::modes::unchecked;
 use agentmind::store::Store;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
-
-pub use agentmind::store::KEPT;
 
 /// Claude Code names a session first by the beginning of its id, and can fail to say the rest.
 fn marks(data: &Path, session: &str) -> [PathBuf; 2] {
@@ -69,11 +67,7 @@ pub(crate) fn runs(data: &Path, agent: Agent, session: &str, transcript: &Path) 
     }
 }
 
-pub(crate) fn check(store: &Store, homes: &Homes, agent: Agent, session: &str, followup: &Claimed) -> Res<()> {
-    if !followup.may_go_free() && is_free(store, homes, agent, session)? { Err(KEPT.into()) } else { Ok(()) }
-}
-
-/// The same for whoever cannot wait: VS Code is not asked, and what it would refuse fails when it goes.
+/// Whether a session works without checks, for whoever cannot wait: VS Code is not asked.
 pub(crate) fn known_free(store: &Store, session: &str) -> Res<bool> {
     let path = source(store, session)?.unwrap_or_default().0;
     let agent = Agent::of_source(&path);
@@ -82,20 +76,6 @@ pub(crate) fn known_free(store: &Store, session: &str) -> Res<bool> {
         && (acp::is_free(session)
             || claude::is_free(session)
             || data_folder(store).is_some_and(|data| runs(data, agent, session, Path::new(&path)))))
-}
-
-/// As far as this process can know. Can take ten seconds for VS Code.
-pub(crate) fn is_free(store: &Store, homes: &Homes, agent: Agent, session: &str) -> Res<bool> {
-    if agent == Agent::OpenCode {
-        return Ok(false);
-    }
-    let path = source(store, session)?.unwrap_or_default().0;
-    // An editor can keep such a session open for which it never told the id, so there it counts whoever chose it.
-    Ok(if agent == Agent::Copilot && vscode::wrote(Path::new(&path)) {
-        vscode::modes(&homes.vscode, session)?.now.is_some_and(|mode| mode.is_unchecked())
-    } else {
-        acp::is_free(session) || claude::is_free(session) || runs(&homes.data, agent, session, Path::new(&path))
-    })
 }
 
 /// Codex would give a copy the rights of the first one.

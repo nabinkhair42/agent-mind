@@ -245,7 +245,7 @@ pub fn control_room(session: &Session) -> Option<&'static str> {
 }
 
 pub const ABOUT_LEADS: &str = "It can read, ask and stop your other sessions, give them work, and change their model and mode, on all \
-the connected devices. Its work also runs in a session that works without checks. What a session asks you, it still asks you. \
+the connected devices. What a session asks you, it still asks you. \
 You can take this back at any time.";
 
 pub fn branch(name: &str) -> String {

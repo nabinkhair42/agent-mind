@@ -7,7 +7,6 @@ use super::{
     modes, opencode, tell, vscode,
 };
 use crate::exchange::{NUMBER, Told, arrives, runs_here};
-use crate::free::KEPT;
 use crate::outgoing::LONGEST;
 use agentmind::models::Choice;
 use agentmind::store::{MOST_SAID, Store, take_wish};
@@ -114,8 +113,8 @@ fn again(store: &Store, session: &str, id: i64, there: bool) -> Res<i64> {
         if let Some(sent) = db.query_row(sql, params![id, session], |r| r.get(0)).optional()? {
             return Ok(Some(sent));
         }
-        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, login, names, named, request, at, again)
-                   SELECT session, text, sender, key, computer, iif(?3, NULL, choice), told, thread, mark, led, back, iif(?3, NULL, login), names, named, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
+        let sql = "INSERT INTO follow_up(session, text, sender, key, computer, choice, told, thread, mark, led, back, login, names, request, at, again)
+                   SELECT session, text, sender, key, computer, iif(?3, NULL, choice), told, thread, mark, led, back, iif(?3, NULL, login), names, iif(computer IS NULL, NULL, lower(hex(randomblob(32)))), unixepoch(), id FROM follow_up f
                    WHERE id = ?1 AND session = ?2 AND status LIKE 'failed%' AND text <> ''
                      AND NOT EXISTS (SELECT 1 FROM computer c WHERE c.id IN (f.sender, f.computer) AND c.removed) RETURNING id";
         let id = db.query_row(sql, params![id, session, there], |r| r.get(0)).optional()?;
@@ -427,8 +426,8 @@ pub(super) fn insert(
     let saved = change(store, session, |db| {
         // Checked in the same step, because the sender can be removed at this very moment.
         let sql = format!(
-            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led, names, named, key)
-               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, iif(?8, 'kept', 'waiting'), {HELD}, ?9, nullif(?10, ''), ?11, ?12
+            "INSERT INTO follow_up(session, text, sender, choice, told, at, thread, mark, status, held, led, names, key)
+               SELECT ?1, ?2, ?3, ?4, ?5, unixepoch(), ?6, ?7, 'waiting', {HELD}, ?8, nullif(?9, ''), ?10
                WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM computer WHERE id = ?3 AND NOT removed)) AND {} RETURNING id",
             room()
         );
@@ -437,12 +436,12 @@ pub(super) fn insert(
         }
         let (text, told) = numbered(db, text, told)?;
         let text = if told.is_some() { runs_here(text) } else { text };
-        let (kept, led, named) = told.as_ref().map_or((false, false, false), |told| (told.kept, told.led, told.named));
+        let led = told.as_ref().is_some_and(|told| told.led);
         let (by, thread, mark) = told.map_or((None, None, None), |told| (Some(told.by), told.thread, told.mark));
         let id = db
             .query_row(
                 &sql,
-                params![session, text, sender, choice, by, thread, mark, kept, led, names.join("\n"), named, key],
+                params![session, text, sender, choice, by, thread, mark, led, names.join("\n"), key],
                 |r| r.get(0),
             )
             .optional()?;
@@ -581,9 +580,7 @@ fn select(store: &Store, rest: &str, params: impl rusqlite::Params) -> Res<Vec<Q
     let mut stmt = store.conn.prepare_cached(&format!(
         "SELECT id, session, text, status, sender IS NOT NULL OR told IS NOT NULL, computer, at,
            iif(status = 'waiting', strftime('%Y-%m-%d %H:%M', at + {LONGEST}, 'unixepoch', 'localtime'), NULL), again, now, choice, key
-         FROM (SELECT * FROM follow_up WHERE status <> 'kept' AND NOT (told IS NOT NULL AND status LIKE 'failed%' AND instr(status, '{}') > 0)) {rest}",
-        // Work of another agent that a session without checks refused: that agent hears it, and the person has nothing to do.
-        KEPT.replace('\'', "''")
+         FROM (SELECT * FROM follow_up WHERE status <> 'kept') {rest}"
     ))?;
     let rows = stmt.query_map(params, |r| {
         let status: String = r.get(3)?;

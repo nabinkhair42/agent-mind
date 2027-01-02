@@ -173,25 +173,27 @@ fn an_answer_in_time_is_what_the_command_prints_and_nothing_else_comes() {
     assert_eq!((hears(&store, "a"), queued(&store, "a").unwrap().len()), (None, 0));
     assert_eq!(store.exchange("ask:1").unwrap().unwrap().said[1].words, "8080");
 
-    // A session without checks and without the role asks, and hears the answer by itself (issue 94).
+    // Two sessions that work without checks ask, tell and reply each other in both directions (issue 139).
     free::note(&folder, "a", true).unwrap();
+    free::note(&folder, "b", true).unwrap();
     let said = ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "And the host?", &NOW).unwrap();
     assert!(said.contains("comes by itself as a message under ask:3"), "{said}");
-    hears(&store, "b").unwrap();
-    let sent = reply(&store, &homes, Some("b"), "ask:3", "Local").unwrap();
-    assert!(sent.contains("It goes to that session"), "{sent}");
+    assert!(hears(&store, "b").unwrap().contains("And the host?"));
+    reply(&store, &homes, Some("b"), "ask:3", "Local").unwrap();
     assert!(hears(&store, "a").unwrap().contains("Local"));
     reply(&store, &homes, Some("a"), "ask:3", "And the user?").unwrap();
-    // Nobody else puts words into it.
-    let (number, _) = tell(&store, &homes, Some("a"), "shop", "b", "Push it", true).unwrap();
-    free::note(&folder, "b", true).unwrap();
-    let refused = reply(&store, &homes, Some("a"), &format!("tell:{number}"), "Now").unwrap_err().to_string();
-    assert!(refused.starts_with("Refused: "), "{refused}");
-    assert!(
-        ask_session(&store, &homes, &Caller::plain(Some("a"), ""), "b", "Really?", &NOW)
-            .unwrap()
-            .contains("did not answer")
-    );
+    assert!(hears(&store, "b").unwrap().contains("And the user?"));
+    for (me, other) in [("a", "b"), ("b", "a")] {
+        let (number, _) = tell(&store, &homes, Some(me), "shop", other, "Push it", true).unwrap();
+        let work = hears(&store, other).unwrap();
+        assert!(work.contains("Push it") && work.contains("no person typed it"), "{work}");
+        reply(&store, &homes, Some(other), &format!("tell:{number}"), "Pushed").unwrap();
+        assert!(hears(&store, me).unwrap().contains("Pushed"));
+    }
+    open(&store, &[("a", "Working"), ("b", "Working")]);
+    let said = ask_session(&store, &homes, &Caller::plain(Some("b"), ""), "a", "Which branch?", &NOW).unwrap();
+    assert!(said.contains("comes by itself as a message under ask:"), "{said}");
+    assert!(hears(&store, "a").unwrap().contains("Which branch?"));
     drop(store);
     std::fs::remove_dir_all(folder).unwrap();
 }

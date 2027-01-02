@@ -1,6 +1,6 @@
 use super::{Claimed, UNSURE, change, claim, claim_now, set_status, source};
 use crate::queue::{chosen, command};
-use crate::{Agent, Blocked, Res, SCHEMA, accounts, claude, data_folder, free, lead};
+use crate::{Agent, Blocked, Res, SCHEMA, accounts, claude, data_folder, lead};
 use agentmind::accounts::Accounts;
 use agentmind::models::Choice;
 use agentmind::store::Store;
@@ -36,9 +36,6 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
     })?;
     let next = loop {
         match if busy { claim_now(store, session, false)? } else { claim(store, session)? } {
-            Some(c) if !c.may_go_free() && works_free(store, session)? => {
-                set_status(store, session, c.id, &format!("failed: {}", free::KEPT))?
-            }
             Some(c) if let Err(why) = lead::may_choose(store, session, &c) => {
                 lead::without_choice(store, session, &c, &why.to_string())?
             }
@@ -67,11 +64,6 @@ pub fn claude_next(store: &Store, session: &str, busy: bool) -> Res<Option<Strin
         let (command, args) = command(&c.text).filter(|_| c.sender.is_none()).unzip();
         serde_json::json!({ "id": c.id, "text": c.text, "asUser": c.sender.is_none() && !c.told, "now": c.now, "command": command, "args": args, "model": c.choice.model, "effort": c.choice.effort, "mode": c.choice.mode }).to_string()
     }))
-}
-
-fn works_free(store: &Store, session: &str) -> Res<bool> {
-    let path = source(store, session)?.unwrap_or_default().0;
-    Ok(data_folder(store).is_some_and(|data| free::runs(data, Agent::Claude, session, Path::new(&path))))
 }
 
 /// Its mod is an old one, or it is open in a window and would need another mode than Plan.

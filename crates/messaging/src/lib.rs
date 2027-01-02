@@ -70,7 +70,6 @@ use delivery::{
 };
 pub use error::{Error, Res};
 pub use exchange::{COMMAND, Patience, TOOL, ask_session, reply, reply_with};
-pub use free::KEPT;
 pub use here::{coming, continue_here, let_go, open_in_app, stay};
 pub use lead::{NO_ROLE, NOT_FREED, archive, direct, mode_id, note_mode, note_stop};
 pub use line::{SILENCE, end_all as end_ours};
@@ -293,8 +292,7 @@ CREATE TABLE IF NOT EXISTS follow_up(
   led INTEGER, -- 1 when the control room of the session wrote it and showed who it is, see `runs`
   wish INTEGER, -- 1 when it came from the wish list by itself, so it ends no pause as other words of the person do
   login INTEGER, -- 1 when the person chose the account of the session with it, so it runs under no other one
-  names TEXT, -- the sessions that the person picked with @ in it, one id in each line, see `named`
-  named INTEGER, -- 1 when an agent wrote it to one of those, see `named`
+  names TEXT, -- the sessions that the person picked with @ in it, one id in each line. Nothing reads them since issue 139
   stopped INTEGER, -- 1 while those behind it stand still because this one failed, at most one in a session, see `set_status`
   node INTEGER); -- rowid of the message of the record that it became, see `delivery::link`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);

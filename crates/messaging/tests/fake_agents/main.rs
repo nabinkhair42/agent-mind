@@ -16,10 +16,10 @@ use agentmind::team::Peer;
 use agentmind::turns;
 use agentmind_messaging::accounts::{Who, add, note_who};
 use agentmind_messaging::{
-    ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, KEPT, add_mod, agent as state_of, can_start,
-    claude_next, deliver, end_ours, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod,
-    permit, queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop,
-    task_modes, tell, unsure,
+    ASKED, Agent, AgentState, Blocked, FollowUps, Given, Homes, add_mod, agent as state_of, can_start, claude_next,
+    deliver, end_ours, enqueue, enqueue_from, enqueue_with, fork, listen, live_sessions, models, move_mod, permit,
+    queued, remove_mod, renew_mods, send_now, session_models, session_modes, start, start_from, stop, task_modes, tell,
+    unsure,
 };
 use serde_json::{Value, json};
 use stand_in::agent;
@@ -603,16 +603,12 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
             } else {
                 from_stranger(&store, moded, &sam, "from Sam")
             }
-            assert_eq!(deliver(), 0, "{shows} {teller}");
-            // Work of an agent that it refused is not shown.
+            // Whatever its mode, it takes the words of another agent and of a teammate (issue 139). Only a device that is
+            // not connected any more starts no program with full access.
+            let closed = !teller && shows == "danger-full-access";
+            assert_eq!(deliver(), usize::from(!closed), "{shows} {teller}");
             let last = queued(&store, moded).unwrap().pop().unwrap();
-            assert!(
-                teller && !last.text.contains("from an agent")
-                    || last.status == format!("failed: {KEPT}")
-                    || last.status.contains("Only the person at that computer"),
-                "{}",
-                last.status
-            );
+            assert_eq!(last.status.contains("Only the person at that computer"), closed, "{}", last.status);
         }
     }
     let copy = go_on(Agent::Codex, moded).unwrap();

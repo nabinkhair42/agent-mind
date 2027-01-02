@@ -2,8 +2,7 @@
 //! queue in which the follow-ups of a person wait, and says that no person wrote it.
 
 use crate::exchange::{begin, frame, takes};
-use crate::free::KEPT;
-use crate::lead::{HOW, NO_ROLE, mode_id, named};
+use crate::lead::{NO_ROLE, mode_id};
 use crate::queue::agents_first;
 use crate::runs::{Caller, is_known, may_lead};
 use crate::{Agent, Homes, Res, accounts, change, in_shell, signed, source};
@@ -52,21 +51,15 @@ pub fn tell_with(
     let mode = choice.mode.as_deref().map(|mode| mode_id(store, &node, mode)).transpose()?;
     let choice = Choice { mode, ..choice.clone() };
     choice.check()?;
-    let free = !takes(store, homes, &node)?;
-    // Only work: the rest of a control room's role does not come with a name.
-    let named = free && !leads && named(store, caller, &node)?;
-    if free && !leads && !named {
-        return Err(format!("Refused: {KEPT} Nothing was sent. {HOW}").into());
-    }
-    // Of a session on another device nobody knows here whether it works without checks.
-    if leads && (free || choice != Choice::default() || store.owner(&node)?.is_some()) {
+    takes(store, &node)?;
+    if leads && choice != Choice::default() {
         may_lead(store, caller, &node)?;
     }
     if let Some(until) = used_up(store, homes, &node)? {
         return Err(format!("Its account is at its limit{until}. Nothing was sent. Give it the work after that, or ask your person: only they can choose another account.").into());
     }
     let led = leads && is_known(store, caller);
-    let (number, by) = begin(store, (teller, folder), &node, TELL, text, (&choice, led, named))?;
+    let (number, by) = begin(store, (teller, folder), &node, TELL, text, (&choice, led))?;
     hears(store, &by, number, back).map(|()| (number, node))
 }
 

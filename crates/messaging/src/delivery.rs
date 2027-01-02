@@ -146,7 +146,6 @@ fn hand_over(store: &Store, homes: &Homes, session: &LiveSession, followup: &Cla
     match session.agent {
         // The person took the role back while it waited.
         _ if let Err(why) = lead::may_choose(store, &session.session, followup) => Err(why),
-        agent if let Err(why) = free::check(store, homes, agent, &session.session, followup) => Err(why),
         Agent::Codex => {
             // One that is not read yet is open, and its account is found by that.
             let home = match source(store, &session.session)? {
@@ -434,9 +433,6 @@ fn free(store: &Store, session: &LiveSession) -> Res<bool> {
 /// behind one that failed wait for the person, because the next one could fail the same way.
 pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) -> Res<()> {
     change(store, session, |db| {
-        if status.ends_with(free::KEPT) && cut_off::asks_person(db, session, id)? {
-            return Ok(());
-        }
         let changed = db.execute(
             "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status IN ('sending', 'given') OR ?2 = 'sent')",
             params![id, status],
@@ -445,8 +441,7 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
         // What a teammate may not do says nothing about the next one. One for another account neither, and where nothing at
         // all goes in, the next one says so itself.
         let open = Blocked::OpenElsewhere.to_string();
-        let stops = status.starts_with("failed")
-            && ![REFUSED, free::KEPT, open.as_str()].iter().any(|why| status.ends_with(why));
+        let stops = status.starts_with("failed") && ![REFUSED, open.as_str()].iter().any(|why| status.ends_with(why));
         // Words of an agent, and what AgentMind writes to one, are in no queue of the person: `told` says so for a
         // session here and for one that a teammate's device relayed. Only the sender hears of them (issue 118).
         let mine = "SELECT told IS NULL FROM follow_up WHERE id = ?1";
@@ -540,10 +535,8 @@ pub(super) struct Claimed {
     pub(super) by: String,
     /// It is the control room of this session.
     pub(super) lead: Option<Lead>,
-    /// So it goes also into a session that works without checks.
+    /// It reads with the rights of the person: words of its control room, or an answer in an exchange that it began.
     pub(super) pushed: bool,
-    /// Its person picked this session with @ in a message to the one that wrote it, when it wrote this.
-    pub(super) named: bool,
     pub(super) key: String,
     pub(super) now: bool,
     pub(super) choice: Choice,
@@ -562,7 +555,6 @@ impl Claimed {
             by: String::new(),
             lead: None,
             pushed: false,
-            named: false,
             key: String::new(),
             now: false,
             choice: Choice::default(),
@@ -572,11 +564,6 @@ impl Claimed {
 
     pub(super) fn by_person(&self) -> bool {
         self.sender.is_none() && !self.told
-    }
-
-    /// Also into a session that works without checks.
-    pub(super) fn may_go_free(&self) -> bool {
-        self.by_person() || self.pushed || self.named
     }
 
     pub(super) fn chosen_by_agent(&self) -> bool {
@@ -610,7 +597,7 @@ fn claim_now(store: &Store, session: &str, mine: bool) -> Res<Option<Claimed>> {
 fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> Res<Option<Claimed>> {
     let sql = format!(
         "UPDATE follow_up SET status = 'sending', now = {now}, claimed_at = unixepoch(), key = coalesce(key, lower(hex(randomblob(16))))
-         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1, login IS NOT NULL, named = 1"
+         WHERE id = ({next}) AND NOT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status IN ({no_other})) RETURNING id, text, iif({THEIRS}, sender, NULL), key, choice, told IS NOT NULL, coalesce(told, ''), coalesce(mark, ''), led = 1, login IS NOT NULL"
     );
     let row = |r: &rusqlite::Row| {
         let claimed = Claimed {
@@ -625,7 +612,6 @@ fn take(store: &Store, session: &str, next: &str, no_other: &str, now: &str) -> 
             by: r.get(6)?,
             lead: None,
             pushed: false,
-            named: r.get::<_, Option<bool>>(10)? == Some(true),
         };
         Ok((claimed, r.get::<_, String>(7)?, r.get::<_, Option<bool>>(8)? == Some(true)))
     };

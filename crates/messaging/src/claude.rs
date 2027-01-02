@@ -314,7 +314,6 @@ fn deliver_ours(
     live.retain(|session| caught_up(store, graph, &session.session));
     deliver_to(store, &live, |live, followup| {
         crate::lead::may_choose(store, &live.session, followup)?;
-        free::check(store, homes, Agent::Claude, &live.session, followup)?;
         let job = jobs.get(&live.session);
         let _starts = Starts::after(&live.session);
         let done = free::around(&homes.data, &live.session, &followup.choice, || {
@@ -561,10 +560,10 @@ fn go_on_by(
     // What another session here wrote gives no right to read what a person sent: nothing is from "".
     // The control room of the person leads it as it is, in the mode that they gave it.
     let reader = sender.or((text.starts_with(NOT_TYPED) && !followup.pushed).then_some(""));
-    let present = if reader.is_none() { goes_on_in(data, id, &modes) } else { mode(&modes, false) };
+    // Whoever wrote it, the turn runs in the mode of the session (issue 139).
+    let present = goes_on_in(data, id, &modes);
     let freed = present == BYPASS;
     if freed && choice.mode.is_none() {
-        // From now on nobody else gets a word in.
         free::note(data, id, true)?;
     }
     let rights = Rights {

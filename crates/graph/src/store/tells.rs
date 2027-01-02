@@ -18,9 +18,7 @@ use std::sync::{LazyLock, Mutex};
 
 pub const TELL: &str = "tell:";
 
-/// Why nobody but its person can give a session work. A piece of work that ended so was refused, and did not fail.
-pub const KEPT: &str =
-    "This session works without checks, so it takes work only from its person and their control room.";
+/// A piece of work that ended so was refused, and did not fail.
 pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
 
 /// How long a session that is free says nothing until its last words count as its answer: in seconds, when its agent
@@ -90,7 +88,7 @@ pub(super) fn goes_on(state: &str) -> bool {
 }
 
 pub(super) fn refuses(why: &str) -> bool {
-    why.ends_with(KEPT) || why.ends_with(REFUSED)
+    why.ends_with(REFUSED)
 }
 
 struct Stand {

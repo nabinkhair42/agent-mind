@@ -19,10 +19,6 @@ const TRIES: u32 = 3;
 const CUT: &str = "This was cut off when AgentMind ended.";
 const ENOUGH: &str = "This was cut off three times and got no answer. Open the session to go on.";
 
-/// The person wrote into the turn in a mode without checks, and somebody else had begun it.
-const NOT_YOURS: &str = "You did not begin what was cut off here, and this session works without checks now, so only you can let it \
-go on. Send this again for that.";
-
 /// For an agent whose server is not ours.
 fn ended(agent: Agent) -> &'static str {
     match agent {
@@ -197,26 +193,14 @@ pub fn continues(db: &Connection, session: &str) -> rusqlite::Result<()> {
     let text = text.or_else(|| signed("Follow-up", "AgentMind", CONTINUE));
     // An answer and a notice have rights by their mark, see `lead::role`.
     let sql = format!(
-        "INSERT INTO follow_up(session, text, at, told, sender, led, named, mark)
-         SELECT ?1, ?2, unixepoch(), iif(sender IS NULL, coalesce(told, ''), told), sender, led, named,
+        "INSERT INTO follow_up(session, text, at, told, sender, led, mark)
+         SELECT ?1, ?2, unixepoch(), iif(sender IS NULL, coalesce(told, ''), told), sender, led,
            CASE WHEN mark LIKE '%continues' THEN mark WHEN mark LIKE 'answers %' OR mark LIKE 'end of %' THEN mark || ', continues' ELSE 'continues' END
-         FROM (SELECT 1) LEFT JOIN (SELECT told, sender, led, named, mark FROM follow_up
+         FROM (SELECT 1) LEFT JOIN (SELECT told, sender, led, mark FROM follow_up
            WHERE session = ?1 AND computer IS NULL AND status = 'sent' AND (told IS NOT NULL OR {THEIRS}) AND coalesce(claimed_at, at) <= ?3
            ORDER BY coalesce(claimed_at, at) DESC, id DESC LIMIT 1)"
     );
     db.execute(&sql, params![session, text, at]).map(drop)
-}
-
-/// For a "Continue" with the rights of another session, which one without checks does not take. Nobody would see it, so it
-/// becomes one of the person that failed. False for any other row.
-pub fn asks_person(db: &Connection, session: &str, id: i64) -> rusqlite::Result<bool> {
-    let sql = "UPDATE follow_up SET text = ?2, status = 'failed: ' || ?3, told = NULL, sender = NULL, led = NULL, named = NULL, mark = NULL, key = NULL
-               WHERE id = ?1 AND status = 'sending' AND mark LIKE '%continues'";
-    let asks = db.execute(sql, params![id, CONTINUE, NOT_YOURS])? > 0;
-    if asks {
-        turns::fails(db, session, NOT_YOURS)?;
-    }
-    Ok(asks)
 }
 
 #[cfg(test)]
@@ -249,15 +233,15 @@ mod tests {
             let sql = "INSERT INTO turn_time(owner, ended, exact) VALUES ('session:' || ?1, strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'unixepoch'), 1)";
             store.conn.execute(sql, params![session, at]).unwrap();
         };
-        // Whether it is the person's, who wrote it, and whether it goes into a session without checks.
+        // Whether it is the person's, and who wrote it.
         let goes_on = |session: &str| {
             continues(&store.conn, session).unwrap();
             let next = claim(&store, session).unwrap().unwrap();
             set_status(&store, session, next.id, "sent").unwrap();
             assert_eq!(next.text == CONTINUE, next.by_person(), "{}", next.text);
-            (next.by_person(), next.sender.clone().unwrap_or(next.by.clone()), next.may_go_free())
+            (next.by_person(), next.sender.clone().unwrap_or(next.by.clone()))
         };
-        let (mine, agent) = ((true, String::new(), true), (false, "session:o".to_string(), false));
+        let (mine, agent) = ((true, String::new()), (false, "session:o".to_string()));
         let theirs = signed("Follow-up", "Other (session:o), tell:1", "Do it").unwrap();
         let tell = "'session:o', NULL, 'tell:1', NULL";
 
@@ -271,27 +255,15 @@ mod tests {
         let friend = signed("Follow-up", "Sam", "Do it").unwrap();
         row("friend", 200, "NULL, 'sam', NULL, NULL");
         says("friend", &friend, 201);
-        assert_eq!(goes_on("friend"), (false, "sam".into(), false));
+        assert_eq!(goes_on("friend"), (false, "sam".into()));
         let end = signed("Follow-up", "AgentMind, end of tell:7 (2)", "It is over").unwrap();
         row("heard", 200, "'tell:7', NULL, 'end of tell:7 (2)', NULL");
         says("heard", &end, 201);
-        assert_eq!(goes_on("heard"), (false, "tell:7".into(), true), "it asked for that, also without checks");
+        assert_eq!(goes_on("heard"), (false, "tell:7".into()));
         continues(&store.conn, "heard").unwrap();
         let starts =
             format!("SELECT {} FROM follow_up WHERE session = 'heard' AND status = 'waiting'", crate::queue::STARTS);
         assert!(store.conn.query_row(&starts, [], |r| r.get::<_, bool>(0)).unwrap(), "and it starts again for it");
-
-        // Where the session works without checks by now, only the person can say that it goes on.
-        row("free", 200, tell);
-        says("free", &theirs, 201);
-        continues(&store.conn, "free").unwrap();
-        let next = claim(&store, "free").unwrap().unwrap();
-        set_status(&store, "free", next.id, &format!("failed: {}", crate::KEPT)).unwrap();
-        let shown = crate::queued(&store, "free").unwrap().pop().unwrap();
-        assert!(shown.text == CONTINUE && !shown.theirs, "it stands on the page: {}", shown.text);
-        assert_eq!(shown.status, format!("failed: {NOT_YOURS}"));
-        crate::send_again(&store, "free", shown.id).unwrap();
-        assert!(claim(&store, "free").unwrap().unwrap().by_person());
 
         // Words in a running turn begin none, whoever wrote them.
         says("mine", "Do it", 100);
@@ -314,7 +286,7 @@ mod tests {
         row("command", 300, "NULL, NULL, NULL, NULL");
         assert_eq!(goes_on("command"), mine, "the reader leaves their command out");
         says("task", &theirs, 100);
-        let nobody = (false, String::new(), false);
+        let nobody = (false, String::new());
         assert_eq!((goes_on("task"), goes_on("unknown")), (nobody.clone(), nobody));
     }
 

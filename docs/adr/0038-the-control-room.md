@@ -1,5 +1,7 @@
 # The person makes one session the control room of their others
 
+> Changed on 2 January 2027 by [decision 0016](0016-modes.md) (issue 139): every session gives work to one without checks now, so that is no part of the role any more. Turning on a mode without checks still is, only after the person allowed it.
+>
 > Changed by [decision 0045](0045-one-kind-of-connected-device.md): the role can be given, taken back and allowed from every connected device, and it reaches the sessions of all of them. [Decision 0048](0048-a-task-until-its-end-was-heard.md): it hears at once when a session that it gave work needs its person, and its sidebar folds the done ones.
 
 The owner wants one session that leads the others: it gives them work in whatever mode they are, also without checks, and can change that mode (29 December 2026). [Decision 0016](0016-modes.md) refuses that for words of an agent, because they would run without anybody looking. So it is a role that the person gives, and all other sessions stay as they were.
@@ -16,7 +18,7 @@ The owner wants one session that leads the others: it gives them work in whateve
 
 The role is looked at on the device with the session that gets something, at the moment when it goes. So work that waits when the person takes the role back goes by the rules for every agent. A device hears of the roles on the person's other devices with the state of their sessions (`Live::leads`), and believes only a device that it calls "My device" ([decision 0017](0017-my-other-computer.md)). A session of a teammate is never led, and never leads.
 
-Every session without checks hears the answers in the exchanges that it began ([decision 0050](0050-a-session-without-checks-hears-what-it-began.md)).
+Every session without checks hears the answers in the exchanges that it began ([decision 0050](0050-a-session-without-checks-hears-what-it-began.md)), and since 2 January 2027 all that another session writes to it.
 
 ## Considered options
 

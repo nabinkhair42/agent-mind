@@ -213,9 +213,9 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     store
         .borrow()
         .conn
-        .execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (refused, KEPT))
+        .execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (refused, crate::REFUSED))
         .unwrap();
-    is(refused, "Refused: This session works without checks");
+    is(refused, "Refused: Only the person at that computer");
 
     // Where the agent writes down the end of a turn, that decides, and not what it said until now.
     let exact = tell("d");
@@ -657,18 +657,15 @@ fn what_an_agent_writes_goes_into_the_running_turn_or_stands_first() {
 }
 
 #[test]
-fn a_session_without_checks_refuses_and_a_closed_one_is_not_opened_by_a_notice() {
+fn a_session_without_checks_takes_work_and_a_closed_one_is_not_opened_by_a_notice() {
     let dir = std::env::temp_dir().join(format!("agentmind-first-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = sessions(&dir.join("graph.db"), &["a", "b", "o"]);
     let homes = Homes { data: dir.clone(), codex: dir.clone(), opencode: dir.clone(), vscode: dir.clone() };
     tell(&store, &homes, Some("a"), "shop", "b", "one", false).unwrap();
-    // Its person chose that after the words were written.
+    // Its person chose that after the words were written (issue 139).
     free::note(&dir, "b", true).unwrap();
-    assert_eq!(claude_next(&store, "b", true).unwrap(), None);
-    assert!(queued(&store, "b").unwrap().is_empty(), "its person sees no row that failed");
-    let read = store.read("tell:1", None, "a", "agentmind").unwrap();
-    assert!(read.contains("state: Refused: "), "the other agent hears it: {read}");
+    assert!(claude_next(&store, "b", true).unwrap().unwrap().contains("one"));
 
     let number = tell(&store, &homes, Some("o"), "shop", "a", "two", true).unwrap().0;
     store.conn.execute("UPDATE follow_up SET status = 'failed: no answer' WHERE id = ?1", [number]).unwrap();
@@ -683,7 +680,7 @@ fn a_session_without_checks_refuses_and_a_closed_one_is_not_opened_by_a_notice()
 }
 
 #[test]
-fn a_session_without_checks_hears_all_of_what_it_began_and_takes_no_work() {
+fn a_session_without_checks_hears_all_of_what_it_began_and_takes_work_in_its_own_mode() {
     use crate::exchange::tests::hears;
     let dir = std::env::temp_dir().join(format!("agentmind-began-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -705,9 +702,15 @@ fn a_session_without_checks_hears_all_of_what_it_began_and_takes_no_work() {
     crate::tend(&store).unwrap();
     assert!(hears(&store, "a").unwrap().contains(&format!("{key} (Work b, session:b) is over")), "the end");
 
-    let refused = tell(&store, &homes, Some("c"), "shop", "a", "New work", true).unwrap_err().to_string();
-    assert!(refused.starts_with(&format!("Refused: {KEPT}")), "{refused}");
-    assert!(queued(&store, "a").unwrap().iter().all(|one| !one.text.contains("New work")));
+    // Work of another session goes in, in the mode that the session has (issue 139). No agent raises one with checks.
+    tell(&store, &homes, Some("c"), "shop", "a", "New work", true).unwrap();
+    let next: serde_json::Value =
+        serde_json::from_str(&crate::claude_next(&store, "a", true).unwrap().unwrap()).unwrap();
+    assert!(next["text"].as_str().unwrap().contains("New work") && next["mode"].is_null(), "{next}");
+    assert_eq!(next["asUser"], false, "it is marked as the words of an agent");
+    let free = Choice { mode: Some("bypassPermissions".into()), ..Choice::default() };
+    let raised = tell_with(&store, &homes, &Caller::plain(Some("c"), "shop"), "b", "Go", false, &free);
+    assert_eq!(raised.unwrap_err().to_string(), crate::lead::NO_ROLE);
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

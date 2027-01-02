@@ -479,7 +479,7 @@ fn a_program_is_ready_before_enter(lab: &mut Lab) {
     assert!(lab.live(&id).is_none(), "nothing was asked");
     assert_eq!(lab.starts(), starts);
 
-    // One that goes on without checks starts so too, and keeps the words of others out meanwhile.
+    // One that goes on without checks starts so too, and takes the words of others in it (issue 139).
     let free: Value =
         serde_json::from_str(&stand_in::row(&lab.root.join("shop"), "bypassPermissions", "Go on")).unwrap();
     let id = lab.finished(&[free]);
@@ -487,9 +487,11 @@ fn a_program_is_ready_before_enter(lab: &mut Lab) {
     assert!(lab.read("started").contains("bypassPermissions"), "{}", lab.read("started"));
     assert!(lab.homes.data.join("free").join(&id).exists());
     let other = lab.finished(&[]);
-    let told = tell(&lab.store, &lab.homes, Some(&other), "shop", &id, "From another session", false);
-    lab.deliver();
-    assert!(told.is_err() || lab.last(&id).starts_with("failed"), "{told:?} {}", lab.last(&id));
+    tell(&lab.store, &lab.homes, Some(&other), "shop", &id, "From another session", false).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    assert!(lab.read("said").lines().last().unwrap().contains("From another session"));
+    assert!(lab.read("started").contains("bypassPermissions"), "{}", lab.read("started"));
     lab.says(&id, "mine");
     assert_eq!(lab.last(&id), "sent");
 
@@ -692,9 +694,7 @@ fn a_control_room_leads_one_without_checks(lab: &mut Lab) {
         let caller = Caller { key: Some(&key), ..Caller::plain(Some(&leads), "shop") };
         tell_with(&lab.store, &lab.homes, &caller, &id, "Build it", false, choice).map_err(|e| e.to_string())
     };
-    assert!(give(lab, &Choice::default()).unwrap_err().contains("control room"));
     lab.store.make_lead(&leads, true, false).unwrap();
-    assert!(tell(&lab.store, &lab.homes, Some(&leads), "shop", &id, "Harm", false).is_err(), "without the key");
     let starts = lab.starts();
     give(lab, &Choice::default()).unwrap();
     assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
@@ -707,6 +707,15 @@ fn a_control_room_leads_one_without_checks(lab: &mut Lab) {
     lab.rests(&id);
     assert!(!free.exists() && lab.read("got").contains(r#""mode":"plan""#));
     lab.store.end_lead(&leads).unwrap();
+    // Any other session gives it work too, which runs in the mode that the session has (issue 139).
+    enqueue_with(&lab.store, &id, "two", &mode("bypassPermissions")).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    tell(&lab.store, &lab.homes, Some(&leads), "shop", &id, "Build more", false).unwrap();
+    assert_eq!(lab.deliver(), 1, "{}", lab.last(&id));
+    lab.rests(&id);
+    assert!(free.exists() && lab.read("said").lines().last().unwrap().contains("Build more"));
+    assert!(lab.read("started").contains(r#""--permission-mode","bypassPermissions""#), "{}", lab.read("started"));
 }
 
 fn a_model_reaches_the_running_turn_and_the_next_program(lab: &mut Lab) {

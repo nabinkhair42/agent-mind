@@ -14,10 +14,10 @@ use agentmind::team::Peer;
 use agentmind::turns::{Why, paused};
 use agentmind::{steps, usage};
 use agentmind_messaging::{
-    Again, Agent, Homes, KEPT, What, again, can_start, coming, commands, continue_here, copies, deliver, end_ours,
-    enqueue, enqueue_command, enqueue_from, enqueue_with, events, facts, fork, go_on, let_go, listen, live_sessions,
-    models, permit, queued, send_again, send_now, session_modes, start, start_from, stop, task_models, task_modes,
-    tell, turn_to,
+    Again, Agent, Homes, What, again, can_start, coming, commands, continue_here, copies, deliver, end_ours, enqueue,
+    enqueue_command, enqueue_from, enqueue_with, events, facts, fork, go_on, let_go, listen, live_sessions, models,
+    permit, queued, send_again, send_now, session_modes, start, start_from, stop, task_models, task_modes, tell,
+    turn_to,
 };
 use serde_json::json;
 use stand_in::{agent, root};
@@ -438,8 +438,8 @@ fn sessions_run_over_the_protocol() {
             fs::remove_file(root.join("keeps-its-model")).unwrap();
         }
 
-        // Without checks after a yes of the person: only their words go there, also with a new program. Cursor has no
-        // such mode.
+        // Without checks after a yes of the person, also for the words of another session and with a new program (issue
+        // 139). Cursor has no such mode.
         let free = task_modes(&homes, agent).unwrap().pop().filter(Mode::is_unchecked);
         assert_eq!(free.is_none(), agent == Agent::Cursor);
         if let Some(free) = free {
@@ -465,26 +465,14 @@ fn sessions_run_over_the_protocol() {
                     end_ours();
                     assert_eq!(now(), Some(free.clone()));
                 }
-                from_stranger(&store, session, &sam, "from Sam");
+                let text = format!("from an agent {ended}");
+                // All agents of this test tell from the same unknown session, which may do so ten times an hour.
+                store.conn.execute("UPDATE follow_up SET at = at - 3600 WHERE told = ''", []).unwrap();
+                tell(&store, &homes, None, "/made/up", session, &text, false).unwrap();
                 deliver(&store, &homes, agent).unwrap();
-                assert!(
-                    status(session) == format!("failed: {KEPT}")
-                        || ended && status(session).contains("Only the person"),
-                    "{}",
-                    status(session)
-                );
-                // Only the process that runs it knows its mode for sure before it is delivered.
-                match tell(&store, &Homes::default(), None, "/made/up", session, "from an agent", false) {
-                    Err(why) => assert!(why.to_string().contains(KEPT), "{why}"),
-                    Ok(_) => {
-                        deliver(&store, &homes, agent).unwrap();
-                        let shown = queued(&store, session).unwrap();
-                        assert!(
-                            shown.iter().all(|q| !q.text.contains("from an agent")),
-                            "refused and not shown: {ended}"
-                        );
-                    }
-                }
+                assert_eq!((status(session).as_str(), has(name, &text)), ("sent", 1), "{ended} {:?}", got(name));
+                assert_eq!(now(), Some(free.clone()));
+                next();
             }
             enqueue(&store, session, "still free").unwrap();
             go_on(&store, session).unwrap();

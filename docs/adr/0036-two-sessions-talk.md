@@ -1,5 +1,7 @@
 # Two agent sessions talk in one exchange, and both can write in it
 
+> Changed on 2 January 2027 by [decision 0016](0016-modes.md) (issue 139): a session without checks takes work of another agent as any other does.
+>
 > Changed by [decision 0048](0048-a-task-until-its-end-was-heard.md): work goes on while anything of it does, its question and its end are heard once each, whole and in a short frame.
 
 The owner wants two agent sessions to talk like two people, across providers and devices (29 December 2026). One asks and goes on with a fallback when the other is busy. The other answers by itself, also late. Either can ask back. One gives work, and hears how it goes and when it is done.
