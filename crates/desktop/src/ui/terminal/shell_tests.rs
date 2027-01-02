@@ -135,7 +135,9 @@ mod runs {
         assert_eq!(real.run("(exit 3)"), (String::new(), Some(3)));
         assert_eq!(real.run("printf 'a\\033[31mb\\033[0m\\r\\nno end'"), ("ab\nno end".into(), Some(0)));
         assert_eq!(real.run("printf 'half\\rdone\\n'"), ("done".into(), Some(0)), "what was drawn over is gone");
-        assert_eq!(real.run("env | grep -c AGENTMIND_MARK"), ("0".into(), Some(1)), "no program hears the mark");
+        // No pipe: under load the bash 3.2 of a Mac can print "child setpgid" when the first program of one has ended
+        // before the next began, in any terminal.
+        assert_eq!(real.run("[[ $(env) != *AGENTMIND_MARK* ]]"), (String::new(), Some(0)), "no program hears the mark");
         assert_eq!(real.run("printf '\\033]7717;x;0\\a'; sleep 0.1; echo on; false"), ("on".into(), Some(1)));
         let long = "for n in $(seq 1 3000); do echo $n; done";
         real.begin(long);
