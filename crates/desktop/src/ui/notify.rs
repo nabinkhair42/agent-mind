@@ -38,7 +38,7 @@ pub fn see(overview: &Overview, layout: &Rc<Cell<Layout>>, kept: &Arc<Mutex<Kept
             let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
             for notice in cx.default_global::<Told>().0.settle(now, &layout.get(), front, &kept) {
                 // Before the library asks for its two rights.
-                super::badge::ask_right();
+                super::badge::ask_right(cx);
                 cx.show_system_notification(SystemNotification {
                     // A newer one for the same session takes its place.
                     tag: notice.session.into(),

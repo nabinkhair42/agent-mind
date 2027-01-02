@@ -21,7 +21,7 @@ impl Shared {
         let on = self.layout.get().icon_number;
         let now = LISTED.with_borrow(|listed| count(listed, &self.kept().unread, on));
         if now > 0 {
-            ask_right();
+            ask_right(cx);
         }
         if SHOWN.replace(Some(now)) != Some(now) && !cfg!(test) {
             system::show(now, cx);
@@ -30,11 +30,24 @@ impl Shared {
 }
 
 /// macOS hides the number of an app that has no right to badges, and the window library asks for alerts and sounds
-/// only. So AgentMind asks once for all three, before the library asks: a right that is asked for once is not asked
-/// for again. The first number or the first message is the moment, not the start.
-pub fn ask_right() {
+/// only. So AgentMind asks once for all three, before the library asks. Apple says only that a later request does not
+/// ask the person again; that it then adds the new options without a question is what a scratch app saw (badge
+/// setting from notSupported to enabled, with no question), not what Apple writes. The first number or the first
+/// message is the moment, not the start.
+pub fn ask_right(cx: &App) {
     #[cfg(target_os = "macos")]
-    system::ask_right();
+    system::ask_right(cx);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
+}
+
+/// The number was set while the question was open, and Apple does not say that the Dock draws an old label after a
+/// later yes, so it is set once more when the answer is in.
+#[cfg(target_os = "macos")]
+fn again(cx: &App) {
+    if let Some(now) = SHOWN.get() {
+        system::show(now, cx);
+    }
 }
 
 /// Reads in the background whether the person has the number off in the system's settings. Windows and Linux have
@@ -94,14 +107,24 @@ mod system {
         NSBundle::mainBundle().bundlePath().to_string().ends_with(".app")
     }
 
-    pub fn ask_right() {
+    pub fn ask_right(cx: &App) {
         static ONCE: Once = Once::new();
         if !in_bundle() {
             return;
         }
         ONCE.call_once(|| {
-            // Nothing to do with the answer: a no is read again by `look_at_right`.
-            let done = RcBlock::new(|_: Bool, _: *mut NSError| {});
+            // The handler comes on a queue of the system and touches nothing of the app: it only wakes the window's
+            // thread. A no is read by `look_at_right`.
+            let (tell, told) = async_channel::bounded::<()>(1);
+            cx.spawn(async move |cx| {
+                if told.recv().await.is_ok() {
+                    cx.update(|cx| super::again(cx));
+                }
+            })
+            .detach();
+            let done = RcBlock::new(move |_: Bool, _: *mut NSError| {
+                let _ = tell.try_send(());
+            });
             UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(
                 UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
                 &done,
