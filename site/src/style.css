@@ -224,6 +224,10 @@ kbd + kbd { margin-left: 2px }
 /* A window on it: the glass edge of a Mac window around a picture of the app. */
 .rim { padding: 4px; border: .5px solid #ffffff80; border-radius: 16px; background: #ffffff4d; backdrop-filter: blur(24px); box-shadow: 0 1px 2px #0003, 0 6px 8px -4px #0003, 0 30px 60px -20px #0006 }
 .rim img { display: block; width: 100%; height: auto; border-radius: 12px }
+/* Until the board arrives its window stands there in the ground of the app, with a blurred copy of 48 px (about 130 bytes). */
+.hero-shot img { background: var(--background) center / 100% 100% no-repeat }
+@media (prefers-color-scheme: dark) { .hero-shot img { background-image: url(data:image/webp;base64,UklGRoIAAABXRUJQVlA4IHYAAACwBQCdASowAB4APu1krE4ppaSiJW5hMB2JaQAAIBNo/sQkoZ2Nxg90qgXvvOCcvgo4HwSCQAAA/uvceAJic4bV+ydhteixmX604FWrRQO/UDvbW2Uuenq/fcZJ76OI8nBubSIF+CDy2voCJNmpjlugCvgcgAAA) } }
+@media (prefers-color-scheme: light) { .hero-shot img { background-image: url(data:image/webp;base64,UklGRmwAAABXRUJQVlA4IGAAAABwAwCdASowAB4APu10slQppqSjJWgBMB2JaWcSABORkrkGoAAA/vBO126AgYsotj8gWbQ2CQvl4c9wvAhM+MGZR9ISPc1VujpPH0G8OXFCjnh3BRcMYyyqNonmtvgAAAA=) } }
 
 /* A scene and its points, as the pages of the product show them: the window starts 40 px in and runs off two edges. */
 .feature { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 32px 48px; align-items: center; margin-top: 40px }

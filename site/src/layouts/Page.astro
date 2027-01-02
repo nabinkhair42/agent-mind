@@ -42,6 +42,7 @@ const githubMark = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.5
     <!-- Lets CSS hide what the page's script will show, before the first picture. -->
     <script is:inline>document.documentElement.classList.add('js')</script>
     <link rel="preload" href="/fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <slot name="head" />
   </head>
   <body class={kind}>
     <header class="top">

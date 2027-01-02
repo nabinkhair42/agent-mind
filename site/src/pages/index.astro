@@ -46,14 +46,21 @@ const shot = (name, width) => ({
   light: `/pictures/${name}-light.webp ${width}w, /pictures/${name}-light-2x.webp ${width * 2}w`,
   src: `/pictures/${name}-light.webp`,
 });
+// The board is 991 px wide from 1154 px of window (the picture's frame is 1000, less its edge) and 88 % of the page below that,
+// 92 % on a phone. 1984 is its 2x; the file of 2880 is not needed.
 const board = {
-  dark: '/pictures/board-dark-1440.webp 1440w, /pictures/board-dark-2880.webp 2880w',
-  light: '/pictures/board-light-1440.webp 1440w, /pictures/board-light-2880.webp 2880w',
+  dark: '/pictures/board-dark-1440.webp 1440w, /pictures/board-dark-1984.webp 1984w',
+  light: '/pictures/board-light-1440.webp 1440w, /pictures/board-light-1984.webp 1984w',
   src: '/pictures/board-light-1440.webp',
+  sizes: '(min-width: 1154px) 991px, (min-width: 761px) calc((100vw - 18px) * .88 - 9px), calc((100vw - 18px) * .92 - 9px)',
 };
 const description = 'Each new session starts at zero. With AgentMind your coding agents are a team: what one knows, others can ask.';
 ---
 <Page kind="home" title="AgentMind – Explain it once. Your coding agents as one team." description={description}>
+  <Fragment slot="head">
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high" media="(prefers-color-scheme: dark)" imagesrcset={board.dark} imagesizes={board.sizes} />
+    <link rel="preload" as="image" type="image/webp" fetchpriority="high" media="(prefers-color-scheme: light)" imagesrcset={board.light} imagesizes={board.sizes} />
+  </Fragment>
   <section class="hero">
     <pre class="noise gutter" aria-hidden="true">{noise(3, 24, 22)}</pre><pre class="noise gutter" aria-hidden="true">{noise(7, 24, 22)}</pre>
     <div class="hero-top">
@@ -70,8 +77,8 @@ const description = 'Each new session starts at zero. With AgentMind your coding
       <i class="pixels left" aria-hidden="true"></i><i class="pixels right" aria-hidden="true"></i>
       <div class="rim">
         <picture>
-          <source media="(prefers-color-scheme: dark)" srcset={board.dark} sizes="(min-width: 1168px) 900px, 92vw" />
-          <img src={board.src} srcset={board.light} sizes="(min-width: 1168px) 900px, 92vw" width="1440" height="900" fetchpriority="high" decoding="async" alt="The board of AgentMind with made-up sessions: Needs you, Working, Ready and Finished, from Ana’s Mac and Ben’s PC." />
+          <source media="(prefers-color-scheme: dark)" srcset={board.dark} sizes={board.sizes} />
+          <img src={board.src} srcset={board.light} sizes={board.sizes} width="1440" height="900" fetchpriority="high" decoding="async" alt="The board of AgentMind with made-up sessions: Needs you, Working, Ready and Finished, from Ana’s Mac and Ben’s PC." />
         </picture>
       </div>
     </figure>
