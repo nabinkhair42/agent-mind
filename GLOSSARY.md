@@ -190,6 +190,9 @@ _Avoid_: Background, blank area
 **Terminal**: The person's own shell in the folder of a session. No agent uses it.
 _Avoid_: Console
 
+**Held terminal**: A terminal that the system keeps below the folder of its session, for a device that gets only that project. The usual one is **free**.
+_Avoid_: Sandboxed terminal, jail
+
 **Status bar**: The thin row at the bottom of the window, on until the person switches it off. All of it has a place elsewhere.
 _Avoid_: Footer, toolbar
 

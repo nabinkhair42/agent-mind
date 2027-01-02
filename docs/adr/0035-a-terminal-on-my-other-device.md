@@ -16,12 +16,45 @@ The tab Terminal of a session on another device of the same person shows a shell
 - **Nothing of it is stored, put into the graph or logged,** and the secret filter does not touch it: that would tear a screen apart. It is the person's own output on the way to the same person. What Run sends to the agent does pass the filter.
 - **Run** at a block of code runs there too, while that device is online.
 
+## A held terminal
+
+> Owner, 2 January 2027 (issue 80): "on the shared terminal, just restrict all the things beyond that particular workspace ... you cannot go beyond that project works folder." Only the terminal: agents stay as they are.
+
+A device that gets only a project on this computer gets a **held** shell: the system, not AgentMind, keeps it and all that it starts below the folder of the session, also through `..`, links, git, Python or Perl, and a program that goes on after the shell. A device that gets everything here, such as the person's own second computer, and the person at this one get the **free** shell as before. `Start::far` takes `Hold::Held` or `Hold::Free` (`crates/engine/src/shell/held.rs`). Who gets which is issue 138; until the control room joins the two, `team/here.rs` opens every shell free.
+
+- **It reads and writes** the folder, with a worktree also the `.git` of its main checkout, and an empty folder of its own as `HOME` and `TMPDIR`, removed when the terminal closes. It reads the system and its tools: `/usr`, `/bin`, `/System`, `/etc`, Xcode's tools, Homebrew in `/opt/homebrew`, and `/nix`.
+- **It never reaches** the rest of the home folder, keys, `.env` files outside, other projects, `~/.agentmind`, `~/.claude`, `~/.codex`, or the keychain. It cannot list or `stat` them, and on macOS not even tell whether a name there exists. Nothing of the person's environment comes along: no key in a variable, and no `SSH_AUTH_SOCK`, whose socket it could not reach anyway.
+- **It cannot write** the hooks and the `config` of the session's `.git` or of the main checkout's, nor any `config.worktree`, because git would run what stands there later in a shell of the person's.
+- **It starts a fixed shell of the system**, zsh on macOS and bash on Linux, that reads no profile of the person's, with the marks of [decision 0023](0023-terminal.md). Its first line says that it sees only the folder of this session.
+- **The network stays open.** `npm install` and a public `git clone` work. `git push`, and pulling a private repository, find no key and no keychain, so they fail or ask for a password or token at the prompt.
+- **Where the system cannot hold it, no terminal opens** for such a device, with the reason in one line. Never one that only looks closed.
+
+| System | What holds it | Tried |
+|---|---|---|
+| macOS | `sandbox-exec` with a profile that denies everything not allowed. Apple marks the command as deprecated, but ships it and uses the same sandbox itself. | Tests with real zsh, git, make, Python and Perl on made-up folders |
+| Linux | `bwrap` (bubblewrap) where it is installed: a namespace in which only the system, the folder and its `HOME` exist. Without it, no terminal for such a device. Landlock would need no program, but must be turned on between the start of a process and the shell, which the terminal library does not allow; it would take a small helper that AgentMind starts instead. | The tests are written; nobody ran them |
+| Windows | Nothing yet, so no terminal for such a device. | A test that it says why compiles; nobody ran it |
+
+**What it cannot hold:**
+
+- Anything written into the project can run later wherever the person runs it: a `Makefile`, a script in `package.json`, the `.git/config` of a new repository inside the folder. That is what write access to a project means.
+- In the main checkout's `.git` it can change branches and objects, as git in the worktree must.
+- On macOS, names outside of the home folders and the temporary folders can be tested for existence (not read), because the system resolves a host that way in a place that nobody has found yet. The top of the disk, `/`, can be listed.
+- On Linux the programs that the shell started end with it, also those started with `nohup`.
+- Tools that the person installed in their home folder, such as `cargo` of rustup, `nvm` or `bun`, are not there.
+- A Mac where Xcode's tools are not in `/Applications/Xcode.app`, `/Library/Developer` or where `xcode-select` points runs no `git` or `make` of Apple.
+
+**Windows, what it would take.** Codex holds commands there with a write-restricted token and ACLs: that limits what a command writes, not what it reads, so it would not keep the home folder closed ([OpenAI, Building the Codex Windows sandbox](https://openai.com/index/building-codex-windows-sandbox/), [Codex on Windows](https://developers.openai.com/codex/windows.md)). An AppContainer keeps a process from the person's files unless it is granted access ([Microsoft, AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation), [Implementing an AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer)), and starts without administrator rights through `SECURITY_CAPABILITIES` ([Microsoft](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-security_capabilities)). It would need an ACL entry for the AppContainer on the folder of the session, which changes the person's repository and needs the owner's word (AGENTS.md), and a way to start the shell in it, which the terminal library does not have. Nobody has tried either. The claims here come from these pages, as read on 2 January 2027, not from a test.
+
 ## Considered options
 
 - **`ssh`:** rejected. It needs an account, an open port and a setup on each device, and Windows has none by default.
 - **Send the finished screen instead of the output:** rejected. It loses the history and the selection, and the other device would have to know the colors and the size of the window.
 - **Drop output while the other device is away:** rejected. The screen would be wrong after that, and nobody would know.
 - **A question for each device or each terminal:** rejected by the owner.
+
+- **Only hold the folder where the shell begins:** rejected. `cd ..` leaves it.
+- **Hold it with rules of AgentMind's own, such as a list of commands:** rejected. A child process, a link or a script gets past any such list; only the system holds it.
 
 ## Consequences
 

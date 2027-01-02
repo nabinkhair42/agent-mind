@@ -29,7 +29,7 @@
 
 ## Terminal
 
-The person's own shell and nothing else ([decision 0023](../adr/0023-terminal.md)). The 16 colors have a set for each look, all readable. Bold is brighter, not thicker. After the last `exit` the panel goes back to Changes. A shell that cannot start says so with "Try again". Run types into the terminal in front when its prompt is empty, and else opens one more. For a session on another device a line says "On" with its name ([decision 0035](../adr/0035-a-terminal-on-my-other-device.md)).
+The person's own shell and nothing else ([decision 0023](../adr/0023-terminal.md)). The 16 colors have a set for each look, all readable. Bold is brighter, not thicker. After the last `exit` the panel goes back to Changes. A shell that cannot start says so with "Try again". Run types into the terminal in front when its prompt is empty, and else opens one more. For a session on another device a line says "On" with its name ([decision 0035](../adr/0035-a-terminal-on-my-other-device.md)). A device that gets only the project there gets a shell held in its folder, whose first line says so, or, where that system cannot hold one, the reason in one line and no shell ([decision 0035](../adr/0035-a-terminal-on-my-other-device.md#a-held-terminal)).
 
 ## Talks
 
