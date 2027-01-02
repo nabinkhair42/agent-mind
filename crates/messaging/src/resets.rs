@@ -122,6 +122,7 @@ mod tests {
             queued(&store, session)
                 .unwrap()
                 .into_iter()
+                .filter(|f| f.status != "sent")
                 .map(|f| f.text)
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()

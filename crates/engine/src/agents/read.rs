@@ -51,6 +51,12 @@ pub(super) fn read(
     let mut reader = Reader::new(folders, agents)?;
     loop {
         let Some(Look { updated, more, took }) = reader.look(woken)? else { return Ok(()) };
+        // Before the window hears of it, so that it reads the new messages with the follow-ups that they are (issue 110).
+        if !updated.is_empty()
+            && let Err(e) = messaging::link(&reader.store)
+        {
+            eprintln!("agentmind: could not find the follow-ups in the record: {e}");
+        }
         let (first, ended) = reader.note_end(more)?;
         // The window holds its list until it hears that an import ended.
         if !updated.is_empty() || first || ended {

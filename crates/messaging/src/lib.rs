@@ -64,7 +64,7 @@ pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn a
 pub use claude::{note_made, trust};
 pub use codex::share_locks as share_codex_locks;
 pub use cut::{edit, fork_at};
-pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, last_used, renew_mods, signs, tasks_ended};
+pub use delivery::{CLAUDE_KEEPS, claude_done, claude_next, deliver, last_used, link, renew_mods, signs, tasks_ended};
 use delivery::{
     Sent, Words, caught_up, change, claim, mod_is_new, mod_says, next_mode, plugin_alive, set_status, signal, source,
 };
@@ -292,7 +292,8 @@ CREATE TABLE IF NOT EXISTS follow_up(
   login INTEGER, -- 1 when the person chose the account of the session with it, so it runs under no other one
   names TEXT, -- the sessions that the person picked with @ in it, one id in each line, see `named`
   named INTEGER, -- 1 when an agent wrote it to one of those, see `named`
-  stopped INTEGER); -- 1 while those behind it stand still because this one failed, at most one in a session, see `set_status`
+  stopped INTEGER, -- 1 while those behind it stand still because this one failed, at most one in a session, see `set_status`
+  node INTEGER); -- rowid of the message of the record that it became, see `delivery::link`
 CREATE INDEX IF NOT EXISTS follow_up_session ON follow_up(session, id);
 CREATE INDEX IF NOT EXISTS follow_up_status ON follow_up(status);
 CREATE TRIGGER IF NOT EXISTS follow_up_sender_removed AFTER UPDATE OF removed ON computer WHEN new.removed BEGIN
@@ -304,8 +305,11 @@ CREATE TRIGGER IF NOT EXISTS follow_up_target_removed AFTER UPDATE OF removed ON
     'failed: That computer was removed from the team while this was being sent. It may have arrived.')
   WHERE computer = new.id AND status IN ('waiting', 'sending', 'there');
 END;
--- Once it was delivered, nobody needs its words any more, nor those of the tries before it, and they can hold a secret.
-CREATE TRIGGER IF NOT EXISTS follow_up_sent AFTER UPDATE OF status ON follow_up WHEN new.status = 'sent' BEGIN
+-- Once it was delivered and found in the record, nobody needs its words any more, nor those of the tries before it, and
+-- they can hold a secret. `delivery::link` needs them until then, and lets go of them after a while.
+DROP TRIGGER IF EXISTS follow_up_sent;
+CREATE TRIGGER IF NOT EXISTS follow_up_done AFTER UPDATE OF status, node ON follow_up
+WHEN new.status = 'sent' AND (new.node IS NOT NULL OR new.computer IS NOT NULL OR ltrim(new.text) LIKE '/%') BEGIN
   UPDATE follow_up SET text = '' WHERE id IN (
     WITH RECURSIVE tries(id) AS (SELECT new.id UNION SELECT f.again FROM follow_up f JOIN tries USING (id) WHERE f.again IS NOT NULL)
     SELECT id FROM tries);

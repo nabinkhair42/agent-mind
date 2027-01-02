@@ -20,6 +20,7 @@ use agentmind::opencode::Database;
 use agentmind::store::{Lead, Store, held};
 use agentmind::turns::Why;
 use agentmind::{attached, pictures, steps, turns};
+pub use arrived::link;
 pub(crate) use arrived::{confirm, fail_abandoned, give_up, late};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::cell::LazyCell;

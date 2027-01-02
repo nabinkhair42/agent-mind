@@ -309,6 +309,9 @@ fn a_waiting_follow_up_can_be_changed_and_removed_until_it_is_sent() {
     );
     remove(&store, "a", ids[1]).unwrap();
     remove(&store, "a", ids[2]).unwrap();
+    assert_eq!(texts(&store), ["one"], "until the record has it");
+    arrive(&store, "a", "one");
+    link(&store).unwrap();
     assert_eq!(texts(&store), [""], "nobody needs its words any more");
 
     store.update_team(&["sam".into()], &[]).unwrap();

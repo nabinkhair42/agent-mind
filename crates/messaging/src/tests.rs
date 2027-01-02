@@ -1,4 +1,5 @@
 mod claude;
+mod link;
 mod order;
 mod others;
 
@@ -368,10 +369,10 @@ fn the_words_go_when_a_follow_up_was_delivered_and_not_before() {
         store.conn.execute("UPDATE follow_up SET status = ?2 WHERE id = ?1", params![third, status]).unwrap();
         assert_eq!(texts(&store, "a"), ["use zebrafish", "the other", "use zebrafish", "use zebrafish"], "{status}");
     }
-    // As an AgentMind left it that kept the words.
-    store.conn.execute_batch("DROP TRIGGER follow_up_sent").unwrap();
+    // Until the record has it, or the time to look for it is over.
     set_status(&store, "a", third, "sent").unwrap();
     assert_eq!(texts(&store, "a")[0], "use zebrafish");
+    store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 601", []).unwrap();
     tend(&store).unwrap();
     assert_eq!(texts(&store, "a"), ["", "the other", "", ""]);
     let all = all_queued(&store).unwrap();
@@ -383,6 +384,8 @@ fn the_words_go_when_a_follow_up_was_delivered_and_not_before() {
     let last = enqueue(&store, "a", "use zebrafish").unwrap();
     assert_eq!(claim(&store, "a").unwrap().unwrap().id, last);
     set_status(&store, "a", last, "sent").unwrap();
+    store.conn.execute("UPDATE follow_up SET claimed_at = claimed_at - 601 WHERE id = ?1", [last]).unwrap();
+    tend(&store).unwrap();
     assert_eq!(texts(&store, "a")[4], "");
     assert_eq!(all_queued(&store).unwrap().len(), 4);
     drop(store);

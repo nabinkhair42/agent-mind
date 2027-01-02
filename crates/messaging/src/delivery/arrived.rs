@@ -10,49 +10,82 @@ use std::path::Path;
 
 /// Also puts right what was given up on while the agent had it.
 pub(crate) fn confirm(store: &Store) -> Res<()> {
-    let taken: Vec<(i64, String, String, String, i64, bool)> = store
+    link(store)?;
+    let linked: Vec<(i64, String, String, String, bool)> = store
         .conn
         .prepare_cached(
-            // One that was sent again counts from its first try, which can be the one that arrived.
-            "SELECT id, session, text, status, coalesce((SELECT min(claimed_at) FROM follow_up e WHERE e.session = f.session AND e.key = f.key), claimed_at), stopped IS NOT NULL
-             FROM follow_up f WHERE computer IS NULL AND claimed_at IS NOT NULL
-               AND (status IN ('sending', 'given') OR status LIKE 'failed%' AND claimed_at > unixepoch() - 7 * 86400
-                 AND NOT EXISTS (SELECT 1 FROM follow_up g WHERE g.session = f.session AND g.key = f.key AND g.id > f.id))
-             -- One on its way takes its own record before an old failure of the same words can take it.
-             ORDER BY status LIKE 'failed%', claimed_at, id",
+            "SELECT f.id, f.session, f.status, e.at, f.stopped IS NOT NULL
+             FROM follow_up f JOIN node n ON n.rowid = f.node JOIN edge e ON e.src = n.id AND e.dst = 'session:' || f.session AND e.rel = 'said_in'
+             WHERE f.computer IS NULL AND (f.status IN ('sending', 'given') OR f.status LIKE 'failed%')",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<Result<_, _>>()?;
-    for (id, session, text, status, since, stopped) in taken {
-        if status.starts_with("failed") && !unsure(&status) {
-            continue;
-        }
-        if let Some(at) = arrived(store, &session, &text, since)? {
-            let sql =
-                "UPDATE follow_up SET status = 'sent', arrived = ?2, stopped = NULL WHERE id = ?1 AND status = ?3";
-            change(store, &session, |db| {
-                let was = db.execute(sql, params![id, at, status])? > 0;
-                // Those behind it stood still because this one was given up on, and it arrived after all.
-                if was && stopped {
-                    turns::speaks(db, &session)?;
-                }
-                Ok(())
-            })?;
-        }
+    for (id, session, status, at, stopped) in linked {
+        let sql = "UPDATE follow_up SET status = 'sent', arrived = ?2, stopped = NULL WHERE id = ?1 AND status = ?3";
+        change(store, &session, |db| {
+            let was = db.execute(sql, params![id, at, status])? > 0;
+            // Those behind it stood still because this one was given up on, and it arrived after all.
+            if was && stopped {
+                turns::speaks(db, &session)?;
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
 
-/// The first message with its words after the last one that was found: no agent but OpenCode writes our id beside them.
-// shortcut: a text that begins with `<` can look like one that a tool wrote, so the reader leaves it out and this never
-// finds it. Read the ids that Codex and VS Code give when that happens.
-fn arrived(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<String>> {
-    let said: Vec<(String, String)> = store
+/// In seconds, how long after its claim a follow-up that its agent has is looked for in the record. Then its words go.
+const LINKS: i64 = 600;
+
+/// Which message of the record each follow-up here became, the one place that compares words: no agent but OpenCode
+/// writes our id beside them. The window knows a message by this from Enter to the record, and `confirm` that it arrived
+/// (issue 110). A command gets none, as the agent writes no such message.
+pub fn link(store: &Store) -> Res<()> {
+    let open: Vec<(i64, String, String, String, i64)> = store
         .conn
         .prepare_cached(
-            "SELECT n.body, e.at FROM edge e JOIN node n ON n.id = e.src
+            // One that was sent again counts from its first try, which can be the one that arrived.
+            "SELECT id, session, text, status, coalesce((SELECT min(claimed_at) FROM follow_up e WHERE e.session = f.session AND e.key = f.key), claimed_at)
+             FROM follow_up f WHERE computer IS NULL AND claimed_at IS NOT NULL AND node IS NULL AND text <> '' AND ltrim(text) NOT LIKE '/%'
+               AND (status IN ('sending', 'given') OR status = 'sent' AND claimed_at > unixepoch() - ?1
+                 OR status LIKE 'failed%' AND claimed_at > unixepoch() - 7 * 86400
+                   AND NOT EXISTS (SELECT 1 FROM follow_up g WHERE g.session = f.session AND g.key = f.key AND g.id > f.id))
+             -- One on its way takes its own record before an old failure of the same words can take it.
+             ORDER BY status LIKE 'failed%', claimed_at, id",
+        )?
+        .query_map([LINKS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, session, text, status, since) in open {
+        if status.starts_with("failed") && !unsure(&status) {
+            continue;
+        }
+        if let Some(node) = found(store, &session, &text, since)? {
+            store.conn.execute("UPDATE follow_up SET node = ?2 WHERE id = ?1 AND node IS NULL", params![id, node])?;
+        }
+    }
+    // Never found, as when the agent changed the words: the trigger `follow_up_done` did not take them.
+    store.conn.execute(
+        "UPDATE follow_up SET text = '' WHERE id IN (
+           WITH RECURSIVE tries(id) AS (
+             SELECT id FROM follow_up WHERE status = 'sent' AND node IS NULL AND text <> '' AND coalesce(claimed_at, 0) <= unixepoch() - ?1
+             UNION SELECT f.again FROM follow_up f JOIN tries USING (id) WHERE f.again IS NOT NULL)
+           SELECT id FROM tries)",
+        [LINKS],
+    )?;
+    Ok(())
+}
+
+/// The first message with its words from `since` on that no other follow-up became.
+// shortcut: a text that begins with `<` can look like one that a tool wrote, so the reader leaves it out and this never
+// finds it. Read the ids that Codex and VS Code give when that happens.
+fn found(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<i64>> {
+    let said: Vec<(String, i64)> = store
+        .conn
+        .prepare_cached(
+            "SELECT n.body, n.rowid FROM edge e JOIN node n ON n.id = e.src
              WHERE e.dst = 'session:' || ?1 AND e.rel = 'said_in' AND e.at >= strftime('%Y-%m-%dT%H:%M:%S', ?2, 'unixepoch')
-               AND e.at > coalesce((SELECT max(arrived) FROM follow_up WHERE session = ?1), '') AND n.label = 'user' ORDER BY e.at",
+               AND n.label = 'user' AND n.rowid NOT IN (SELECT node FROM follow_up WHERE session = ?1 AND node IS NOT NULL)
+             ORDER BY e.at, n.rowid",
         )?
         .query_map(params![session, since], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
@@ -62,7 +95,7 @@ fn arrived(store: &Store, session: &str, text: &str, since: i64) -> Res<Option<S
     // An agent can change the ends of lines and trim the text.
     let words = |text: &str| pictures::split(text).1.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let wanted = words(&clean_body(text.trim()));
-    Ok(said.into_iter().find(|(body, _)| words(body) == wanted).map(|(_, at)| at))
+    Ok(said.into_iter().find(|(body, _)| words(body) == wanted).map(|(_, node)| node))
 }
 
 /// How long an agent that is free may take to start on a follow-up. Codex looks every 10 seconds for new ones.
