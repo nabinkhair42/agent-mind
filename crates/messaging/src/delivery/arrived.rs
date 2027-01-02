@@ -1,12 +1,14 @@
 //! How we know that a follow-up reached its agent, and what becomes of one of which nobody knows it.
 
 use super::{NOT_STARTED, UNSURE, change, free, plugin_alive, set_status};
-use crate::{LiveSession, Res, unsure};
+use crate::agents::QUICK;
+use crate::{Error, LiveSession, Res, unsure};
 use agentmind::pictures;
 use agentmind::store::{Store, clean_body};
 use agentmind::turns;
 use rusqlite::params;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// Also puts right what was given up on while the agent had it.
 pub(crate) fn confirm(store: &Store) -> Res<()> {
@@ -120,14 +122,26 @@ pub(crate) fn give_up(store: &Store, live: &[LiveSession], late: &[(i64, String)
     Ok(())
 }
 
+/// In seconds: a row still being sent after so long counts as lost, see `fail_abandoned`.
+const ABANDONED: i64 = 120;
+
+/// Before the last step of a send that began at `since`: later than this nothing goes, so that no follow-up arrives after
+/// `fail_abandoned` said that it may have (S2 of review 103). That step may take `QUICK` itself. Nothing was sent then,
+/// so it waits, and the program that is open by then takes it at once the next time.
+pub(crate) fn in_time(since: Instant) -> Res<()> {
+    let latest = Duration::from_secs(ABANDONED.unsigned_abs()).saturating_sub(QUICK * 2);
+    if since.elapsed() < latest { Ok(()) } else { Err(Error::Later) }
+}
+
 /// It may have arrived, and sending it again could make an agent do the work twice, so the user decides. Two minutes is
 /// well past the longest a send can take, except in a Claude session whose plugin still runs: it can wait for a turn to
 /// end.
 pub(crate) fn fail_abandoned(store: &Store, data: Option<&Path>) -> Res<()> {
     let mut stmt = store
         .conn
-        .prepare("SELECT id, session FROM follow_up WHERE status = 'sending' AND computer IS NULL AND claimed_at < unixepoch() - 120")?;
-    let old: Vec<(i64, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        .prepare("SELECT id, session FROM follow_up WHERE status = 'sending' AND computer IS NULL AND claimed_at < unixepoch() - ?1")?;
+    let old: Vec<(i64, String)> =
+        stmt.query_map([ABANDONED], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     for (id, session) in old {
         if !data.is_some_and(|data| plugin_alive(data, &session)) {
             set_status(store, &session, id, &format!("failed: {UNSURE}"))?;

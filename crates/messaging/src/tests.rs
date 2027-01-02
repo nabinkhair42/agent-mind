@@ -4,8 +4,8 @@ mod order;
 mod others;
 
 use super::delivery::{
-    Claimed, NOT_STARTED, UNSURE, caught_up, claim, confirm, deliver_to, fail_abandoned, give_up, late, set_status,
-    signal, with_pictures,
+    Claimed, NOT_STARTED, UNSURE, caught_up, claim, confirm, deliver_to, fail_abandoned, give_up, in_time, late,
+    set_status, signal, with_pictures,
 };
 use super::queue::{offered, signed};
 use super::*;
@@ -107,6 +107,7 @@ fn what_the_turn_has_already_is_no_change_and_goes_into_it() {
 
 use std::cell::RefCell;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 fn memory() -> Store {
     Store::open(Path::new(":memory:")).unwrap()
@@ -497,6 +498,15 @@ fn a_row_claimed_by_a_dead_process_is_failed_not_resent() {
     assert!(claim(&store, "a").unwrap().is_none(), "the person looks first");
     go_on(&store, "a").unwrap();
     assert_eq!(claim(&store, "a").unwrap().unwrap().text, "two");
+}
+
+/// S2 of review 103: opening Codex, its version, its login and the steps before `turn/start` each have a limit, and
+/// together they can pass the two minutes after which a row counts as lost.
+#[test]
+fn a_send_that_took_too_long_sends_nothing_rather_than_arrive_after_it_counts_as_lost() {
+    assert!(in_time(Instant::now()).is_ok());
+    let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(101)) else { return };
+    assert!(matches!(in_time(long_ago), Err(Error::Later)), "so it waits, and nothing was sent");
 }
 
 #[test]

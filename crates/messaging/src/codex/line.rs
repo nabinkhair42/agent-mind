@@ -7,7 +7,7 @@ mod session;
 use super::commands::{Said, said};
 use super::{Place, able, elsewhere, goes_on, is_open, share_locks};
 use crate::claude::Begins;
-use crate::delivery::{Claimed, given, set_status};
+use crate::delivery::{Claimed, given, in_time, set_status};
 use crate::line::{self, Line as _};
 use crate::{Agent, Homes, LiveSession, Res, SCHEMA, accounts, cut_off, note_of};
 use agentmind::models::Choice;
@@ -16,6 +16,7 @@ use now::Note;
 use session::Opens;
 pub use session::Session;
 use std::path::Path;
+use std::time::Instant;
 
 pub fn ids() -> Vec<String> {
     line::all::<Session>().iter().map(|session| session.id()).collect()
@@ -50,6 +51,8 @@ pub fn start(homes: &Homes, folder: &Path, begins: Begins, text: &str, choice: &
 /// An error says that nothing was sent, or that nobody knows.
 pub fn go_on(store: &Store, data: &Path, place: &Place, live: &LiveSession, followup: &Claimed) -> Res<()> {
     let Claimed { text, key, choice, .. } = followup;
+    // Opening Codex can take a minute and more.
+    let since = Instant::now();
     let mut runs = line::own::<Session>(&live.session);
     if let Some(session) = runs.as_ref().filter(|session| followup.now && session.busy()) {
         let Said::Words(words) = said(&live.session, text, || session.commands())? else {
@@ -84,6 +87,7 @@ pub fn go_on(store: &Store, data: &Path, place: &Place, live: &LiveSession, foll
     }
     let said = said(&live.session, text, || session.commands())?;
     session.choose(choice)?;
+    in_time(since)?;
     match said {
         Said::Words(words) => session.say(&words, key),
         Said::Asks(method, params) => session.turn(method, params, None),
