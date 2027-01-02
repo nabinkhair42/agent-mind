@@ -315,7 +315,7 @@ impl Composer {
             dimmed("no-edit", assets::IconName::Pencil),
             dimmed("no-remove", assets::IconName::Trash).filter(|_| !removable),
         );
-        let edit = followup.editable.then(|| {
+        let edit = (followup.editable && !self.session.as_deref().is_some_and(Self::folder_gone)).then(|| {
             act("edit", assets::IconName::Pencil, "Edit the follow-up")
                 .on_click(cx.listener(move |this, _, window, cx| this.start_editing(id, window, cx)))
         });

@@ -196,12 +196,31 @@ impl Composer {
         session.removed.is_some() || Self::folder_gone(session)
     }
 
-    fn folder_gone(session: &Session) -> bool {
+    pub(super) fn folder_gone(session: &Session) -> bool {
         session.blocked.as_deref().and_then(Blocked::named) == Some(Blocked::FolderGone)
     }
 
     /// In place of a box that could send nothing. The menu of the title still has what needs no folder.
-    fn gone(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+    fn gone(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // What the person wrote stays in sight, to copy and to remove (issue 151).
+        let draft = self.chooser.read(cx).whole(cx);
+        let kept = (!draft.trim().is_empty()).then(|| {
+            let copy = draft.clone();
+            h_flex()
+                .id("kept-draft")
+                .test_support()
+                .w_full()
+                .gap(theme::CLOSE)
+                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(draft)))
+                .child(
+                    small_button("copy-draft", "Copy", cx)
+                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
+                )
+                .child(small_button("remove-draft", "Remove", cx).on_click(cx.listener(|this, _, window, cx| {
+                    this.input.update(cx, |input, cx| input.set_value("", window, cx));
+                })))
+        });
+        let tray = self.tray(None, None, None, window, cx);
         let archived = self.shared.kept().archived.contains_key(&session.id);
         let archive = (!archived)
             .then(|| small_button("archive", "Archive", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(Did::Archive))));
@@ -217,8 +236,9 @@ impl Composer {
             .id("prompt")
             .test_support()
             .on_prepaint(|bounds, window, cx| parts::keep_clear(Some(bounds), window, cx))
+            .children(kept)
             .child(line);
-        placed(both).into_any_element()
+        placed(v_flex().w_full().max_w(theme::MEASURE).children(tray).child(both)).into_any_element()
     }
 
     /// From the click on, and then for as long as the engine says so.
@@ -508,7 +528,7 @@ impl Render for Composer {
         let starting = self.starting();
         let other = self.other().filter(|_| !editing && starting.is_none());
         if other.is_none() && starting.is_none() && session.removed.is_none() && Self::folder_gone(&session) {
-            return self.gone(&session, cx);
+            return self.gone(&session, window, cx);
         }
         let works = words::at_work(&session).is_some();
         let (unusable, sure) = match &other {

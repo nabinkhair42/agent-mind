@@ -1368,3 +1368,34 @@ fn enter_on_the_empty_box_sends_the_last_message_of_the_person_that_only_the_wor
     });
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn a_session_whose_folder_is_gone_still_shows_what_waits_and_the_draft(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-gone-kept-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.input.update(cx, |input, cx| input.set_value("A half written thought", window, cx));
+        let gone = Session {
+            state: State::Closed,
+            agent: Some(Agent::Codex),
+            folder: Some("/none/shop".into()),
+            blocked: Some(Blocked::FolderGone.to_string()),
+            ..Session::clone(composer.session.as_ref().unwrap())
+        };
+        composer.session = Some(Arc::new(gone));
+        composer.queue = vec![Followup { id: 7, text: "waits".into(), editable: true, ..Followup::default() }];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let count = |cx: &mut VisualTestContext, id: &'static str| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_all(id).len()
+        })
+    };
+    assert_eq!([count(cx, "remove"), count(cx, "edit"), count(cx, "kept-draft")], [1, 0, 1]);
+    cx.update(|window, cx| window.click("remove-draft", cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx, "kept-draft"), 0);
+    let _ = std::fs::remove_dir_all(data);
+}
