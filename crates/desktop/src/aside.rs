@@ -12,6 +12,9 @@ pub static BTW: LazyLock<Command> =
 /// For the words around the questions.
 const ROOM: usize = 1000;
 
+/// Characters of an answer that a question about it brings: about 2,000 tokens, its beginning and its end.
+const QUOTED: usize = 8000;
+
 /// What a text asks on the side. Empty for the command alone.
 pub fn question(text: &str) -> Option<&str> {
     let rest = text.trim_start().strip_prefix("/btw")?;
@@ -49,6 +52,32 @@ pub fn with_earlier<'a>(earlier: impl DoubleEndedIterator<Item = (&'a str, &'a s
 pub fn quote(answer: &str) -> String {
     let lines: Vec<_> = answer.trim().lines().map(|line| format!("> {line}").trim_end().to_string()).collect();
     lines.join("\n")
+}
+
+/// A question about one answer of the session, so that the copy knows which one is meant.
+pub fn about(answer: &str, question: &str) -> String {
+    let answer = crate::app::hide(answer.trim());
+    let count = answer.chars().count();
+    let answer = if count > QUOTED {
+        let start: String = answer.chars().take(QUOTED / 2).collect();
+        let end: String = answer.chars().skip(count - QUOTED / 2).collect();
+        format!("{start}\n\n[…]\n\n{end}")
+    } else {
+        answer
+    };
+    format!("About this answer of yours:\n\n{}\n\n{question}", quote(&answer))
+}
+
+/// An answer in one row of plain words, as on a card. More than a row shows: the whole answer goes along anyway.
+pub fn line(answer: &str) -> String {
+    let words = crate::graph::lines(&crate::app::hide(answer)).collect::<Vec<_>>().join(" ");
+    words.chars().take(300).collect()
+}
+
+/// Why nobody can ask it on the side from here. The Side chat says what works instead.
+pub fn refused(session: &Session) -> Option<String> {
+    let name = crate::words::agent(session.agent).unwrap_or("This agent");
+    (!answers(session)).then(|| format!("{name} cannot answer on the side from here"))
 }
 
 /// Nobody knows the agent of some sessions on another device. That device then says whether it answers.
@@ -111,6 +140,25 @@ mod tests {
     }
 
     #[test]
+    fn a_question_about_an_answer_brings_it_filtered_and_a_long_one_cut_in_the_middle() {
+        let asked = about("Use password=zebrafish1 there.", "Why there?");
+        assert_eq!(
+            asked,
+            "About this answer of yours:\n\n> Use password=[secret removed: password] there.\n\nWhy there?"
+        );
+        let long = format!("begin {} end", "x".repeat(QUOTED * 2));
+        let asked = about(&long, "Why?");
+        assert!(asked.contains("> begin") && asked.contains("end\n\nWhy?") && asked.contains("[…]"), "{asked}");
+        assert!(asked.chars().count() < QUOTED + 100);
+    }
+
+    #[test]
+    fn the_row_of_a_quoted_answer_has_no_marks_of_markdown() {
+        let answer = "## Cart\n\nThe `total` is **rounded**:\n\n- in cents\n- once";
+        assert_eq!(line(answer), "Cart The total is rounded: in cents once");
+    }
+
+    #[test]
     fn three_agents_answer_and_the_others_say_what_works() {
         for agent in Agent::ALL {
             let can = matches!(agent, Agent::Claude | Agent::Codex | Agent::OpenCode);
@@ -121,5 +169,8 @@ mod tests {
             assert!(!instead(&blocked).contains("send a follow-up"));
         }
         assert_eq!([can(None, true), can(None, false)], [true, false]);
+        let copilot = Session { agent: Some(Agent::Copilot), ..Session::default() };
+        assert!(refused(&copilot).is_some_and(|why| why.ends_with(" cannot answer on the side from here")));
+        assert_eq!(refused(&Session { agent: Some(Agent::Claude), ..Session::default() }), None);
     }
 }

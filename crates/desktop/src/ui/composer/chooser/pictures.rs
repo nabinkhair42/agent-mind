@@ -536,6 +536,31 @@ pub fn paste_tile(paste: &Paste, cx: &App, open: impl Fn(&OpenSkill, &mut App) +
     parts::reached(tile, cx).on_click(move |_, _, cx| open(&opens, cx)).into_any_element()
 }
 
+/// The answer that a question on the side is about, in one row of plain words. `out` takes it out.
+pub fn quote_row(id: impl Into<ElementId>, answer: &str, out: Option<Button>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let words = agentmind_desktop::aside::line(answer);
+    h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Group)
+        .aria_label(format!("About the answer: {words}"))
+        .w_full()
+        .min_w_0()
+        .pl(theme::CLOSE)
+        .pr(theme::TIGHT)
+        .py(theme::TIGHT)
+        .gap(theme::CLOSE)
+        .rounded(theme::SURFACE_RADIUS)
+        .bg(theme::idle(theme))
+        .text_size(theme::SMALL)
+        .text_color(theme.muted_foreground)
+        .child(Icon::new(assets::IconName::Reply).with_size(theme::SMALL_ICON).flex_none())
+        .child(div().flex_1().min_w_0().truncate().child(format!("\u{201c}{words}\u{201d}")))
+        .children(out.map(|out| out.flex_none()))
+        .into_any_element()
+}
+
 pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> Option<Div> {
     let held = &chooser.read(cx).pictures.held;
     let pastes = &chooser.read(cx).pictures.pastes;

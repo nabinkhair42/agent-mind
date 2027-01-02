@@ -8,8 +8,8 @@ mod rows;
 mod suggested;
 pub mod todos;
 
-pub use actions::Edited;
 use actions::Editing;
+pub use actions::{AskAbout, Edited};
 use drawn::{message, shape, tail};
 pub use prose::prose;
 use read::{READ_AT, Ready};
@@ -184,6 +184,7 @@ impl EventEmitter<ShowBackground> for Transcript {}
 impl EventEmitter<RunBlock> for Transcript {}
 impl EventEmitter<Asked> for Transcript {}
 impl EventEmitter<Edited> for Transcript {}
+impl EventEmitter<AskAbout> for Transcript {}
 impl EventEmitter<ShowTalk> for Transcript {}
 impl EventEmitter<OfTold> for Transcript {}
 

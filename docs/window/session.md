@@ -51,6 +51,7 @@ What matters about the session in one place, in this order: Session, Usage, Chan
 
 - **Edit** is a pencil below the person's own message. A box takes the place of the bubble and says: "The chat goes on from here in a new session. This one keeps its later messages." What was typed stays until Cancel. It is dimmed for a message with a hidden secret and for one that the graph has only in part.
 - **Branch in new chat** is the button beside Copy below an answer, only for an agent whose sessions can be forked. It is dimmed for a session without a folder, and its text says why. For a session of another device Edit and this button are there as well, except with Copilot in VS Code: a message has the same id on both devices, and the copy begins there. With Codex the button comes a moment later, when that device has said where the turns end.
+- **Below an answer stand Copy, "Ask in side chat" and Branch, in that order.** "Ask in side chat" puts the answer above the box of the [Side chat](right-panel.md#side-chat), for every agent and also for a session on another device. Where the session cannot answer on the side it is dimmed, and its text says so in the words of the Side chat.
 - Fork and branch open New task and send nothing before the person does.
 
 ## Links, files and tables

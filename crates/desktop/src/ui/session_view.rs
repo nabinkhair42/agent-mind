@@ -19,7 +19,7 @@ use super::settings::Page;
 use super::sidebar::Go;
 use super::talks::{ShowTalk, Talks};
 use super::terminal::Terminals;
-use super::transcript::{Edited, OfTold, OpenFile, ShowBackground, Transcript};
+use super::transcript::{AskAbout, Edited, OfTold, OpenFile, ShowBackground, Transcript};
 use super::wishes::{self, OpenWish};
 use super::{Back, OpenSession, Shared, buttons_at_right, now, still};
 use crate::changes_view::{Arranged, Changes, Unchanged};
@@ -213,6 +213,9 @@ impl SessionView {
                 this.composer.update(cx, |composer, cx| composer.of_told(of, window, cx));
             }),
             cx.subscribe_in(&transcript, window, |this, _, _: &Edited, window, cx| this.focus(window, cx)),
+            cx.subscribe_in(&transcript, window, |this, _, AskAbout(answer): &AskAbout, window, cx| {
+                this.ask_about(answer, window, cx)
+            }),
             cx.subscribe_in(&of_agent, window, |this, _, OpenFile(path), window, cx| {
                 this.show_file(path, None, window, cx)
             }),

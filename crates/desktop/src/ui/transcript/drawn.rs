@@ -328,6 +328,7 @@ pub(super) fn message(
     };
     let change = actions::pencil(row, view, cx).map(|button| seen(false, button.into_any_element()));
     let branch = copy.filter(|_| !row.you).and_then(|_| actions::branch(row, view, cx));
+    let ask = copy.filter(|_| !row.you).and_then(|_| actions::ask_aside(row, view, cx));
     let copy = copy.map(|text| {
         let name = if row.you { "Copy the message" } else { "Copy the answer" };
         let button =
@@ -351,6 +352,7 @@ pub(super) fn message(
             .bottom(below - theme::COPY)
             .gap(theme::TIGHT)
             .child(button)
+            .children(ask.map(|button| seen(last, button.into_any_element())))
             .children(branch.map(|button| seen(last, button.into_any_element())))
     });
     let said =

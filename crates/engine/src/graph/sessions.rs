@@ -504,7 +504,8 @@ pub(super) fn ending(line: String) -> String {
     }
 }
 
-pub(super) fn lines(body: &str) -> impl Iterator<Item = String> {
+/// Its lines without the marks of Markdown, as on a card.
+pub fn lines(body: &str) -> impl Iterator<Item = String> {
     let marks = |c: char| c.is_whitespace() || "#>*-`_".contains(c);
     body.lines()
         .filter(|l| !l.trim_start().starts_with("```"))

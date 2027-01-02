@@ -91,6 +91,7 @@ gpui_kit::assets::icon_assets!(
         PinOff,
         Play,
         Plug,
+        Reply,
         Scissors,
         ScrollText,
         ShieldCheck,

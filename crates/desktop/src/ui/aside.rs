@@ -1,7 +1,7 @@
 //! The tab "Side chat": questions beside a session, which a copy of it answers. They stay in memory only.
 
 use super::composer::chooser::{
-    Before, Chooser, Target, add_button, boxed, page, paste_tile, pictures_row, with_before, with_list,
+    Before, Chooser, Target, add_button, boxed, page, paste_tile, pictures_row, quote_row, with_before, with_list,
 };
 use super::composer::{field, problem, send_button, tipped, writing};
 use super::links::Rich;
@@ -14,12 +14,13 @@ use agentmind_desktop::app::{Reply, from_computer};
 use agentmind_desktop::drafts::{ASIDE, Mentioned, whole};
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::{aside, pictures, words};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -40,6 +41,8 @@ enum Answer {
 struct Exchange {
     /// With the lines that name its pictures.
     asked: String,
+    /// The answer of the session that it is about.
+    quote: Option<String>,
     named: Vec<Mentioned>,
     /// None while it is being answered.
     answer: Option<Answer>,
@@ -76,22 +79,34 @@ pub fn forget(ids: &[String], cx: &mut App) {
     cx.default_global::<Threads>().0.retain(|id, _| !ids.contains(id));
 }
 
+impl Exchange {
+    /// As it goes to the copy.
+    fn whole(&self) -> String {
+        self.quote.as_ref().map_or_else(|| self.asked.clone(), |quote| aside::about(quote, &self.asked))
+    }
+}
+
 impl Thread {
     /// The question goes out with those that were answered before it. `ask` can take minutes.
     fn ask(
         &mut self,
         question: &str,
+        quote: Option<String>,
         named: Vec<Mentioned>,
         ask: impl FnOnce(String, &AtomicBool) -> Reply<(String, String)> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let asked = pictures::cleaned(question);
-        let earlier = self.all.iter().filter_map(|one| match &one.answer {
-            Some(Answer::Said(said, _)) => Some((one.asked.as_str(), said.as_str())),
-            _ => None,
-        });
-        let whole = aside::with_earlier(earlier, &asked);
-        self.all.push(Exchange { asked, named, answer: None });
+        let now = Exchange { asked: pictures::cleaned(question), quote, named, answer: None };
+        let earlier: Vec<_> = self
+            .all
+            .iter()
+            .filter_map(|one| match &one.answer {
+                Some(Answer::Said(said, _)) => Some((one.whole(), said.as_str())),
+                _ => None,
+            })
+            .collect();
+        let whole = aside::with_earlier(earlier.iter().map(|(asked, said)| (asked.as_str(), *said)), &now.whole());
+        self.all.push(now);
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, told) = async_channel::bounded(1);
         let stopped = stop.clone();
@@ -149,6 +164,8 @@ pub struct Aside {
     scroll: ScrollHandle,
     /// How many questions there were, and whether the last one was answered.
     seen: (usize, bool),
+    /// The answer of the session that the next question is about.
+    quote: Option<String>,
     _watch: [Subscription; 4],
     _thread: Subscription,
 }
@@ -205,6 +222,7 @@ impl Aside {
             ringed: false,
             scroll: ScrollHandle::new(),
             seen: (0, false),
+            quote: None,
             _watch: watch,
         }
     }
@@ -226,6 +244,7 @@ impl Aside {
             let draft = self.shared.drafts().text(&self.key()).to_string();
             self.write(&draft, window, cx);
             self.thread = thread;
+            self.quote = None;
             self.show_small(cx);
             self.scroll = ScrollHandle::new();
             self.scroll.scroll_to_bottom();
@@ -278,6 +297,19 @@ impl Aside {
         });
     }
 
+    /// Above the box, in place of the one before. What was typed stays.
+    pub fn quote(&mut self, answer: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.quote = Some(answer.to_string());
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn take_quote_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quote = None;
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chooser = self.chooser.read(cx);
         let (text, named) = (chooser.whole(cx).trim().to_string(), chooser.named(cx));
@@ -286,16 +318,25 @@ impl Aside {
             self.write("", window, cx);
             self.shared.drafts().write(&self.key(), String::new());
             self.shared.save_drafts(cx);
-            self.ask(&text, named, window, cx);
+            let quote = self.quote.take();
+            self.ask(&text, quote, named, window, cx);
         }
     }
 
     /// While another one is being answered, it waits in the box.
-    pub fn ask(&mut self, question: &str, named: Vec<Mentioned>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask(
+        &mut self,
+        question: &str,
+        quote: Option<String>,
+        named: Vec<Mentioned>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if question.is_empty() || !aside::answers(&self.session) {
             return;
         }
         if self.thread.read(cx).running.is_some() {
+            self.quote = quote.or(self.quote.take());
             let draft = [self.shared.drafts().text(&self.key()).trim_end(), question].join("\n");
             let draft = draft.trim_start().to_string();
             self.write(&draft, window, cx);
@@ -308,12 +349,12 @@ impl Aside {
             let asked = whole(&asked, &known, |id| backend.mention(id, from_computer(&session).is_none()))?;
             backend.ask_aside(&session, &asked, stop)
         };
-        self.thread.update(cx, |thread, cx| thread.ask(question, named, ask, cx));
+        self.thread.update(cx, |thread, cx| thread.ask(question, quote, named, ask, cx));
     }
 
     fn ask_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.thread.update(cx, |thread, _| thread.all.pop());
-        last.into_iter().for_each(|last| self.ask(&last.asked, last.named, window, cx));
+        last.into_iter().for_each(|last| self.ask(&last.asked, last.quote, last.named, window, cx));
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -350,6 +391,14 @@ impl Aside {
         });
         let pasted: Vec<_> = pasted.collect();
         let small = self.small.read(cx).row(&one.asked, cx).map(|small| h_flex().w_full().justify_end().child(small));
+        let quote = one.quote.as_deref().map(|quote| {
+            h_flex().w_full().justify_end().child(div().w(relative(0.82)).child(quote_row(
+                ("quoted", ix),
+                quote,
+                None,
+                cx,
+            )))
+        });
         let question = self
             .text(("aside-asked", ix), &said, cx)
             .ml_auto()
@@ -418,6 +467,7 @@ impl Aside {
             .max_w(theme::MEASURE)
             .mx_auto()
             .gap(theme::NEAR)
+            .children(quote)
             .children(small)
             .children(pasted)
             .children((!said.trim().is_empty()).then(|| h_flex().w_full().child(question)))
@@ -451,7 +501,23 @@ impl Aside {
             .child(add)
             .child(div().flex_1())
             .child(tipped(label, send));
+        let quote = self.quote.as_deref().map(|quote| {
+            let out = Button::new("take-quote-out")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .tooltip("Remove the answer")
+                .accessibility_label("Remove the answer")
+                .on_click(cx.listener(|this, _, window, cx| this.take_quote_out(window, cx)));
+            div().w_full().px(theme::ROW_SIDE).pt(theme::TIGHT).pb(theme::CLOSE).child(quote_row(
+                "quote",
+                quote,
+                Some(out),
+                cx,
+            ))
+        });
         let field = boxed(&self.chooser, true, field(ringed, cx).mx_auto(), cx)
+            .children(quote)
             .children(pictures_row(&self.chooser, true, window, cx))
             .child(text)
             .child(below);
@@ -476,8 +542,8 @@ impl Focusable for Aside {
 
 impl Render for Aside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let takes = aside::answers(&self.session);
-        let page = page(&self.chooser, takes, v_flex())
+        let refused = aside::refused(&self.session);
+        let page = page(&self.chooser, refused.is_none(), v_flex())
             .size_full()
             // Escape is the key of that context.
             .key_context("Editing")
@@ -490,9 +556,8 @@ impl Render for Aside {
                 scroll(&this.scroll, PAGE);
                 cx.notify();
             }));
-        if !takes {
-            let name = words::agent(self.session.agent).unwrap_or("This agent");
-            let instead = format!("{name} cannot answer on the side from here. {}", aside::instead(&self.session));
+        if let Some(why) = refused {
+            let instead = format!("{why}. {}", aside::instead(&self.session));
             return page.track_focus(&self.focus).child(note(None, instead, cx));
         }
         let count = self.thread.read(cx).all.len();

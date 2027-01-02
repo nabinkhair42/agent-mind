@@ -10,7 +10,7 @@ use agentmind_desktop::app::Choice;
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Place, Session};
 use agentmind_desktop::task::too_long;
-use agentmind_desktop::words;
+use agentmind_desktop::{aside, words};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -28,6 +28,9 @@ const ROOM: Pixels = px(100.);
 
 /// The box is gone, so the keyboard needs another place.
 pub struct Edited;
+
+/// The answer goes above the box of the Side chat.
+pub struct AskAbout(pub SharedString);
 
 /// The session in which the chat goes on. None without a change.
 pub struct Left(Option<String>);
@@ -352,6 +355,25 @@ pub fn branch(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> 
     Some(button.accessibility_label(label).on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(asked.clone()))))
 }
 
+/// Dimmed with the reason when the session cannot be asked on the side.
+pub fn ask_aside(row: &Row, view: &Entity<Transcript>, cx: &App) -> Option<Button> {
+    let this = view.read(cx);
+    let (answer, session) = row.copy.clone().zip(this.now.clone())?;
+    let why = aside::refused(&session);
+    let view = view.clone();
+    let label =
+        why.as_ref().map_or("Ask in side chat".to_string(), |why| format!("Ask in side chat, not possible: {why}"));
+    let button = Button::new(("ask-aside", row.key as u64))
+        .ghost()
+        .xsmall()
+        .icon(Lucide::MessagesSquare)
+        .disabled(why.is_some())
+        .tooltip(why.unwrap_or("Ask in side chat".into()));
+    Some(button.accessibility_label(label).on_click(move |_, _, cx| {
+        view.update(cx, |_, cx| cx.emit(AskAbout(answer.clone())));
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::rows::Rows;
@@ -421,19 +443,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn an_answer_branches_from_its_button_beside_copy(cx: &mut TestAppContext) {
+    fn an_answer_is_copied_asked_about_and_branched_from_three_buttons_in_that_order(cx: &mut TestAppContext) {
         let (view, cx) = window("branch", Default::default(), cx);
         let answer = agentmind_desktop::graph::Message { id: Some("m20".into()), ..message(20, "agent", "Done.") };
         let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let heard = asked.clone();
         view.update(cx, |view, cx| {
             let folder = Some(std::env::temp_dir());
-            let cart = Session { copies: true, folder, ..(*session("session:a", "Cart")).clone() };
+            let cart = Session {
+                copies: true,
+                folder,
+                agent: Some(agentmind_desktop::graph::Agent::Claude),
+                ..(*session("session:a", "Cart")).clone()
+            };
             view.shared.sessions.replace(vec![std::sync::Arc::new(cart)]);
             view.add(Place::Latest, Rows { rows: page(vec![answer]), ..Rows::default() }, cx);
             cx.subscribe(&cx.entity(), move |_, _, asked: &Asked, _| heard.borrow_mut().push(asked.clone())).detach();
         });
         cx.run_until_parked();
+        let left = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.find((id, 20u64)).bounds().left())
+        };
+        let (copy, ask, branch) = (left("copy", cx), left("ask-aside", cx), left("branch", cx));
+        assert!(copy < ask && ask < branch, "{copy:?} {ask:?} {branch:?}");
+        let about = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let heard = about.clone();
+        view.update(cx, |_, cx| {
+            cx.subscribe(&cx.entity(), move |_, _, AskAbout(answer): &AskAbout, _| {
+                *heard.borrow_mut() = Some(answer.clone())
+            })
+            .detach();
+        });
+        cx.update(|window, cx| window.click(("ask-aside", 20u64), cx));
+        cx.run_until_parked();
+        assert_eq!(about.borrow().as_deref(), Some("Done."));
         cx.update(|window, cx| window.click(("branch", 20u64), cx));
         cx.run_until_parked();
         let asked = asked.borrow();

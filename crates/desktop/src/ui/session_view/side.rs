@@ -337,7 +337,13 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         self.show_tab(Tab::Aside, window, cx);
-        self.aside.update(cx, |aside, cx| aside.ask(question, named.into(), window, cx));
+        self.aside.update(cx, |aside, cx| aside.ask(question, None, named.into(), window, cx));
+    }
+
+    /// From the button below an answer.
+    pub fn ask_about(&mut self, answer: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(Tab::Aside, window, cx);
+        self.aside.update(cx, |aside, cx| aside.quote(answer, window, cx));
     }
 
     pub(super) fn leave_aside(&mut self, does: &Does, window: &mut Window, cx: &mut Context<Self>) {
