@@ -164,6 +164,9 @@ fn claude_code_runs_on_a_line_of_ours() {
         env::set_var("CLAUDE_CONFIG_DIR", &root);
         env::set_var("HOME", &root);
         env::set_var("USERPROFILE", &root);
+        env::set_var("APPDATA", &root);
+        env::set_var("LOCALAPPDATA", &root);
+        env::remove_var("CODEX_INSTALL_DIR");
         env::set_var("PATH", &bin); // So a real agent can never be found.
         env::set_var("SHELL", bin.join("none"));
     }

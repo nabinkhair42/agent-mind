@@ -14,6 +14,7 @@ pub struct Provider {
     pub program: &'static str,
     pub args: &'static [&'static str],
     /// Where its installer puts it on Windows, below the local data folder of the person. Empty: only the PATH has it.
+    #[cfg_attr(not(windows), expect(dead_code, reason = "only Windows has that folder"))]
     windows: &'static str,
     pub sign_in: &'static str,
 }
@@ -65,6 +66,10 @@ pub fn provider(agent: Agent) -> Option<&'static Provider> {
     ALL.iter().find(|provider| provider.agent == agent)
 }
 
+pub fn of_program(program: &str) -> Option<&'static Provider> {
+    ALL.iter().find(|provider| provider.program == program)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Steers {
     No,
@@ -76,11 +81,15 @@ pub enum Steers {
 }
 
 impl Provider {
+    /// Its folder there is looked in with the PATH, and the newest of all runs (`agents::run`).
     pub fn place(&self) -> String {
-        let installed = |local| Path::new(&local).join(self.windows);
-        let place =
-            std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows) && !self.windows.is_empty()).map(installed);
-        place.filter(|place| place.is_file()).map_or(self.program.into(), |place| place.to_string_lossy().into_owned())
+        self.program.into()
+    }
+
+    /// Where its installer puts it on Windows.
+    #[cfg(windows)]
+    pub fn installed(&self, local: &Path) -> Option<PathBuf> {
+        Some(local.join(Path::new(self.windows).parent().filter(|_| !self.windows.is_empty())?))
     }
 
     /// It offers neither files nor a terminal: the agent has its own.

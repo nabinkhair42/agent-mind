@@ -435,7 +435,7 @@ pub(super) fn set_status(store: &Store, session: &str, id: i64, status: &str) ->
     change(store, session, |db| {
         let changed = db.execute(
             "UPDATE follow_up SET status = ?2 WHERE id = ?1 AND (status IN ('sending', 'given') OR ?2 = 'sent')",
-            params![id, status],
+            params![id, agentmind::turns::plain(status)],
         )?;
         let others = "SELECT EXISTS (SELECT 1 FROM follow_up WHERE session = ?1 AND status = 'waiting')";
         // What a teammate may not do says nothing about the next one. One for another account neither, and where nothing at

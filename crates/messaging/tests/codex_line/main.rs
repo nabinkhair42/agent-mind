@@ -13,8 +13,8 @@ use agentmind::team::{Peer, sent_by, teller};
 use agentmind::turns;
 use agentmind_messaging::{
     Agent, Homes, LiveSession, What, coming, commands, continue_here, deliver, end_ours, enqueue, enqueue_command,
-    enqueue_from, enqueue_with, events, facts, let_go, listen, live_sessions, permit, queued, remove, send_now,
-    session_models, session_modes, start_from, start_in, start_typed, stop, tell, tend,
+    enqueue_from, enqueue_with, events, facts, let_go, listen, live_sessions, permit, programs, queued, remove,
+    send_now, session_models, session_modes, start_from, start_in, start_typed, stop, tell, tend,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -152,6 +152,11 @@ fn codex_runs_on_a_line_of_ours() {
         env::set_var("FAKE", &root);
         env::set_var("CODEX_HOME", root.join("codex"));
         env::set_var("PATH", &bin); // So a real agent can never be found.
+        // Installers put agents below it too, outside the PATH (issue 143).
+        for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            env::set_var(var, bin.with_file_name("home"));
+        }
+        env::remove_var("CODEX_INSTALL_DIR");
         env::set_var("SHELL", bin.join("none"));
     }
     let homes = Homes {
@@ -173,10 +178,27 @@ fn codex_runs_on_a_line_of_ours() {
     the_rights_from_before_an_edit_are_over(&mut lab);
     nobody_else_writes_in_it(&mut lab);
     a_session_comes_here_once_its_lock_is_free(&mut lab);
+    every_copy_is_named(&bin);
 
     end_ours();
     drop(lab); // Windows does not delete an open file.
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// One more where Codex's installer puts it, outside the PATH. Both say the same version, so the first on the PATH runs.
+fn every_copy_is_named(bin: &Path) {
+    let name = format!("codex{}", env::consts::EXE_SUFFIX);
+    let home = bin.with_file_name("home");
+    let installed = match cfg!(windows) {
+        true => home.join("Programs").join("OpenAI").join("Codex").join("bin"),
+        false => home.join(".local").join("bin"),
+    };
+    fs::create_dir_all(&installed).unwrap();
+    fs::copy(bin.join(&name), installed.join(&name)).unwrap();
+    let found = programs(Agent::Codex);
+    let runs = found.runs.unwrap();
+    assert_eq!((runs.file, runs.version.as_deref()), (bin.join(&name), Some("0.180.0")));
+    assert_eq!(found.others.iter().map(|other| other.file.clone()).collect::<Vec<_>>(), [installed.join(&name)]);
 }
 
 fn a_session_comes_here_once_its_lock_is_free(lab: &mut Lab) {

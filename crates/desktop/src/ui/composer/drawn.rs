@@ -10,7 +10,7 @@ use crate::ui::parts;
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
-use agentmind_desktop::app::{Blocked, Other};
+use agentmind_desktop::app::{Blocked, Other, codex_update};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
@@ -53,6 +53,12 @@ impl Composer {
             )
             .on_click(cx.listener(move |this, _, _, cx| this.add(change, cx)))
             .into_any_element(),
+            Step::CopyUpdate => {
+                let command = codex_update()?;
+                small_button("copy-update", "Copy the command", cx)
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.into())))
+                    .into_any_element()
+            }
             Step::OpenIn => {
                 let path = path?;
                 Opens::new(
@@ -209,7 +215,12 @@ impl Composer {
             })
             .or_else(|| {
                 let why = now.sentence.clone().filter(|_| !now.takes && !now.editing)?;
-                let step = if self.can_come() { Step::Come } else { Step::OpenIn };
+                let old = Blocked::named(&why) == Some(Blocked::UpdateCodex) && codex_update().is_some();
+                let step = match () {
+                    _ if old => Step::CopyUpdate,
+                    _ if self.can_come() => Step::Come,
+                    _ => Step::OpenIn,
+                };
                 let step = (!Self::is_gone(&now.session)).then_some(step);
                 Some(Notice { short: words::brief(&why), whole: why, step })
             });

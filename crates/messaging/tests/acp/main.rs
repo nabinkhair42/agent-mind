@@ -144,6 +144,11 @@ fn sessions_run_over_the_protocol() {
         // So a missing program can never lead to a real agent.
         env::set_var("SHELL", bin.join("shell"));
         env::set_var("PATH", &bin);
+        // Installers put agents below it too, outside the PATH (issue 143).
+        for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            env::set_var(var, bin.with_file_name("home"));
+        }
+        env::remove_var("CODEX_INSTALL_DIR");
         env::set_var("LOCALAPPDATA", &root);
         env::remove_var("XAI_API_KEY");
     }

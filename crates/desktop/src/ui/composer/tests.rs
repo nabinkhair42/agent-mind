@@ -159,7 +159,8 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
         cx.run_until_parked();
         cx.update(|window, _| {
             assert!(["send", "mode"].into_iter().all(|control| window.find_all(control).is_empty()));
-            window.find_all("open-in").len()
+            // Where AgentMind knows how Codex was installed, the command for its update stands in place of it.
+            window.find_all("open-in").len() + window.find_all("copy-update").len()
         })
     };
     assert_eq!([way(None), way(Some(Blocked::UpdateCodex)), way(Some(Blocked::FolderGone))], [1, 1, 0]);

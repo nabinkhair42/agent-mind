@@ -28,6 +28,9 @@ use std::time::{Duration, Instant};
 
 /// The first Codex that goes on with the sandbox and the approval rule that a session was saved with.
 const NEEDED: &str = "0.174.0";
+/// The first Codex with `codex queue`, which hands a session that is open elsewhere a message: `Subcommand::Queue` in
+/// `codex-rs/cli/src/main.rs` of openai/codex, first in rust-v0.149.0.
+const QUEUES: &str = "0.149.0";
 
 pub fn sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
     // Asked first, because one that ends now is not open elsewhere.
@@ -44,6 +47,10 @@ pub fn sessions(store: &Store, homes: &Homes) -> Res<Vec<LiveSession>> {
     }
     let mut all = ours(store, Agent::Codex)?;
     others.retain(|open| all.iter().all(|ours| ours.session != open.session));
+    if !others.is_empty() && !queues(agents::agent(Agent::Codex, false)) {
+        // What is written waits, until the session is closed there or a newer Codex is found.
+        others.iter_mut().for_each(|open| (open.can_send, open.blocked) = (false, Some(Blocked::OldCodex)));
+    }
     all.append(&mut others);
     Ok(all)
 }
@@ -149,6 +156,11 @@ pub fn goes_on() -> Result<bool, Blocked> {
     let now = keeps(agents::agent(Agent::Codex, false));
     *last = Some((Instant::now(), now));
     now
+}
+
+/// True where the version cannot be read: then its own answer says what is wrong.
+pub(crate) fn queues(state: AgentState) -> bool {
+    !matches!(state, AgentState::Found { version, .. } if older(&version, QUEUES))
 }
 
 fn keeps(state: AgentState) -> Result<bool, Blocked> {

@@ -192,6 +192,9 @@ fn two_accounts_never_mix() {
     unsafe {
         env::set_var("FAKE", &root);
         env::set_var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &root);
+        env::set_var("APPDATA", &root);
+        env::set_var("LOCALAPPDATA", &root);
+        env::remove_var("CODEX_INSTALL_DIR");
         env::remove_var("CLAUDE_CONFIG_DIR");
         env::remove_var("CODEX_HOME");
         env::set_var("CLAUDE_CODE_OAUTH_TOKEN", LOGIN);

@@ -86,6 +86,11 @@ fn a_finished_session_goes_on_once_as_itself() {
         env::set_var("PROJECT", &project);
         env::set_var("CLAUDE_CONFIG_DIR", &root);
         env::set_var("PATH", &bin); // So a real agent can never be found.
+        // Installers put agents below it too, outside the PATH (issue 143).
+        for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            env::set_var(var, bin.with_file_name("home"));
+        }
+        env::remove_var("CODEX_INSTALL_DIR");
         env::set_var("SHELL", bin.join("none"));
     }
     let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();

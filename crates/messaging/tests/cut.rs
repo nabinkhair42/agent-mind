@@ -114,6 +114,11 @@ fn a_copy_goes_on_from_one_message() {
         env::set_var("CLAUDE_CONFIG_DIR", &root);
         env::set_var("SHELL", "/nowhere"); // Never the person's, which knows the real agents.
         env::set_var("PATH", &bin);
+        // Installers put agents below it too, outside the PATH (issue 143).
+        for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            env::set_var(var, bin.with_file_name("home"));
+        }
+        env::remove_var("CODEX_INSTALL_DIR");
     }
     let at = |second: u32| format!("2026-01-01T00:00:{second:02}.000Z");
     let row = |n: u32, who: &str, content: Value| {

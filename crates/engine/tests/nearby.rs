@@ -68,6 +68,7 @@ fn two_engines_find_and_join_each_other() {
             "HOME",
             "USERPROFILE",
             "APPDATA",
+            "LOCALAPPDATA",
             "AGENTMIND_HOME",
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
@@ -80,6 +81,7 @@ fn two_engines_find_and_join_each_other() {
         ] {
             std::env::set_var(name, root.join("home"));
         }
+        std::env::remove_var("CODEX_INSTALL_DIR");
     }
     let (ana, ben) = (open(&root, "Test ana 2026"), open(&root, "Test ben"));
     assert_eq!(ana.nearby_name().unwrap(), "Test ana ####");

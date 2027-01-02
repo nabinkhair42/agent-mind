@@ -24,9 +24,11 @@ fn one_engine_runs_for_each_folder_and_stops_when_asked() {
             "GROK_HOME",
             "CLINE_SESSION_DATA_DIR",
             "APPDATA",
+            "LOCALAPPDATA",
         ] {
             command.env(folder, &home);
         }
+        command.env_remove("CODEX_INSTALL_DIR");
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command
     };

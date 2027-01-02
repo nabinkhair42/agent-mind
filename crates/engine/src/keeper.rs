@@ -8,7 +8,7 @@ use agentmind::live::LONGEST_TOOL;
 use agentmind::turns::Why;
 use agentmind_messaging as messaging;
 use agentmind_messaging::facts::Source;
-use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, CLAUDE_SILENT};
+use agentmind_messaging::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, CLAUDE_SILENT, OLD_CODEX};
 use agentmind_sync::LiveSession;
 pub use kept::Keeper;
 
@@ -218,6 +218,8 @@ fn send(session: &Session) -> Able {
     match session.blocked.as_deref() {
         // Without the add-on it goes in when the session is closed. Only the person there can add it.
         Some(ADD_ON_RELOAD | ADD_ON_STARTING | CLAUDE_SILENT) => Able::Yes,
+        // It goes in once the session is closed there, or a newer Codex is found.
+        Some(why) if why.ends_with(OLD_CODEX) && here => Able::Yes,
         Some(ADD_ON_MISSING | ADD_ON_OFF) if here => Able::Yes,
         Some(ADD_ON_MISSING) => Able::No(format!(
             "The add-on is missing on {}. It can be added to Claude Code there.",

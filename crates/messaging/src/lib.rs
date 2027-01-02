@@ -46,8 +46,8 @@ pub use agentmind::suggested::Plan;
 #[cfg(unix)]
 pub use agents::shell_path;
 pub use agents::{
-    CLAUDE_NEEDED, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, loads_alone, models, move_mod,
-    remove_mod,
+    CLAUDE_NEEDED, Program, Programs, RUNNING, add_mod, add_mod_to_new, agent_with_accounts as agent, codex_update,
+    known_version, loads_alone, models, move_mod, programs, remove_mod,
 };
 pub use approval::{Approval, What as Wants, answer_approval, approvals, plan_approval};
 pub use ask::{
@@ -59,7 +59,7 @@ pub use begin::{
     start_typed, stuck, task_commands, task_models, task_modes,
 };
 pub use behind::{behind, end_behind};
-pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT};
+pub use blocked::{ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, OLD_CODEX};
 #[doc(hidden)]
 pub use claude::account::{any as any_claude_account, set_any as set_any_claude_account};
 pub use claude::{attach, end_task, follow as claude_follow, in_shell, job_turn as claude_turn, wait_for_answer};

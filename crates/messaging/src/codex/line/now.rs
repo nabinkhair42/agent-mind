@@ -294,7 +294,7 @@ fn why(error: &Value) -> String {
     }
     let words = error["message"].as_str().unwrap_or_default().trim();
     let words = if words.is_empty() { "It gave no reason." } else { words };
-    format!("Codex stopped with an error. {}", clip(&clean(words), 300))
+    format!("Codex stopped with an error. {}", clip(&clean(&agentmind::turns::plain(words)), 300))
 }
 
 #[cfg(test)]

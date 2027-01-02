@@ -10,6 +10,8 @@ pub enum Blocked {
     Starting,
     NoAnswer,
     UpdateCodex,
+    /// The Codex that AgentMind runs has no `queue`, so a session open in a terminal takes nothing from here.
+    OldCodex,
     /// The others are about a finished session that cannot go on: its folder does not exist any more.
     FolderGone,
     /// Claude Code deletes its transcripts after some weeks.
@@ -31,12 +33,15 @@ pub const ADD_ON_RELOAD: &str =
     "Type /reload-plugins in this session once, or restart it, to start the AgentMind add-on.";
 pub const ADD_ON_STARTING: &str =
     "This session has not started the AgentMind add-on. It does that when its turn ends, or when you open it again.";
+/// How `Blocked::OldCodex` ends, whatever the version before it.
+pub const OLD_CODEX: &str =
+    "on this computer cannot take a message while it is open in a terminal. Update Codex, or close the session there.";
 pub const CLAUDE_SILENT: &str = "Claude Code did not say whether it has the AgentMind add-on.";
 
 impl std::error::Error for Blocked {}
 
 impl Blocked {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::InstallPlugin,
         Self::UpdateClaude,
         Self::RestartSession,
@@ -44,6 +49,7 @@ impl Blocked {
         Self::Starting,
         Self::NoAnswer,
         Self::UpdateCodex,
+        Self::OldCodex,
         Self::FolderGone,
         Self::TranscriptGone,
         Self::FolderNotTrusted,
@@ -69,6 +75,10 @@ impl std::fmt::Display for Blocked {
             Self::Starting => ADD_ON_STARTING,
             Self::NoAnswer => CLAUDE_SILENT,
             Self::TranscriptGone => "Claude Code no longer has this session, so nothing can go on from it.",
+            Self::OldCodex => {
+                let version = crate::agents::known_version(crate::Agent::Codex).map(|v| format!(" {v}"));
+                return write!(f, "Codex{} {OLD_CODEX}", version.unwrap_or_default());
+            }
             Self::UpdateCodex => "Update Codex to continue finished sessions here.",
             Self::FolderGone => "The folder of this session is gone, so it cannot go on.",
             Self::FolderNotTrusted => "Claude Code does not trust this folder yet, so it would run the hooks and servers of the project without asking.",

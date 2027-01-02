@@ -83,6 +83,11 @@ fn a_copy_answers_or_else_the_graph() {
         env::set_var("FAKE", &root);
         env::set_var("SHELL", bin.join("none")); // A missing program can never lead to a real agent.
         env::set_var("PATH", &bin);
+        // Installers put agents below it too, outside the PATH (issue 143).
+        for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            env::set_var(var, bin.with_file_name("home"));
+        }
+        env::remove_var("CODEX_INSTALL_DIR");
     }
     let mut store = Store::open(&root.join("graph.db")).unwrap();
     store.update_team(&["sam".into()], &[]).unwrap();

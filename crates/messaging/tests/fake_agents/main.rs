@@ -71,6 +71,11 @@ fn fake_agents_receive_exactly_what_the_user_wrote() {
         env::set_var("SHELL", bin.join("shell"));
         // Without the agents, like an app opened from the Dock. Windows apps get the user's own PATH.
         env::set_var("PATH", if cfg!(windows) { &bin } else { &project });
+        // Installers put agents below it too, outside the PATH (issue 143).
+        for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            env::set_var(var, bin.with_file_name("home"));
+        }
+        env::remove_var("CODEX_INSTALL_DIR");
     }
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
     let alone = root.join("no-accounts");

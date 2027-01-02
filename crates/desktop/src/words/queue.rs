@@ -2,7 +2,7 @@ use super::time::clock;
 use super::{answer_there, asks, computer, folder, place, program, shown_path, speaker, there, who};
 use crate::app::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, Blocked, CLAUDE_SILENT, Choice, Followup, Given, Mode,
-    Modes, REFUSED, Way, no_answer, unsure,
+    Modes, OLD_CODEX, REFUSED, Way, known_version, no_answer, unsure,
 };
 use crate::graph::{Agent, Coming, Kind, Paused, Permission, Removed, Rights, Session, State};
 use crate::keeper::{self, Able, Can, Turn, takes_nothing};
@@ -37,6 +37,7 @@ pub fn lacks(session: &Session) -> Option<(&'static str, Option<Step>)> {
         ADD_ON_OFF => ("until the add-on is on or the session is closed", Some(Step::AddOn(AddOn::SwitchOn))),
         ADD_ON_RELOAD | ADD_ON_STARTING => ("until the add-on has started or the session is closed", None),
         CLAUDE_SILENT => ("until Claude Code answers", None),
+        why if why.ends_with(OLD_CODEX) => ("until Codex is updated or the session is closed there", come(session)),
         _ => return None,
     })
 }
@@ -226,6 +227,8 @@ pub enum Step {
     /// Takes that back, or the reason why it did not.
     Stay,
     AddOn(AddOn),
+    /// The command that Codex names for its update, for a terminal of the person.
+    CopyUpdate,
     OpenIn,
     OpenCode,
     Attach,
@@ -273,7 +276,12 @@ pub fn notice(session: &Session) -> Option<Notice> {
     let (short, step) = match session.state {
         _ if let Some((_, step)) = lacks(session) => {
             let step = step?;
-            (if step == Step::AddOn(AddOn::Add) { "Needs the add-on" } else { "The add-on is off" }.into(), Some(step))
+            let short = match step {
+                Step::AddOn(AddOn::Add) => "Needs the add-on",
+                Step::AddOn(_) => "The add-on is off",
+                _ => "Update Codex, or close it there",
+            };
+            (short.into(), Some(step))
         }
         _ if session.is_closed() && session.needs_app => ("Needs VS Code".into(), Some(Step::OpenCode)),
         _ if session.is_closed() => return None,
@@ -423,10 +431,10 @@ pub fn held(session: &Session, queue: &[Followup], today: &str) -> Option<Notice
     }
     let say = |short: &str, whole: String, step| Some(Notice { short: short.into(), whole, step });
     if lacks(session).is_some() {
-        let short = if session.blocked.as_deref() == Some(CLAUDE_SILENT) {
-            "Waits for Claude Code"
-        } else {
-            "Waits for the add-on"
+        let short = match session.blocked.as_deref() {
+            Some(CLAUDE_SILENT) => "Waits for Claude Code",
+            Some(why) if why.ends_with(OLD_CODEX) => "Waits for a newer Codex",
+            _ => "Waits for the add-on",
         };
         return say(short, sending(session).ok()??, come(session));
     }
@@ -496,7 +504,10 @@ fn stopped(session: &Session, paused: &Paused, today: &str) -> Notice {
 pub fn brief(why: &str) -> String {
     match Blocked::named(why) {
         Some(Blocked::UpdateClaude) => "Update Claude Code first".into(),
-        Some(Blocked::UpdateCodex) => "Update Codex first".into(),
+        Some(Blocked::UpdateCodex) => match known_version(Agent::Codex) {
+            Some(version) => format!("Codex {version} is too old for this. Update it, then send again."),
+            None => "Update Codex first".into(),
+        },
         Some(Blocked::FolderGone) => "Its folder is gone".into(),
         Some(Blocked::TranscriptGone) => "Claude Code no longer has it".into(),
         Some(Blocked::FolderNotTrusted) => "Its folder is not trusted yet".into(),

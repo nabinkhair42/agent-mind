@@ -20,8 +20,8 @@ use agentmind::store::{Store, clip, held};
 use agentmind::turns::{self, Why};
 use agentmind::usage;
 use now::Note;
-use provider::provider;
 pub use provider::{began_grok, running, takes};
+pub(crate) use provider::{of_program, provider};
 use session::{Opens, Session};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -257,9 +257,16 @@ fn settle(store: &Store, session: &Session) -> Res<()> {
                 }
             }
             Note::Unread(key, why) => match given(store, id, &key)? {
-                Some(row) => set_status(store, id, row, &format!("failed: {}", clip(&clean(&why), 300)))?,
+                Some(row) => set_status(
+                    store,
+                    id,
+                    row,
+                    &format!("failed: {}", clip(&clean(&agentmind::turns::plain(&why)), 300)),
+                )?,
                 // The first words of a task are in no queue.
-                None if key.is_empty() => cut_off::fails(store, id, None, &clip(&clean(&why), 300))?,
+                None if key.is_empty() => {
+                    cut_off::fails(store, id, None, &clip(&clean(&agentmind::turns::plain(&why)), 300))?
+                }
                 None => {}
             },
             Note::Failed(why) => cut_off::fails(store, id, None, &clip(&clean(&why), 300))?,

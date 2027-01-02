@@ -1,17 +1,17 @@
-#[cfg(unix)]
-use super::QUICK;
-use super::SLOW;
-use crate::{Error, Res};
+use super::{QUICK, SLOW};
+use crate::{Agent, Error, Res};
+use agentmind::secrets::clean;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-#[cfg(unix)]
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub(crate) struct Output {
-    program: String,
+    pub(super) program: String,
     pub ok: bool,
     pub out: String,
     pub err: String,
@@ -19,8 +19,25 @@ pub(crate) struct Output {
 
 impl Output {
     pub fn checked(self) -> Res<String> {
-        if self.ok { Ok(self.out) } else { Err(format!("{} refused: {}", self.program, self.err.trim()).into()) }
+        if self.ok {
+            return Ok(self.out);
+        }
+        let Some(agent) = agent_of(&self.program).filter(|_| unknown(&self.err)) else {
+            return Err(format!("{} refused: {}", self.program, self.err.trim()).into());
+        };
+        // Its usage text helps nobody in a row, and the log keeps it for whoever looks into it.
+        eprintln!("agentmind: {} did not know what it was asked: {}", self.program, clean(self.err.trim()));
+        let version = super::known_version(agent).map_or(String::new(), |version| format!(" {version}"));
+        Err(format!("{}{version} does not know this yet. Update it.", agent.title()).into())
     }
+}
+
+/// How the usual parsers of command lines (clap, commander, yargs) say that they do not know an argument or a command.
+fn unknown(err: &str) -> bool {
+    let err = err.to_lowercase();
+    ["unexpected argument", "unrecognized subcommand", "unknown option", "unknown command", "unknown argument"]
+        .iter()
+        .any(|says| err.contains(says))
 }
 
 pub(crate) fn run(program: &str, args: &[&str], folder: Option<&Path>, limit: Duration) -> Res<Output> {
@@ -129,6 +146,9 @@ pub(super) static SHELL_PATH: Mutex<Option<(Instant, String)>> = Mutex::new(None
 /// An app opened from the Dock or a launcher does not get the PATH from the user's shell, so ask the shell.
 #[cfg(unix)]
 pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
+    if let Some(chosen) = chosen(program) {
+        return start(&chosen, setup);
+    }
     let mut command = Command::new(program);
     setup(&mut command)?;
     // Its own group, so stopping AgentMind from a terminal stops neither a task nor a message on its way.
@@ -143,6 +163,21 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
         return Err(ErrorKind::NotFound.into());
     }
     command.env("PATH", path).spawn()
+}
+
+/// One that is not on the PATH of AgentMind may need the programs of the shell's, such as `node`.
+#[cfg(unix)]
+fn start(program: &Path, setup: Setup) -> std::io::Result<Child> {
+    let mut command = Command::new(program);
+    setup(&mut command)?;
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let shell = shell_path().unwrap_or_default();
+    let rest = if shell.is_empty() { std::env::var_os("PATH").unwrap_or_default() } else { shell.into() };
+    let folders = program.parent().map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&rest));
+    if let Ok(path) = std::env::join_paths(folders) {
+        command.env("PATH", path);
+    }
+    command.spawn()
 }
 
 /// The PATH of the person's login shell, remembered for a while. Empty when the shell did not say.
@@ -168,20 +203,30 @@ pub fn shell_path() -> std::io::Result<String> {
 /// runs a `node.exe` that lies in the project, so start what the file would start.
 #[cfg(windows)]
 pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
-    use std::os::windows::process::CommandExt;
-    let spawn = |mut command: Command| {
-        setup(&mut command)?;
-        command.creation_flags(0x0800_0200).spawn() // CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP
-    };
-    match spawn(Command::new(program)) {
+    if let Some(chosen) = chosen(program) {
+        return start(&chosen, setup);
+    }
+    match start(Path::new(program), setup) {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => return other,
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let shim = std::env::split_paths(&path).map(|dir| dir.join(format!("{program}.cmd"))).find(|file| file.is_file());
-    let shim = shim.ok_or(ErrorKind::NotFound)?;
-    let target = shim_target(&String::from_utf8_lossy(&std::fs::read(&shim)?))
-        .map(|target| shim.with_file_name("").join(target));
+    start(&shim.ok_or(ErrorKind::NotFound)?, setup)
+}
+
+#[cfg(windows)]
+fn start(shim: &Path, setup: Setup) -> std::io::Result<Child> {
+    use std::os::windows::process::CommandExt;
+    let spawn = |mut command: Command| {
+        setup(&mut command)?;
+        command.creation_flags(0x0800_0200).spawn() // CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP
+    };
+    if !shim.extension().is_some_and(|end| end.eq_ignore_ascii_case("cmd")) {
+        return spawn(Command::new(shim));
+    }
+    let target =
+        shim_target(&String::from_utf8_lossy(&std::fs::read(shim)?)).map(|target| shim.with_file_name("").join(target));
     let target = target.filter(|target| target.is_file()).ok_or_else(|| {
         std::io::Error::other(format!("{} does not start it the way npm does. Install it again.", shim.display()))
     })?;
@@ -198,4 +243,180 @@ pub(super) fn find(program: &str, setup: Setup) -> std::io::Result<Child> {
 pub(super) fn shim_target(script: &str) -> Option<&str> {
     let mut beside = script.split('"').filter_map(|part| part.strip_prefix(r"%dp0%\").or(part.strip_prefix(r"%~dp0\")));
     beside.next_back().filter(|target| target.ends_with(".js") || target.ends_with(".exe"))
+}
+
+/// The agent whose program it is. Only these are looked for: `kiro` and `cursor` open an editor when asked for their
+/// version, and no agent runs by those names.
+pub(crate) fn agent_of(program: &str) -> Option<Agent> {
+    match crate::acp::of_program(program) {
+        Some(provider) => Some(provider.agent),
+        None => Agent::named(program).filter(|agent| crate::acp::provider(*agent).is_none()),
+    }
+}
+
+/// The program of an agent is often there more than once, above all on Windows (npm, its own installer, winget), and
+/// the first on the PATH can be too old for what a newer one did (issue 143). Then the newest runs.
+fn chosen(program: &str) -> Option<PathBuf> {
+    let agent = agent_of(program)?;
+    let all = found(program, agent);
+    let ran = if all.len() < 2 { None } else { newest(&all) }.or_else(|| all.into_iter().next());
+    if agent == Agent::Codex {
+        *agentmind::store::held(&CODEX) = ran.clone().map(|ran| ran.canonicalize().unwrap_or(ran));
+    }
+    ran
+}
+
+/// One copy of the program of an agent on this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub file: PathBuf,
+    /// None where it did not say.
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Programs {
+    /// The one that AgentMind runs.
+    pub runs: Option<Program>,
+    /// The others found, in the order of the PATH.
+    pub others: Vec<Program>,
+}
+
+/// Each copy of the program of `agent` that AgentMind finds, the one that runs first. Asks each copy for its version
+/// the first time and after it changed, so never on the window's thread.
+pub fn programs(agent: Agent) -> Programs {
+    let program = crate::acp::program(agent).unwrap_or(agent.name());
+    let all = found(program, agent);
+    let runs = chosen(program);
+    let copy = |file: &PathBuf| Program { file: file.clone(), version: version_of(file) };
+    Programs {
+        runs: runs.as_ref().map(copy),
+        others: all.iter().filter(|file| Some(*file) != runs.as_ref()).map(copy).collect(),
+    }
+}
+
+/// Where the file lies that it leads to, so the window can name an update without looking.
+static CODEX: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// The first of the newest. None where no version can be read.
+pub(super) fn newest(all: &[PathBuf]) -> Option<PathBuf> {
+    let known = all.iter().filter_map(|program| Some((version_of(program)?, program)));
+    let mut best: Option<(String, &PathBuf)> = None;
+    for (version, program) in known {
+        if best.as_ref().is_none_or(|(top, _)| super::older(top, &version)) {
+            best = Some((version, program));
+        }
+    }
+    best.map(|(_, program)| program.clone())
+}
+
+/// The one that AgentMind ran last. Asks nobody and reads nothing.
+pub(crate) fn codex_program() -> Option<PathBuf> {
+    agentmind::store::held(&CODEX).clone()
+}
+
+/// In the order of the PATH, each file once.
+fn found(program: &str, agent: Agent) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    let mut seen = Vec::new();
+    for folder in folders(agent) {
+        for name in names(program) {
+            let file = folder.join(name);
+            let same = file.canonicalize().unwrap_or_else(|_| file.clone());
+            if file.is_file() && !seen.contains(&same) {
+                seen.push(same);
+                all.push(file);
+            }
+        }
+    }
+    all
+}
+
+#[cfg(unix)]
+fn names(program: &str) -> Vec<String> {
+    vec![program.into()]
+}
+
+/// What npm makes is a `.cmd` file, and Codex's own installer puts an `.exe` there.
+#[cfg(windows)]
+fn names(program: &str) -> Vec<String> {
+    vec![format!("{program}.exe"), format!("{program}.cmd")]
+}
+
+fn folders(agent: Agent) -> Vec<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    #[cfg(unix)]
+    let shell: OsString = shell_path().unwrap_or_default().into();
+    #[cfg(windows)]
+    let shell = OsString::new();
+    let path = var("PATH").unwrap_or_default();
+    std::env::split_paths(&path).chain(std::env::split_paths(&shell)).chain(installed(&var, agent)).collect()
+}
+
+/// Where installers put the programs, also when no PATH that AgentMind knows names the folder: a login shell of bash on
+/// Windows can name it while PowerShell does not. Codex's from `scripts/install/install.ps1` and `install.sh` of
+/// openai/codex, npm's global folder, and `~/.local/bin` of Claude Code's and Codex's own installers.
+pub(super) fn installed(var: &dyn Fn(&str) -> Option<OsString>, agent: Agent) -> Vec<PathBuf> {
+    let codex = agent == Agent::Codex;
+    let own = var("CODEX_INSTALL_DIR").filter(|_| codex).map(PathBuf::from);
+    #[cfg(windows)]
+    let usual = {
+        let local = var("LOCALAPPDATA").map(PathBuf::from);
+        let provider = crate::acp::provider(agent);
+        [
+            local
+                .clone()
+                .filter(|_| codex)
+                .map(|local| local.join("Programs").join("OpenAI").join("Codex").join("bin")),
+            local.zip(provider).and_then(|(local, provider)| provider.installed(&local)),
+            var("APPDATA").map(|roaming| Path::new(&roaming).join("npm")),
+        ]
+    };
+    #[cfg(unix)]
+    let usual = [var("HOME").map(|home| Path::new(&home).join(".local").join("bin"))];
+    own.into_iter().chain(usual.into_iter().flatten()).collect()
+}
+
+type Stamp = (Option<SystemTime>, Option<SystemTime>);
+type Versions = HashMap<PathBuf, (Stamp, Option<String>)>;
+/// Asked once for each file: an update writes it anew, or the folder that the file leads to.
+static VERSIONS: Mutex<Option<Versions>> = Mutex::new(None);
+
+fn version_of(program: &Path) -> Option<String> {
+    let target = program.canonicalize().unwrap_or_else(|_| program.into());
+    // npm writes its files with one old time, and replaces the folder of the package.
+    #[cfg(windows)]
+    let target = match target.extension().is_some_and(|end| end.eq_ignore_ascii_case("cmd")) {
+        true => std::fs::read(&target)
+            .ok()
+            .and_then(|script| Some(target.with_file_name("").join(shim_target(&String::from_utf8_lossy(&script))?)))
+            .unwrap_or(target),
+        false => target,
+    };
+    let at = |file: &Path| file.metadata().and_then(|meta| meta.modified()).ok();
+    let stamp = (at(&target), target.parent().and_then(at));
+    let known =
+        |all: &mut HashMap<_, (Stamp, _)>| all.get(program).filter(|(was, _)| *was == stamp).map(|(_, v)| v).cloned();
+    if let Some(version) = known(agentmind::store::held(&VERSIONS).get_or_insert_default()) {
+        return version;
+    }
+    let asked = start(program, &|command| {
+        command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        Ok(())
+    });
+    let version = asked.ok().and_then(|mut child| {
+        let out = read(child.stdout.take());
+        let deadline = Instant::now() + QUICK;
+        while child.try_wait().ok()?.is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        super::version_in(&collect(out))
+    });
+    agentmind::store::held(&VERSIONS).get_or_insert_default().insert(program.into(), (stamp, version.clone()));
+    version
 }

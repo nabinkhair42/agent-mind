@@ -699,3 +699,23 @@ fn one_line_says_how_many_went_because_their_folder_is_gone() {
     assert_eq!(gone_put_away(1), "1 session whose folder is gone is in the archive now");
     assert_eq!(gone_put_away(126), "126 sessions whose folder is gone are in the archive now");
 }
+
+/// A Codex without `queue` keeps the message, says what helps and offers to go on here (issue 143).
+#[test]
+fn a_codex_too_old_for_an_open_session_keeps_the_message() {
+    let why = format!("Codex 0.146.1 {}", crate::app::OLD_CODEX);
+    let old = Session {
+        agent: Some(Agent::Codex),
+        moves: true,
+        blocked: Some(why.clone()),
+        ..crate::kept::tests::session("a", 0, State::Ready)
+    };
+    let says = sending(&old).unwrap().unwrap();
+    assert!(says.starts_with(&why) && says.ends_with("waits until Codex is updated or the session is closed there."));
+    assert_eq!(
+        notice(&old).map(|notice| (notice.short, notice.step)),
+        Some(("Update Codex, or close it there".into(), Some(Step::Come)))
+    );
+    assert_eq!(waits(&waiting(), &old, ""), "Waits until Codex is updated or the session is closed there");
+    assert!(!goes_at_once(&old));
+}

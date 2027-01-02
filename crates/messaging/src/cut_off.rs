@@ -167,7 +167,7 @@ pub fn says(store: &Store, session: &str, words: &str, why: &str) -> Res<()> {
     store.conn.execute_batch(SCHEMA)?;
     change(store, session, |db| {
         let sql = "INSERT INTO follow_up(session, text, at, status) VALUES (?1, ?2, unixepoch(), 'failed: ' || ?3)";
-        db.execute(sql, [session, words, why])?;
+        db.execute(sql, [session, words, &agentmind::turns::plain(why)])?;
         turns::fails(db, session, why)
     })
 }

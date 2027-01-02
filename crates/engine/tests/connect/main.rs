@@ -216,6 +216,7 @@ fn computers_connect_and_come_back_by_themselves() {
             "HOME",
             "USERPROFILE",
             "APPDATA",
+            "LOCALAPPDATA",
             "AGENTMIND_HOME",
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
@@ -228,6 +229,7 @@ fn computers_connect_and_come_back_by_themselves() {
         ] {
             std::env::set_var(var, root.join("home"));
         }
+        std::env::remove_var("CODEX_INSTALL_DIR");
         std::env::set_var("SHELL", root.join("none"));
     }
     on_the_same_network(&root.join("direct"));

@@ -36,6 +36,7 @@ The recordings of the real 0.180.0 are in `crates/messaging/tests/real/codex-0.1
 ## Follow-ups
 
 - `codex queue` works for every open session. The app looks into it every 10 seconds.
+- **`codex queue` exists since 0.149.0** (`Subcommand::Queue` in `codex-rs/cli/src/main.rs`, first in the tag `rust-v0.149.0`, commit 83d0153 of August 2026). An older Codex takes `queue` for a prompt and answers `error: unexpected argument '--thread' found` with exit code 2. With such a Codex AgentMind tries nothing: the message waits until the session is closed there or a newer Codex is found.
 - **After a stop by the person, waiting messages stay without a word**, although `codex queue` reports success. At a used-up limit all of them are started, refused and gone within milliseconds. So hand over one at a time, and none after a stop.
 - **Never queue while a `codex exec` of the person runs the session.** The message is started and cut off when that program ends.
 - "Send now" is `turn/steer`. A command runs to its end first, but a thought or an answer that is being written is cut off and begun again. The words come after an open question is answered.
@@ -106,6 +107,12 @@ A second account is another folder in `CODEX_HOME`, which has to exist ([variabl
 - `input_tokens` includes the cache, and `output_tokens` the reasoning.
 - A fork and a sub-agent begin with the `token_count` rows of the other thread. So these count only until the first record.
 - The window size and the limits of the subscription stand in the transcript. With several accounts `account/rateLimits/read` is asked. A free plan has one window of 30 days (seen with 0.180.0).
+
+## Which program
+
+Codex is often there more than once, and the first on the PATH can be an old one that a terminal of the person does not run (issue 143, seen on Windows with 0.146.1 beside a newer one). The same rule holds for the program of every agent, by the name that AgentMind runs (`kiro-cli`, never `kiro`, which opens an editor). AgentMind looks on its own PATH, on the PATH of the person's login shell (macOS and Linux), in `~/.local/bin` and npm's `%APPDATA%\npm`, in the Windows folder of the Kiro and Cursor installers, and for Codex also in `CODEX_INSTALL_DIR` and `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` (`scripts/install/install.sh` and `install.ps1`). Where several are found, the newest runs, the first of them on a tie. Each is asked for its version once, again only when its file or the folder it leads to changes, so an update is seen without a restart. A test of a stand-in therefore needs a made-up `HOME`, `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`, and no `CODEX_INSTALL_DIR`.
+
+The command for an update is the one that Codex names itself by how it was installed (`codex-rs/tui/src/update_action.rs`): npm, pnpm, bun, Homebrew or its own installer. AgentMind reads the installation from where the program lies, and offers "Copy the command" where it knows it.
 
 ## On Windows
 

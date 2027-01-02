@@ -256,3 +256,13 @@ fn a_contradiction_is_told_once() {
     assert_eq!(look(true).unwrap(), "its program says it is free, and the list of sessions says it works");
     assert_eq!([look(true), look(false), look(true)], [None, None, None]);
 }
+
+/// What is written waits until the session is closed there or a newer Codex is found (issue 143).
+#[test]
+fn a_codex_without_queue_keeps_what_is_written() {
+    let blocked = Some(format!("Codex 0.146.1 {}", agentmind_messaging::OLD_CODEX));
+    let old = Session { agent: Some(Agent::Codex), blocked, ..session(State::Ready) };
+    assert_eq!(can(&old, Turn::Open).send, Able::Yes);
+    let there = Session { computer: Some("Studio".into()), ..old };
+    assert!(!can(&there, Turn::Open).send.yes());
+}

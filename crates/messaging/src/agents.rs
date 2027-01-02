@@ -20,7 +20,7 @@ use run::SHELL_PATH;
 #[cfg(unix)]
 pub use run::shell_path;
 pub(crate) use run::{Output, collect, end_all, run, run_set, run_with};
-pub use run::{Setup, launch, read};
+pub use run::{Program, Programs, Setup, launch, programs, read};
 use serde_json::{Value, json};
 pub use start::{RUNNING, start_opencode};
 pub(crate) use start::{SIGNED_OUT, claude, claude_choice, signed_in};
@@ -207,11 +207,7 @@ pub fn is_here(agent: Agent) -> bool {
 fn ask_agent(agent: Agent) -> Res<AgentState> {
     // The programs of some have another name: `kiro` and `cursor` open an editor.
     let printed = acp::version(agent).unwrap_or_else(|| run(agent.name(), &["--version"], None, QUICK)?.checked())?;
-    let version = printed
-        .split_whitespace()
-        .map(|word| word.trim_start_matches('v'))
-        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
-    let version = version.unwrap_or_default().trim_end_matches(['.', ',']).to_string();
+    let version = version_in(&printed).unwrap_or_default();
     let follow_ups = match agent {
         // Such a Claude Code does not load the mod, or loads it and never says when the session is idle.
         Agent::Claude if older(&version, CLAUDE_NEEDED) => FollowUps::UpdateNeeded,
@@ -220,6 +216,47 @@ fn ask_agent(agent: Agent) -> Res<AgentState> {
         _ => FollowUps::Ready,
     };
     Ok(AgentState::Found { version, follow_ups })
+}
+
+pub(crate) fn version_in(printed: &str) -> Option<String> {
+    let version = printed
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('v'))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    Some(version?.trim_end_matches(['.', ',']).to_string())
+}
+
+/// What the program said when it was last asked. Asks nobody, so it can be said in any sentence.
+pub fn known_version(agent: Agent) -> Option<String> {
+    let last = STATES.lock().unwrap_or_else(|e| e.into_inner()).get(agent.name())?.clone();
+    let last = last.lock().unwrap_or_else(|e| e.into_inner());
+    match &last.as_ref()?.1 {
+        AgentState::Found { version, .. } if !version.is_empty() => Some(version.clone()),
+        _ => None,
+    }
+}
+
+/// The command that Codex itself names for an update, by where it was installed (`codex-rs/tui/src/update_action.rs` of
+/// openai/codex). None where that is not known.
+pub fn codex_update() -> Option<&'static str> {
+    update_for(&run::codex_program()?)
+}
+
+fn update_for(program: &Path) -> Option<&'static str> {
+    let place = program.to_string_lossy().replace('\\', "/").to_lowercase();
+    Some(match () {
+        _ if place.contains("/pnpm/") || place.contains("/.pnpm/") => "pnpm add -g @openai/codex",
+        _ if place.contains("/.bun/") => "bun install -g @openai/codex",
+        _ if place.contains("node_modules/") || place.ends_with(".cmd") => "npm install -g @openai/codex",
+        _ if place.contains("/homebrew/") || place.contains("/caskroom/") => "brew upgrade --cask codex",
+        _ if cfg!(windows) && (place.contains("/openai/codex/") || place.contains("/.codex/")) => {
+            "powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex'"
+        }
+        _ if cfg!(unix) && (place.contains("/.codex/") || place.ends_with("/.local/bin/codex")) => {
+            r#"sh -c 's=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 eval "$s"'"#
+        }
+        _ => return None,
+    })
 }
 
 /// False when one of the two cannot be read.
@@ -346,6 +383,88 @@ mod tests {
         assert!(
             include_str!("../claude-mod/README.md").contains(&format!("needs Claude Code {CLAUDE_NEEDED} or later"))
         );
+    }
+
+    /// What Codex 0.146.1 answers to `codex queue --thread <id> --message=<text>`, with exit code 2 (issue 143).
+    const OLD_CODEX_SAYS: &str = "error: unexpected argument '--thread' found\n\n  tip: to pass '--thread' as a value, use '-- --thread'\n\nUsage: codex [OPTIONS] [PROMPT]\n       codex [OPTIONS] <COMMAND> [ARGS]\n\nFor more information, try '--help'.\n";
+
+    #[test]
+    fn an_unknown_argument_is_said_plainly() {
+        let said = |program: &str, err: &str| {
+            let output = Output { program: program.into(), ok: false, out: String::new(), err: err.into() };
+            output.checked().unwrap_err().to_string()
+        };
+        let old = said("codex", OLD_CODEX_SAYS);
+        assert!(old.starts_with("Codex") && old.ends_with(" does not know this yet. Update it."), "{old}");
+        assert!(said("opencode", "error: unknown option '--made-up'").starts_with("OpenCode"));
+        assert!(said("cursor-agent", "error: unknown command 'made-up'").starts_with("Cursor"));
+        assert_eq!(said("codex", "Not signed in"), "codex refused: Not signed in", "what is no usage error stays");
+    }
+
+    /// Stand-ins that answer like Codex: an old one first on the PATH and a new one after it.
+    #[cfg(unix)]
+    #[test]
+    fn the_newest_codex_is_taken_and_an_old_one_alone_cannot_queue() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("agentmind-two-codex-{}", std::process::id()));
+        let codex = |folder: &str, version: &str| {
+            let file = root.join(folder).join("codex");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let script = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli {version}' && exit 0\nprintf %s \"$OLD\" >&2\nexit 2\n"
+            );
+            std::fs::write(&file, script).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file
+        };
+        let (old, new) = (codex("npm", "0.146.1"), codex("installer", "0.180.0"));
+        assert_eq!(run::newest(&[old.clone(), new.clone()]), Some(new.clone()));
+        assert_eq!(run::newest(&[new.clone(), old.clone()]), Some(new));
+        assert_eq!(run::newest(std::slice::from_ref(&old)), Some(old.clone()));
+        let found = |version: &str| AgentState::Found { version: version.into(), follow_ups: FollowUps::Ready };
+        assert!(!crate::codex::queues(found("0.146.1")));
+        assert!(crate::codex::queues(found("0.149.0")) && crate::codex::queues(AgentState::NotFound));
+        // It answers like the real one when it is asked anyway.
+        let asked =
+            std::process::Command::new(&old).args(["queue", "--thread", "a"]).env("OLD", OLD_CODEX_SAYS).output();
+        assert_eq!(asked.unwrap().status.code(), Some(2));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_update_is_the_one_that_codex_names_for_where_it_lies() {
+        let update = |place: &str| update_for(Path::new(place));
+        assert_eq!(update("/u/lib/node_modules/@openai/codex/bin/codex.js"), Some("npm install -g @openai/codex"));
+        assert_eq!(update(r"C:\Users\u\AppData\Roaming\npm\codex.cmd"), Some("npm install -g @openai/codex"));
+        assert_eq!(update("/opt/homebrew/Caskroom/codex/0.180.0/codex"), Some("brew upgrade --cask codex"));
+        assert_eq!(update("/usr/bin/codex"), None);
+        let standalone = if cfg!(windows) {
+            r"C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe"
+        } else {
+            "/home/u/.local/bin/codex"
+        };
+        assert!(update(standalone).unwrap().contains("chatgpt.com/codex/install."));
+    }
+
+    #[test]
+    fn programs_are_looked_for_where_their_installers_put_them() {
+        let var = |name: &str| Some(std::ffi::OsString::from(format!("made-up-{name}")));
+        let found = run::installed(&var, Agent::Codex);
+        assert_eq!(found[0], PathBuf::from("made-up-CODEX_INSTALL_DIR"));
+        let kiro = run::installed(&var, Agent::Kiro);
+        #[cfg(windows)]
+        {
+            let local = PathBuf::from(r"made-up-LOCALAPPDATA\Programs\OpenAI\Codex\bin");
+            assert_eq!(found[1..], [local, PathBuf::from(r"made-up-APPDATA\npm")]);
+            assert_eq!(kiro, [PathBuf::from(r"made-up-LOCALAPPDATA\Kiro-Cli"), PathBuf::from(r"made-up-APPDATA\npm")]);
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(found[1..], [PathBuf::from("made-up-HOME/.local/bin")]);
+            assert_eq!(kiro, [PathBuf::from("made-up-HOME/.local/bin")]);
+        }
+        let agents = ["kiro-cli", "claude", "kiro"].map(run::agent_of);
+        assert_eq!(agents, [Some(Agent::Kiro), Some(Agent::Claude), None], "never a program that opens an editor");
     }
 
     #[test]

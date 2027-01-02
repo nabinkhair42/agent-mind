@@ -112,7 +112,38 @@ pub(crate) struct Turn {
 }
 
 fn reason(words: &str) -> String {
-    line(&clean(words.trim()), 300).trim_end_matches('.').into()
+    line(&clean(plain(words).trim()), 300).trim_end_matches('.').into()
+}
+
+/// A JSON string, also one whose end was cut off.
+fn cut_string(json: &str) -> Option<String> {
+    let mut chars = json.trim_start().strip_prefix('"')?.chars();
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => text.extend(chars.next().map(|c| if matches!(c, 'n' | 't' | 'r') { ' ' } else { c })),
+            c => text.push(c),
+        }
+    }
+    Some(text)
+}
+
+/// An agent can pass on the answer of its API as it came, in JSON. Only the sentence in it is for a person, in a row, on a
+/// card or in a message to another session. Also from JSON that was cut off after the sentence.
+pub fn plain(words: &str) -> std::borrow::Cow<'_, str> {
+    let Some(at) = words.find('{') else { return words.into() };
+    let (before, json) = words.split_at(at);
+    let sentence = match serde_json::from_str::<Value>(json) {
+        Ok(json) => {
+            [&json["error"]["message"], &json["message"]].into_iter().find_map(|m| m.as_str().map(String::from))
+        }
+        Err(_) => json.split_once(r#""message":"#).and_then(|(_, rest)| cut_string(rest)),
+    };
+    match sentence.filter(|sentence| !sentence.trim().is_empty()) {
+        Some(sentence) => format!("{before}{}", sentence.trim()).into(),
+        None => words.into(),
+    }
 }
 
 impl Turn {

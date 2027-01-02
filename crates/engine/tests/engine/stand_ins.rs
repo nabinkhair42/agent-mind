@@ -104,6 +104,7 @@ pub fn install(root: &Path, bin: &Path) {
             "HOME",
             "USERPROFILE",
             "APPDATA",
+            "LOCALAPPDATA",
             "AGENTMIND_HOME",
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
@@ -117,6 +118,7 @@ pub fn install(root: &Path, bin: &Path) {
         ] {
             std::env::set_var(var, root.join("home"));
         }
+        std::env::remove_var("CODEX_INSTALL_DIR");
         std::env::set_var("SHELL", bin.join("shell"));
         std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
     }

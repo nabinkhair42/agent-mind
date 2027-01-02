@@ -89,7 +89,7 @@ pub fn next_for(store: &Store, computer: &str) -> Res<Option<Outgoing>> {
 pub fn tried(store: &Store, sent: &Outgoing, outcome: &Outcome) -> Res<()> {
     let status = match outcome {
         Outcome::There => "there".to_string(),
-        Outcome::Failed(why) => format!("failed: {why}"),
+        Outcome::Failed(why) => format!("failed: {}", agentmind::turns::plain(why)),
         Outcome::NotSent if !sent.again => "waiting".into(),
         // An earlier try may have arrived, so it is too late to change it.
         Outcome::NotSent | Outcome::Unsure => return Ok(()),

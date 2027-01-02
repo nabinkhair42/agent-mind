@@ -77,7 +77,7 @@ pub fn surround(run: &mut Command, root: &Path, program: &str) {
     for var in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR"] {
         run.env(var, &home);
     }
-    run.env("CODEX_HOME", home.join(".codex")).env_remove("XAI_API_KEY");
+    run.env("CODEX_HOME", home.join(".codex")).env_remove("XAI_API_KEY").env_remove("CODEX_INSTALL_DIR");
 }
 
 /// Where a session of the program has its transcript, also one whose stand-in writes none.

@@ -139,3 +139,20 @@ fn a_stop_without_a_time_keeps_no_other_session_from_being_told() {
     turn.answers("2026-01-01T00:00:00.000Z");
     assert_eq!(turn, Turn::default());
 }
+
+/// The answer of the API as a Codex passed it on (issue 143), with a made-up model.
+const API_SAYS: &str = r#"Codex stopped with an error. {"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'made-up-9' model is not supported when using Codex with a ChatGPT account."}}"#;
+
+#[test]
+fn an_error_in_json_shows_only_its_sentence() {
+    let sentence =
+        "Codex stopped with an error. The 'made-up-9' model is not supported when using Codex with a ChatGPT account.";
+    assert_eq!(plain(API_SAYS), sentence);
+    assert_eq!(plain(&API_SAYS[..API_SAYS.len() - 3]), sentence, "also when it was cut off after the sentence");
+    assert_eq!(plain(&API_SAYS[..API_SAYS.len() - 30]), &sentence[..sentence.len() - 27], "or in it");
+    assert_eq!(plain(r#"{"message":"Made up."}"#), "Made up.");
+    for same in ["It gave no reason.", "Use {name} here.", r#"{"code":7}"#] {
+        assert_eq!(plain(same), same);
+    }
+    assert_eq!(reason(API_SAYS), sentence.trim_end_matches('.'));
+}
