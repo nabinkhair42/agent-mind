@@ -118,6 +118,11 @@ actions!(
     ]
 );
 
+/// The providers for the button for updates, as Settings > Providers knows them.
+pub fn keep_looking(shared: Shared, cx: &mut App) {
+    settings::keep_looking(shared, cx);
+}
+
 pub fn bind_keys(changed: Shortcuts, cx: &mut App) {
     shortcuts::start(changed, cx);
 }

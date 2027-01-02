@@ -15,6 +15,7 @@ use super::{Shared, header, panel, scroll};
 use crate::theme;
 use agentmind_desktop::graph::Session;
 use agents::Agents;
+pub use agents::keep_looking;
 use archived::Archived;
 use computers::Computers;
 use diagnostics::Diagnostics;

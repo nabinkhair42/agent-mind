@@ -77,7 +77,7 @@ impl New {
     }
 }
 
-/// A provider that has a newer version, as a row of the window for updates. Issue 144 finds them.
+/// A provider that has a newer version, as a row of the window for updates. `ui/settings/agents.rs` finds them.
 #[derive(Clone)]
 pub struct ProviderUpdate {
     /// Gives the row its mark and name.
@@ -93,6 +93,8 @@ pub struct ProviderUpdate {
 pub enum ProviderState {
     Out,
     Updating,
+    /// Until its working sessions are done, as "After 2 sessions are done".
+    Waits(String),
     Failed(String),
 }
 

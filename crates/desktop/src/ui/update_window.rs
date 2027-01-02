@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 pub struct UpdateWindow {
@@ -160,9 +160,11 @@ fn providers(all: &[ProviderUpdate], cx: &App) -> Option<Div> {
         let button = parts::small(parts::normal(("provider-update", ix), "Update"));
         let button = parts::starts(button, IconName::CircleArrowDown, provider.state == ProviderState::Updating)
             .accessibility_label(format!("Update {name}"))
+            .disabled(matches!(provider.state, ProviderState::Waits(_)))
             .on_click(move |_, _, cx| click(cx));
         let (line, color) = match &provider.state {
             ProviderState::Failed(why) => (why.clone(), theme::danger(cx.theme())),
+            ProviderState::Waits(until) => (until.clone(), quiet),
             _ => (format!("{}, {} is there", provider.from, provider.to), quiet),
         };
         let words = v_flex().flex_1().min_w_0().child(name).child(div().text_color(color).child(line));

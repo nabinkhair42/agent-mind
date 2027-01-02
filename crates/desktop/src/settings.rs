@@ -400,6 +400,18 @@ pub fn update_state(doing: &Doing, offer: &Offer) -> Option<String> {
     }
 }
 
+/// The state of its row in the window for updates. None where a click there would do nothing, or it is done.
+pub fn window_state(doing: &Doing, offer: &Offer) -> Option<crate::update::ProviderState> {
+    use crate::update::ProviderState;
+    Some(match (doing, offer) {
+        (Doing::Updating, _) => ProviderState::Updating,
+        (Doing::Failed(failed), _) => ProviderState::Failed(failed.why.clone()),
+        (Doing::Nothing, Offer::Waits(_)) => ProviderState::Waits(update_state(doing, offer)?),
+        (Doing::Nothing, Offer::Update(_)) => ProviderState::Out,
+        _ => return None,
+    })
+}
+
 const UNREACHED: &str = "Follow-ups do not reach its open sessions.";
 
 pub fn standing(agent: Agent, state: &AgentState, sessions: &[Arc<Session>]) -> Standing {

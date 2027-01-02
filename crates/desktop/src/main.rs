@@ -184,6 +184,7 @@ impl Main {
             .detach();
         }
         shared.backend.on_archive();
+        ui::keep_looking(shared.clone(), cx);
         let main = self.clone();
         ui::menu::handle_asks(updates.clone(), move |ask, cx| main.show(Some(ask), cx), cx);
         // Another start: a newer AgentMind gets the place, and for any other one this window comes to the front.

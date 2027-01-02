@@ -350,3 +350,16 @@ fn a_run_says_whether_it_changed_the_version() {
     assert!(matches!(ran("1.0", "1.0".into(), Some("1.1")), Doing::Failed(_)));
     assert_eq!(update_state(&Doing::Current, &Offer::Nothing).as_deref(), Some("Up to date"));
 }
+
+#[test]
+fn the_window_for_updates_lists_only_what_a_click_can_change() {
+    use crate::update::ProviderState;
+    let update = Offer::Update("codex update".into());
+    assert_eq!(window_state(&Doing::Nothing, &update), Some(ProviderState::Out));
+    assert_eq!(window_state(&Doing::Updating, &update), Some(ProviderState::Updating));
+    let waits = Some(ProviderState::Waits("After 1 session is done".into()));
+    assert_eq!(window_state(&Doing::Nothing, &Offer::Waits(1)), waits);
+    assert_eq!(window_state(&Doing::Updated("2.0".into()), &update), None);
+    assert_eq!(window_state(&Doing::Nothing, &Offer::Check("grok update".into())), None);
+    assert_eq!(window_state(&Doing::Nothing, &Offer::Command("winget upgrade GitHub.Copilot".into())), None);
+}

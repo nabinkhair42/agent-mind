@@ -8,7 +8,9 @@ use agentmind_desktop::app::{AgentState, HowToUpdate};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{
     Doing, Offer, Standing, absent, change_add_on, in_the_way, offer, ran, standing, update_state, version_text,
+    window_state,
 };
+use agentmind_desktop::update::ProviderUpdate;
 use agentmind_desktop::words::{self, AddOn};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::clipboard::Clipboard;
@@ -16,7 +18,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 const ANY_ACCOUNT: &str = "Go on with another account";
 
@@ -98,6 +102,7 @@ impl Agents {
                 });
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     this.newest[ix] = newest;
+                    fill_updates(&this.shared, cx);
                     cx.notify();
                 });
             })
@@ -138,6 +143,7 @@ impl Agents {
                             accounts.update(cx, |accounts, cx| accounts.look(cx));
                         }
                         this.found[ix] = Some(answer);
+                        fill_updates(&this.shared, cx);
                         cx.notify();
                     });
                 })
@@ -417,18 +423,14 @@ fn updating(cx: &App) -> bool {
     cx.try_global::<Last>().is_some_and(|last| last.3.contains(&Doing::Updating))
 }
 
-/// A provider with an update, for the list Providers in the window for updates: the same state and the same click as on
-/// the page Providers. `state` is what the row says, as there.
-#[expect(dead_code, reason = "the window for updates takes these when issue 145 is joined")]
+/// A provider with an update: the same offer and the same click as on the page Providers.
 pub struct ProviderRow {
     pub agent: Agent,
     pub from: String,
     pub to: String,
     pub offer: Offer,
-    pub state: Option<String>,
 }
 
-#[expect(dead_code, reason = "the window for updates takes these when issue 145 is joined")]
 pub fn provider_rows(sessions: &[Arc<Session>], cx: &App) -> Vec<ProviderRow> {
     let Some(last) = cx.try_global::<Last>() else { return Vec::new() };
     let rows = Agent::ALL.into_iter().enumerate().filter_map(|(ix, agent)| {
@@ -438,13 +440,11 @@ pub fn provider_rows(sessions: &[Arc<Session>], cx: &App) -> Vec<ProviderRow> {
             Doing::Updated(to) => to.clone(),
             _ => last.1[ix].clone()?,
         };
-        let state = update_state(&doing, &offer);
         (offer != Offer::Nothing || doing != Doing::Nothing).then(|| ProviderRow {
             agent,
             from: version.clone(),
             to,
             offer,
-            state,
         })
     });
     rows.collect()
@@ -459,9 +459,11 @@ pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>],
         return;
     }
     cx.default_global::<Last>().3[ix] = Doing::Updating;
+    fill_updates(shared, cx);
     cx.refresh_windows();
     let backend = shared.backend.clone();
     let done = cx.background_spawn(async move { backend.update_agent(agent, &resting) });
+    let shared = shared.clone();
     cx.spawn(async move |cx| {
         let done = done.await;
         cx.update(|cx| {
@@ -475,8 +477,62 @@ pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>],
                 (Ok(now), _) => Doing::Updated(now),
                 (Err(failed), _) => Doing::Failed(failed),
             };
+            fill_updates(&shared, cx);
             cx.refresh_windows();
         });
+    })
+    .detach();
+}
+
+/// The list Providers of the window for updates, from the rows above: only those whose click does something or that
+/// are on their way.
+fn fill_updates(shared: &Shared, cx: &mut App) {
+    let sessions = shared.sessions.borrow().clone();
+    let rows = provider_rows(&sessions, cx).into_iter().filter_map(|row| {
+        let (_, doing) = offered(Agent::ALL.iter().position(|one| *one == row.agent)?, &sessions, cx);
+        let state = window_state(&doing, &row.offer)?;
+        let shared = shared.clone();
+        let agent = row.agent;
+        let update = Rc::new(move |cx: &mut App| {
+            let sessions = shared.sessions.borrow().clone();
+            update_provider(&shared, agent, &sessions, cx);
+        });
+        Some(ProviderUpdate { agent, from: row.from, to: row.to, state, update })
+    });
+    let rows: Vec<_> = rows.collect();
+    shared.updates.update(cx, |updates, cx| {
+        updates.providers = rows;
+        cx.notify();
+    });
+}
+
+/// Asks the programs and their makers without the page, so that the button for updates knows: first when the question
+/// about the import was answered, then every six hours, and never while updates are off.
+pub fn keep_looking(shared: Shared, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut wait = Duration::from_secs(20);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = Duration::from_secs(60);
+            if shared.held.get() || !shared.layout.get().updates {
+                continue;
+            }
+            let asked = Agent::ALL.map(|agent| {
+                let backend = shared.backend.clone();
+                cx.background_executor().spawn(async move {
+                    (backend.agent(agent), backend.newest_agent(agent), backend.how_to_update(agent))
+                })
+            });
+            for (ix, asked) in asked.into_iter().enumerate() {
+                let (state, newest, how) = asked.await;
+                cx.update(|cx| {
+                    let last = cx.default_global::<Last>();
+                    (last.0[ix], last.1[ix], last.2[ix]) = (Some(state), newest, Some(how));
+                });
+            }
+            cx.update(|cx| fill_updates(&shared, cx));
+            wait = Duration::from_secs(6 * 60 * 60);
+        }
     })
     .detach();
 }
