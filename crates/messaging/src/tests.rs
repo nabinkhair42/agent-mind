@@ -509,6 +509,30 @@ fn a_send_that_took_too_long_sends_nothing_rather_than_arrive_after_it_counts_as
     assert!(matches!(in_time(long_ago), Err(Error::Later)), "so it waits, and nothing was sent");
 }
 
+/// S3 of review 103: one session open in two Claude Code processes. The second one's ask takes the row that the first
+/// one hands over for lost, because nothing says which process has it. The first one's answer puts it right, and so
+/// does the record if that answer never comes.
+#[test]
+fn a_second_claude_process_takes_the_row_of_the_first_for_lost_until_either_one_says_otherwise() {
+    for answered in [true, false] {
+        let store = memory();
+        for text in ["one", "two"] {
+            enqueue(&store, "a", text).unwrap();
+        }
+        let first: serde_json::Value =
+            serde_json::from_str(&claude_next(&store, "a", false).unwrap().unwrap()).unwrap();
+        claude_next(&store, "a", false).unwrap().unwrap();
+        assert!(statuses(&store, "a")[0].starts_with("failed: Sending was interrupted"));
+        if answered {
+            claude_done(&store, first["id"].as_i64().unwrap(), "sent", "").unwrap();
+        } else {
+            arrive(&store, "a", "one");
+            confirm(&store).unwrap();
+        }
+        assert_eq!(statuses(&store, "a")[0], "sent", "{answered}");
+    }
+}
+
 #[test]
 fn empty_oversized_and_command_like_text_is_refused() {
     let store = memory();
