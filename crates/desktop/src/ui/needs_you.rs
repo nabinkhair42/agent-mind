@@ -2,7 +2,9 @@
 
 use super::composer::{self, Around, Question, Went};
 use super::preview::here;
-use super::{Down, Open, OpenSession, Shared, Up, header, now, panel, parts, secret};
+use super::{
+    Down, IntoCard, IntoCardFromEnd, Open, OpenSession, Shared, ToCards, Up, header, now, panel, parts, secret,
+};
 use crate::theme;
 use agentmind_desktop::board::{self, Column};
 use agentmind_desktop::graph::{Doing, Session, State};
@@ -34,13 +36,16 @@ pub struct NeedsYou {
     scroll: ScrollHandle,
     /// Draws the page again once the chosen card may take a key.
     waking: Task<()>,
+    /// After the last card, so that Shift+Tab goes into it from its end.
+    end: FocusHandle,
 }
 
 struct Card {
     question: Entity<Question>,
-    /// At the start of the chosen card, so that Tab goes on into it.
-    entry: FocusHandle,
+    /// Around the card, not a stop of Tab itself: the keyboard that comes into it makes it the chosen one.
+    area: FocusHandle,
     _following: Task<()>,
+    _comes_in: Subscription,
     _went: Subscription,
 }
 
@@ -66,6 +71,7 @@ impl NeedsYou {
             several: false,
             scroll: ScrollHandle::new(),
             waking: Task::ready(()),
+            end: cx.focus_handle(),
         }
     }
 
@@ -131,8 +137,10 @@ impl NeedsYou {
                 }
             });
             cx.observe(&question, |this, _, cx| this.changed(cx)).detach();
-            let entry = cx.focus_handle().tab_stop(true);
-            self.cards.insert(session.id.clone(), Card { question, entry, _following: following, _went: went });
+            let (area, id) = (cx.focus_handle(), session.id.clone());
+            let comes_in = cx.on_focus_in(&area, window, move |this, window, cx| this.came_in(&id, window, cx));
+            let card = Card { question, area, _following: following, _comes_in: comes_in, _went: went };
+            self.cards.insert(session.id.clone(), card);
         }
     }
 
@@ -208,22 +216,41 @@ impl NeedsYou {
         question.update(cx, |question, cx| question.press(&session, window, cx));
     }
 
-    /// Tab leads from the cards into the chosen one, first into its choices, and Escape from there back to the cards.
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let (key, here) = (&event.keystroke, self.focus.is_focused(window));
-        if key.key == "escape" && !here && self.focus.contains_focused(window, cx) {
-            self.focus.focus(window, cx);
-        } else if key.key == "tab" && !key.modifiers.modified() && here {
-            let Some(card) = self.chosen.id.as_ref().and_then(|id| self.cards.get(id)) else { return };
-            if !card.question.update(cx, |question, cx| question.focus_answers(window, cx)) {
-                card.entry.focus(window, cx);
-                window.focus_next(cx);
-            }
-        } else {
+    /// Tab leads from the cards into the chosen one, first into its choices, and Shift+Tab into its last button.
+    fn enter_card(&mut self, from_end: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.chosen.id.as_ref().and_then(|id| self.shown.iter().position(|one| one == id)) else {
             return;
+        };
+        let card = &self.cards[&self.shown[at]];
+        if from_end {
+            let after = self.shown.get(at + 1).and_then(|id| self.cards.get(id)).map_or(&self.end, |next| &next.area);
+            after.clone().focus(window, cx);
+            window.focus_prev(cx);
+        } else if !card.question.update(cx, |question, cx| question.focus_answers(window, cx)) {
+            card.area.clone().focus(window, cx);
+            window.focus_next(cx);
         }
-        cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The keyboard came into a card: it becomes the chosen one at once, so that the ring stands around what a key
+    /// answers. A click beside its buttons gives the keyboard back to the cards.
+    fn came_in(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cards.get(id).is_some_and(|card| card.area.is_focused(window)) {
+            self.focus.focus(window, cx);
+        }
+        self.choose(id, cx);
+    }
+
+    /// By the person, with a key or a click.
+    fn choose(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(at) = self.shown.iter().position(|one| one == id) else { return };
+        if self.chosen.id.as_deref() != Some(id) {
+            let asks = self.asks(id, cx);
+            self.chosen.choose(Some(id.into()), asks, None);
+            self.scroll.scroll_to_item(at);
+            self.changed(cx);
+        }
     }
 
     fn session(&self, id: &str) -> Option<Arc<Session>> {
@@ -247,7 +274,7 @@ impl NeedsYou {
 
     fn card(&self, ix: usize, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.session(id)?;
-        let (question, entry) = self.cards.get(id).map(|card| (card.question.clone(), card.entry.clone()))?;
+        let (question, area) = self.cards.get(id).map(|card| (card.question.clone(), card.area.clone()))?;
         let chosen = self.chosen.id.as_deref() == Some(id);
         let open = words::sending(&session).is_ok();
         let around = Around { above_queue: false, open, may_take: false };
@@ -345,19 +372,20 @@ impl NeedsYou {
             .relative()
             .role(Role::Group)
             .aria_label(session.title.clone())
+            .track_focus(&area)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(id) = this.shown.get(ix).cloned().filter(|id| this.chosen.id.as_ref() != Some(id)) {
-                        let asks = this.asks(&id, cx);
-                        this.chosen.choose(Some(id), asks, None);
-                        this.changed(cx);
+                cx.listener(move |this, _, window, cx| {
+                    let Some(id) = this.shown.get(ix).cloned() else { return };
+                    // The keyboard never stays in another card.
+                    if !this.cards.get(&id).is_some_and(|card| card.area.contains_focused(window, cx)) {
+                        this.focus.focus(window, cx);
                     }
+                    this.choose(&id, cx);
                 }),
             )
             .child(head)
             .child(inner)
-            .when(chosen, |d| d.track_focus(&entry))
             .when(chosen, |d| {
                 d.child(div().absolute().inset_0().rounded(theme::TRAY_RADIUS).border_2().border_color(ring))
             });
@@ -411,7 +439,9 @@ impl Render for NeedsYou {
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.enter(window, cx)))
-            .capture_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(|this, _: &IntoCard, window, cx| this.enter_card(false, window, cx)))
+            .on_action(cx.listener(|this, _: &IntoCardFromEnd, window, cx| this.enter_card(true, window, cx)))
+            .on_action(cx.listener(|this, _: &ToCards, window, cx| (this.focus.focus(window, cx), cx.notify()).1))
             .size_full()
             .child(header(title, &self.shared, window, cx))
             .child(
@@ -429,7 +459,8 @@ impl Render for NeedsYou {
                     .children(
                         cards.into_iter().map(|card| div().flex_none().w_full().max_w(theme::MEASURE).child(card)),
                     )
-                    .children(empty),
+                    .children(empty)
+                    .child(div().absolute().track_focus(&self.end)),
             )
     }
 }

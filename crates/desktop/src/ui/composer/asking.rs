@@ -111,6 +111,14 @@ impl Asking {
         }
     }
 
+    /// As `focus`, with the first choice lit when none is, so that the keys show where they are.
+    pub fn focus_lit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.asks[self.at].choices.is_empty() {
+            self.lit = self.lit.or(Some(0));
+        }
+        self.focus(window, cx);
+    }
+
     /// The person can answer it here.
     pub(super) fn is_open(&self) -> bool {
         self.open && !self.sent

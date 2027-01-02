@@ -124,7 +124,7 @@ impl Question {
     /// Its choices, or its own words, take the keyboard. False when it has none that can be answered here.
     pub fn focus_answers(&self, window: &mut Window, cx: &mut App) -> bool {
         let Some(asking) = self.asking_words.clone().filter(|asking| asking.read(cx).is_open()) else { return false };
-        asking.update(cx, |asking, cx| asking.focus(window, cx));
+        asking.update(cx, |asking, cx| asking.focus_lit(window, cx));
         true
     }
 

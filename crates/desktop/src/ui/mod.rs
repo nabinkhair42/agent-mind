@@ -110,6 +110,9 @@ actions!(
         PageUp,
         PageDown,
         SendNow,
+        IntoCard,
+        IntoCardFromEnd,
+        ToCards,
         Quit
     ]
 );
@@ -130,6 +133,10 @@ fn bind_others(cx: &mut App) {
         key("left", Box::new(Left), Some("Cards")),
         key("right", Box::new(Right), Some("Cards")),
         key("enter", Box::new(Open), Some("Cards")),
+        // Deeper than the kit's root, whose Tab would go to the first button of the page, and the shell's Escape.
+        key("tab", Box::new(IntoCard), Some("Cards")),
+        key("shift-tab", Box::new(IntoCardFromEnd), Some("Cards")),
+        key("escape", Box::new(ToCards), Some("NeedsYou && !Cards")),
         key("escape", Box::new(StopEditing), Some("Editing")),
         key("alt-up", Box::new(MoveEarlier), Some("Followup || Wishes")),
         key("alt-down", Box::new(MoveLater), Some("Followup || Wishes")),
