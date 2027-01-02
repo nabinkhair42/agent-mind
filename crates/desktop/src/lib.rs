@@ -22,6 +22,7 @@ pub mod queue;
 pub mod ran;
 pub mod receiver;
 pub mod settings;
+pub mod share;
 pub mod sidebar;
 pub mod status;
 pub mod talk;

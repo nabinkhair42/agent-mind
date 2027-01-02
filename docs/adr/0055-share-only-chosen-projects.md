@@ -15,7 +15,7 @@ So the computer that shares keeps, for each other device, **everything** or **a 
 - **A removal deletes the choice**, so a device that came back with the same key would get nothing. By [decision 0004](0004-direct-team-sync.md) it comes back with a new key anyway.
 - **`Live` is cut down** to the sessions and folders of the projects, in `limit`, and says nothing of what it left out. Only `nothing_yet` says that the list is empty, so that the other side can show "Shares nothing with you yet"; with something on the list it is false, as with everything. What belongs to the computer and to no project, as agents, accounts, limits and models, is told as today.
 - **Wishes** go to such a device only for the sessions of its projects.
-- **The window's calls:** `App::sharing`, `App::share` and `App::own_projects` in `crates/engine/src/app/devices.rs`. The step of connecting calls `share` right after the device appears. Until then it gets nothing.
+- **The window's calls:** `App::sharing` (None until the person chose), `App::share`, `App::own_projects` and `App::shares_nothing_here` in `crates/engine/src/app/devices.rs`. The window asks by itself once for each device whose person has not chosen, and until then it gets nothing. "Share nothing" and Escape write an empty list, so the question does not come again.
 
 ## What it does not protect
 

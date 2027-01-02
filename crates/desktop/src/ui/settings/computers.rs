@@ -6,10 +6,13 @@ use super::super::parts::{self};
 use super::{Note, finish};
 use agentmind_desktop::app::{Computer, HERE, Invited, Reply};
 use agentmind_desktop::settings::{name_problem, time_left};
+use agentmind_engine::Shared as Shares;
 use drawn::{computer, drawing};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use nearby::Finder;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -51,6 +54,8 @@ pub struct Computers {
     /// The button for the invite, which gets it when Cancel goes away.
     inviting: FocusHandle,
     team: Vec<Computer>,
+    /// What each device gets of this one, None where its person has not chosen. Missing until it was read.
+    shares: HashMap<String, Option<Shares>>,
     doing: Option<Doing>,
     /// The two ways to connect are shown. Always so without a team.
     connecting: bool,
@@ -100,6 +105,8 @@ impl Computers {
                 cx.background_executor().timer(TICK).await;
                 let Ok(asked) = this.update(cx, |this, cx| {
                     this.look(cx);
+                    // Also what the question that comes by itself, or another window, chose.
+                    this.read_shares(cx);
                     let Invite::Waiting { code, .. } = &this.invite else { return None };
                     Some((this.shared.backend.clone(), code.clone()))
                 }) else {
@@ -120,6 +127,7 @@ impl Computers {
             rename: cx.focus_handle(),
             inviting: cx.focus_handle(),
             team: Vec::new(),
+            shares: HashMap::new(),
             doing: None,
             connecting: false,
             finder,
@@ -132,8 +140,36 @@ impl Computers {
             _watch: watch,
         };
         this.look(cx);
+        this.read_shares(cx);
         this.read_name(cx);
         this
+    }
+
+    fn read_shares(&mut self, cx: &mut Context<Self>) {
+        let (backend, ids) = (self.shared.backend.clone(), self.team.iter().map(|c| c.id.clone()).collect::<Vec<_>>());
+        cx.spawn(async move |this, cx| {
+            let read = cx.background_spawn(async move {
+                let read = ids.into_iter().map(|id| backend.sharing(&id).map(|shares| (id, shares)));
+                read.filter_map(Result::ok).collect::<HashMap<_, _>>()
+            });
+            let shares = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.shares != shares {
+                    this.shares = shares;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn choose_shares(&mut self, computer: &Computer, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let read = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.read_shares(cx));
+        });
+        let device = (computer.id.clone(), computer.name.clone());
+        crate::ui::share::choose(&self.shared, device, false, window, cx, read);
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {

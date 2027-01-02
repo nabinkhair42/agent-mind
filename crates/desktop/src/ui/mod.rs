@@ -34,6 +34,7 @@ pub mod secret;
 mod session_menu;
 mod session_view;
 mod settings;
+mod share;
 mod shell;
 pub mod shortcuts;
 pub mod sidebar;

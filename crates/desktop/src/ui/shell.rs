@@ -3,6 +3,7 @@ mod asked;
 mod drawn;
 mod import;
 mod pages;
+mod share;
 #[cfg(test)]
 mod tests;
 mod window_buttons;
@@ -116,6 +117,9 @@ pub struct Shell {
     asked_already: Vec<(String, i64)>,
     /// Ends with the window, so it takes no message from the next one.
     _reading: Task<()>,
+    /// New devices whose person is to be asked what they get.
+    to_ask: share::ToAsk,
+    _devices: Task<()>,
     placing: Task<()>,
     /// The sidebar just got this width, which is kept once it rests.
     widening: Task<()>,
@@ -225,6 +229,8 @@ impl Shell {
             update_window: WeakEntity::new_invalid(),
             asked_already: Vec::new(),
             _reading: reading,
+            to_ask: share::ToAsk::default(),
+            _devices: Self::look_at_devices(window, cx),
             placing: Task::ready(()),
             widening: Task::ready(()),
             trying: false,

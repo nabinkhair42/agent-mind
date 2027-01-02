@@ -4,8 +4,9 @@ use crate::ui::parts::{self, Tone};
 use crate::ui::popup::{Item, Opens, Row};
 use crate::ui::settings::{Page, card, heading, row};
 use crate::ui::{Back, now};
-use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, WHOLE, only_nearby};
+use agentmind_desktop::app::{Computer, Link, Reach, THIS_COMPUTER, only_nearby};
 use agentmind_desktop::settings::{beginning, status, time_left};
+use agentmind_desktop::share::{CONNECTING, gets};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -101,18 +102,46 @@ impl Computers {
                         this.act(asked.id.clone(), Act::Disconnect, window, cx)
                     })
                 });
+                let shares = item("Shared projects", assets::IconName::FolderOpen, |this, asked, window, cx| {
+                    this.choose_shares(asked, window, cx)
+                });
                 let remove = Item {
                     loses: true,
                     ..item("Remove", assets::IconName::Trash, |this, asked, window, cx| {
                         this.ask_to_remove(asked, window, cx)
                     })
                 };
-                [disconnect, Some(remove)].into_iter().flatten().map(Row::Item).collect()
+                [Some(shares), disconnect, Some(remove)].into_iter().flatten().map(Row::Item).collect()
             };
             let button = more(("more", ix), &other.name, cx).loading(working).disabled(busy.is_some());
             let more = Opens::new(("more", ix), "Device", &cx.entity(), entries, button).anchor(Anchor::TopRight);
-            let state = h_flex().gap(theme::NEAR).children(reconnect).child(state(word, &link, cx)).child(more);
-            let note = self.shared.backend.older(&other.id).map_or(note.clone(), |older| format!("{note} · {older}"));
+            let shares = self.shares.get(&other.id);
+            // Who closed the question that came by itself finds the way back here.
+            let choose =
+                shares.is_some_and(|now| now.as_ref().and_then(|now| now.projects()).is_none_or(|ids| ids.is_empty()));
+            let choose = (choose && busy.is_none()).then(|| {
+                let (asked, name) = (other.clone(), format!("Choose what {} gets", other.name));
+                parts::small(parts::normal(("choose", ix), "Choose"))
+                    .accessibility_label(name)
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_shares(&asked, window, cx)))
+            });
+            let state = h_flex()
+                .gap(theme::NEAR)
+                .children(choose)
+                .children(reconnect)
+                .child(state(word, &link, cx))
+                .child(more);
+            let mut note = note.clone();
+            for more in [
+                shares.map(|shares| gets(shares.as_ref())),
+                self.shared.backend.shares_nothing_here(&other.id).then(|| "Shares nothing with you yet".into()),
+                self.shared.backend.older(&other.id),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                note = if note.is_empty() { more } else { format!("{note} · {more}") };
+            }
             let note = failed.map_or_else(|| Ok(note.into()), |why| Err(why.into()));
             let id = ElementId::Name(other.id.clone().into());
             rows.push(
@@ -192,9 +221,9 @@ impl Computers {
                     (None, Reach::Nearby) if age > CONNECTED => "Without internet, it only works on this network.",
                     _ => "Paste it on the other device.",
                 };
-                (self.invite_note.clone().unwrap_or(Ok(format!("{how} {WHOLE}").into())), Some(shown))
+                (self.invite_note.clone().unwrap_or(Ok(format!("{how} {CONNECTING}").into())), Some(shown))
             }
-            _ => (self.invite_note.clone().unwrap_or(Ok(WHOLE.into())), None),
+            _ => (self.invite_note.clone().unwrap_or(Ok(CONNECTING.into())), None),
         };
         let invite = v_flex()
             .child(row("invite-note", "Invite a device on another network", note, button, cx))
@@ -221,7 +250,7 @@ impl Computers {
             );
         let note = match self.joining {
             true => Ok("Connecting to the other device.".into()),
-            false => self.join_note.clone().unwrap_or(Ok(WHOLE.into())),
+            false => self.join_note.clone().unwrap_or(Ok(CONNECTING.into())),
         };
         let join = row("join-note", "Join with an invite", note, paste, cx);
         card(

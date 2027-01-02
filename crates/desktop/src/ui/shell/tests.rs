@@ -1271,3 +1271,52 @@ fn needs_you_stands_in_the_sidebar_while_a_session_asks_and_while_its_page_is_op
     go(Go::Board, &shell, cx);
     assert_eq!(label("Needs you", cx), None);
 }
+
+#[gpui_kit::test]
+fn a_new_device_is_asked_once_and_nothing_is_shared_before_the_click(cx: &mut TestAppContext) {
+    use agentmind_engine::Shared as Shares;
+    let (shell, cx) = window("share", 800., cx);
+    let root = std::env::temp_dir().join(format!("agentmind-keys-share-{}", std::process::id()));
+    let graph = Store::open(&agentmind_engine::Folders { data: root, ..Default::default() }.graph()).unwrap();
+    graph
+        .conn
+        .execute_batch(
+            "INSERT INTO node(id, kind, label, body, at) VALUES ('project:host/shop', 'project', 'host/shop', '', '2026-01-01'),
+               ('session:s1', 'session', 'Cart', '', '2026-01-01');
+             INSERT INTO edge(src, rel, dst, at) VALUES ('session:s1', 'in', 'project:host/shop', '2026-01-01');",
+        )
+        .unwrap();
+    let backend = cx.update(|_, cx| shell.read(cx).shared.backend.clone());
+    let open = |first: bool, cx: &mut VisualTestContext| {
+        let device = ("ben".to_string(), "Ben's PC".to_string());
+        cx.update(|window, cx| {
+            let shared = shell.read(cx).shared.clone();
+            crate::ui::share::choose(&shared, device, first, window, cx, Rc::new(|_, _| {}));
+        });
+        wait(cx);
+    };
+    open(true, cx);
+    assert!(asked(cx));
+    assert_eq!(label("yes", cx).as_deref(), Some("Share"), "dimmed while nothing is chosen");
+    tab_to("share-project:host/shop", cx);
+    press("space", cx);
+    assert_eq!(label("yes", cx).as_deref(), Some("Share 1 project"), "space checks it");
+    click("share-all", cx);
+    assert_eq!(label("yes", cx).as_deref(), Some("Share everything"));
+    assert_eq!(backend.sharing("ben").unwrap(), None, "nothing is shared before the click");
+    press("escape", cx);
+    wait(cx);
+    assert!(!asked(cx));
+    assert_eq!(backend.sharing("ben").unwrap(), Some(Shares::nothing()), "who closes it has shared nothing");
+    open(true, cx);
+    assert!(!asked(cx), "once for each device");
+
+    backend.share("ben", &Shares::Projects(["project:host/shop".to_string()].into())).unwrap();
+    open(false, cx);
+    assert_eq!(label("yes", cx).as_deref(), Some("Share 1 project"), "the present choice is read back");
+    click("share-all", cx);
+    click("yes", cx);
+    wait(cx);
+    assert!(!asked(cx));
+    assert_eq!(backend.sharing("ben").unwrap(), Some(Shares::Everything));
+}

@@ -83,10 +83,19 @@ impl App {
         self.team.change(async |team| team.remove(computer).await)
     }
 
-    /// What a connected computer gets of this one: everything, or only some projects (ADR 0055). One that was connected
-    /// before there was a choice gets everything, a new one nothing until its person chooses.
-    pub fn sharing(&self, computer: &str) -> Reply<Shared> {
-        Ok(self.graph()?.store().shared_with(computer))
+    /// What a connected computer gets of this one: everything, or only some projects (ADR 0055). None until its person
+    /// chose, which gets nothing: one that was connected before there was a choice gets everything.
+    pub fn sharing(&self, computer: &str) -> Reply<Option<Shared>> {
+        let store = self.graph()?.store();
+        let sql = "SELECT EXISTS (SELECT 1 FROM share WHERE computer = ?1)";
+        let chosen: bool = store.conn.query_row(sql, [computer], |r| r.get(0)).map_err(text)?;
+        Ok(chosen.then(|| store.shared_with(computer)))
+    }
+
+    /// The other one gets nothing of this one, only as long as it says so. Only looks at what is in memory, like
+    /// `computers`.
+    pub fn shares_nothing_here(&self, computer: &str) -> bool {
+        self.team.one(computer).is_some_and(|near| near.link.online() && near.live.nothing_yet)
     }
 
     /// Only after a click of the person, also right after connecting. A project that it gets now arrives with its
@@ -99,7 +108,8 @@ impl App {
 
     /// The projects of this computer's own sessions to choose from: the id for `share` and the name.
     pub fn own_projects(&self) -> Reply<Vec<(String, String)>> {
-        self.graph()?.store().own_projects().map_err(text)
+        let projects = self.graph()?.store().own_projects().map_err(text)?;
+        Ok(projects.into_iter().map(|(id, name)| (id, hide(&name))).collect())
     }
 
     /// Can take 10 seconds, but asks the agent's program at most every 5 seconds.

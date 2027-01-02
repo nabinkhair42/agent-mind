@@ -89,7 +89,7 @@ fn who_joins_whom_is_told_before_anybody_types() {
         let all = sharing(here, there, removed);
         assert!(all.starts_with(start) && all.ends_with(end), "{here} and {there}: {all}");
     };
-    let gone = WHOLE;
+    let gone = crate::share::CONNECTING;
     says(1, 1, 0, "The two devices will", gone);
     says(1, 4, 0, "This device joins a team of 4. All", gone);
     says(3, 1, 0, "The other device joins your team of 3. All", gone);

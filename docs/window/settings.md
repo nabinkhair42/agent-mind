@@ -10,9 +10,19 @@ A page is one calm column of panels. A row says what it is, its state, and has o
 
 The most important page: people connect, name and remove their computers here.
 
-- One blue button connects another device. It first offers to look on this network, and below that the invite. The name that others will see stands there before the click. **Beside the code and beside the invite one line says what connecting means:** whoever is connected can do everything on this computer ([decision 0045](../adr/0045-one-kind-of-connected-device.md)). There is no switch for less.
+- One blue button connects another device. It first offers to look on this network, and below that the invite. The name that others will see stands there before the click. **Beside the code and beside the invite one line says what connecting means:** the person chooses what it gets once it is connected, and in that it can do everything ([decision 0045](../adr/0045-one-kind-of-connected-device.md), [decision 0055](../adr/0055-share-only-chosen-projects.md)).
 - **A found device has its name in quotes, because nothing has proved it.** After Connect the other one shows six digits, and they are typed here. Nothing that the other side wrote stands beside the code ([decision 0004](../adr/0004-direct-team-sync.md)).
 - Remove asks first. Disconnect does not, because Reconnect undoes it.
+- **Each row says what that device gets of this one:** "Gets everything", "Gets 2 projects" or "Gets nothing yet", and while it gets nothing a grey "Choose" stands beside its state. Its menu has "Shared projects", which opens the question below with the present choice. A device that gets nothing yet of the other computer says "Shares nothing with you yet" there, and only then: the other side never learns that a list exists while something is on it. An older AgentMind does not say it, and then nothing stands there.
+
+### What do you share with Ben's PC?
+
+- **It comes by itself once for each new device**, however it connected: six digits, an invite, or let in by another device of the team. Also over other pages, but never over another dialog and not before the question about the import. Two new devices come one after the other. Each computer asks its own person. Devices that were connected before 0.9.2 get everything and are not asked.
+- "It is connected. It sees nothing until you choose." Then "Only these projects", with the projects of this computer's sessions below it, nothing checked, the newest used first and quietly how many sessions each has, as far as the window has read them. From 10 projects on a field searches them. Below that "Everything on this Mac" (PC, device), "For your own second computer".
+- One line below: share with people you trust, because agents that they run here can read this whole computer, and what was sent stays there.
+- **The blue button says what it does**, "Share 2 projects", "Share everything", and is dimmed while nothing is chosen. Nothing is shared before it. "Share nothing" and Escape close it, and the device gets nothing and is not asked again. It comes by itself, so the keyboard stays where it was: Tab goes to the choices, space checks one, and Enter presses the button that has the keyboard.
+- **From the menu** it opens with the present choice, and Cancel and Escape change nothing. While the device gets something, a red "Share nothing" takes it all away. When the new choice takes projects away, a line says that what the device got of them stays there.
+- A project that is new on this computer is private for a device with a list, and nothing asks about it.
 - A device with an older AgentMind says so in its row. When nothing is found, the note names what is known to be in the way.
 
 ## Providers and accounts

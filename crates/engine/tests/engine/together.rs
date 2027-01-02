@@ -109,7 +109,12 @@ pub fn a_second_computer_joins(here: &Here, ben: &Ben) -> Arc<App> {
             assert!(begun.elapsed().as_secs() < 30, "it knows the other one");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        one.share(&one.computers()[1].id, &Shared::Everything).unwrap();
+        let id = one.computers()[1].id.clone();
+        assert_eq!(one.sharing(&id).unwrap(), None, "a new device gets nothing, and its person is asked");
+        one.share(&id, &Shared::nothing()).unwrap();
+        assert_eq!(one.sharing(&id).unwrap(), Some(Shared::nothing()), "who closes the question is asked no more");
+        one.share(&id, &Shared::Everything).unwrap();
+        assert_eq!(one.sharing(&id).unwrap(), Some(Shared::Everything));
     }
     here.until(30, &|find| {
         find(theirs).is_some_and(|s| is_open(&s) && s.computer.as_deref() == Some("ben") && s.blocked.is_none())
