@@ -122,6 +122,8 @@ impl Render for StatusBar {
         let mut right = right;
         right.sort_by_key(|part| order.iter().position(|one| one == part));
         let theme = cx.theme();
+        let quiet =
+            self.facts.quiet().map(|quiet| div().px(theme::ROW_SIDE).text_color(theme::label(theme)).child(quiet));
         h_flex()
             .id("status-bar")
             .role(Role::Group)
@@ -135,7 +137,7 @@ impl Render for StatusBar {
             .border_color(theme.border)
             .text_size(theme::SMALL)
             .font_features(theme::numbers())
-            .child(h_flex().min_w_0().children(left.into_iter().map(|part| self.part(part, cx))))
+            .child(h_flex().min_w_0().children(left.into_iter().map(|part| self.part(part, cx))).children(quiet))
             .child(h_flex().flex_none().children(right.into_iter().map(|part| self.part(part, cx))))
     }
 }

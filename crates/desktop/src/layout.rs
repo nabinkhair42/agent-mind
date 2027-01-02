@@ -193,6 +193,22 @@ impl Layout {
     pub fn save(&self) -> impl FnOnce() + Send + use<> {
         kept::later("desktop.json", self)
     }
+
+    /// A bar switched on with its three parts off would show nothing, so they come on with it.
+    pub fn toggle_status_bar(&mut self) {
+        self.status_bar ^= true;
+        if self.status_bar && !(self.status_limits || self.status_sessions || self.status_devices) {
+            (self.status_limits, self.status_sessions, self.status_devices) = (true, true, true);
+        }
+    }
+
+    /// `ix` in the order of the three fields. The last part switched off takes the bar with it.
+    pub fn status_part(&mut self, ix: usize, on: bool) {
+        *[&mut self.status_limits, &mut self.status_sessions, &mut self.status_devices][ix] = on;
+        if !(self.status_limits || self.status_sessions || self.status_devices) {
+            self.status_bar = false;
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -318,6 +334,23 @@ mod tests {
         let read = |file: &str| serde_json::from_str::<Layout>(file).unwrap().status_bar;
         assert!(read(r#"{"sidebar_open":true}"#));
         assert!(!read(r#"{"status_bar":false}"#));
+    }
+
+    #[test]
+    fn no_switch_of_the_status_bar_stands_on_with_nothing_to_show() {
+        let parts = |l: &Layout| (l.status_bar, l.status_limits, l.status_sessions, l.status_devices);
+        let mut l = Layout::default();
+        l.status_part(0, false);
+        l.status_part(1, false);
+        assert_eq!(parts(&l), (true, false, false, true));
+        l.status_part(2, false);
+        assert_eq!(parts(&l), (false, false, false, false));
+        l.toggle_status_bar();
+        assert_eq!(parts(&l), (true, true, true, true));
+        l.status_part(1, false);
+        l.toggle_status_bar();
+        l.toggle_status_bar();
+        assert_eq!(parts(&l), (true, true, false, true), "a part that is off stays off when another is on");
     }
 
     #[test]

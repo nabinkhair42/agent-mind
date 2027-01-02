@@ -28,7 +28,7 @@ use agentmind_desktop::board::Column;
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::import::Import;
-use agentmind_desktop::layout::{Look, Place, WhereLeft};
+use agentmind_desktop::layout::{Layout, Look, Place, WhereLeft};
 use agentmind_desktop::status::{self, Facts};
 use agentmind_desktop::task::STARTS;
 use agentmind_desktop::words;
@@ -534,7 +534,7 @@ impl Shell {
             devices: backend.computers().into_iter().skip(1).map(|device| (device.name, device.online)).collect(),
             awake: backend.holds_awake(),
             update: self.shared.updates.read(cx).waiting().map(Into::into),
-            sessions: !self.listed.is_empty(),
+            away: self.import_waits(true),
         }
         .shown(shown.status_limits, shown.status_sessions, shown.status_devices);
         self.status.update(cx, |bar, cx| bar.take(facts, cx));
@@ -547,7 +547,7 @@ impl Shell {
     }
 
     pub(super) fn toggle_status(&mut self, cx: &mut Context<Self>) {
-        self.shared.keep_layout(|layout| layout.status_bar ^= true, cx);
+        self.shared.keep_layout(Layout::toggle_status_bar, cx);
         self.tell_status(cx);
         cx.notify();
     }

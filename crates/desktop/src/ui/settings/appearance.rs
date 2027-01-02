@@ -45,18 +45,13 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
     let mut rows = vec![line(SHOW_BAR, div(), bar)];
     if now.status_bar {
         let on = [now.status_limits, now.status_sessions, now.status_devices];
-        let set: [fn(&mut agentmind_desktop::layout::Layout, bool); 3] = [
-            |layout, on| layout.status_limits = on,
-            |layout, on| layout.status_sessions = on,
-            |layout, on| layout.status_devices = on,
-        ];
         for ix in 0..PARTS.len() {
             let shared = shared.clone();
             let switch = Switch::new(ElementId::Name(format!("status-part-{ix}").into()))
                 .accessibility_label(PARTS[ix])
                 .checked(on[ix])
                 .on_click(move |on, window, cx| {
-                    shared.keep_layout(|layout| set[ix](layout, *on), cx);
+                    shared.keep_layout(|layout| layout.status_part(ix, *on), cx);
                     window.dispatch_action(Box::new(TellStatusBar), cx);
                     window.refresh();
                 });

@@ -30,8 +30,9 @@ pub struct Facts {
     pub awake: bool,
     /// The version that is ready.
     pub update: Option<String>,
-    /// AgentMind lists at least one session.
-    pub sessions: bool,
+    /// The bar stays away: at the very first start while the question about the import is to come or open, and with its
+    /// three parts off.
+    pub away: bool,
 }
 
 /// The place of the limit of an agent in `Facts::left`.
@@ -56,7 +57,7 @@ impl Facts {
     }
 
     /// Without the parts that the person switched off (Settings, Appearance). Update and the cup fit none of the three and
-    /// stay, but a bar whose three are all off is as if switched off, so it has no row.
+    /// stay, but a bar whose three are all off, as in a file of 0.9.2, is as if switched off, so it has no row.
     pub fn shown(self, limits: bool, sessions: bool, devices: bool) -> Self {
         let none = !(limits || sessions || devices);
         Self {
@@ -64,15 +65,20 @@ impl Facts {
             need: if sessions { self.need } else { Vec::new() },
             working: if sessions { self.working } else { 0 },
             devices: if devices { self.devices } else { Vec::new() },
-            sessions: self.sessions && !none,
+            away: self.away || none,
             ..self
         }
     }
 
-    /// The row is there from the first session on, also when nothing has something to say now: if it came and went
-    /// with what is said, the page would jump by its height with each turn.
+    /// The row is there while it is switched on, also when nothing has something to say now: if it came and went with
+    /// what is said, the page would jump by its height with each turn.
     pub fn says(&self) -> bool {
-        self.sessions
+        !self.away
+    }
+
+    /// The one line of a bar in which no part has something to say.
+    pub fn quiet(&self) -> Option<&'static str> {
+        self.parts().is_empty().then_some("Nothing works or waits now")
     }
 
     /// Beside its sign.
@@ -229,9 +235,11 @@ mod tests {
     }
 
     #[test]
-    fn the_row_is_there_from_the_first_session_on_and_not_from_what_is_said() {
-        assert!(!Facts::default().says());
-        assert!(Facts { sessions: true, ..Facts::default() }.says());
+    fn the_row_is_there_also_without_a_session_and_says_so_when_nothing_works_or_waits() {
+        assert!(Facts::default().says());
+        assert_eq!(Facts::default().quiet(), Some("Nothing works or waits now"));
+        assert_eq!(Facts { working: 1, ..Facts::default() }.quiet(), None);
+        assert!(!Facts { away: true, ..Facts::default() }.says(), "the question about the import at the first start");
     }
 
     #[test]
@@ -243,7 +251,7 @@ mod tests {
             devices: vec![("PC".into(), true)],
             awake: true,
             update: Some("0.9.3".into()),
-            sessions: true,
+            away: false,
         };
         assert_eq!(facts.clone().shown(true, true, true), facts);
         assert_eq!(
@@ -264,7 +272,7 @@ mod tests {
             devices: vec![("PC".into(), true)],
             awake: true,
             update: Some("0.9.3".into()),
-            sessions: true,
+            away: false,
         };
         let parts = facts.parts();
         assert_eq!(parts, [Part::Update, Part::Need, Part::Left(0), Part::Working, Part::Devices, Part::Awake]);

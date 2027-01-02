@@ -32,6 +32,7 @@ impl Shell {
 
     fn import_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.import_closed = true;
+        self.tell_status(cx);
         self.let_programs_start(cx);
         self.show_news(window, cx);
     }
