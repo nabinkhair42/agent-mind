@@ -36,7 +36,7 @@ impl AllParts {
 /// `name` is what the part is called in the code.
 fn one(name: &'static str, part: impl IntoElement, cx: &App) -> Div {
     let name = div().text_size(theme::SMALL).text_color(cx.theme().muted_foreground).font_family("Paper Mono").child(name);
-    v_flex().items_start().gap(theme::CLOSE).child(name).child(part)
+    v_flex().gap(theme::CLOSE).child(name).child(part)
 }
 
 fn section(title: &'static str, parts: impl IntoIterator<Item = Div>, cx: &App) -> Div {
@@ -179,7 +179,7 @@ impl Render for AllParts {
             [
                 one(
                     "popup::Opens with a submenu",
-                    Opens::new(
+                    wrap().child(Opens::new(
                         "menu",
                         "Menu",
                         &this,
@@ -195,7 +195,7 @@ impl Render for AllParts {
                             ]
                         },
                         open("menu-button", "Open menu"),
-                    ),
+                    )),
                     cx,
                 ),
                 one(
@@ -268,5 +268,32 @@ impl Render for AllParts {
             .child(header)
             .child(div().id("all-parts").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(body))
             .child(popup::place(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn the_page_draws_in_both_looks(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            theme::apply(cx);
+            gpui_kit::init(cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let page = cx.new(|cx| AllParts::new(window, cx));
+            gpui_kit::component::Root::new(page, window, cx)
+        });
+        for look in [Look::Light, Look::Dark] {
+            cx.update(|window, cx| {
+                theme::show(look, Some(window), cx);
+                window.refresh();
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.update(|_, cx| cx.theme().is_dark()), look == Look::Dark);
+        }
     }
 }

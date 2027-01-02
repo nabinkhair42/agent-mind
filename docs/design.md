@@ -51,6 +51,8 @@ A person who leads from one session and a person who starts many get the same wi
 
 They are in `crates/desktop/src/ui/parts/` and `ui/popup/`. Use them on every page, and do not style the kit's button again.
 
+**A look becomes a part the second time it is needed.** The page "All parts" (`ui/all_parts.rs`) shows each shared part once, and a switch on it changes between light and dark, because the theme is global. It is for us and exists only in a build with the feature `driver`: start it with `AGENTMIND_ALL_PARTS=1` (and a made-up `HOME`), and take pictures through the driver.
+
 **Buttons.** At most one blue button can be seen at a time: the one thing that a page is for. Every other action is grey. Quiet words lead to another page. An icon button has its name as the tooltip and for screen readers. **What takes something away is `danger`: red words on a light red ground, everywhere the same, also in a dialog, and a red icon alone in a small button (`takes_away`).** Stop takes nothing away.
 
 - What starts something goes through `starts`: a ring turns in place of the icon, the width stays, and nobody can press again.
