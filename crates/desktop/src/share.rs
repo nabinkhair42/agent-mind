@@ -78,13 +78,17 @@ pub fn verb(shared: &Shared) -> (String, bool) {
 }
 
 /// Below the title of the question. `first` is the one that comes by itself for a new device.
+/// The one place that warns of it, since the rows of Settings > Devices are short.
+const CAN: &str = "In what it gets it can open a terminal, run agents and delete sessions.";
+
 pub fn about(first: bool, now: Option<&Shared>) -> String {
     let gets = gets(now).replacen("Gets", "It gets", 1);
-    match (first, shares_something(now)) {
+    let now = match (first, shares_something(now)) {
         (true, _) => "It is connected. It sees nothing until you choose.".into(),
         (false, true) => format!("{gets} now."),
         (false, false) => format!("{gets}."),
-    }
+    };
+    format!("{now} {CAN}")
 }
 
 /// In the row of the device. None is a device whose person has not chosen yet.

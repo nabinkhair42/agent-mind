@@ -93,11 +93,11 @@ fn a_project_has_its_short_name_unless_another_one_looks_the_same() {
 
 #[test]
 fn the_question_says_what_it_gets_now() {
-    assert_eq!(about(true, None), "It is connected. It sees nothing until you choose.");
-    assert_eq!(about(false, None), "It gets nothing yet.");
-    assert_eq!(about(false, Some(&only(&[]))), "It gets nothing yet.");
-    assert_eq!(about(false, Some(&only(&["acme/shop", "acme/api"]))), "It gets 2 projects now.");
-    assert_eq!(about(false, Some(&Shared::Everything)), "It gets everything now.");
+    assert_eq!(about(true, None), format!("It is connected. It sees nothing until you choose. {CAN}"));
+    assert_eq!(about(false, None), format!("It gets nothing yet. {CAN}"));
+    assert_eq!(about(false, Some(&only(&[]))), format!("It gets nothing yet. {CAN}"));
+    assert_eq!(about(false, Some(&only(&["acme/shop", "acme/api"]))), format!("It gets 2 projects now. {CAN}"));
+    assert_eq!(about(false, Some(&Shared::Everything)), format!("It gets everything now. {CAN}"));
 }
 
 #[test]

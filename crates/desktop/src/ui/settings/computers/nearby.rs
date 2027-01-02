@@ -344,10 +344,7 @@ impl Render for Finder {
                         over(&Over::Broken(why.clone())).map(SharedString::from).map_err(SharedString::from)
                     }
                     (None, None) => Ok("Reading the name of this device.".into()),
-                    (None, Some(Ok(name))) => {
-                        Ok(format!("Everyone on this network will see this device as \"{name}\" for ten minutes.")
-                            .into())
-                    }
+                    (None, Some(Ok(name))) => Ok(format!("Others see this one as \"{name}\" for ten minutes.").into()),
                     (None, Some(Err(why))) => Err(format!("The name of this device cannot be read. {why}").into()),
                 };
                 self.before(note, cx)
