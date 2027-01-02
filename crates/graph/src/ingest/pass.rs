@@ -1,5 +1,6 @@
 use super::copilot;
 use super::files::Agent;
+use crate::attached;
 use crate::grok;
 use crate::kiro;
 use crate::pictures;
@@ -134,9 +135,9 @@ pub(crate) fn said_in(
         let text = pictures::words(&text);
         let words = sent_by("Task", text).map_or(text, |(_, words)| words.trim_start());
         // Work that goes on in another session keeps its name.
-        let first = words.lines().next().unwrap_or_default();
+        let first = attached::brief(words.lines().next().unwrap_or_default());
         let first =
-            first.strip_prefix(GOES_ON).map_or(first, |name| name.trim().trim_start_matches('@').trim_matches('"'));
+            first.strip_prefix(GOES_ON).map_or(&*first, |name| name.trim().trim_start_matches('@').trim_matches('"'));
         pass.src.title = clip(&clean(first), 80);
     }
     let (id, kind, whose) = match &pass.agent {

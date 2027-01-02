@@ -14,7 +14,7 @@ pub use chips::with_chips;
 pub use drawn::{add_button, with_list};
 #[cfg(test)]
 pub use pictures::Source;
-pub use pictures::{boxed, page, pasted, row as pictures_row, shot};
+pub use pictures::{boxed, page, paste_tile, pasted, row as pictures_row, shot};
 
 use super::looks;
 use crate::ui::Shared;
@@ -219,7 +219,7 @@ impl Chooser {
             Some(Target::Session { .. }) => None,
             _ => return,
         };
-        cx.emit(crate::ui::OpenSkill { name: name.into(), task });
+        cx.emit(crate::ui::OpenSkill { name: name.into(), task, paste: None });
     }
 
     pub fn new(shared: Shared, text: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) -> Self {

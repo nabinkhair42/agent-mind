@@ -457,7 +457,7 @@ fn asked_in(conn: &Connection, session: &str, from: Option<i64>) -> Result<Vec<Q
             continue;
         }
         let ask = typed(&ask);
-        let ask = clip(&lines(ask).next().unwrap_or_else(|| ask.trim().into()), 200);
+        let ask = clip(&lines(&ask).next().unwrap_or_else(|| ask.trim().into()), 200);
         all.push(Question { key, ask, answer: String::new() });
         open = true;
     }

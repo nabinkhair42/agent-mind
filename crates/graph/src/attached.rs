@@ -25,6 +25,10 @@ const LONGEST: usize = 50;
 const FILE: &str = r"agentmind-[0-9a-f]{32}-([\w.-]*\w)";
 pub(crate) const THEIRS: &str = "from-[0-9a-f]{32}";
 const MARK: &str = "attached:";
+/// By this name every device knows the copy of a long text that somebody pasted.
+const PASTED: &str = "Pasted_text.txt";
+/// The most letters of its first words.
+const FIRST: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attached {
@@ -65,10 +69,79 @@ pub(crate) fn told(text: &str) -> Cow<'_, str> {
     }
     let name =
         |found: &Captures| found.get(1).or(found.get(2)).expect("a match has one of the two").as_str().to_string();
-    PATH.replace_all(
-        text,
-        |found: &Captures| if found[0].starts_with('@') { format!("@{}", name(found)) } else { name(found) },
-    )
+    PATH.replace_all(text, |found: &Captures| match (name(found), found[0].strip_prefix('@')) {
+        // With its random number, so that the window finds the copy again.
+        (name, Some(path)) if name == PASTED => {
+            format!("@{}", path.trim_matches('"').rsplit(['/', '\\']).next().unwrap_or_default())
+        }
+        (name, Some(_)) => format!("@{name}"),
+        (name, None) => name,
+    })
+}
+
+/// A long text that somebody pasted. Its copy goes along like any file, and the message names it on a line of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paste {
+    /// Through the secret filter.
+    pub first: String,
+    /// Only the name of the copy where the message was read from the graph.
+    pub path: String,
+}
+
+pub fn keep_paste(data: &Path, text: &str) -> Res<Paste> {
+    let path = kept(data, PASTED, text.as_bytes())?;
+    let start: String = text.trim_start().chars().take(2000).collect();
+    let words = crate::secrets::clean(&start).split_whitespace().collect::<Vec<_>>().join(" ");
+    let first: String = words.chars().take(FIRST).collect();
+    Ok(Paste { first: if first == words { first } else { first + "…" }, path })
+}
+
+pub fn with_pastes(words: &str, pastes: &[Paste]) -> String {
+    let lines: Vec<String> =
+        pastes.iter().map(|paste| format!("Pasted text ({}): {}", paste.first, mention(&paste.path))).collect();
+    let gap = if words.is_empty() || pastes.is_empty() { "" } else { "\n\n" };
+    format!("{words}{gap}{}", lines.join("\n"))
+}
+
+/// The words without the lines that name pasted texts, and those.
+pub fn pastes(text: &str) -> (String, Vec<Paste>) {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^Pasted text \((.*)\): @"?((?:[^"]*[/\\])?agentmind-[0-9a-f]{32}-Pasted_text\.txt)"?$"#)
+            .expect("a valid pattern")
+    });
+    pictures::apart(text, |line| {
+        NAMED.captures(line).map(|found| Paste { first: found[1].into(), path: found[2].into() })
+    })
+}
+
+static BARE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(: )?@(agentmind-[0-9a-f]{32}-Pasted_text\.txt)").expect("a valid pattern"));
+
+/// A text from the graph as an agent here can use it: with the path of each pasted text.
+pub fn placed<'a>(data: &Path, text: &'a str) -> Cow<'a, str> {
+    BARE.replace_all(text, |found: &Captures| {
+        let colon = found.get(1).map_or("", |colon| colon.as_str());
+        format!("{colon}{}", mention(&folder(data).join(&found[2]).to_string_lossy()))
+    })
+}
+
+/// For one line in a list: only the first words of a pasted text.
+pub fn brief(noted: &str) -> Cow<'_, str> {
+    BARE.replace_all(noted, "")
+}
+
+/// So many bytes of a pasted text at `most`, also of one that came from another computer.
+pub fn pasted(data: &Path, path: &str, most: u64) -> Res<String> {
+    let name = path.rsplit(['/', '\\']).next().filter(|name| shown(name) == Some(PASTED));
+    let theirs = |name: &str| {
+        let folders = std::fs::read_dir(folder(data)).into_iter().flatten().flatten();
+        let mut folders = folders.filter(|folder| folder.file_name().to_str().is_some_and(is_theirs));
+        folders.find_map(|folder| Some(folder.path().join(name)).filter(|path| path.is_file()))
+    };
+    let copy = name.and_then(|name| copy(data, path).or_else(|| theirs(name)));
+    let mut bytes = Vec::new();
+    std::fs::File::open(copy.ok_or("This text is no longer here.")?)?.take(most).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The last part of a name with nothing in it that a file system, a shell or a rule of an agent reads as more than a
@@ -92,11 +165,14 @@ fn plain_name(name: &str) -> String {
 pub fn keep(data: &Path, path: &Path) -> Res<String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?.take(LARGEST_FILE + 1).read_to_end(&mut bytes)?;
+    kept(data, &plain_name(&path.file_name().unwrap_or_default().to_string_lossy()), &bytes)
+}
+
+fn kept(data: &Path, name: &str, bytes: &[u8]) -> Res<String> {
     if bytes.len() as u64 > LARGEST_FILE {
         return Err(TOO_LARGE.into());
     }
-    let name = plain_name(&path.file_name().unwrap_or_default().to_string_lossy());
-    save(&folder(data), &format!("agentmind-{}-{name}", random()), &bytes)
+    save(&folder(data), &format!("agentmind-{}-{name}", random()), bytes)
 }
 
 const TOO_LARGE: &str = "Files can have 50 MB at most";

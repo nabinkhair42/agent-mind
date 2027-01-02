@@ -44,6 +44,21 @@ impl App {
         pictures::keep(&self.folders.data, from).map_err(text)
     }
 
+    /// For a long text that somebody pasted, which goes along as a file.
+    pub fn keep_paste(&self, words: &str) -> Reply<attached::Paste> {
+        attached::keep_paste(&self.folders.data, words).map_err(text)
+    }
+
+    /// So many bytes of it at `most`.
+    pub fn pasted(&self, path: &str, most: usize) -> Reply<String> {
+        attached::pasted(&self.folders.data, path, most as u64).map_err(text)
+    }
+
+    /// A text from the graph with the paths of the pasted texts in it, so that it can be sent once more.
+    pub fn placed(&self, words: &str) -> String {
+        attached::placed(&self.folders.data, words).into_owned()
+    }
+
     /// The copies that a text names. None for one that is gone.
     pub fn copies(&self, text: &str) -> Vec<(String, Option<PathBuf>)> {
         let found = |path: String| (pictures::copy(&self.folders.data, &path), path);

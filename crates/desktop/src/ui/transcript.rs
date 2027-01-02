@@ -29,7 +29,7 @@ use agentmind_desktop::app::sender;
 use agentmind_desktop::drafts::{LONGER, Pending, plain};
 use agentmind_desktop::graph::{Blocked, Permission, Place, Session, State};
 use agentmind_desktop::marks::Seen;
-use agentmind_desktop::pictures::{noted, split};
+use agentmind_desktop::pictures::{noted, pastes, split};
 use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::ElementExt as _;
@@ -365,6 +365,7 @@ impl Transcript {
         let row = |p: &Pending| {
             let text = noted(&p.text);
             let (pictures, words) = split(&text);
+            let (spoken, pasted) = pastes(words);
             if pictures > 0 {
                 self.rich
                     .files
@@ -379,9 +380,10 @@ impl Transcript {
                 from: p.by.as_deref().map(|name| sender(name).into()),
                 time: p.local.split_once(' ').map_or("", |(_, time)| time).into(),
                 moment: words::moment(&p.local).into(),
-                body: shown(words, &skills),
+                body: shown(&spoken, &skills),
                 pictures,
-                copy: Some(mention::sentence(words).to_string().into())
+                pastes: pasted,
+                copy: Some(mention::sentence(&spoken).to_string().into())
                     .filter(|words: &SharedString| !words.is_empty()),
                 plain: Some(plain(words)),
                 ..Row::default()

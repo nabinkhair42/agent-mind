@@ -3,7 +3,7 @@
 use crate::app::{Wish, wisher};
 use crate::graph::{Paused, Session, State};
 use crate::mention;
-use crate::pictures::{noted, split};
+use crate::pictures::{brief, noted, split};
 use crate::task::NO_PROJECT;
 use crate::words::{self, Notice, sending};
 use std::sync::Arc;
@@ -15,6 +15,7 @@ const SHOWN: usize = 400;
 pub fn shown(text: &str) -> (usize, String) {
     let said = noted(mention::sentence(text));
     let (pictures, words) = split(&said);
+    let words = brief(words);
     (pictures, words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(SHOWN).collect())
 }
 

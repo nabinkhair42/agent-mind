@@ -120,3 +120,36 @@ fn only_pictures_leave_as_pictures() {
     ]);
     assert_eq!(given, [Some(png), None, None, None]);
 }
+
+#[test]
+fn a_pasted_text_is_a_line_with_its_first_words_and_is_found_again_without_its_path() {
+    let (root, here, there) = two("pasted");
+    let long = format!("<html lang=\"en\">\n  <p>@\"made up\" (really)</p>\n{}", "a word ".repeat(2000));
+    let one = keep_paste(&here, &long).unwrap();
+    assert!(
+        one.first.starts_with("<html lang=\"en\"> <p>@\"made up\" (really)</p> a word") && one.first.ends_with('…')
+    );
+    let secret = keep_paste(&here, &format!("ANTHROPIC_API_KEY=sk-ant-api03-{}", "a1B2".repeat(20))).unwrap();
+    assert!(!secret.first.contains("a1B2"), "{secret:?}");
+
+    let text = with_pastes("What is this?", &[one.clone(), secret.clone()]);
+    assert_eq!(pastes(&text), ("What is this?".into(), vec![one.clone(), secret]));
+    assert_eq!(pastes(&with_pastes("", std::slice::from_ref(&one))), (String::new(), vec![one.clone()]));
+    let text = with_pastes("What is this?", std::slice::from_ref(&one));
+    let graph = crate::secrets::clean(&noted(&text)).to_string();
+    assert!(!graph.contains("made up/") && !graph.contains(root.to_str().unwrap()), "{graph}");
+    assert_eq!(brief(&graph), format!("What is this?\n\nPasted text ({})", one.first));
+    assert_eq!(placed(&here, &graph), text, "it can be sent once more");
+    assert_eq!(placed(&here, &text), text);
+    let (words, named) = pastes(&graph);
+    assert_eq!((words.as_str(), pasted(&here, &named[0].path, 1 << 20).unwrap()), ("What is this?", long.clone()));
+
+    let (packed, files) = pack(&here, &text).unwrap();
+    assert_eq!(files.len(), 1);
+    take(&there, ANA, &files[0].0, long.as_bytes()).unwrap();
+    let got = unpack(&there, ANA, &packed).unwrap();
+    assert!(Path::new(&pastes(&got).1[0].path).is_file(), "{got}");
+    assert_eq!(pasted(&there, &pastes(&noted(&got)).1[0].path, 5).unwrap(), "<html");
+    assert!(pasted(&here, "/etc/hosts", 5).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

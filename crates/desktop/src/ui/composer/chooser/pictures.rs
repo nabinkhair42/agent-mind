@@ -2,16 +2,18 @@
 
 use super::{Chooser, Target, looks, token};
 use crate::theme;
+use crate::ui::OpenSkill;
 use crate::ui::parts;
 use crate::ui::picture::Shot;
 use agentmind_desktop::app::App as Backend;
+use agentmind_desktop::app::MAX_BYTES;
 use agentmind_desktop::drafts::Named;
 use agentmind_desktop::mention;
-use agentmind_desktop::pictures::{self, MOST, Sent, taken, with};
+use agentmind_desktop::pictures::{self, MOST, Paste, Sent, taken, with, with_pastes};
 use agentmind_desktop::task::too_long;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputContent, InputEvent};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::fs::File;
@@ -25,14 +27,22 @@ const SAID: Duration = Duration::from_secs(6);
 /// The longest side of a small one in memory. It fills its place also when it is not square.
 const SMALL: u32 = 240;
 
+/// A pasted text with more letters than this stands above the words, as in Codex.
+const LONG: usize = 5000;
+
 pub enum Source {
     Path(PathBuf),
     Bytes(Vec<u8>),
+    /// A long one that was pasted.
+    Text(String),
 }
 
 #[derive(Default)]
 pub(super) struct Pictures {
     held: Vec<Held>,
+    pastes: Vec<Paste>,
+    /// The words that stood in the box when the last one was pasted, and its copy. Undo takes it away from there.
+    pasted: Option<(SharedString, String)>,
     /// The box of each session that something is being copied for, and None for a new task.
     adding: Vec<Option<String>>,
     /// Those of an earlier message that stands in the box.
@@ -52,13 +62,18 @@ enum Added {
     Picture(Held),
     /// As the agent names it.
     File(String),
+    Paste(Paste),
+    /// A pasted text that cannot be a file, and why. It fits into the box.
+    Words(String, String),
 }
 
 impl Chooser {
     /// Returns the words for the field, and their length.
     pub fn show(&mut self, text: &str, cx: &mut Context<Self>) -> (InputContent, usize) {
         let (words, paths) = taken(text);
+        let (words, pastes) = pictures::pastes(&self.shared.backend.placed(&words));
         (self.walk, self.pictures.coming) = (None, None);
+        (self.pictures.pastes, self.pictures.pasted) = (pastes, None);
         let mut before = std::mem::take(&mut self.pictures.held);
         let known = |path: String| {
             before
@@ -78,7 +93,7 @@ impl Chooser {
     }
 
     pub fn whole(&self, cx: &App) -> String {
-        with(&self.text.read(cx).value(), &self.paths())
+        with(&with_pastes(&self.text.read(cx).value(), &self.pictures.pastes), &self.paths())
     }
 
     fn paths(&self) -> Vec<String> {
@@ -130,19 +145,20 @@ impl Chooser {
 
     /// A copy that is gone leaves the box.
     fn load(&mut self, cx: &mut Context<Self>) {
-        if self.pictures.held.iter().all(|held| held.image.is_some()) {
+        if self.pictures.held.iter().all(|held| held.image.is_some()) && self.pictures.pastes.is_empty() {
             return;
         }
         let (backend, text) = (self.shared.backend.clone(), with("", &self.paths()));
+        let pastes = self.pictures.pastes.clone();
         cx.spawn(async move |this, cx| {
             let read = async move {
-                backend
-                    .copies(&text)
-                    .into_iter()
-                    .map(|(path, copy)| (path, copy.map(|copy| pictures::read(&copy, SMALL))))
-                    .collect::<Vec<_>>()
+                let copies = backend.copies(&text).into_iter();
+                let read: Vec<_> =
+                    copies.map(|(path, copy)| (path, copy.map(|copy| pictures::read(&copy, SMALL)))).collect();
+                let lost = pastes.into_iter().filter(|paste| backend.pasted(&paste.path, 0).is_err());
+                (read, lost.collect::<Vec<_>>())
             };
-            let read = cx.background_spawn(read).await;
+            let (read, lost) = cx.background_spawn(read).await;
             let _ = this.update(cx, |this, cx| {
                 let mut gone = false;
                 for (path, copy) in read {
@@ -154,6 +170,11 @@ impl Chooser {
                             gone = true;
                         }
                     }
+                }
+                let before = this.pictures.pastes.len();
+                this.pictures.pastes.retain(|paste| !lost.contains(paste));
+                if this.pictures.pastes.len() < before {
+                    return this.tell("A pasted text is no longer here", cx);
                 }
                 this.came(gone, cx);
             });
@@ -215,7 +236,11 @@ impl Chooser {
         cx.spawn_in(window, async move |this, cx| {
             let copied = async move {
                 if let Some(Err(why)) = away.as_ref().map(|at| backend.takes_files(at)) {
-                    return vec![Err(why)];
+                    let words = sources.into_iter().map(|source| match source {
+                        Source::Text(words) => as_words(words, why.clone()),
+                        _ => Err(why.clone()),
+                    });
+                    return words.collect();
                 }
                 sources
                     .into_iter()
@@ -239,12 +264,17 @@ impl Chooser {
             self.pictures.adding.remove(ix);
         }
         let mut held = Vec::new();
-        let mut files = Vec::new();
+        let (mut files, mut pastes, mut words) = (Vec::new(), Vec::new(), Vec::new());
         let mut why = None;
         for one in added {
             match one {
                 Ok(Added::Picture(picture)) => held.push(picture),
                 Ok(Added::File(path)) => files.push(path),
+                Ok(Added::Paste(paste)) => pastes.push(paste),
+                Ok(Added::Words(text, says)) => {
+                    words.push(text);
+                    why = Some(says);
+                }
                 Err(says) => why = Some(says),
             }
         }
@@ -253,7 +283,9 @@ impl Chooser {
         if let Some(to) = to.filter(|to| self.session().as_ref() != Some(to)) {
             // Another session or wish is in the box now, so they wait in the box of theirs.
             let paths: Vec<String> = held.into_iter().map(|held| held.path).collect();
-            self.shared.drafts().add_later(&to, &with(&names.join(" "), &paths));
+            self.shared
+                .drafts()
+                .add_later(&to, &with(&with_pastes(&[names, words].concat().join(" "), &pastes), &paths));
             return self.shared.save_drafts(cx);
         }
         let room = MOST.saturating_sub(self.pictures.held.len());
@@ -262,7 +294,16 @@ impl Chooser {
             why = Some(format!("{MOST} pictures at most"));
         }
         self.pictures.held.extend(held);
-        self.name_files(names, window, cx);
+        if let Some(paste) = pastes.last() {
+            self.pictures.pasted = Some((self.text.read(cx).value(), paste.path.clone()));
+        }
+        self.pictures.pastes.extend(pastes);
+        for text in words {
+            self.put(text, window, cx);
+        }
+        if !names.is_empty() {
+            self.name_files(names, window, cx);
+        }
         match why {
             Some(why) => self.tell(why, cx),
             None => self.changed(cx),
@@ -290,6 +331,54 @@ impl Chooser {
         });
     }
 
+    /// As a shorter text is pasted.
+    fn put(&self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !looks::paste(&self.text, &ClipboardItem::new_string(words.clone()), window, cx) {
+            self.text.update(cx, |text, cx| text.replace(words, window, cx));
+        }
+    }
+
+    /// Back into the sentence, while the message keeps within the limit.
+    fn as_text(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, at) = (self.shared.backend.clone(), path.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx.background_spawn(async move { backend.pasted(&at, MAX_BYTES + 1) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Another text can be in the box by now.
+                let Some(ix) = this.pictures.pastes.iter().position(|paste| paste.path == path) else { return };
+                match read {
+                    Ok(words) if words.len() + this.text.read(cx).value().len() <= MAX_BYTES => {
+                        this.pictures.pastes.remove(ix);
+                        this.put(words, window, cx);
+                        this.text.clone().update(cx, |text, cx| text.focus(window, cx));
+                        this.changed(cx);
+                    }
+                    Ok(_) => this.tell("This text is too long for the box", cx),
+                    Err(why) => this.tell(why, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// True when the last change was a long paste, which the field knows nothing of.
+    pub(super) fn undo_paste(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((words, path)) = &self.pictures.pasted else { return false };
+        let ix = self.pictures.pastes.iter().position(|paste| paste.path == *path);
+        let Some(ix) = ix.filter(|_| self.text.read(cx).value() == *words) else { return false };
+        self.pictures.pastes.remove(ix);
+        self.changed(cx);
+        true
+    }
+
+    fn take_paste_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix < self.pictures.pastes.len() {
+            self.pictures.pastes.remove(ix);
+        }
+        self.text.clone().update(cx, |text, cx| text.focus(window, cx));
+        self.changed(cx);
+    }
+
     pub(crate) fn take_out(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix < self.pictures.held.len()
             && let Some(image) = self.pictures.held.remove(ix).image
@@ -309,15 +398,23 @@ pub fn shot(backend: &Arc<Backend>, path: &String, name: SharedString) -> Shot {
     })
 }
 
+fn as_words(words: String, why: String) -> Result<Added, String> {
+    if too_long(&words).is_none() { Ok(Added::Words(words, why)) } else { Err(why) }
+}
+
 /// Runs in the background.
 fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> Result<Added, String> {
+    let source = match source {
+        Source::Text(words) => return backend.keep_paste(&words).map(Added::Paste).or_else(|why| as_words(words, why)),
+        other => other,
+    };
     let copy = match &source {
         Source::Bytes(bytes) => keep(backend, || Ok(&bytes[..]))?,
         // Opening anything else could wait for ever.
         Source::Path(path) if path.is_file() => {
             keep(backend, || File::open(path).map_err(|_| "This file cannot be opened".to_string()))?
         }
-        Source::Path(_) => None,
+        Source::Path(_) | Source::Text(_) => None,
     };
     match (copy, source) {
         (Some(path), _) => Ok(Added::Picture(Held { image: pictures::read(Path::new(&path), SMALL), path })),
@@ -333,7 +430,7 @@ fn add(backend: &Backend, source: Source, folder: Option<&Path>, away: bool) -> 
         (None, Source::Path(path)) if path.is_file() || path.is_dir() => {
             mention::place(&path, folder).map(Added::File).ok_or("No agent can read the name of this file".into())
         }
-        (None, Source::Path(_)) => Err("This file cannot be opened".into()),
+        (None, Source::Path(_) | Source::Text(_)) => Err("This file cannot be opened".into()),
     }
 }
 
@@ -344,8 +441,9 @@ fn keep<R: Read>(backend: &Backend, open: impl Fn() -> Result<R, String>) -> Res
     }
 }
 
-/// Nothing for text: a program that copies text can put a picture of it beside it.
-pub fn pasted(item: &ClipboardItem) -> Vec<Source> {
+/// Nothing for a text that the field takes itself: a program that copies text can put a picture of it beside it. `open`
+/// says whether files are taken, and `long` the same for a text that stands above the words.
+pub fn pasted(item: &ClipboardItem, open: bool, long: bool) -> Vec<Source> {
     let entries = || item.entries().iter();
     let files: Vec<Source> = entries()
         .filter_map(|entry| if let ClipboardEntry::ExternalPaths(files) = entry { Some(files) } else { None })
@@ -353,10 +451,14 @@ pub fn pasted(item: &ClipboardItem) -> Vec<Source> {
         .cloned()
         .map(Source::Path)
         .collect();
-    if !files.is_empty()
-        || entries().any(|entry| matches!(entry, ClipboardEntry::String(text) if !text.text.is_empty()))
-    {
-        return files;
+    if !files.is_empty() {
+        return if open { files } else { Vec::new() };
+    }
+    if let Some(text) = item.text().filter(|text| !text.is_empty()) {
+        return if long && text.chars().nth(LONG).is_some() { vec![Source::Text(text)] } else { Vec::new() };
+    }
+    if !open {
+        return Vec::new();
     }
     entries()
         .filter_map(|entry| {
@@ -405,8 +507,38 @@ fn dropped(chooser: &Entity<Chooser>, place: Div) -> Div {
     })
 }
 
+/// A long text that somebody pasted: its first words, and a click opens it in the right panel.
+pub fn paste_tile(paste: &Paste, cx: &App, open: impl Fn(&OpenSkill, &mut App) + 'static) -> AnyElement {
+    let theme = cx.theme();
+    let name = if paste.first.is_empty() { "Pasted text".into() } else { SharedString::from(&paste.first) };
+    let opens = OpenSkill { name: name.to_string(), task: None, paste: Some(paste.path.clone()) };
+    let words = v_flex()
+        .min_w_0()
+        .child(div().truncate().text_size(theme::SMALL).text_color(theme.foreground).child(name.clone()))
+        .child(div().text_size(theme::SMALL).text_color(theme.muted_foreground).child("Pasted text"));
+    let tile = h_flex()
+        .id("pasted")
+        .role(Role::Button)
+        .aria_label(format!("Pasted text: {name}"))
+        .test_support()
+        .cursor_pointer()
+        .h(theme::HELD)
+        .w(theme::HELD * 4.)
+        .max_w_full()
+        .px(theme::NEAR)
+        .gap(theme::CLOSE)
+        .rounded(theme::SURFACE_RADIUS)
+        .bg(theme::idle(theme))
+        .child(
+            Icon::new(assets::IconName::FileText).with_size(theme::ICON).flex_none().text_color(theme.muted_foreground),
+        )
+        .child(words);
+    parts::reached(tile, cx).on_click(move |_, _, cx| open(&opens, cx)).into_any_element()
+}
+
 pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> Option<Div> {
     let held = &chooser.read(cx).pictures.held;
+    let pastes = &chooser.read(cx).pictures.pastes;
     let theme = cx.theme();
     let count = held.len();
     let hidden = !window.last_input_was_keyboard();
@@ -461,7 +593,27 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
         });
         div().id(("held", ix)).group(group).relative().flex_none().size(theme::HELD).child(picture).children(out)
     };
-    (count > 0).then(|| {
+    let pasted = |(ix, paste): (usize, &Paste)| {
+        let group = SharedString::from(format!("pasted-{ix}"));
+        let small = |id: &'static str, icon: Icon, label: &'static str| {
+            let button = Button::new(id).primary().size(theme::CROSS).p_0().rounded(theme::CROSS / 2.);
+            button.icon(icon.with_size(theme::MARK)).tooltip(label).accessibility_label(label)
+        };
+        let buttons = open.then(|| {
+            let (back, out, path) = (chooser.clone(), chooser.clone(), paste.path.clone());
+            let back = small("as-text", Icon::new(assets::IconName::PenLine), "Put it into the box as text").on_click(
+                move |_, window, cx| back.update(cx, |chooser, cx| chooser.as_text(path.clone(), window, cx)),
+            );
+            let out = small("take-out", Icon::new(IconName::Close), "Remove the pasted text")
+                .on_click(move |_, window, cx| out.update(cx, |chooser, cx| chooser.take_paste_out(ix, window, cx)));
+            let both = h_flex().absolute().top(theme::MARKER).right(theme::MARKER).gap(theme::TIGHT).occlude();
+            both.child(back).child(out).when(hidden, |d| d.opacity(0.).group_hover(group.clone(), |d| d.opacity(1.)))
+        });
+        let opens = chooser.clone();
+        let tile = paste_tile(paste, cx, move |open, cx| opens.update(cx, |_, cx| cx.emit(open.clone())));
+        div().id(("pasted", ix)).group(group).relative().min_w_0().child(tile).children(buttons)
+    };
+    (count + pastes.len() > 0).then(|| {
         h_flex()
             .flex_wrap()
             .gap(theme::CLOSE)
@@ -469,6 +621,7 @@ pub fn row(chooser: &Entity<Chooser>, open: bool, window: &Window, cx: &App) -> 
             .pt(theme::TIGHT)
             .pb(theme::CLOSE)
             .children(held.iter().enumerate().map(tile))
+            .children(pastes.iter().enumerate().map(pasted))
     })
 }
 

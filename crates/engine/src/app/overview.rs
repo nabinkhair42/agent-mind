@@ -9,10 +9,10 @@ use crate::keeper::{self, About, Asked};
 use crate::states::note_blocked;
 use crate::team::{began_here, began_on, last_open_on, system_of, worktrees_on};
 use crate::worktrees;
-use agentmind::pictures;
 use agentmind::store::{Store, Waiting, held};
 use agentmind::team::from_computer;
 use agentmind::turns::{self, Rights};
+use agentmind::{attached, pictures};
 use agentmind_messaging::{self as messaging, Approval, Blocked, facts::GoesOn};
 use agentmind_sync::{Began, Link, LiveSession, Near, Wants};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -256,7 +256,7 @@ pub(super) fn show_queue(session: &mut Session, queue: &[Followup]) {
     session.queued = queue.iter().filter(|q| q.failed.is_none()).count();
     session.failed = queue.last().and_then(|q| q.failed.clone());
     let shown = if session.failed.is_some() { queue.last() } else { queue.iter().find(|q| q.failed.is_none()) };
-    session.followup = shown.map(|q| pictures::words(&pictures::noted(&q.text)).into());
+    session.followup = shown.map(|q| attached::brief(pictures::words(&pictures::noted(&q.text))).into_owned());
 }
 
 /// Every row with what a person can see of its state. The words themselves are in the detail, which the page reads again

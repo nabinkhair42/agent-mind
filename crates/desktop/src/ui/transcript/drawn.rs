@@ -3,6 +3,7 @@ use super::prose::text_of;
 use super::rows::{Row, Told, copied, live};
 use super::{ENDS, OfTold, ShowBackground, Tail, Transcript, actions, left_at};
 use crate::theme;
+use crate::ui::composer::chooser::paste_tile;
 use crate::ui::files::{Whose, small_pictures};
 use crate::ui::{parts, secret, talks};
 use agentmind_desktop::talk;
@@ -287,13 +288,18 @@ pub(super) fn message(
             .bg(theme::bubble(theme)),
         false => text.w_full(),
     };
-    let text = match row.pictures {
-        0 => text,
-        count => v_flex()
+    let text = match (row.pictures, &row.pastes[..]) {
+        (0, []) => text,
+        (count, pastes) => v_flex()
             .w_full()
             .items_end()
             .gap(theme::CLOSE)
-            .child(sent(count))
+            .children((count > 0).then(|| sent(count)))
+            .children(pastes.iter().enumerate().map(|(ix, paste)| {
+                let view = view.clone();
+                let tile = paste_tile(paste, cx, move |open, cx| view.update(cx, |_, cx| cx.emit(open.clone())));
+                div().id(ElementId::from(format!("pasted-{}-{ix}", row.key))).max_w(relative(0.82)).child(tile)
+            }))
             .when(!row.body.is_empty(), |d| d.child(text)),
     };
     // Copy and the times stand in the free space below the message, so nothing moves.

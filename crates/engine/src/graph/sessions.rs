@@ -1,14 +1,15 @@
 use super::{Agent, Graph, Known, Rights, Worktree};
 use agentmind::accounts::{self, Login};
 use agentmind::models::{self, Choice};
-use agentmind::pictures;
 use agentmind::secrets::clean;
 use agentmind::store::{self, Lead, Store, clip, held};
 use agentmind::team::{told_agent, writer};
 use agentmind::turns::Why;
 use agentmind::worktree;
+use agentmind::{attached, pictures};
 use agentmind_sync::LiveSession;
 use rusqlite::{Connection, OptionalExtension, Result};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -478,7 +479,9 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
     let committed = newest("committed")?;
     Ok(Latest {
         line: clip(
-            &lines(if said.who == "user" { typed(&said.start) } else { &said.start }).next().unwrap_or_default(),
+            &lines(&if said.who == "user" { typed(&said.start) } else { Cow::from(&said.start) })
+                .next()
+                .unwrap_or_default(),
             200,
         ),
         ask: lines(&said.end).last().filter(|_| said.who == "assistant").map(|line| clip(&ending(line), 200)),
@@ -489,8 +492,8 @@ fn latest(conn: &Connection, session: &str) -> Result<Latest> {
 }
 
 /// Without what AgentMind put around it.
-pub(super) fn typed(body: &str) -> &str {
-    pictures::words(store::own_words(writer(body).1))
+pub(super) fn typed(body: &str) -> Cow<'_, str> {
+    attached::brief(pictures::words(store::own_words(writer(body).1)))
 }
 
 /// Of a line too long for a card, so that a question is not cut off.

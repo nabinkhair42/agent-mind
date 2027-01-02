@@ -19,6 +19,7 @@ A picture or another file in the prompt box goes along with a message to a sessi
 - An older AgentMind cannot take files. The box says "Needs the new AgentMind there" and sends nothing.
 - Messages to one computer go one after the other, so a large file holds up the later ones for it. Everything else goes on.
 - A file that was cut off begins anew.
-- The secret filter cannot read a picture or a file. Who sends one sends it as it is.
+- The secret filter cannot read a picture or a file. Who sends one sends it as it is. So is a long pasted text, which is a copy in `files/` too. Only its first words, in the line of the message that names it, went through the filter.
+- The graph keeps the random number of a pasted text and not its path, because the window finds the copy by it, also in an older message. Who reads the conversation sees that number in its raw text.
 - A session of Claude Code that the person starts from AgentMind may read `pictures/` and `files/`. One that a teammate starts may read only the folders of that teammate. What comes from [another computer of the same person](0017-my-other-computer.md) counts as started here.
 - Copies are deleted 30 days after they came, on both sides.

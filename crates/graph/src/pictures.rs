@@ -191,21 +191,27 @@ pub fn with(words: &str, copies: &[String]) -> String {
 }
 
 pub fn taken(text: &str) -> (String, Vec<String>) {
+    apart(text, |line| {
+        let path = line.strip_prefix(LINE)?;
+        path.rsplit_once(['/', '\\']).filter(|(_, name)| given(name)).map(|_| path.into())
+    })
+}
+
+/// The words without the lines that `ours` knows, and those.
+pub(crate) fn apart<T>(text: &str, ours: impl Fn(&str) -> Option<T>) -> (String, Vec<T>) {
     let (mut words, mut copies, mut before) = (Vec::new(), Vec::new(), false);
     for line in text.split('\n') {
-        let copy = line
-            .trim_end()
-            .strip_prefix(LINE)
-            .filter(|path| path.rsplit_once(['/', '\\']).is_some_and(|(_, name)| given(name)));
-        if let Some(path) = copy {
+        let copy = ours(line.trim_end());
+        let found = copy.is_some();
+        if let Some(copy) = copy {
             if !before && words.last().is_some_and(|line: &&str| line.trim().is_empty()) {
                 words.pop();
             }
-            copies.push(path.into());
+            copies.push(copy);
         } else if !(words.is_empty() && before && line.trim().is_empty()) {
             words.push(line);
         }
-        before = copy.is_some() || before && words.is_empty();
+        before = found || before && words.is_empty();
     }
     (words.join("\n"), copies)
 }

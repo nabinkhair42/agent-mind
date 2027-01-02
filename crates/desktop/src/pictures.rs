@@ -1,6 +1,6 @@
 //! Reads a picture into memory, with limits: a small file can hold a picture that fills it.
 
-pub use agentmind_engine::attached::shown;
+pub use agentmind_engine::attached::{Paste, brief, pastes, shown, with_pastes};
 use agentmind_engine::pictures::{LARGEST, heic};
 pub use agentmind_engine::pictures::{MOST, Picture as Sent, cleaned, hides, noted, split, taken, with, words};
 use gpui_kit::RenderImage;

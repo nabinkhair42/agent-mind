@@ -157,6 +157,7 @@ impl Composer {
         let sender =
             followup.from.as_ref().map(|name| div().flex_none().text_color(quiet).child(format!("From {name}")));
         let said = pictures::noted(&followup.text);
+        let said = pictures::brief(&said);
         let (picture, said) = (pictures::split(&said).0 > 0, pictures::words(&said));
         // The row of a teammate can have the sign alone.
         let sign = picture && pictures::taken(&followup.text).1.is_empty();

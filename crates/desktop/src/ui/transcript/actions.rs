@@ -1,11 +1,11 @@
 use super::{Row, Transcript, land};
 use crate::theme;
-use crate::ui::composer::chooser::{Chooser, Target, with_list};
+use crate::ui::composer::chooser::{Chooser, Target, pictures_row, with_list};
 use crate::ui::composer::{field, problem, writing};
 use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::secret;
 use crate::ui::session_menu::{self, Asked, What};
-use crate::ui::{OpenSession, Shared, StopEditing};
+use crate::ui::{OpenSession, OpenSkill, Shared, StopEditing};
 use agentmind_desktop::app::Choice;
 use agentmind_desktop::drafts::whole;
 use agentmind_desktop::graph::{Place, Session};
@@ -62,7 +62,7 @@ impl EditBox {
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
         let (was, kept) = {
             let mut drafts = shared.drafts();
-            (drafts.sentence(asked), drafts.text(&draft(&session.id, &at)).to_string())
+            (drafts.sentence(&shared.backend.placed(asked)), drafts.text(&draft(&session.id, &at)).to_string())
         };
         let content = chooser.update(cx, |chooser, cx| {
             chooser.copies = true;
@@ -214,7 +214,8 @@ impl Render for EditBox {
         // The wheel over it still moves the conversation.
         let field = field(ringed, cx)
             .block_mouse_except_scroll()
-            // Only words: a picture that is pasted has no way to the agent from here.
+            .children(pictures_row(&self.chooser, !self.busy, window, cx))
+            // No picture: one that is pasted has no way to the agent from here.
             .child(
                 writing(&self.text, &self.chooser, false)
                     .aria_label(format!("Edit your message. {WARNING}"))
@@ -233,7 +234,7 @@ impl Render for EditBox {
 pub(super) struct Editing {
     key: i64,
     edit: Entity<EditBox>,
-    _watch: Subscription,
+    _watch: [Subscription; 2],
 }
 
 impl Transcript {
@@ -265,8 +266,10 @@ impl Transcript {
         let edit = cx.new(|cx| EditBox::new(shared, &session, at, &asked, window, cx));
         let watch =
             cx.subscribe_in(&edit, window, |this, _, Left(now), window, cx| this.edited(now.clone(), window, cx));
+        let chooser = edit.read(cx).chooser.clone();
+        let opens = cx.subscribe(&chooser, |_, _, open: &OpenSkill, cx| cx.emit(open.clone()));
         self.put_away(cx);
-        self.editing = Some(Editing { key, edit, _watch: watch });
+        self.editing = Some(Editing { key, edit, _watch: [watch, opens] });
         self.hold(key, cx);
         let ix = self.rows.iter().position(|row| row.key == key && row.done.is_none());
         if let Some(ix) = ix.filter(|ix| !self.drawn.borrow().fits(*ix, ROOM)) {

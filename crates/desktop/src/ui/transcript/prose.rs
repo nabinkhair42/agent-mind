@@ -219,7 +219,7 @@ impl MarkdownPlugin for InSkill {
         let file = self.0.read(cx).shared.backend.skill_files().contains(name.as_ref());
         let view = self.0.clone();
         let chip = chip.when(file, |d| {
-            let open = crate::ui::OpenSkill { name: name.to_string(), task: None };
+            let open = crate::ui::OpenSkill { name: name.to_string(), task: None, paste: None };
             d.role(Role::Link)
                 .cursor_pointer()
                 .hover(|d| d.bg(cx.theme().sidebar_accent.blend(cx.theme().list_hover)))

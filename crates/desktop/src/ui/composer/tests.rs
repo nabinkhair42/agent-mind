@@ -1094,3 +1094,28 @@ fn a_long_queue_builds_only_the_rows_near_what_shows(cx: &mut TestAppContext) {
     assert!((1..30).contains(&near), "{near} rows built");
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[gpui_kit::test]
+fn the_keys_paste_a_long_text_above_the_words_and_take_it_back(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-tile-{}", std::process::id()));
+    let (composer, cx) = resting(&data, Session::default(), cx);
+    let tiles = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, _| window.find_all("pasted").len())
+    };
+    composer.update_in(cx, |composer, window, cx| {
+        composer.input.update(cx, |input, cx| input.set_value("Why?", window, cx));
+        composer.focus(window, cx);
+    });
+    assert_eq!(tiles(cx), 0);
+    // The clipboard of the test window, not that of this computer.
+    cx.write_to_clipboard(ClipboardItem::new_string("made up ".repeat(5000)));
+    cx.dispatch_action(gpui_kit::component::input::Paste);
+    assert_eq!(tiles(cx), 1);
+    let draft = composer.update(cx, |composer, _| composer.shared.drafts().text("session:a").to_string());
+    assert!(draft.starts_with("Why?\n\nPasted text (made up made up"), "{draft}");
+    cx.dispatch_action(gpui_kit::component::input::Undo);
+    assert_eq!(tiles(cx), 0);
+    composer.update(cx, |composer, cx| assert_eq!(composer.chooser.read(cx).whole(cx), "Why?"));
+    let _ = std::fs::remove_dir_all(data);
+}

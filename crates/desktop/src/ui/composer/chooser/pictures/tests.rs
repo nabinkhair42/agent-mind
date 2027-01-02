@@ -78,10 +78,78 @@ fn text_goes_before_a_picture_of_it_and_files_before_their_names() {
     let picture = || ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, vec![1]));
     let files = || ClipboardEntry::ExternalPaths(ExternalPaths([PathBuf::from("/made/up.pdf")].into_iter().collect()));
     let kinds = |entries: Vec<ClipboardEntry>| {
-        pasted(&ClipboardItem { entries }).iter().map(|source| matches!(source, Source::Path(_))).collect::<Vec<_>>()
+        pasted(&ClipboardItem { entries }, true, true)
+            .iter()
+            .map(|source| matches!(source, Source::Path(_)))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         [kinds(vec![words("a"), picture()]), kinds(vec![picture()]), kinds(vec![files(), words("up.pdf")])],
         [vec![], vec![false], vec![true]]
     );
+}
+
+#[gpui_kit::test]
+fn a_long_paste_is_a_tile_that_undo_takes_away_and_that_can_become_text_again(cx: &mut TestAppContext) {
+    let data = std::env::temp_dir().join(format!("agentmind-pasted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let item = |words: &str| ClipboardItem::new_string(words.into());
+    let (long, longer) = ("<b>made up</b> ".repeat(400), "made up ".repeat(5000));
+    assert!(pasted(&item("made up"), true, true).is_empty() && pasted(&item(&long), false, false).is_empty());
+
+    let shared = Shared::made_up(data.clone(), cx);
+    cx.update(gpui_kit::init);
+    let (chooser, cx) = cx.add_window_view(|window, cx| {
+        let text = cx.new(|cx| TextareaState::new(window, cx));
+        text.update(cx, |text, cx| text.set_value("What is this?", window, cx));
+        Chooser::new(shared.clone(), &text, window, cx)
+    });
+    let paste = |words: &str, cx: &mut VisualTestContext| {
+        // The field of a message that is edited takes no files, but this.
+        let sources = pasted(&item(words), false, true);
+        chooser.update_in(cx, |chooser, window, cx| chooser.add(sources, window, cx));
+        cx.run_until_parked();
+        chooser.read_with(cx, |chooser, cx| chooser.whole(cx))
+    };
+    let words = |cx: &mut VisualTestContext| {
+        chooser.read_with(cx, |chooser, cx| {
+            (chooser.text.read(cx).value().to_string(), chooser.pictures.pastes.len(), chooser.note(cx).is_some())
+        })
+    };
+    let asks = || "What is this?".to_string();
+    let whole = paste(&long, cx);
+    assert_eq!(words(cx), (asks(), 1, false));
+    let (said, named) = pictures::pastes(&whole);
+    assert_eq!((said, shared.backend.pasted(&named[0].path, 1 << 20).unwrap()), (asks(), long.clone()));
+    assert!(named[0].first.starts_with("<b>made up</b>"));
+
+    // A draft after a restart, and a message from the graph, which has no path.
+    for text in [whole.clone(), noted(&whole).into_owned()] {
+        chooser.update_in(cx, |chooser, window, cx| {
+            let (content, _) = chooser.show(&text, cx);
+            chooser.text.clone().update(cx, |text, cx| text.set_value(content, window, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(chooser.read_with(cx, |chooser, cx| chooser.whole(cx)), whole);
+    }
+
+    paste(&longer, cx);
+    assert_eq!(words(cx), (asks(), 2, false), "longer than a message can be");
+    assert!(chooser.update(cx, |chooser, cx| chooser.undo_paste(cx)));
+    assert!(!chooser.update(cx, |chooser, cx| chooser.undo_paste(cx)), "the rest is for the field");
+    assert_eq!(chooser.read_with(cx, |chooser, cx| chooser.whole(cx)), whole);
+
+    paste(&longer, cx);
+    for ix in [1, 0] {
+        chooser
+            .update_in(cx, |chooser, window, cx| chooser.as_text(chooser.pictures.pastes[ix].path.clone(), window, cx));
+        cx.run_until_parked();
+        let (text, left, note) = words(cx);
+        assert_eq!((text.contains(&long), left, note), (ix == 0, ix + 1, true), "the first is too long for the box");
+    }
+
+    std::fs::remove_dir_all(&data).unwrap();
+    chooser.update(cx, |chooser, cx| chooser.show(&whole, cx));
+    cx.run_until_parked();
+    assert_eq!(chooser.read_with(cx, |chooser, _| chooser.pictures.pastes.len()), 0, "its copy is gone");
 }

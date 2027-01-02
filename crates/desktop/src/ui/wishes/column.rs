@@ -5,7 +5,7 @@ use crate::theme;
 use crate::ui::composer::chooser::{Before, Chooser, Target, add_button, boxed, pictures_row, with_before, with_list};
 use crate::ui::composer::{problem, writing};
 use crate::ui::popup::At;
-use crate::ui::{Down, MoveEarlier, MoveLater, Open, Shared, StopEditing, Up, panel, parts};
+use crate::ui::{Down, MoveEarlier, MoveLater, Open, OpenSkill, Shared, StopEditing, Up, panel, parts};
 use agentmind_desktop::app::{App as Backend, Reply, Wish, Wishes};
 use agentmind_desktop::drafts::{Mentioned, WISH, whole};
 use agentmind_desktop::graph::Session;
@@ -52,10 +52,11 @@ pub struct Column {
     pub(super) lift: Option<Lift>,
     /// What a screen reader hears after a move.
     pub(super) said: SharedString,
-    _watch: [Subscription; 3],
+    _watch: [Subscription; 4],
 }
 
 impl EventEmitter<OpenWish> for Column {}
+impl EventEmitter<OpenSkill> for Column {}
 
 impl Column {
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -64,6 +65,7 @@ impl Column {
         });
         let chooser = cx.new(|cx| Chooser::new(shared.clone(), &text, window, cx));
         let watch = [
+            cx.subscribe(&chooser, |_, _, open: &OpenSkill, cx| cx.emit(open.clone())),
             cx.observe(&shared.wishes, |this, _, cx| this.follow(cx)),
             cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {

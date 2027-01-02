@@ -8,7 +8,7 @@ use agentmind_desktop::app::{Mark, Output, QUOTES, Steps, clip, hide, own_words,
 use agentmind_desktop::drafts::{Waiting, plain};
 use agentmind_desktop::graph::{Agent, Kind, Page, Step, cuts_between_turns};
 use agentmind_desktop::live::{Now, Todo, todo};
-use agentmind_desktop::pictures::split;
+use agentmind_desktop::pictures::{Paste, pastes, split};
 use agentmind_desktop::talk::{Talk, Verb, printed as unquoted, talk};
 use agentmind_desktop::words::Many;
 use agentmind_desktop::{BODY, mention, words};
@@ -33,6 +33,7 @@ pub struct Row {
     pub(super) time: String,
     pub body: SharedString,
     pub(super) pictures: usize,
+    pub(super) pastes: Vec<Paste>,
     pub(super) moment: SharedString,
     /// The message as it was read, so after the secret filter. This is what Copy gives.
     pub(super) copy: Option<SharedString>,
@@ -207,7 +208,9 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
         let (pictures, words) = if you { split(body) } else { (0, body) };
         let agent = words::agent(m.agent);
         // Not the sentence with which it goes on: the line above it says that.
-        let own = if m.goes_on { own_words(words) } else { words };
+        let (spoken, pasted) = if you { pastes(words) } else { Default::default() };
+        let words_shown = if pasted.is_empty() { words } else { &*spoken };
+        let own = if m.goes_on { own_words(words_shown) } else { words_shown };
         let other = m.model.as_deref().map(|model| words::model(model).to_string());
         let who = if m.goes_on { Some(words::speaker(m.agent).to_string()) } else { other };
         rows.extend(who.map(|who| goes_on(m.key, m.agent, &who)));
@@ -249,6 +252,7 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
             moment,
             body,
             pictures,
+            pastes: pasted,
             copy,
             at: m.id.filter(|_| !inside),
             asked,

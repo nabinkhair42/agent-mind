@@ -191,6 +191,8 @@ impl SessionView {
             }),
             cx.subscribe_in(&transcript, window, Self::show_skill),
             cx.subscribe_in(&composer, window, Self::show_skill),
+            cx.subscribe_in(&aside, window, Self::show_skill),
+            cx.subscribe_in(&wishes, window, Self::show_skill),
             cx.subscribe_in(&transcript, window, |this, _, _: &ShowBackground, window, cx| {
                 let tab = if this.session.agents_working > 0 { Tab::Agents } else { Tab::Background };
                 this.show_tab(tab, window, cx)

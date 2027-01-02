@@ -1,13 +1,13 @@
 //! The tab "Side chat": questions beside a session, which a copy of it answers. They stay in memory only.
 
 use super::composer::chooser::{
-    Before, Chooser, Target, add_button, boxed, page, pictures_row, with_before, with_list,
+    Before, Chooser, Target, add_button, boxed, page, paste_tile, pictures_row, with_before, with_list,
 };
 use super::composer::{field, problem, send_button, tipped, writing};
 use super::links::Rich;
 use super::small::Small;
 use super::transcript::{Transcript, prose};
-use super::{PAGE, PageDown, PageUp, Shared, StopEditing, icons, parts, scroll, secret};
+use super::{OpenSkill, PAGE, PageDown, PageUp, Shared, StopEditing, icons, parts, scroll, secret};
 use crate::changes_view::note;
 use crate::theme;
 use agentmind_desktop::app::{Reply, from_computer};
@@ -149,11 +149,12 @@ pub struct Aside {
     scroll: ScrollHandle,
     /// How many questions there were, and whether the last one was answered.
     seen: (usize, bool),
-    _watch: [Subscription; 3],
+    _watch: [Subscription; 4],
     _thread: Subscription,
 }
 
 impl EventEmitter<Does> for Aside {}
+impl EventEmitter<OpenSkill> for Aside {}
 
 impl Aside {
     pub fn new(
@@ -170,6 +171,7 @@ impl Aside {
         chooser.update(cx, |chooser, _| chooser.aside = true);
         let small = cx.new(|_| Small::new(shared.backend.clone()));
         let watch = [
+            cx.subscribe(&chooser, |_, _, open: &OpenSkill, cx| cx.emit(open.clone())),
             cx.observe(&small, |_, _, cx| cx.notify()),
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -340,7 +342,13 @@ impl Aside {
         let quiet = cx.theme().muted_foreground;
         let thread = self.thread.read(cx);
         let one = &thread.all[ix];
-        let said = pictures::taken(&one.asked).0;
+        let (said, pasted) = pictures::pastes(&pictures::taken(&one.asked).0);
+        let pasted = pasted.iter().enumerate().map(|(nr, paste)| {
+            let this = cx.entity();
+            let tile = paste_tile(paste, cx, move |open, cx| this.update(cx, |_, cx| cx.emit(open.clone())));
+            h_flex().id(ElementId::from(format!("pasted-{ix}-{nr}"))).w_full().justify_end().child(tile)
+        });
+        let pasted: Vec<_> = pasted.collect();
         let small = self.small.read(cx).row(&one.asked, cx).map(|small| h_flex().w_full().justify_end().child(small));
         let question = self
             .text(("aside-asked", ix), &said, cx)
@@ -411,6 +419,7 @@ impl Aside {
             .mx_auto()
             .gap(theme::NEAR)
             .children(small)
+            .children(pasted)
             .children((!said.trim().is_empty()).then(|| h_flex().w_full().child(question)))
             .child(answer.w_full())
     }

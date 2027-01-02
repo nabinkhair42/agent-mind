@@ -7,7 +7,7 @@ use agentmind_desktop::mention::Asks;
 use agentmind_desktop::{mention, words};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
+use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, Undo};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex,
@@ -223,6 +223,7 @@ pub fn with_list(chooser: &Entity<Chooser>, field: Div) -> Div {
     // With another key held, Enter makes a new line or sends, as always.
     let body = on(body, chooser, |c, enter: &Enter, window, cx| !enter.shift && !enter.secondary && c.take(window, cx));
     let body = on(body, chooser, |c, _: &Escape, _, cx| c.escape(cx));
+    let body = on(body, chooser, |c, _: &Undo, _, cx| c.undo_paste(cx));
     let place = chooser.clone();
     body.child(field.on_prepaint(move |bounds, _, cx| {
         place.update(cx, |chooser, _| chooser.around = bounds);

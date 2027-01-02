@@ -495,6 +495,8 @@ impl Shared {
 pub struct OpenSkill {
     pub name: String,
     pub task: Option<(String, agentmind_desktop::graph::Agent, String)>,
+    /// The copy of a long pasted text, which opens in the same place. Then `name` is its first words.
+    pub paste: Option<String>,
 }
 
 #[derive(Clone)]

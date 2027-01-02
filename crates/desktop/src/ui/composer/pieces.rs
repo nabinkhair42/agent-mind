@@ -45,13 +45,14 @@ pub fn field(ringed: bool, cx: &App) -> Div {
         .when(ringed, |d| d.shadow(vec![parts::outline(cx)]))
 }
 
-/// It takes pictures and files while it is `open`.
+/// It takes pictures and files while it is `open`, and then a long text becomes one too, as in the field of a message that
+/// is edited.
 pub fn writing(text: &Entity<TextareaState>, chooser: &Entity<Chooser>, open: bool) -> Textarea {
     let field = chooser::with_chips(Textarea::new(text), chooser);
     let to = chooser.clone();
     let into = text.clone();
     let field = field.on_paste(move |item, window, cx| {
-        let sources = if open { chooser::pasted(item) } else { Vec::new() };
+        let sources = chooser::pasted(item, open, open || to.read(cx).copies);
         if sources.is_empty() {
             let code = looks::paste(&into, item, window, cx);
             if !code {

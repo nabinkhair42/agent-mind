@@ -8,7 +8,7 @@ use crate::ui::parts::{self, Toast, Tone};
 use crate::ui::terminal::{Ended, Terminal};
 use crate::ui::transcript::{RunBlock, Transcript};
 use crate::ui::{OpenSkill, buttons_at_right, still};
-use agentmind_desktop::app::{Detail, Link, shown_path};
+use agentmind_desktop::app::{Detail, Link, hide, shown_path};
 use agentmind_desktop::drafts::{Mentioned, Pending};
 use agentmind_desktop::files::Root;
 use agentmind_desktop::graph::{Session, State};
@@ -24,6 +24,18 @@ pub struct Stood {
     front: Option<Tab>,
     shells: bool,
     within: bool,
+}
+
+/// The most bytes of a pasted text that the panel shows.
+const PASTED: usize = 200_000;
+
+/// As it is, without the looks of Markdown. Runs in the background.
+fn plain(text: &str) -> String {
+    let most = text.split(|c| c != '`').map(str::len).max().unwrap_or_default();
+    let fence = "`".repeat(most.max(2) + 1);
+    let cut =
+        if text.len() > PASTED { "\n\nOnly the beginning is shown here. The agent can read all of it." } else { "" };
+    format!("{fence}\n{}\n{fence}{cut}", hide(text))
 }
 
 impl SessionView {
@@ -45,9 +57,13 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         let (backend, session) = (self.shared.backend.clone(), self.session.id.clone());
-        let OpenSkill { name, task } = open.clone();
+        let OpenSkill { name, task, paste } = open.clone();
         let asked = name.clone();
         let read = move || match task {
+            _ if paste.is_some() => {
+                let text = backend.pasted(paste.as_deref().unwrap_or_default(), PASTED + 1)?;
+                Ok(Some(("Pasted text".into(), plain(&text))))
+            }
             Some((computer, agent, folder)) => backend.task_skill(&computer, agent, &folder, &asked),
             None => backend.skill(&session, &asked),
         };
