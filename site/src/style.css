@@ -328,6 +328,8 @@ kbd + kbd { margin-left: 2px }
 .text .timeline h2 + p { margin-top: 8px }
 .text .timeline p + p { margin-top: 10px }
 .timeline .more { display: inline-flex; margin-top: 16px; border-radius: 2px; color: var(--foreground); font-size: 14px; font-weight: 500; text-decoration: none }
+.typeset-am picture, .typeset-am picture img { display: block; width: 100%; height: auto }
+.typeset-am picture img { margin-block: 24px 40px; border: 1px solid var(--border); border-radius: var(--radius-lg) }
 .cover img, img.cover { display: block; width: 100%; height: auto; margin-top: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg) }
 .back { display: inline-flex; align-items: center; gap: 4px; margin-top: 40px; border-radius: 2px; color: var(--muted-foreground); font-size: 14px; text-decoration: none }
 .back svg { width: 16px; height: 16px }
