@@ -166,16 +166,6 @@ pub fn works(size: Pixels, color: Hsla) -> impl IntoElement + use<> {
     div().relative().flex_none().size(size).children(tiles).child(part("works/dot.svg"))
 }
 
-/// `works` standing still, where it names the sessions rather than tells that one works.
-pub fn still_works(size: Pixels, color: Hsla) -> Div {
-    let part = |name: &'static str, color| svg().path(name).absolute().inset_0().size(size).text_color(color);
-    div().relative().flex_none().size(size).children([
-        part("works/first.svg", color),
-        part("works/second.svg", color.opacity(DIM)),
-        part("works/dot.svg", color),
-    ])
-}
-
 pub fn computer(here: bool) -> Icon {
     Icon::new(if here { assets::IconName::Laptop } else { assets::IconName::Monitor })
 }

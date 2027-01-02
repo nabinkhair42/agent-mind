@@ -1,16 +1,17 @@
+use super::super::Shared;
 use super::super::menu::{TellStatusBar, ToggleStatusBar};
-use super::super::{Shared, icons};
 use super::{Page, card, choice, heading, line};
 use crate::theme;
 use agentmind_desktop::layout::{Accent, Look};
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 
 const LOOK: &str = "Look";
 const ACCENT: &str = "Accent color";
 const STATUS_BAR: &str = "Status bar";
+const SHOW_BAR: &str = "Show the status bar";
 /// The parts of the bar that can be switched off, in the order of `Layout`'s three fields.
 const PARTS: [&str; 3] = ["Limits of your accounts", "Sessions that need you or work", "Devices online"];
 /// The size of a picture of the window.
@@ -41,7 +42,7 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
         .accessibility_label(STATUS_BAR)
         .checked(now.status_bar)
         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleStatusBar), cx));
-    let mut rows = vec![look, accent, line(STATUS_BAR, div(), bar)];
+    let mut rows = vec![line(SHOW_BAR, div(), bar)];
     if now.status_bar {
         let on = [now.status_limits, now.status_sessions, now.status_devices];
         let set: [fn(&mut agentmind_desktop::layout::Layout, bool); 3] = [
@@ -59,22 +60,12 @@ pub fn page(shared: &Shared, cx: &App) -> Div {
                     window.dispatch_action(Box::new(TellStatusBar), cx);
                     window.refresh();
                 });
-            let name = h_flex().gap(theme::TIGHT).child(sign(ix, cx)).child(PARTS[ix]);
-            rows.push(line(name, div(), switch).pl(theme::WIDE));
+            rows.push(line(PARTS[ix], div(), switch));
         }
     }
-    let card = card("Window", None, rows.into_iter().map(IntoElement::into_any_element), None, cx);
-    v_flex().child(heading(Page::Appearance)).child(card)
-}
-
-/// The sign that the part has in the bar, so it is known again there. All are as wide, so the names stand below each other.
-fn sign(ix: usize, cx: &App) -> AnyElement {
-    let (quiet, size) = (theme::label(cx.theme()), theme::SMALL_ICON);
-    match ix {
-        0 => Page::Usage.icon().with_size(size).text_color(quiet).into_any_element(),
-        1 => icons::still_works(size, quiet).into_any_element(),
-        _ => icons::computer(false).with_size(size).text_color(quiet).into_any_element(),
-    }
+    let window = card("Window", None, [look, accent].map(IntoElement::into_any_element), None, cx);
+    let bar = card(STATUS_BAR, None, rows.into_iter().map(IntoElement::into_any_element), None, cx);
+    v_flex().child(heading(Page::Appearance)).child(v_flex().gap(theme::NEAR).child(window).child(bar))
 }
 
 /// Three small pictures of the window with their names. The chosen one has the ring of chosen things.
