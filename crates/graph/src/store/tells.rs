@@ -18,7 +18,10 @@ use std::sync::{LazyLock, Mutex};
 
 pub const TELL: &str = "tell:";
 
-/// A piece of work that ended so was refused, and did not fail.
+/// A piece of work that ended with one of these was refused, and did not fail. `KEPT` is what a session without checks
+/// said until issue 139: rows from before it, and a device with AgentMind 0.9.1, still have it.
+pub const KEPT: &str =
+    "This session works without checks, so it takes work only from its person and their control room.";
 pub const REFUSED: &str = "Only the person at that computer can go on with this session.";
 
 /// How long a session that is free says nothing until its last words count as its answer: in seconds, when its agent
@@ -88,7 +91,7 @@ pub(super) fn goes_on(state: &str) -> bool {
 }
 
 pub(super) fn refuses(why: &str) -> bool {
-    why.ends_with(REFUSED)
+    why.ends_with(KEPT) || why.ends_with(REFUSED)
 }
 
 struct Stand {

@@ -213,9 +213,11 @@ fn a_piece_of_work_says_how_far_it_is_and_what_came_of_it() {
     store
         .borrow()
         .conn
-        .execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (refused, crate::REFUSED))
+        .execute("UPDATE follow_up SET status = 'failed: ' || ?2 WHERE id = ?1", (refused, agentmind::store::KEPT))
         .unwrap();
-    is(refused, "Refused: Only the person at that computer");
+    // As before issue 139, or from a device with an older AgentMind: refused, and on no page of the person.
+    is(refused, "Refused: This session works without checks");
+    assert!(queued(&store.borrow(), "d").unwrap().iter().all(|one| one.id != refused));
 
     // Where the agent writes down the end of a turn, that decides, and not what it said until now.
     let exact = tell("d");
