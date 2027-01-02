@@ -1,5 +1,4 @@
-//! A thin row below everything, as a beta that the person switches on (issue 131). All of it has a place elsewhere, and
-//! a click goes there.
+//! A thin row below everything (issue 131). All of it has a place elsewhere, and a click goes there.
 
 use super::icons;
 use super::menu::ShowUpdates;

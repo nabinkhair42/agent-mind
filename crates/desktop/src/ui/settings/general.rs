@@ -13,7 +13,7 @@ use gpui_kit::*;
 use std::rc::Rc;
 
 const ACCENT: &str = "Accent color";
-const STATUS_BAR: &str = "Status bar (beta)";
+const STATUS_BAR: &str = "Status bar";
 const AWAKE: &str = "Keep this device awake";
 const PUT_AWAY: &str = "Put finished tasks away";
 const AFTER_RESET: &str = "Continue after a limit resets";

@@ -144,11 +144,7 @@ fn menus(mac: bool, now: Now) -> Vec<Menu> {
         MenuItem::action(if now.changes == Some(true) { "Hide Changes" } else { "Show Changes" }, ToggleChanges)
             .disabled(now.changes.is_none()),
         MenuItem::action("Terminal", ToggleTerminal).disabled(now.changes.is_none()),
-        windowed(
-            if now.status_bar { "Hide Status Bar (Beta)" } else { "Show Status Bar (Beta)" },
-            ToggleStatusBar,
-            now,
-        ),
+        windowed(if now.status_bar { "Hide Status Bar" } else { "Show Status Bar" }, ToggleStatusBar, now),
         line(),
         MenuItem::action("Back", Back).disabled(!now.back),
         MenuItem::action("Previous Session", PreviousSession).disabled(!now.previous),
@@ -406,7 +402,7 @@ mod tests {
                 "Hide Sidebar",
                 "Show Changes",
                 "Terminal",
-                "Show Status Bar (Beta)",
+                "Show Status Bar",
                 "Back",
                 "(Previous Session)",
                 "Next Session",

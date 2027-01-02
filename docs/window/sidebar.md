@@ -73,7 +73,7 @@ One menu, below its title, on a right click and by keyboard: Rename, Pin, Move t
 
 ## Status bar
 
-A beta (issue 131), so that the owner can compare the window with and without it: "Status bar (beta)" in Settings, General, and "Show Status Bar (Beta)" in the View menu. It is off at first and kept on this device. Off, nothing changes and nothing is gathered for it.
+Part of 0.9.2 (issue 131): "Status bar" in Settings, General, and "Show Status Bar" or "Hide Status Bar" in the View menu. It is on at first, also for a person who had 0.9.1, and whoever switches it off keeps it off on this device. Off, nothing changes and nothing is gathered for it.
 
 - One row of 28 below sidebar, page and right panel, in the grey of the sidebar with a line above, small text in the grey of the sidebar's labels. Nothing in it is needed to work: each part has a place elsewhere, a click goes there, and its words stand in its tooltip.
 - **At the left, what is left**: for each provider that says it, today Claude Code and Codex, its mark and what is left in the window of the account with the least left that is nearest to its end, as Usage says it. Below 20 % amber, and at 0 "until 14:05". The tooltip has every account with when it begins anew, and how old the numbers are from 15 minutes on. A provider that says nothing is not there, never 0 or 100. A click opens Usage.

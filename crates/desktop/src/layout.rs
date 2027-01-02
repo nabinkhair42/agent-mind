@@ -140,7 +140,7 @@ pub struct Layout {
     pub put_away: bool,
     /// The page Usage shows what the tokens would cost.
     pub cost: bool,
-    /// The status bar at the bottom of the window, a beta (issue 131).
+    /// The status bar at the bottom of the window (issue 131).
     pub status_bar: bool,
     /// None until the window was moved or got another size.
     pub window: Option<Place>,
@@ -171,7 +171,7 @@ impl Default for Layout {
             at_once: 4,
             put_away: true,
             cost: false,
-            status_bar: false,
+            status_bar: true,
             window: None,
         }
     }
@@ -303,6 +303,13 @@ mod tests {
             let saved = serde_json::to_string(&Layout { tell_finished, ..Layout::default() }).unwrap();
             assert_eq!(read(&saved), (tell_finished, true));
         }
+    }
+
+    #[test]
+    fn the_status_bar_is_on_for_a_file_of_0_9_1_and_stays_off_for_who_switched_it_off() {
+        let read = |file: &str| serde_json::from_str::<Layout>(file).unwrap().status_bar;
+        assert!(read(r#"{"sidebar_open":true}"#));
+        assert!(!read(r#"{"status_bar":false}"#));
     }
 
     #[test]
