@@ -318,14 +318,52 @@ fn the_update_waits_for_working_sessions_and_never_guesses() {
         Offer::Note("as you installed it")
     );
 
-    assert_eq!(update_state(&Doing::Nothing, &Offer::Waits(2)).as_deref(), Some("After 2 sessions are done"));
-    assert_eq!(update_state(&Doing::Updated("0.180.0".into()), &Offer::Nothing).as_deref(), Some("Updated to 0.180.0"));
+    // A new version in a folder of its own waits for nobody.
+    let beside = HowToUpdate::Beside(crate::app::UpdateStep::Own(Agent::Claude));
+    assert_eq!(offer("2.0.0", Some("2.1.0"), Some(&beside), 3), Offer::Update("claude update".into()));
+
+    let state = |doing: &Doing, offer: &Offer| update_state(doing, offer).map(|(words, _)| words);
+    assert_eq!(state(&Doing::Nothing, &Offer::Waits(2)).as_deref(), Some("After 2 sessions are done"));
     let failed = UpdateFailed { why: "The update did not work.".into(), said: String::new(), command: None };
-    assert_eq!(
-        update_state(&Doing::Failed(failed), &Offer::Update(npm.clone())).as_deref(),
-        Some("The update did not work.")
-    );
+    let failed = Doing::Failed { failed, at: "0.146.1".into() };
+    assert_eq!(update_state(&failed, &Offer::Update(npm.clone())), Some(("The update did not work.".into(), true)));
     assert_eq!(update_state(&Doing::Nothing, &Offer::Update(npm)), None);
+}
+
+fn ran(from: &str, to: &str, newest: Option<&str>) -> Doing {
+    Doing::Ran { from: from.into(), to: to.into(), newest: newest.map(Into::into), said: "done".into() }
+}
+
+#[test]
+fn a_run_says_quietly_what_it_gave() {
+    let state = |doing: &Doing| update_state(doing, &Offer::Nothing);
+    assert_eq!(state(&ran("1.0", "1.1", None)), Some(("Updated to 1.1".into(), false)));
+    assert_eq!(state(&ran("1.1", "1.1", None)), Some(("Up to date".into(), false)));
+    // A stable channel, or a cask some days behind npm, is no failure.
+    let stable = ran("2.1.300", "2.1.300", Some("2.1.352"));
+    assert_eq!(state(&stable), Some(("It ran, and 2.1.300 is what it gives this device.".into(), false)));
+    assert_eq!(said(&stable), Some("done"));
+}
+
+#[test]
+fn the_state_of_an_update_ends_when_something_new_comes() {
+    let stable = ran("2.1.300", "2.1.300", Some("2.1.352"));
+    // The same update is not offered again until npm names a later one.
+    assert_eq!(settle(&stable, "2.1.300", Some("2.1.352")), stable);
+    assert_eq!(settle(&stable, "2.1.300", Some("2.1.360")), Doing::Nothing);
+    let updated = ran("1.0", "1.1", Some("1.1"));
+    assert_eq!(settle(&updated, "1.1", Some("1.1")), updated);
+    assert_eq!(settle(&updated, "1.1", Some("1.2")), Doing::Nothing, "six hours later");
+    assert_eq!(settle(&ran("1.0", "1.1", None), "1.2", None), Doing::Nothing, "changed elsewhere");
+    assert_eq!(settle(&Doing::Updating, "1.0", Some("9.0")), Doing::Updating);
+    let failed = UpdateFailed { why: "No.".into(), said: String::new(), command: None };
+    let failed = Doing::Failed { failed, at: "1.0".into() };
+    assert_eq!(settle(&failed, "1.0", Some("9.0")), failed);
+    assert_eq!(settle(&failed, "1.1", Some("9.0")), Doing::Nothing);
+
+    assert_eq!(opened(&updated), Doing::Nothing);
+    assert_eq!(opened(&failed), failed);
+    assert_eq!(opened(&Doing::Updating), Doing::Updating);
 }
 
 #[test]
@@ -343,15 +381,6 @@ fn only_resting_sessions_of_ours_are_let_go_for_an_update() {
 }
 
 #[test]
-fn a_run_says_whether_it_changed_the_version() {
-    assert_eq!(ran("1.0", "1.1".into(), None), Doing::Updated("1.1".into()));
-    assert_eq!(ran("1.1", "1.1".into(), None), Doing::Current);
-    assert_eq!(ran("1.1", "1.1".into(), Some("1.1")), Doing::Current);
-    assert!(matches!(ran("1.0", "1.0".into(), Some("1.1")), Doing::Failed(_)));
-    assert_eq!(update_state(&Doing::Current, &Offer::Nothing).as_deref(), Some("Up to date"));
-}
-
-#[test]
 fn the_window_for_updates_lists_only_what_a_click_can_change() {
     use crate::update::ProviderState;
     let update = Offer::Update("codex update".into());
@@ -359,7 +388,17 @@ fn the_window_for_updates_lists_only_what_a_click_can_change() {
     assert_eq!(window_state(&Doing::Updating, &update), Some(ProviderState::Updating));
     let waits = Some(ProviderState::Waits("After 1 session is done".into()));
     assert_eq!(window_state(&Doing::Nothing, &Offer::Waits(1)), waits);
-    assert_eq!(window_state(&Doing::Updated("2.0".into()), &update), None);
+    assert_eq!(window_state(&ran("1.0", "2.0", None), &update), None);
     assert_eq!(window_state(&Doing::Nothing, &Offer::Check("grok update".into())), None);
     assert_eq!(window_state(&Doing::Nothing, &Offer::Command("winget upgrade GitHub.Copilot".into())), None);
+}
+
+#[test]
+fn without_updates_npm_is_not_asked_and_every_button_checks() {
+    use crate::app::{HowToUpdate, UpdateStep};
+    let runs = || HowToUpdate::Runs(UpdateStep::Own(Agent::Grok));
+    let (newest, how) = asked_of_makers(false, || panic!("npm was asked"), runs);
+    assert_eq!((newest.as_deref(), &how), (None, &runs()));
+    assert_eq!(offer("2.0.25", newest.as_deref(), Some(&how), 0), Offer::Check("grok update".into()));
+    assert_eq!(asked_of_makers(true, || Some("2.1.0".into()), runs).0.as_deref(), Some("2.1.0"));
 }

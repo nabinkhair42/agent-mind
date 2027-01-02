@@ -133,14 +133,19 @@ impl App {
 
     /// Only after a click of the person. First lets go of `resting`, sessions that AgentMind runs and that wait for
     /// nothing, because no program of the agent may run while it is replaced: Windows refuses that, and a Mac would mix two
-    /// versions. Returns the version that runs now. Can take ten minutes.
-    pub fn update_agent(&self, agent: Agent, resting: &[String]) -> Result<String, messaging::UpdateFailed> {
+    /// versions. Neither where the new version goes into a folder of its own. Can take ten minutes.
+    pub fn update_agent(
+        &self,
+        agent: Agent,
+        resting: &[String],
+    ) -> Result<messaging::UpdateRan, messaging::UpdateFailed> {
         let failed = |why: String| messaging::UpdateFailed { why, said: String::new(), command: None };
+        let beside = matches!(messaging::how_to_update(agent), messaging::HowToUpdate::Beside(_));
         let live = self.agents.keeper.live();
-        if live.values().any(|s| s.agent == agent.name() && s.busy == Some(true)) {
+        if !beside && live.values().any(|s| s.agent == agent.name() && s.busy == Some(true)) {
             return Err(failed("Wait until its sessions are done.".into()));
         }
-        for session in resting {
+        for session in resting.iter().filter(|_| !beside) {
             self.let_go(session, false).map_err(failed)?;
         }
         let done = messaging::update_agent(agent).map_err(|e| messaging::UpdateFailed {

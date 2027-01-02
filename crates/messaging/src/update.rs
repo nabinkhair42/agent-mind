@@ -70,10 +70,21 @@ fn version_in(answer: &[u8]) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum How {
     Runs(Step),
+    /// Runs, and leaves the program that runs alone, because each version has a folder of its own: nothing waits.
+    Beside(Step),
     /// Only in a terminal, with this command: it needs an administrator, or it is not sure that it works.
     ByHand(String),
     /// AgentMind does not know how: what its maker offers, in one sentence.
     Unknown(&'static str),
+}
+
+impl How {
+    pub fn step(&self) -> Option<Step> {
+        match self {
+            Self::Runs(step) | Self::Beside(step) => Some(*step),
+            _ => None,
+        }
+    }
 }
 
 /// Every command with which AgentMind changes a program, each as its maker documents it.
@@ -194,13 +205,36 @@ fn how_at(agent: Agent, found: &Path, real: &Path, version: &str) -> How {
     let own_here = own_place.is_none_or(|places| places.iter().any(|part| has(part)));
     if own_here && !own(agent).is_empty() && !has("/caskroom/") && !has("/cellar/") && !has("/winget/") {
         let before = agent == Agent::Codex && crate::agents::older(version, CODEX_UPDATES);
-        return How::Runs(if before { Step::CodexInstaller } else { Step::Own(agent) });
+        let step = if before { Step::CodexInstaller } else { Step::Own(agent) };
+        return if apart(real, version) { How::Beside(step) } else { How::Runs(step) };
     }
     How::Unknown(OTHER)
 }
 
+/// Whether the real file lies in a folder of its own version, as the installers of Claude Code, Codex and Cursor keep
+/// them: then the new version goes beside it. Windows cannot rename or replace the links to a program that runs, so
+/// never there.
+fn apart(real: &Path, version: &str) -> bool {
+    let path = real.to_string_lossy().replace('\\', "/");
+    let kept = ["/claude/versions/", "/standalone/releases/", "/cursor-agent/versions/"]
+        .iter()
+        .any(|part| path.contains(part));
+    let own = real.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        !version.is_empty() && (part == version || part.starts_with(&format!("{version}-")))
+    });
+    cfg!(unix) && kept && own
+}
+
 const OTHER: &str = "It was installed in a way that AgentMind does not know. Update it as you installed it.";
 const NOT_HERE: &str = "Its program is not on this device.";
+
+/// The version after a run that ended well, and what the command printed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ran {
+    pub version: String,
+    pub said: String,
+}
 
 /// What went wrong, in one sentence, and what the command printed.
 #[derive(Clone, Debug, PartialEq)]
@@ -214,22 +248,24 @@ pub struct Failed {
 /// Only after a click of the person, one at a time, and never as an administrator. Returns the version that runs now,
 /// which is the same as before when it was the newest.
 /// Can take ten minutes.
-pub fn update(agent: Agent) -> Result<String, Failed> {
+pub fn update(agent: Agent) -> Result<Ran, Failed> {
     static ONE: Mutex<()> = Mutex::new(());
     let failed = |why: &str| Failed { why: why.into(), said: String::new(), command: None };
     let Ok(_one) = ONE.try_lock() else { return Err(failed("Another update runs. Try again when it is done.")) };
     let step = match how(agent) {
-        How::Runs(step) => step,
+        How::Runs(step) | How::Beside(step) => step,
         How::ByHand(command) => {
             return Err(Failed { command: Some(command), ..failed("It can only be updated in a terminal.") });
         }
         How::Unknown(why) => return Err(failed(why)),
     };
-    run(step)?;
-    version(agent).ok_or_else(|| failed("It ran, but the program does not start now. Install it again."))
+    let said = run(step)?;
+    let version =
+        version(agent).ok_or_else(|| failed("It ran, but the program does not start now. Install it again."))?;
+    Ok(Ran { version, said })
 }
 
-fn run(step: Step) -> Result<(), Failed> {
+fn run(step: Step) -> Result<String, Failed> {
     let (program, args) = step.command();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let set = |command: &mut Command| {
@@ -243,7 +279,7 @@ fn run(step: Step) -> Result<(), Failed> {
     })?;
     let said = agentmind::secrets::clean(format!("{}\n{}", done.out, done.err).trim());
     if done.ok {
-        return Ok(());
+        return Ok(said);
     }
     let low = said.to_lowercase();
     let why = if ["eacces", "eperm", "permission denied", "access is denied", "not permitted", "sudo"]
@@ -365,11 +401,11 @@ mod tests {
         let standalone = format!("{home}/.codex/packages/standalone/releases/0.180.0/bin/codex");
         assert_eq!(
             how_here(Agent::Codex, &format!("{home}/.local/bin/codex"), &standalone),
-            How::Runs(Step::Own(Agent::Codex))
+            if cfg!(unix) { How::Beside(Step::Own(Agent::Codex)) } else { How::Runs(Step::Own(Agent::Codex)) }
         );
         let old = format!("{home}/.codex/packages/standalone/releases/0.125.0/bin/codex");
         let old = how_at(Agent::Codex, Path::new(&format!("{home}/.local/bin/codex")), Path::new(&old), "0.125.0");
-        assert_eq!(old, How::Runs(Step::CodexInstaller));
+        assert_eq!(old, if cfg!(unix) { How::Beside(Step::CodexInstaller) } else { How::Runs(Step::CodexInstaller) });
         let copilot = format!("{home}/.local/bin/copilot");
         assert_eq!(how_here(Agent::Copilot, &copilot, &copilot), How::Runs(Step::Own(Agent::Copilot)));
         let cask = "/opt/homebrew/Caskroom/copilot-cli/1.0.0/copilot";
@@ -394,6 +430,33 @@ mod tests {
         }
         let winget = r"C:\Users\ann\AppData\Local\Microsoft\WinGet\Links\claude.exe";
         assert_eq!(how_here(Agent::Claude, winget, winget), How::ByHand("winget upgrade Anthropic.ClaudeCode".into()));
+    }
+
+    #[test]
+    fn a_version_in_a_folder_of_its_own_is_updated_beside_the_one_that_runs() {
+        let home = "/home/ann";
+        let native = format!("{home}/.local/share/claude/versions/2.1.0");
+        let claude =
+            how_at(Agent::Claude, Path::new(&format!("{home}/.local/bin/claude")), Path::new(&native), "2.1.0");
+        let release = format!("{home}/.codex/packages/standalone/releases/0.180.0-aarch64-apple-darwin/bin/codex");
+        let codex =
+            how_at(Agent::Codex, Path::new(&format!("{home}/.local/bin/codex")), Path::new(&release), "0.180.0");
+        let cursor = format!("{home}/.local/share/cursor-agent/versions/2026.11.22-e9042b2/cursor-agent");
+        let cursor = how_at(Agent::Cursor, Path::new(&cursor), Path::new(&cursor), "2026.11.22-e9042b2");
+        for (how, agent) in [(claude, Agent::Claude), (codex, Agent::Codex), (cursor, Agent::Cursor)] {
+            let step = Step::Own(agent);
+            assert_eq!(how, if cfg!(unix) { How::Beside(step) } else { How::Runs(step) });
+        }
+        // Another version than the folder says, and a place without folders of versions.
+        assert_eq!(
+            how_at(Agent::Claude, Path::new(&native), Path::new(&native), "2.1.9"),
+            How::Runs(Step::Own(Agent::Claude))
+        );
+        let grok = format!("{home}/.grok/bin/grok");
+        assert_eq!(
+            how_at(Agent::Grok, Path::new(&grok), Path::new(&grok), "2.0.25"),
+            How::Runs(Step::Own(Agent::Grok))
+        );
     }
 
     #[test]

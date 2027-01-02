@@ -571,6 +571,7 @@ impl Shell {
         // The page can still show a session that left the lists with its computer.
         let mut all: Vec<_> = self.sessions.iter().map(Session::itself).collect();
         self.shared.sessions.replace(all.clone());
+        super::settings::fill_updates(&self.shared, cx);
         all.extend(self.shared.kept().named(&overview.apart));
         all.extend(self.sessions.iter().filter_map(|session| session.earlier_one()));
         self.listed = self.shared.kept().listed(&self.sessions);

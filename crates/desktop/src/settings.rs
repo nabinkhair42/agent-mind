@@ -323,16 +323,25 @@ pub fn version_text(installed: &str, newest: Option<&str>) -> String {
     }
 }
 
-/// The update of one agent, as the window knows it. The same for the page Providers and the window for updates.
+/// The update of one agent, as the window knows it. The same for the page Providers and the window for updates. See
+/// `settle` for when it ends.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Doing {
     #[default]
     Nothing,
     Updating,
-    Updated(String),
-    /// It ran, and the version stayed.
-    Current,
-    Failed(UpdateFailed),
+    /// It ran well: the version before and after, what npm named newest then, and what the command printed.
+    Ran {
+        from: String,
+        to: String,
+        newest: Option<String>,
+        said: String,
+    },
+    /// `at` is the version that it failed with.
+    Failed {
+        failed: UpdateFailed,
+        at: String,
+    },
 }
 
 /// What the row of an agent offers for its update.
@@ -341,7 +350,7 @@ pub enum Offer {
     Nothing,
     /// With the command that it runs, for the tooltip.
     Update(String),
-    /// Its maker names no newest version, so the command itself finds out.
+    /// Its maker names no newest version, or it is not asked, so the command itself finds out.
     Check(String),
     /// Until so many of its sessions are done.
     Waits(usize),
@@ -351,31 +360,51 @@ pub enum Offer {
     Note(&'static str),
 }
 
-/// `newest` is None where nothing says it.
+/// `newest` is None where nothing says it. Nothing waits for sessions where the new version goes beside the old one.
 pub fn offer(installed: &str, newest: Option<&str>, how: Option<&HowToUpdate>, working: usize) -> Offer {
     let behind = newest.map(|newest| behind_newest(installed, newest));
     match (behind, how) {
         (Some(false), _) | (_, None) => Offer::Nothing,
         (_, Some(HowToUpdate::Runs(_))) if working > 0 => Offer::Waits(working),
-        (Some(_), Some(HowToUpdate::Runs(step))) => Offer::Update(step.shown()),
-        (None, Some(HowToUpdate::Runs(step))) => Offer::Check(step.shown()),
+        (Some(_), Some(how @ (HowToUpdate::Runs(_) | HowToUpdate::Beside(_)))) => {
+            Offer::Update(how.step().map(|step| step.shown()).unwrap_or_default())
+        }
+        (None, Some(how @ (HowToUpdate::Runs(_) | HowToUpdate::Beside(_)))) => {
+            Offer::Check(how.step().map(|step| step.shown()).unwrap_or_default())
+        }
         (Some(_), Some(HowToUpdate::ByHand(command))) => Offer::Command(command.clone()),
         (Some(_), Some(HowToUpdate::Unknown(why))) => Offer::Note(why),
         (None, _) => Offer::Nothing,
     }
 }
 
-/// After a run that ended well: the version stays where it was the newest, or where nothing says the newest.
-pub fn ran(before: &str, after: String, newest: Option<&str>) -> Doing {
-    match newest {
-        _ if after != before => Doing::Updated(after),
-        Some(newest) if behind_newest(&after, newest) => Doing::Failed(UpdateFailed {
-            why: format!("It ran, but {after} is still the version that AgentMind finds."),
-            said: String::new(),
-            command: None,
-        }),
-        _ => Doing::Current,
-    }
+/// The newest version and how it is updated. npm is asked only while updates are on; how it is updated asks nobody,
+/// so every agent has a button also without them.
+pub fn asked_of_makers(
+    npm: bool,
+    newest: impl FnOnce() -> Option<String>,
+    how: impl FnOnce() -> HowToUpdate,
+) -> (Option<String>, HowToUpdate) {
+    (if npm { newest() } else { None }, how())
+}
+
+/// Whether the state of the last update still holds. One that ran ends when its version changed since, or npm names a
+/// later version than then; a failure when the version changed. So nothing is offered again that the same command
+/// would not change.
+pub fn settle(doing: &Doing, installed: &str, newest: Option<&str>) -> Doing {
+    let over = match doing {
+        Doing::Ran { to, newest: then, .. } => {
+            installed != to || newest.is_some_and(|newest| behind_newest(then.as_deref().unwrap_or(to), newest))
+        }
+        Doing::Failed { at, .. } => installed != at,
+        Doing::Nothing | Doing::Updating => false,
+    };
+    if over { Doing::Nothing } else { doing.clone() }
+}
+
+/// When the page opens anew: only an update on its way or a failure stays.
+pub fn opened(doing: &Doing) -> Doing {
+    if matches!(doing, Doing::Ran { .. }) { Doing::Nothing } else { doing.clone() }
 }
 
 /// Its sessions here that keep its program running while the person waits, and those that AgentMind lets go first.
@@ -387,15 +416,30 @@ pub fn in_the_way(agent: Agent, sessions: &[Arc<Session>]) -> (usize, Vec<String
     (working, here().filter(|s| resting(s)).map(|s| s.id.clone()).collect())
 }
 
-/// "Updating", "Updated to 0.180.0", "After 2 sessions are done", why it failed, or nothing.
-pub fn update_state(doing: &Doing, offer: &Offer) -> Option<String> {
-    match (doing, offer) {
-        (Doing::Updating, _) => Some("Updating".into()),
-        (Doing::Updated(version), _) => Some(format!("Updated to {version}")),
-        (Doing::Current, _) => Some("Up to date".into()),
-        (Doing::Failed(failed), _) => Some(failed.why.clone()),
-        (_, Offer::Waits(1)) => Some("After 1 session is done".into()),
-        (_, Offer::Waits(n)) => Some(format!("After {n} sessions are done")),
+/// "Updating", "Updated to 0.180.0", "Up to date", "After 2 sessions are done", why it failed, or nothing. The bool
+/// says that it is a failure.
+pub fn update_state(doing: &Doing, offer: &Offer) -> Option<(String, bool)> {
+    Some(match (doing, offer) {
+        (Doing::Updating, _) => ("Updating".into(), false),
+        (Doing::Ran { from, to, .. }, _) if from != to => (format!("Updated to {to}"), false),
+        // A stable channel, or a cask some days behind npm: that is right so.
+        (Doing::Ran { to, newest: Some(newest), .. }, _) if behind_newest(to, newest) => {
+            (format!("It ran, and {to} is what it gives this device."), false)
+        }
+        (Doing::Ran { .. }, _) => ("Up to date".into(), false),
+        (Doing::Failed { failed, .. }, _) => (failed.why.clone(), true),
+        (_, Offer::Waits(1)) => ("After 1 session is done".into(), false),
+        (_, Offer::Waits(n)) => (format!("After {n} sessions are done"), false),
+        _ => return None,
+    })
+}
+
+/// What the command printed, for "Show what it said".
+pub fn said(doing: &Doing) -> Option<&str> {
+    match doing {
+        Doing::Ran { said, .. } | Doing::Failed { failed: UpdateFailed { said, .. }, .. } => {
+            Some(said.as_str()).filter(|said| !said.is_empty())
+        }
         _ => None,
     }
 }
@@ -405,8 +449,8 @@ pub fn window_state(doing: &Doing, offer: &Offer) -> Option<crate::update::Provi
     use crate::update::ProviderState;
     Some(match (doing, offer) {
         (Doing::Updating, _) => ProviderState::Updating,
-        (Doing::Failed(failed), _) => ProviderState::Failed(failed.why.clone()),
-        (Doing::Nothing, Offer::Waits(_)) => ProviderState::Waits(update_state(doing, offer)?),
+        (Doing::Failed { failed, .. }, _) => ProviderState::Failed(failed.why.clone()),
+        (Doing::Nothing, Offer::Waits(_)) => ProviderState::Waits(update_state(doing, offer)?.0),
         (Doing::Nothing, Offer::Update(_)) => ProviderState::Out,
         _ => return None,
     })

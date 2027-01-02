@@ -7,8 +7,8 @@ use crate::theme;
 use agentmind_desktop::app::{AgentState, HowToUpdate};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{
-    Doing, Offer, Standing, absent, change_add_on, in_the_way, offer, ran, standing, update_state, version_text,
-    window_state,
+    Doing, Offer, Standing, absent, asked_of_makers, change_add_on, in_the_way, offer, opened, said, settle, standing,
+    update_state, version_text, window_state,
 };
 use agentmind_desktop::update::ProviderUpdate;
 use agentmind_desktop::words::{self, AddOn};
@@ -80,20 +80,21 @@ impl Agents {
             accounts,
             _watch: watch,
         };
+        let last = cx.default_global::<Last>();
+        last.3 = last.3.each_ref().map(opened);
         this.check(cx);
         this.ask_makers(cx);
         this
     }
 
-    /// Once each time the page opens, and not at all while updates of AgentMind are off.
+    /// Once each time the page opens. While updates of AgentMind are off, npm is not asked, and every button checks.
     fn ask_makers(&self, cx: &mut Context<Self>) {
-        if !self.shared.layout.get().updates {
-            return;
-        }
+        let npm = self.shared.layout.get().updates;
         for (ix, agent) in Agent::ALL.into_iter().enumerate() {
             let backend = self.shared.backend.clone();
-            let newest =
-                cx.background_spawn(async move { (backend.newest_agent(agent), backend.how_to_update(agent)) });
+            let newest = cx.background_spawn(async move {
+                asked_of_makers(npm, || backend.newest_agent(agent), || backend.how_to_update(agent))
+            });
             cx.spawn(async move |this, cx| {
                 let (newest, how) = newest.await;
                 cx.update(|cx| {
@@ -237,7 +238,7 @@ impl Agents {
                 .tooltip(format!("Runs {runs}"))
                 .on_click(move |_, _, cx| update_provider(&shared, Agent::ALL[ix], &sessions, cx))
         });
-        (button.filter(|_| !matches!(doing, Doing::Updated(_) | Doing::Current)), offer, doing)
+        (button.filter(|_| !matches!(doing, Doing::Ran { .. })), offer, doing)
     }
 
     fn how(&self, ix: usize, cx: &App) -> Option<HowToUpdate> {
@@ -275,9 +276,10 @@ impl Agents {
         let theme = cx.theme();
         let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
         let failed_update = match &doing {
-            Doing::Failed(failed) => Some(failed.clone()),
+            Doing::Failed { failed, .. } => Some(failed.clone()),
             _ => None,
         };
+        let printed = said(&doing).map(str::to_string);
         let by_hand = match &offer {
             Offer::Command(command) => Some(command.clone()),
             _ => failed_update.as_ref().and_then(|failed| failed.command.clone()),
@@ -346,8 +348,8 @@ impl Agents {
                 .on_click(cx.listener(move |this, _, window, cx| this.change(change, window, cx)))
                 .flex_none()
         });
-        let state_of_update = update_state(&doing, &offer).map(|state| {
-            let show = failed_update.as_ref().filter(|failed| !failed.said.is_empty()).map(|_| {
+        let state_of_update = update_state(&doing, &offer).map(|(state, bad)| {
+            let show = printed.as_ref().map(|_| {
                 let open = self.said == Some(ix);
                 parts::small(parts::quiet(("said", ix), if open { "Hide what it said" } else { "Show what it said" }))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -355,11 +357,11 @@ impl Agents {
                         cx.notify();
                     }))
             });
-            let color = if failed_update.is_some() { theme::danger(cx.theme()) } else { cx.theme().foreground };
+            let color = if bad { theme::danger(cx.theme()) } else { cx.theme().muted_foreground };
             let state = div().id(("update-state", ix)).role(Role::Status).text_color(color).child(state);
             h_flex().flex_wrap().gap_x(theme::APART).child(state).children(show)
         });
-        let said_text = failed_update.filter(|_| self.said == Some(ix)).map(|failed| {
+        let said_text = printed.filter(|_| self.said == Some(ix)).map(|printed| {
             div()
                 .id(("update-said", ix))
                 .max_h(px(240.))
@@ -369,7 +371,7 @@ impl Agents {
                 .bg(cx.theme().muted)
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(theme::SMALL)
-                .child(failed.said)
+                .child(printed)
         });
         let failed = self.failed.clone().filter(|_| agent == Agent::Claude);
         let failed = failed
@@ -410,13 +412,10 @@ impl Agents {
 /// What the row of the agent at `ix` offers, and its update, from what the page Providers knows.
 fn offered(ix: usize, sessions: &[Arc<Session>], cx: &App) -> (Offer, Doing) {
     let Some(last) = cx.try_global::<Last>() else { return (Offer::Nothing, Doing::Nothing) };
-    let offered = match &last.0[ix] {
-        Some(AgentState::Found { version, .. }) => {
-            offer(version, last.1[ix].as_deref(), last.2[ix].as_ref(), in_the_way(Agent::ALL[ix], sessions).0)
-        }
-        _ => Offer::Nothing,
-    };
-    (offered, last.3[ix].clone())
+    let Some(AgentState::Found { version, .. }) = &last.0[ix] else { return (Offer::Nothing, last.3[ix].clone()) };
+    let newest = last.1[ix].as_deref();
+    let offered = offer(version, newest, last.2[ix].as_ref(), in_the_way(Agent::ALL[ix], sessions).0);
+    (offered, settle(&last.3[ix], version, newest))
 }
 
 fn updating(cx: &App) -> bool {
@@ -437,7 +436,7 @@ pub fn provider_rows(sessions: &[Arc<Session>], cx: &App) -> Vec<ProviderRow> {
         let Some(AgentState::Found { version, .. }) = &last.0[ix] else { return None };
         let (offer, doing) = offered(ix, sessions, cx);
         let to = match &doing {
-            Doing::Updated(to) => to.clone(),
+            Doing::Ran { to, .. } => to.clone(),
             _ => last.1[ix].clone()?,
         };
         (offer != Offer::Nothing || doing != Doing::Nothing).then(|| ProviderRow {
@@ -454,8 +453,8 @@ pub fn provider_rows(sessions: &[Arc<Session>], cx: &App) -> Vec<ProviderRow> {
 /// the agent works.
 pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>], cx: &mut App) {
     let ix = Agent::ALL.iter().position(|one| *one == agent).unwrap_or_default();
-    let (working, resting) = in_the_way(agent, sessions);
-    if working > 0 || updating(cx) {
+    let resting = in_the_way(agent, sessions).1;
+    if matches!(offered(ix, sessions, cx).0, Offer::Waits(_)) || updating(cx) {
         return;
     }
     cx.default_global::<Last>().3[ix] = Doing::Updating;
@@ -469,13 +468,20 @@ pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>],
         cx.update(|cx| {
             let last = cx.default_global::<Last>();
             last.3[ix] = match (done, &mut last.0[ix]) {
-                (Ok(now), Some(AgentState::Found { version, .. })) => {
-                    let doing = ran(version, now.clone(), last.1[ix].as_deref());
-                    *version = now;
-                    doing
+                (Ok(ran), Some(AgentState::Found { version, .. })) => {
+                    let from = std::mem::replace(version, ran.version.clone());
+                    Doing::Ran { from, to: ran.version, newest: last.1[ix].clone(), said: ran.said }
                 }
-                (Ok(now), _) => Doing::Updated(now),
-                (Err(failed), _) => Doing::Failed(failed),
+                (Ok(ran), _) => {
+                    Doing::Ran { from: String::new(), to: ran.version, newest: last.1[ix].clone(), said: ran.said }
+                }
+                (Err(failed), found) => {
+                    let at = match found {
+                        Some(AgentState::Found { version, .. }) => version.clone(),
+                        _ => String::new(),
+                    };
+                    Doing::Failed { failed, at }
+                }
             };
             fill_updates(&shared, cx);
             cx.refresh_windows();
@@ -485,8 +491,8 @@ pub fn update_provider(shared: &Shared, agent: Agent, sessions: &[Arc<Session>],
 }
 
 /// The list Providers of the window for updates, from the rows above: only those whose click does something or that
-/// are on their way.
-fn fill_updates(shared: &Shared, cx: &mut App) {
+/// are on their way. Also each time the sessions change, because they decide whether an update waits.
+pub fn fill_updates(shared: &Shared, cx: &mut App) {
     let sessions = shared.sessions.borrow().clone();
     let rows = provider_rows(&sessions, cx).into_iter().filter_map(|row| {
         let (_, doing) = offered(Agent::ALL.iter().position(|one| *one == row.agent)?, &sessions, cx);
@@ -500,9 +506,14 @@ fn fill_updates(shared: &Shared, cx: &mut App) {
         Some(ProviderUpdate { agent, from: row.from, to: row.to, state, update })
     });
     let rows: Vec<_> = rows.collect();
+    let shown = |rows: &[ProviderUpdate]| {
+        rows.iter().map(|row| (row.agent, row.from.clone(), row.to.clone(), row.state.clone())).collect::<Vec<_>>()
+    };
     shared.updates.update(cx, |updates, cx| {
-        updates.providers = rows;
-        cx.notify();
+        if shown(&updates.providers) != shown(&rows) {
+            updates.providers = rows;
+            cx.notify();
+        }
     });
 }
 

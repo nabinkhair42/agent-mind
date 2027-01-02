@@ -51,7 +51,7 @@ fn an_update_runs_the_command_of_its_place() {
     }
 
     assert_eq!(how_to_update(Agent::Codex), HowToUpdate::Runs(UpdateStep::Npm("@openai/codex")));
-    assert_eq!(update_agent(Agent::Codex).unwrap(), "0.180.0");
+    assert_eq!(update_agent(Agent::Codex).unwrap().version, "0.180.0");
     assert_eq!(fs::read_to_string(root.join("npm-args")).unwrap(), "install -g @openai/codex@latest");
 
     fs::write(root.join("version"), "0.146.1").unwrap();
