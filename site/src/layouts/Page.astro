@@ -4,6 +4,11 @@ import { github, logo } from './links.js';
 import { readFileSync } from 'node:fs';
 import { stars, short } from './stars.js';
 const { title, description, kind = 'text' } = Astro.props;
+// Crawlers want absolute addresses, and one picture for every page: 1200 by 630, made from og/og.html.
+const site = 'https://am.hitchai.chat';
+const url = new URL(Astro.url.pathname, site).href;
+const picture = `${site}/og.png`;
+const pictureAlt = 'AgentMind: Explain it once. The board of your coding agents, on a blue ground.';
 // The license of the repository, from its root (Astro runs in site/), so the dialog always says what the file says.
 const [licenseTitle, ...license] = readFileSync('../LICENSE', 'utf8').trim().split(/\n\s*\n/).map((part) => part.replace(/\s*\n\s*/g, ' '));
 const starCount = await stars;
@@ -19,7 +24,21 @@ const githubMark = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.5
     <meta name="description" content={description} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AgentMind" />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={picture} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={pictureAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={picture} />
+    <meta name="twitter:image:alt" content={pictureAlt} />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- Lets CSS hide what the page's script will show, before the first picture. -->
     <script is:inline>document.documentElement.classList.add('js')</script>
     <link rel="preload" href="/fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin />
