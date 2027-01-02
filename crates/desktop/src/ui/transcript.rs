@@ -313,9 +313,9 @@ impl Transcript {
     }
 
     /// None while the end of the conversation is not loaded.
-    pub fn asked(&self) -> Option<Vec<(i64, Arc<str>)>> {
+    pub fn asked(&self) -> Option<Vec<agentmind_desktop::drafts::Asked>> {
         let whole = matches!(self.answer, Some(Ok(()))) && !self.newer;
-        whole.then(|| self.rows.iter().filter_map(|row| Some((row.key, row.plain.clone()?))).collect())
+        whole.then(|| self.rows.iter().filter_map(|row| Some((row.key, row.plain.clone()?, row.row))).collect())
     }
 
     /// How many of the messages on their way stand above what the agent does now, because that is about them.

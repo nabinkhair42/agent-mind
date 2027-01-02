@@ -42,6 +42,8 @@ pub struct Row {
     /// All that the person sent, with the quotes below it. None when the graph has only the beginning.
     pub(super) asked: Option<SharedString>,
     pub(super) plain: Option<Arc<str>>,
+    /// The row of the queue that it became.
+    pub(super) row: Option<i64>,
     pub(super) ended: Option<SharedString>,
     /// None for the message itself.
     pub done: Option<Done>,
@@ -257,6 +259,7 @@ pub(super) fn rows(page: Page, skills: &HashSet<String>) -> Rows {
             at: m.id.filter(|_| !inside),
             asked,
             plain,
+            row: m.row,
             ended,
             done: None,
         });

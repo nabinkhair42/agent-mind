@@ -8,6 +8,7 @@ use agentmind::team::{teller, told_agent, writer};
 use agentmind::{pictures, secrets, steps};
 use agentmind_messaging::{CONTINUE, facts};
 use rusqlite::{Connection, OptionalExtension, Result, params};
+use std::collections::HashMap;
 
 pub(crate) const PAGE: usize = 60;
 
@@ -38,6 +39,8 @@ pub struct Message {
     pub goes_on: bool,
     /// The model that the session goes on with from this question on, when it had another one before.
     pub model: Option<String>,
+    /// The follow-up that became this message of the person, as `messaging::link` found it (issue 110).
+    pub row: Option<i64>,
     /// The mode in which a control room put the session before this message, and which one that was.
     pub mode: Option<String>,
 }
@@ -182,7 +185,21 @@ pub fn messages(conn: &Connection, session: &str, place: Place) -> Result<Page> 
         let first = first(conn, &chain[at])?;
         page.messages.iter_mut().for_each(|message| message.goes_on = Some(message.key) == first);
     }
+    rows(conn, &chain[at], &mut page.messages)?;
     Ok(page)
+}
+
+fn rows(conn: &Connection, session: &str, messages: &mut [Message]) -> Result<()> {
+    let Some(first) = messages.iter().map(|message| message.key).min() else { return Ok(()) };
+    // Before anything was ever queued the table is not there.
+    let Ok(mut stmt) = conn.prepare_cached("SELECT node, id FROM follow_up WHERE session = ?1 AND node >= ?2") else {
+        return Ok(());
+    };
+    let bare = session.strip_prefix("session:").unwrap_or(session);
+    let linked: HashMap<i64, i64> =
+        stmt.query_map(params![bare, first], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+    messages.iter_mut().for_each(|message| message.row = linked.get(&message.key).copied());
+    Ok(())
 }
 
 /// Oldest first: its key, its id, whether a person wrote it, and its text when that can have a picture.

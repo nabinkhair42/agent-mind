@@ -300,3 +300,18 @@ fn commits_are_split_into_hash_and_message() {
     assert!(commits[0].at.starts_with("2026-0"), "{}", commits[0].at);
     assert!(files(&store.conn, "session:a").unwrap().is_empty());
 }
+
+#[test]
+fn a_message_says_which_follow_up_it_became() {
+    let graph = graph("linked");
+    let store = graph.store();
+    let page = || messages(&store.conn, "session:a", Place::Latest).unwrap().messages;
+    assert!(page().iter().all(|m| m.row.is_none()), "nothing was queued yet");
+    let id = agentmind_messaging::enqueue(&store, "a", "note 149 about coupons").unwrap();
+    let sql = "UPDATE follow_up SET status = 'given', claimed_at = unixepoch('2026-02-01T00:13:59') WHERE id = ?1";
+    store.conn.execute(sql, [id]).unwrap();
+    agentmind_messaging::link(&store).unwrap();
+    let rows: Vec<_> = page().iter().map(|m| m.row).collect();
+    assert_eq!(rows.last(), Some(&Some(id)));
+    assert!(rows[..rows.len() - 1].iter().all(Option::is_none));
+}

@@ -50,6 +50,7 @@ pub(super) fn message(key: i64, who: &str, body: &str) -> agentmind_desktop::gra
         goes_on: false,
         model: None,
         mode: None,
+        row: None,
     }
 }
 

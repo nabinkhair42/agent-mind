@@ -18,6 +18,10 @@ pub const PATIENCE: i64 = 30;
 
 pub const LONGER: &str = "This takes longer than usual";
 
+/// A message of the person in the record: its key, its plain words, and the row of the queue that it became once the
+/// engine found that (issue 110).
+pub type Asked = (i64, Arc<str>, Option<i64>);
+
 #[derive(Clone, Default, Debug)]
 pub(super) struct Sent {
     nr: i64,
@@ -136,7 +140,7 @@ pub struct Look<'a> {
     pub sent: &'a [i64],
     pub known: Known,
     /// The person's messages in the conversation. None while its end is not loaded.
-    pub asked: Option<&'a [(i64, Arc<str>)]>,
+    pub asked: Option<&'a [Asked]>,
     pub today: &'a str,
     pub now: i64,
 }
@@ -526,7 +530,7 @@ impl Drafts {
             // Taken before anybody looked, it can already be the last message.
             let there = match sent.blind {
                 // shortcut: not when somebody said more behind it meanwhile. Compare the times when that happens.
-                true => asked.last().is_some_and(|(_, words)| *words == sent.plain),
+                true => asked.last().is_some_and(|(_, words, _)| *words == sent.plain),
                 false => left || queued.is_some_and(|q| q.sending),
             };
             let before = |back: usize| asked.len().checked_sub(back).map_or(i64::MIN, |ix| asked[ix].0);
@@ -542,17 +546,19 @@ impl Drafts {
             };
             // The record can be read before the queue says that the agent has it.
             if sent.seen.is_none() {
-                let places: &HashMap<_, _> = places
-                    .get_or_insert_with(|| asked.iter().enumerate().rev().map(|(ix, (key, _))| (*key, ix)).collect());
+                let places: &HashMap<_, _> = places.get_or_insert_with(|| {
+                    asked.iter().enumerate().rev().map(|(ix, (key, _, _))| (*key, ix)).collect()
+                });
                 let from = places.get(&after).map_or(0, |ix| ix + 1);
-                let mut new = asked[from..].iter().filter(|(key, _)| !ours.contains(key) && !self.over.contains(key));
-                let same = new.clone().find(|(_, words)| *words == sent.plain);
+                let mut new =
+                    asked[from..].iter().filter(|(key, _, _)| !ours.contains(key) && !self.over.contains(key));
+                let same = new.clone().find(|(_, words, _)| *words == sent.plain);
                 // The agent can have changed the words, as it does with a command. Else the next message is only ours when it
                 // began the session, or after a while: the words of somebody else can be written down before it.
                 let begins = sent.id.is_some_and(|id| id < 0);
                 let other = sent.gone.is_some_and(|at| begins || sent.is_command() || now - at >= SOON);
                 let found = same.or_else(|| new.next().filter(|_| other));
-                sent.seen = found.map(|(key, _)| (self.reads, *key));
+                sent.seen = found.map(|(key, _, _)| (self.reads, *key));
                 ours.extend(sent.seen.map(|(_, key)| key));
             }
         }

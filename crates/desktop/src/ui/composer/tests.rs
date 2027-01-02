@@ -3,7 +3,7 @@ mod before;
 use super::*;
 use crate::ui::icons;
 use agentmind_desktop::app::{Blocked, Choice, Login, Mode, Modes, Who, known};
-use agentmind_desktop::drafts::Another;
+use agentmind_desktop::drafts::{Another, Asked};
 use agentmind_desktop::graph::{AskedQuestion, Kind, State};
 use agentmind_desktop::layout::Layout;
 use agentmind_desktop::task::Picked;
@@ -430,7 +430,7 @@ fn the_mode_is_asked_for_again_with_each_read_of_the_record_until_that_shows_it(
     composer.update_in(cx, |composer, window, cx| {
         let full = Mode { id: "full-access".into(), ..Mode::default() };
         let choice = Choice { mode: Some(full.id.clone()), ..Choice::default() };
-        let record = |last: i64| vec![(3, Arc::<str>::from("hello")), (last, "before".into())];
+        let record = |last: i64| vec![(3, Arc::<str>::from("hello"), None), (last, "before".into(), None)];
         // `record` says how far it was read when the modes were asked for.
         let asked = |composer: &mut Composer, last: i64, cx: &mut Context<Composer>| {
             composer.arrange(Some(&record(last)), cx);
@@ -460,9 +460,9 @@ fn the_words_of_a_waiting_message_in_the_record_ask_for_the_queue_once(cx: &mut 
     let _watch = cx.update(|_, cx| {
         cx.subscribe(&composer, move |_, did, _| count.set(count.get() + usize::from(matches!(did, Did::Sent))))
     });
-    let said = |key: i64, words: &str| (key, Arc::<str>::from(words));
+    let said = |key: i64, words: &str| (key, Arc::<str>::from(words), None);
     let (before, after) = ([said(3, "hello")], [said(3, "hello"), said(4, "go on")]);
-    let look = |record: &[(i64, Arc<str>)], reads: bool, cx: &mut VisualTestContext| {
+    let look = |record: &[Asked], reads: bool, cx: &mut VisualTestContext| {
         composer.update_in(cx, |composer, window, cx| {
             let works = Session { state: State::Working, ..Session::clone(composer.session.as_ref().unwrap()) };
             composer.session = Some(Arc::new(works));

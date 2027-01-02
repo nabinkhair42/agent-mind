@@ -66,7 +66,7 @@ struct World {
     sent: Vec<i64>,
     known: Known,
     /// None while the end of the conversation is not loaded.
-    record: Option<Vec<(i64, Arc<str>)>>,
+    record: Option<Vec<Asked>>,
     /// One message only, and nobody else says anything: the page is not loaded at Enter, which takes a moment.
     short: bool,
     /// Before which message somebody else said something in between.
@@ -139,11 +139,11 @@ impl World {
                 self.queue = rows.collect();
             }
             Step::ReadRecord => {
-                let mut record = vec![(3, plain("hello"))];
+                let mut record = vec![(3, plain("hello"), None)];
                 let written = self.all.iter().filter(|one| one.written).count();
-                record.extend((0..written).map(|ix| (ix as i64 * 2 + 20, plain(WORDS))));
+                record.extend((0..written).map(|ix| (ix as i64 * 2 + 20, plain(WORDS), None)));
                 if let Some(at) = self.other {
-                    record.insert(at + 1, (at as i64 * 2 + 19, plain("and this")));
+                    record.insert(at + 1, (at as i64 * 2 + 19, plain("and this"), None));
                 }
                 self.record = Some(record);
             }
@@ -170,7 +170,7 @@ impl World {
         self.moved = !said.starts_with(&self.stood);
         self.stood = said.clone();
         let Some(record) = &self.record else { return (0, 0) };
-        let written = record.iter().filter(|(_, words)| **words == *WORDS).count();
+        let written = record.iter().filter(|(_, words, _)| **words == *WORDS).count();
         (tray.len() + said.len() + written, self.all.iter().filter(|one| !one.heard).count())
     }
 

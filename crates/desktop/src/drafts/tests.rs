@@ -60,8 +60,8 @@ fn row(id: i64, text: &str) -> Followup {
     Followup { id, text: text.into(), editable: true, at: Some(0), ..Followup::default() }
 }
 
-fn asked(all: &[(i64, &str)]) -> Vec<(i64, Arc<str>)> {
-    all.iter().map(|(key, text)| (*key, plain(text))).collect()
+fn asked(all: &[(i64, &str)]) -> Vec<Asked> {
+    all.iter().map(|(key, text)| (*key, plain(text), None)).collect()
 }
 
 fn at(

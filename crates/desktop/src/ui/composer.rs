@@ -28,7 +28,7 @@ use super::popup::Opener;
 use super::small::Small;
 use super::{Shared, now};
 use agentmind_desktop::app::{Allowance, Followup, Model, Modes, Reply, Stopped, Usage};
-use agentmind_desktop::drafts::{Another, Known, Look, Mentioned, Named, Pending};
+use agentmind_desktop::drafts::{Another, Asked, Known, Look, Mentioned, Named, Pending};
 use agentmind_desktop::graph::{Agent, Blocked, Paused, Permission, Session};
 use agentmind_desktop::keeper::{self, Turn};
 use agentmind_desktop::mention;
@@ -428,7 +428,7 @@ impl Composer {
     }
 
     /// Returns those for the conversation. `asked` are the person's messages there.
-    pub fn arrange(&mut self, asked: Option<&[(i64, Arc<str>)]>, cx: &mut Context<Self>) -> Vec<Pending> {
+    pub fn arrange(&mut self, asked: Option<&[Asked]>, cx: &mut Context<Self>) -> Vec<Pending> {
         let Some(session) = self.session.clone() else { return Vec::new() };
         let picks = self.shared.backend.picks(&session.id);
         if picks.is_some_and(|picks| self.shared.drafts().follow(&session.id, picks)) {
