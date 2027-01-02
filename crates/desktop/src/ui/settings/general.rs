@@ -200,12 +200,17 @@ fn versions(shared: Shared, cx: &App) -> Div {
         Some(_) => see(parts::main("update", "Show update")),
         None => see(parts::quiet("news", "What is new")),
     };
+    // Nothing looks by itself and nothing was said yet.
+    let off = now.can_look() && !shared.layout.get().updates && matches!(now.state, State::Unknown);
     let look = (now.can_look() && now.out().is_none()).then(|| {
-        let button = parts::small(parts::normal("look", "Check for updates"));
+        let button = parts::small(parts::normal("look", if off { "Check now" } else { "Check for updates" }));
         parts::starts(button, assets::IconName::CircleArrowDown, matches!(now.state, State::Checking))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(CheckForUpdates), cx))
     });
-    let note = now.words().map(Into::into).map_err(Into::into);
+    let note = match now.words() {
+        _ if off => Ok("Updates are off. AgentMind does not look for new versions.".into()),
+        words => words.map(Into::into).map_err(Into::into),
+    };
     let buttons = h_flex().flex_none().gap(theme::CLOSE).child(news).children(look);
     // As high without the line below the name, which comes and goes.
     let version = row("version-note", updates::name(), note, buttons, cx).min_h(theme::SETTING_ROW + theme::CLOSE);

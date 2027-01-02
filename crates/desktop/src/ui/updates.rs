@@ -1,8 +1,10 @@
+use super::parts::Tone;
 use agentmind_desktop::layout::Layout;
-use agentmind_desktop::update::{NO_RELEASE, New, Program, Ready, Source};
+use agentmind_desktop::update::{NO_RELEASE, New, Program, ProviderUpdate, Ready, Source};
 pub use agentmind_engine::start::VERSION;
 use gpui_kit::*;
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -34,6 +36,10 @@ pub struct Updates {
     /// The newest one that a look found.
     found: Option<New>,
     pub state: State,
+    /// Issue 144 fills them, and notifies.
+    pub providers: Vec<ProviderUpdate>,
+    /// What was out when the person last opened the window for updates. Only while AgentMind runs.
+    seen: BTreeSet<String>,
 }
 
 impl Updates {
@@ -55,7 +61,8 @@ impl Updates {
             .detach();
         }
         let state = failed.map_or(State::Unknown, |why| State::Failed(None, why));
-        Self { source, program: Program::this(), looking: false, found: None, state }
+        let (providers, seen) = (Vec::new(), BTreeSet::new());
+        Self { source, program: Program::this(), looking: false, found: None, state, providers, seen }
     }
 
     pub fn can_look(&self) -> bool {
@@ -85,7 +92,45 @@ impl Updates {
 
     /// Whether the sidebar has a button for it: a version is out, or something failed that the person began.
     pub fn matters(&self) -> bool {
-        self.out().is_some() || self.can_look() && matches!(self.state, State::Failed(..))
+        self.out().is_some() || self.can_look() && matches!(self.state, State::Failed(..)) || !self.providers.is_empty()
+    }
+
+    /// Each version that is out, AgentMind's and the providers'.
+    fn news(&self) -> impl Iterator<Item = String> + '_ {
+        let providers = self.providers.iter().map(|p| format!("{} {}", p.agent.name(), p.to));
+        self.out().map(|version| format!("agentmind {version}")).into_iter().chain(providers)
+    }
+
+    /// The dot on the button for updates, while it stands: red for a failed one, blue for a version the person has not
+    /// looked at.
+    pub fn dot(&self) -> Option<Tone> {
+        match self.state {
+            State::Failed(..) => Some(Tone::Bad),
+            _ if self.news().any(|news| !self.seen.contains(&news)) => Some(Tone::You),
+            _ => None,
+        }
+    }
+
+    /// The person opened the window for updates.
+    pub fn looked(&mut self, cx: &mut Context<Self>) {
+        let news: Vec<_> = self.news().collect();
+        self.seen.extend(news);
+        cx.notify();
+    }
+
+    /// The tooltip of the button for updates.
+    pub fn tip(&self) -> String {
+        match &self.state {
+            _ if self.waiting().is_some() => "Restart to update".into(),
+            State::Failed(_, why) => why.clone(),
+            _ => match self.out() {
+                Some(version) => format!("Update to AgentMind {version}"),
+                None => {
+                    let names: Vec<_> = self.providers.iter().map(|provider| provider.agent.title()).collect();
+                    format!("Update {}", names.join(", "))
+                }
+            },
+        }
     }
 
     /// By itself it also downloads the version, and changes nothing when it cannot look.
@@ -315,6 +360,38 @@ mod tests {
         all.update(cx, |all, cx| all.look(false, cx));
         cx.run_until_parked();
         all.read_with(cx, |all, _| assert_eq!((all.words().as_deref(), all.matters()), (Ok(NO_RELEASE), false)));
+    }
+
+    #[gpui_kit::test]
+    fn the_blue_dot_waits_until_the_person_looked_and_comes_with_the_next_version(cx: &mut TestAppContext) {
+        let all = updates(serve("99.0.0").0, false, cx);
+        assert_eq!(all.read_with(cx, |all, _| all.dot()), None);
+        all.update(cx, |all, cx| all.look(false, cx));
+        cx.run_until_parked();
+        all.update(cx, |all, cx| {
+            assert_eq!((all.out(), all.dot()), (Some("99.0.0"), Some(Tone::You)));
+            all.looked(cx);
+            assert_eq!(all.dot(), None);
+            all.source = Some(serve("99.0.1").0);
+            all.look(false, cx);
+        });
+        cx.run_until_parked();
+        all.update(cx, |all, cx| {
+            assert_eq!((all.out(), all.dot()), (Some("99.0.1"), Some(Tone::You)));
+            all.looked(cx);
+            all.providers.push(ProviderUpdate {
+                agent: agentmind_desktop::graph::Agent::Codex,
+                from: "1.0.0".into(),
+                to: "1.1.0".into(),
+                state: agentmind_desktop::update::ProviderState::Out,
+                update: Rc::new(|_| {}),
+            });
+            assert_eq!((all.dot(), all.tip().as_str()), (Some(Tone::You), "Update to AgentMind 99.0.1"));
+            all.looked(cx);
+            assert_eq!(all.dot(), None);
+            all.turn(State::Failed(None, "No room.".into()), cx);
+            assert_eq!(all.dot(), Some(Tone::Bad), "red wins");
+        });
     }
 
     #[gpui_kit::test]

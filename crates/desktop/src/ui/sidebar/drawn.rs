@@ -369,15 +369,14 @@ impl Sidebar {
         if !updates.matters() {
             return None;
         }
-        let words = updates.words().unwrap_or_else(|why| why);
-        let button = parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), words);
-        let (button, tone) = match &updates.state {
-            State::Loading(..) => (button.icon(parts::spinner(theme::ICON, quiet)), None),
-            State::Failed(..) => (button, Some(Tone::Bad)),
-            _ => (button, Some(Tone::You)),
+        let button =
+            parts::icon("updates", Icon::new(assets::IconName::CircleArrowDown).text_color(quiet), updates.tip());
+        let button = match &updates.state {
+            State::Loading(..) => button.icon(parts::spinner(theme::ICON, quiet)),
+            _ => button,
         };
         let button = button.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowUpdates), cx));
-        let dot = tone.map(|tone| div().absolute().top(px(4.)).right(px(4.)).child(sign(tone, cx)));
+        let dot = updates.dot().map(|tone| div().absolute().top(px(4.)).right(px(4.)).child(sign(tone, cx)));
         let percent = match &updates.state {
             State::Loading(_, percent) => Some(percent),
             _ => None,

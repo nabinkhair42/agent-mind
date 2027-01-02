@@ -5,15 +5,15 @@ use super::menu::RestartToUpdate;
 use super::parts::{self, Content};
 use super::transcript::{Transcript, prose};
 use super::updates::{State, Updates, VERSION};
-use super::{Shared, secret};
+use super::{Shared, icons, secret};
 use crate::theme;
 use agentmind_desktop::settings::room;
-use agentmind_desktop::update::{RELEASES, news, notes};
+use agentmind_desktop::update::{ProviderState, ProviderUpdate, RELEASES, news, notes};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 pub struct UpdateWindow {
@@ -31,6 +31,9 @@ impl UpdateWindow {
         let rich = Rich::new(cx);
         let transcript = cx.new(|cx| Transcript::new(shared.clone(), rich.clone(), ListAlignment::Top, cx));
         let updates = shared.updates.clone();
+        if !after {
+            updates.update(cx, |updates, cx| updates.looked(cx));
+        }
         let view = cx.new(|cx| Self { updates, after, transcript, rich, focus: cx.focus_handle() });
         let (this, focus, scroll) = (view.downgrade(), view.read(cx).focus.clone(), ScrollHandle::new());
         window.open_dialog(cx, move |dialog, window, cx| view.read(cx).draw(dialog, &scroll, window, cx));
@@ -42,18 +45,23 @@ impl UpdateWindow {
     fn draw(&self, dialog: Dialog, scroll: &ScrollHandle, window: &Window, cx: &App) -> Dialog {
         let all = self.updates.read(cx);
         let out = all.out().filter(|_| !self.after);
+        // Only the providers have something new.
+        let only = out.is_none() && !self.after && !all.providers.is_empty();
         let title = match out {
+            _ if only => "Updates".into(),
             Some(version) => format!("What is new in AgentMind {version}"),
             None => format!("What is new in AgentMind {VERSION}"),
         };
         let size = all.found().and_then(|new| new.size()).filter(|_| all.waiting().is_none());
         let size = size.map(|size| format!(" The download has {}.", room(size))).unwrap_or_default();
-        let about = out.map(|_| format!("You have {VERSION}.{size}")).unwrap_or_default();
+        let about = out.filter(|_| !only).map(|_| format!("You have {VERSION}.{size}")).unwrap_or_default();
         let words = match out {
             Some(_) => all.found().map_or("", |new| &new.notes),
             None => notes(),
         };
-        let words = if words.is_empty() {
+        let words = if only {
+            div()
+        } else if words.is_empty() {
             let page = news(out.unwrap_or(VERSION));
             let button = parts::small(parts::normal("page", "Open the page"));
             v_flex()
@@ -78,10 +86,11 @@ impl UpdateWindow {
             .line_height(relative(theme::READING_LINES))
             // First, because the news can be longer than the window.
             .children(said)
-            .child(words);
-        let no = parts::normal("later", if out.is_some() { "Later" } else { "Close" });
+            .child(words)
+            .children(providers(&all.providers, cx));
+        let no = parts::normal("later", if out.is_some() || only { "Later" } else { "Close" });
         let no = no.on_click(|_, window, cx| window.close_dialog(cx));
-        let next = self.next(cx).filter(|_| !self.after);
+        let next = self.next(cx).filter(|_| !self.after && !only);
         let content = Content {
             title: title.into(),
             about: about.into(),
@@ -139,6 +148,27 @@ impl UpdateWindow {
             _ => parts::starts(look(parts::normal("look", "Check for updates")), arrow, false),
         })
     }
+}
+
+/// Below AgentMind, because the providers update themselves and need no restart of it.
+fn providers(all: &[ProviderUpdate], cx: &App) -> Option<Div> {
+    let quiet = cx.theme().muted_foreground;
+    let row = |(ix, provider): (usize, &ProviderUpdate)| {
+        let (name, click) = (provider.agent.title(), provider.update.clone());
+        let button = parts::small(parts::normal(("provider-update", ix), "Update"));
+        let button = parts::starts(button, IconName::CircleArrowDown, provider.state == ProviderState::Updating)
+            .accessibility_label(format!("Update {name}"))
+            .on_click(move |_, _, cx| click(cx));
+        let (line, color) = match &provider.state {
+            ProviderState::Failed(why) => (why.clone(), theme::danger(cx.theme())),
+            _ => (format!("{}, {} is there", provider.from, provider.to), quiet),
+        };
+        let words = v_flex().flex_1().min_w_0().child(name).child(div().text_color(color).child(line));
+        h_flex().gap(theme::CLOSE).child(icons::mark(Some(provider.agent), cx)).child(words).child(button)
+    };
+    let rows = all.iter().enumerate().map(row);
+    (!all.is_empty())
+        .then(|| v_flex().gap(theme::NEAR).child(div().text_color(quiet).child("Providers")).children(rows))
 }
 
 fn is_safe(url: &str) -> bool {

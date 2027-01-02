@@ -157,12 +157,16 @@ impl Shell {
     fn toggle(&self, shown: bool, cx: &mut Context<Self>) -> Div {
         let words = if shown { "Hide the sidebar" } else { "Show the sidebar" };
         let waiting = if shown { 0 } else { self.waiting_elsewhere(cx) };
+        let updates = self.shared.updates.read(cx);
+        let update = updates.dot().filter(|_| !shown && updates.matters());
         let label = match waiting {
+            0 if update.is_some() => format!("{words}. {}", updates.tip()),
             0 => words.to_string(),
             1 => format!("{words}. 1 other session needs you"),
             n => format!("{words}. {n} other sessions need you"),
         };
-        let dot = (waiting > 0).then(|| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(Tone::You, cx)));
+        let tone = if waiting > 0 { Some(Tone::You) } else { update };
+        let dot = tone.map(|tone| div().absolute().top(px(6.)).right(px(5.)).child(parts::sign(tone, cx)));
         // First for the keyboard, although it is drawn last, over the top row of the sidebar or of the page.
         let toggle =
             parts::untold("sidebar-toggle", Icon::new(IconName::PanelLeft).text_color(theme::label(cx.theme())), words)
