@@ -30,6 +30,8 @@ pub struct States {
     /// Why the follow-ups of a session of another computer wait, since when in seconds since 1970, and the reason of an
     /// error. Those here are in the table `turn`.
     pub paused: BTreeMap<String, (String, i64, Option<String>)>,
+    /// When the last turn of a session of another computer ended, as its agent wrote it down. Those here are in `turn_time`.
+    pub ended: BTreeMap<String, String>,
 }
 
 /// Words that say nothing in the name of a session: people say "the cart session".

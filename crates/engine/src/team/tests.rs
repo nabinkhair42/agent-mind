@@ -278,3 +278,19 @@ fn work_that_failed_on_another_device_says_why_in_the_words_of_its_agent() {
     let says = heard_from_ben(&there, &store, number);
     assert!(says.contains("Failed: The made-up tool broke, password=[secret removed"), "{says}");
 }
+
+/// Issue 132: the end was only guessed from the quiet.
+#[test]
+fn work_on_another_device_ends_where_its_agent_wrote_the_end() {
+    let agents = Arc::new(Agents::default());
+    let there = here(&agents);
+    agents.set_open("session:b", sync::LiveSession { session: "b".into(), busy: Some(false), ..Default::default() });
+    let (store, number) = gave_work();
+    says(&store, "@1/b", "assistant", "Both work", 40);
+    let sql = "INSERT INTO turn_time(owner, ended, ms, exact) SELECT dst, at, 1000, 1 FROM edge WHERE src = 'message:@1/bassistant40'";
+    let ended = |store: &Store| store.conn.execute(sql.replace("@1/b", "b").as_str(), []).unwrap();
+    says(&held(&there.store), "b", "assistant", "Both work", 40);
+    ended(&held(&there.store));
+    let says = heard_from_ben(&there, &store, number);
+    assert!(says.contains("> state: Answered\n") && says.contains("Both work"), "{says}");
+}

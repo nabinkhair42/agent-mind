@@ -323,6 +323,7 @@ impl Handler for Here {
     }
 
     fn live(&self) -> Live {
+        const ENDED: &str = "SELECT max(ended) FROM turn_time WHERE owner = ?1 AND exact";
         // First, because an agent that answers in between would be in neither.
         let silent = self.agents.keeper.silent();
         let live = self.agents.keeper.live();
@@ -345,6 +346,7 @@ impl Handler for Here {
                 moves: session.moves && self.agents.moves(Agent::named(&session.agent)),
                 does: works.remove(&id).unwrap_or_default(),
                 helpers: self.agents.helpers(&session.session),
+                ended: store.conn.query_row(ENDED, [&id], |r| r.get(0)).unwrap_or_default(),
                 ..session
             })
             .collect();

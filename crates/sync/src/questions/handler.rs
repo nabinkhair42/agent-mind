@@ -242,6 +242,9 @@ pub struct LiveSession {
     /// What its sub-agents do now, by their ids without `subagent:`. An older AgentMind does not say.
     #[serde(default)]
     pub helpers: Vec<(String, Doing)>,
+    /// When its last turn ended, as its agent wrote it down. None where the agent writes no end, and from an older AgentMind.
+    #[serde(default)]
+    pub ended: Option<String>,
 }
 
 impl LiveSession {

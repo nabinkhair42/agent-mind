@@ -279,6 +279,11 @@ impl Store {
             "SELECT max(ended) FROM turn_time WHERE owner = ?1 AND exact AND ended >= ?2 AND ended < coalesce(?3, '~')",
             &[&node, &began, &next],
         )?;
+        // The device that has the session says only the last one.
+        let there = states.and_then(|states| states.ended.get(node));
+        let end = end.max(
+            there.filter(|at| at.as_str() >= began && next.as_deref().is_none_or(|next| at.as_str() < next)).cloned(),
+        );
         let said = one(
             "SELECT max(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'assistant' AND n.body <> '' AND e.at >= ?2 AND e.at < coalesce(?3, '~')",
             &[&node, &began, &next],
@@ -314,8 +319,8 @@ impl Store {
         if end.is_some() && busy.is_none() {
             return ended("Answered", "", end);
         }
-        let exact =
-            self.conn.prepare_cached("SELECT 1 FROM turn_time WHERE owner = ?1 AND exact LIMIT 1")?.exists([node])?;
+        let exact = there.is_some()
+            || self.conn.prepare_cached("SELECT 1 FROM turn_time WHERE owner = ?1 AND exact LIMIT 1")?.exists([node])?;
         if next.is_some() && !exact {
             return match said {
                 Some(_) => ended("Answered", "", said),
