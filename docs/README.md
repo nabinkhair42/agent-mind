@@ -9,6 +9,7 @@ Read the page for your task, and no more: all of them together are 37,000 words,
 | Know whether something exists | [product.md](product.md), and [providers/README.md](providers/README.md) for one provider |
 | Read transcripts, send, stop, answer, choose a model or a mode | [agents.md](agents.md), and the page of the provider in [providers/](providers/README.md) |
 | Change the window | [design.md](design.md), and the page of the part in `window/` |
+| Change where a person answers every session that asks | [window/needs-you.md](window/needs-you.md) |
 | Change the graph, the engine, the queue or anything that crosses parts | [architecture.md](architecture.md) |
 | Change the team sync | [architecture.md](architecture.md) and [decision 0004](adr/0004-direct-team-sync.md) |
 | Count tokens or costs | [tokens.md](tokens.md) |

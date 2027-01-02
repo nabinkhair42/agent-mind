@@ -164,6 +164,9 @@ _Avoid_: Version, hash, etag
 **Board**: The first screen: every session as a card, in one column for each state.
 _Avoid_: Dashboard, home
 
+**Needs you**: The page with every session that asks the person, the same as the board's column of that name, where each is answered without opening it.
+_Avoid_: Inbox, queue, notifications
+
 **Session view**: The screen for one session.
 _Avoid_: Workspace, detail page
 

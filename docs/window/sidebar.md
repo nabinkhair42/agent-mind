@@ -4,7 +4,7 @@
 
 ## Sidebar
 
-From the top: New task, Search, Board, the pinned projects, the other projects, and at the bottom the user control. Each project is a folder with its sessions.
+From the top: New task, Search, Board, [Needs you](needs-you.md) with its number while a session asks or while its page is open, the pinned projects, the other projects, and at the bottom the user control. Each project is a folder with its sessions.
 
 - A session shows its title, and a mark only when it works, needs the person, is unread or has failed. A pinned one without a mark has a small, dim pin there. A session in a worktree has a folder with a branch beside it.
 - Open sessions, pinned ones and the one on screen always have a row. The latest finished ones fill a project up to five, and "Show more" lists the rest. The same holds below a session that began others.
