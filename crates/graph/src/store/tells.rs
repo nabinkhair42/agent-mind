@@ -9,7 +9,7 @@ use crate::ingest::Agent;
 use crate::live::{now, seconds};
 use crate::secrets::clean;
 use crate::steps;
-use crate::team::{Mark, NOT_TYPED, Way, told_agent};
+use crate::team::{BELOW, FOR_AGENT, Mark, NOT_TYPED, Way, told_agent};
 use crate::turns::{self, Why};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::collections::HashMap;
@@ -264,15 +264,18 @@ impl Store {
             self.conn.prepare_cached(sql)?.query_row(params, |r| r.get::<_, Option<String>>(0))
         };
         // What another agent wrote goes into a running turn too, so before the first answer it ends nothing, and what
-        // AgentMind itself put into the running turn ends nothing at all (`JOINED`).
+        // AgentMind itself put into the running turn ends nothing at all (`JOINED`). Nor does the "Continue" with which it
+        // goes on by itself after a cut-off (`cut_off::continues`), here or on the device that has the session.
+        let goes_on = format!("{BELOW}Continue");
         let next = one(
             &format!(
                 "SELECT min(e.at) FROM edge e JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.rel = 'said_in' AND n.label = 'user' AND e.at > ?2
                    AND NOT EXISTS ({JOINED})
                    AND (substr(n.body, 1, length(?3)) <> ?3 OR EXISTS (SELECT 1 FROM edge a JOIN node s ON s.id = a.src
-                     WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at))"
+                     WHERE a.dst = ?1 AND a.rel = 'said_in' AND s.label = 'assistant' AND s.body <> '' AND a.at >= ?2 AND a.at < e.at)
+                     AND NOT (substr(n.body, -length(?4)) = ?4 OR instr(n.body, ?4 || ?5) > 0))"
             ),
-            &[&node, &began, &NOT_TYPED],
+            &[&node, &began, &NOT_TYPED, &goes_on, &FOR_AGENT],
         )?;
         // The last one before somebody else wrote: a command in the background that ends begins another turn.
         let end = one(
@@ -355,7 +358,7 @@ impl Store {
         if matches!(state.as_str(), "Working" | "Stopping" | "Needs you") {
             return Ok(Some(""));
         }
-        let queued = "SELECT 1 FROM follow_up WHERE session = ?1 AND thread = ?2 AND id <> ?3 AND status IN ('waiting', 'sending', 'given', 'there')";
+        let queued = "SELECT 1 FROM follow_up WHERE session = ?1 AND (thread = ?2 OR mark LIKE '%continues') AND id <> ?3 AND status IN ('waiting', 'sending', 'given', 'there')";
         if self.conn.prepare_cached(queued)?.exists(params![row.session, row.thread, row.id])? {
             return Ok(Some("more words of this work wait in its queue"));
         }

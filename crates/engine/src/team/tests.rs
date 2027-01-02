@@ -294,3 +294,18 @@ fn work_on_another_device_ends_where_its_agent_wrote_the_end() {
     let says = heard_from_ben(&there, &store, number);
     assert!(says.contains("> state: Answered\n") && says.contains("Both work"), "{says}");
 }
+
+/// Issue 132, left from 127.1: the words before the cut-off were its answer.
+#[test]
+fn work_on_another_device_goes_on_after_a_cut_off() {
+    let agents = Arc::new(Agents::default());
+    let there = here(&agents);
+    let working = sync::LiveSession { session: "b".into(), busy: Some(true), ..Default::default() };
+    agents.set_open("session:b", working);
+    let (store, number) = gave_work();
+    says(&store, "@1/b", "assistant", "First the tests", 40);
+    let goes_on = agentmind::team::signed("Follow-up", "Work (session:a), tell:1", "Continue").unwrap();
+    says(&store, "@1/b", "user", &format!("{goes_on}{}more)", agentmind::team::FOR_AGENT), 20);
+    let says = heard_from_ben(&there, &store, number);
+    assert!(says.contains("> state: Working\n"), "{says}");
+}
