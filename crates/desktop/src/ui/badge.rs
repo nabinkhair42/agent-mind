@@ -158,7 +158,7 @@ mod system {
 
 #[cfg(target_os = "linux")]
 mod system {
-    use gpui_kit::{App, Window};
+    use gpui_kit::{App, AppContext as _, Window};
     use std::cell::OnceCell;
     use std::collections::HashMap;
     use zbus::zvariant::Value;
