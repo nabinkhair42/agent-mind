@@ -1394,3 +1394,27 @@ fn the_tasks_of_the_session_panel_have_one_row_for_each_session(cx: &mut TestApp
         "session:b"
     );
 }
+
+#[gpui_kit::test]
+fn a_toast_stands_above_the_status_bar_with_the_gap_that_it_has_to_the_side(cx: &mut TestAppContext) {
+    let (shell, cx) = window("toast-bar", 800., cx);
+    // A page without a prompt box, which would lift it higher.
+    go(Go::Board, &shell, cx);
+    cx.update(|window, cx| Toast::new("made-up", Tone::Bad, "It did not work").show(window, cx));
+    wait(cx);
+    // Its bottom, and the gaps below it and beside it.
+    let stands = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let toast = window.find_all("toast")[0].bounds();
+            (800. - toast.bottom().as_f32(), 1200. - toast.right().as_f32())
+        })
+    };
+    let bar = shell.read_with(cx, |shell, cx| shell.status.read(cx).says());
+    assert!(bar && shell.read_with(cx, |shell, _| shell.shared.layout.get().status_bar));
+    let (below, side) = stands(cx);
+    assert_eq!(below - theme::STATUS_BAR.as_f32(), side);
+    shell.update(cx, |shell, cx| shell.toggle_status(cx));
+    wait(cx);
+    assert_eq!(stands(cx), (side, side), "down again without the bar");
+}

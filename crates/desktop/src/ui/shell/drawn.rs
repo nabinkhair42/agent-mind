@@ -207,6 +207,7 @@ impl Render for Shell {
         let status = (self.shared.layout.get().status_bar && self.status.read(cx).says()).then(|| {
             div().absolute().bottom_0().left_0().w_full().h(theme::STATUS_BAR).child(still(&self.status, window))
         });
+        parts::keep_clear_of_bar(status.is_some(), window, cx);
         let at_left = at_left.into_iter().map(|button| window_button(button, window, cx)).collect::<Vec<_>>();
         div()
             .id("shell")

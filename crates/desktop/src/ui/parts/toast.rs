@@ -6,7 +6,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -234,6 +234,7 @@ impl Render for Toast {
             .on_click(move |_, window, cx| Self::close(&key, window, cx));
         h_flex()
             .id("toast")
+            .test_support()
             .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
             .key_context("Editing")
             .on_action(cx.listener(|this, _: &StopEditing, window, cx| Self::close(&this.key, window, cx)))
@@ -262,9 +263,12 @@ impl Render for Toast {
     }
 }
 
-/// What the toasts would cover: the prompt box, and a card over an open file.
+/// What the toasts would cover: the status bar, the prompt box, and a card over an open file.
 #[derive(Default)]
 struct Clear {
+    /// The windows that show the status bar. The kit has one place for the toasts of all windows, and a flag that two
+    /// windows set differently would draw both again and again.
+    bar: HashSet<WindowId>,
     prompt: Option<Bounds<Pixels>>,
     card: Option<Bounds<Pixels>>,
     /// This frame drew the card.
@@ -277,6 +281,22 @@ impl Global for Clear {}
 pub fn keep_clear(of: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) {
     cx.default_global::<Clear>().prompt = of;
     lift(window, cx);
+}
+
+/// The status bar is shown along the bottom of the window.
+pub fn keep_clear_of_bar(shown: bool, window: &Window, cx: &mut App) {
+    let open: HashSet<_> = cx.windows().iter().map(AnyWindowHandle::window_id).collect();
+    let (clear, id) = (cx.default_global::<Clear>(), window.window_handle().window_id());
+    let before = clear.bar.clone();
+    clear.bar.retain(|id| open.contains(id));
+    if shown {
+        clear.bar.insert(id);
+    } else {
+        clear.bar.remove(&id);
+    }
+    if clear.bar != before {
+        lift(window, cx);
+    }
 }
 
 /// `of` is a card that floats over an open file. None once it is gone.
@@ -306,7 +326,8 @@ fn lift(window: &Window, cx: &mut App) {
     let clear = cx.global::<Clear>();
     let below = [clear.prompt, clear.card].into_iter().flatten();
     let below = below.filter(|part| part.right() > page.width - theme::TOAST - theme::TOAST_EDGE * 2.);
-    let bottom = below.map(|part| page.height - part.top() + theme::CLOSE).fold(theme::TOAST_EDGE, Pixels::max);
+    let edge = if !clear.bar.is_empty() { theme::STATUS_BAR + theme::TOAST_EDGE } else { theme::TOAST_EDGE };
+    let bottom = below.map(|part| page.height - part.top() + theme::CLOSE).fold(edge, Pixels::max);
     if cx.theme().notification.margins.bottom != bottom {
         // Later, because the page is drawn at this moment.
         cx.defer(move |cx| {
