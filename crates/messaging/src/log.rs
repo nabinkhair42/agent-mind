@@ -49,9 +49,11 @@ pub enum What {
     Archived,
     /// A task that another session began, once its work was over, see issue 119.
     PutAway,
+    /// A session whose folder is gone, see issue 142.
+    FolderGone,
 }
 
-const ALL: [(What, &str, &str); 30] = [
+const ALL: [(What, &str, &str); 31] = [
     (What::Queued, "queued", "Message queued"),
     (What::Handed, "handed", "Message handed to {}"),
     (What::There, "there", "Message waits on the other device"),
@@ -82,6 +84,7 @@ const ALL: [(What, &str, &str); 30] = [
     (What::LetGo, "let_go", "Let go, so it can be opened in {}"),
     (What::Archived, "archived", "Archived by another session"),
     (What::PutAway, "put_away", "Archived by itself, its work is done"),
+    (What::FolderGone, "folder_gone", "Archived by itself, its folder is gone"),
 ];
 
 impl What {

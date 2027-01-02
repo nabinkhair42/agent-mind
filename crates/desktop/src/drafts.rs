@@ -264,6 +264,12 @@ impl Drafts {
         }
     }
 
+    /// The sessions with something in their box, also a wish or a question on the side.
+    pub fn with_drafts(&self) -> BTreeSet<String> {
+        let id = |key: &String| key.split(' ').next().filter(|id| id.starts_with("session:")).map(String::from);
+        self.texts.iter().filter(|(_, text)| !text.trim().is_empty()).filter_map(|(key, _)| id(key)).collect()
+    }
+
     pub fn drop_all(&mut self, ids: &[String]) {
         for id in ids {
             // Also what an edit of one of its messages said, and a wish that was not saved.

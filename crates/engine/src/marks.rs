@@ -240,6 +240,12 @@ impl Marks {
         }
     }
 
+    /// The sessions here, without `session:`, that were taken out of the archive once: the mark stays as `None`.
+    pub fn taken_out(&self) -> std::collections::HashSet<String> {
+        let all = held(&self.all);
+        all.kept.here.iter().filter(|one| one.marked == Marked::Archived(None)).map(|one| one.session.clone()).collect()
+    }
+
     /// What was given to an earlier session of a chat goes to the one that stands for it now, see `Session::earlier`.
     pub fn follow(&self, sessions: &[std::sync::Arc<Session>]) {
         let mut all = held(&self.all);

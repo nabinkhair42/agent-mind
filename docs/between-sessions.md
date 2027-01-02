@@ -77,7 +77,20 @@ A session that another one began goes to the archive of its own device when all 
 - In a worktree: nothing is uncommitted, and its commits are in the branch that it began from, also after a rebase (`git cherry`) or a squash (a merge would change nothing). A worktree that is gone counts as nothing left. Elsewhere: every giver said something after it had the end.
 - Ten minutes long, thirty when an end was only guessed from the quiet. The engine looks once a minute. A new line in it begins the time anew, and so does a break of two minutes between two looks, as while the computer slept. The time is kept only in memory, so a restart begins it anew too. When git or the giver says that something would be left behind, the time begins anew as well, so git is asked at most once in it.
 
-Right before the mark, the queue is asked again under the lock of the graph, so a tell in that moment keeps it here. The giver hears nothing. The log says "Archived by itself, its work is done". A message brings it back as always. The switch is "Put finished tasks away" in Settings > General, on at first.
+Right before the mark, the queue is asked again under the lock of the graph, so a tell in that moment keeps it here. The giver hears nothing. The log says "Archived by itself, its work is done". A message brings it back as always. The switch is "Put finished and gone sessions away" in Settings > General, on at first, and it counts for the next part too.
+
+Pinned means here: pinned in the window of this device, or in its hand, which is a draft in the box or the page in front. The window tells the engine that list itself (`App::note_in_hand`), once at its start and at each change of it, and until it has since AgentMind started, nothing goes.
+
+### A session whose folder is gone
+
+Every session of this device whose folder is gone goes to the archive too, not only one that another session began (issue 142), because it cannot go on. Its conversation stays in the search, in Talks and for agents that ask. It goes when all of this held for ten minutes without a break, with the same clock, the same looks and the same lock as above:
+
+- Its folder is gone: it is missing, the nearest folder above it that exists can be read, and that one lies on the disk of AgentMind's own folder. Nothing below `/Volumes`, `/media`, `/mnt`, `/run/media`, `/net` or `/Network` counts, nor a network folder (`\\server`) or another drive letter on Windows, nor a folder that cannot be read: those can be away only for now. When in doubt, it stays.
+- It rests: ready or closed, no turn, no agent of it in the background, not paused, nothing in its queue, nothing that waits for it or that it waits for, and it leads nothing. A message that failed does not keep it, because it can never go out there.
+- It is not pinned and not in the hand of the window, as above.
+- It was never taken out of the archive: who takes one out wants to keep it. The archive keeps an "out again" mark of each session that was unarchived, and that is enough.
+
+All that go in one look go in one step, in the background: after an update that can be hundreds. The log of each says "Archived by itself, its folder is gone". Nothing comes back by itself, but a message, "Restore worktree" or "Unarchive" bring it back as always. Sessions that no list shows, because they are too old, are not looked at.
 
 ## Which session calls
 

@@ -182,6 +182,7 @@ impl Shell {
 
     /// The page under Settings counts, because they do not come back.
     pub(super) fn keep_left(&mut self, cx: &mut Context<Self>) {
+        self.note_in_hand(cx);
         if self.left.is_some() {
             return;
         }
@@ -194,6 +195,20 @@ impl Shell {
         };
         let tabs = self.tabs.iter().map(|tab| tab.read(cx).session().id.clone()).collect();
         self.shared.keep_left(WhereLeft { tabs, front }, cx);
+    }
+
+    /// The sessions with a draft in their box and the one whose page is in front stay out of the archive. The engine hears
+    /// it only when it changed, so not with each letter.
+    fn note_in_hand(&mut self, cx: &App) {
+        let mut in_hand = self.shared.drafts().with_drafts();
+        in_hand.extend(self.session.as_ref().map(|view| view.read(cx).session().id.clone()));
+        let in_hand: Vec<String> = in_hand.into_iter().collect();
+        if self.in_hand.as_ref() == Some(&in_hand) || cfg!(test) {
+            return;
+        }
+        self.in_hand = Some(in_hand.clone());
+        let backend = self.shared.backend.clone();
+        cx.background_spawn(async move { backend.note_in_hand(&in_hand) }).detach();
     }
 
     pub(super) fn tab_of(&self, id: &str, cx: &App) -> Option<Entity<SessionView>> {

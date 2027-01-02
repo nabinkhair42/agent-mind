@@ -15,7 +15,7 @@ use std::rc::Rc;
 const ACCENT: &str = "Accent color";
 const STATUS_BAR: &str = "Status bar";
 const AWAKE: &str = "Keep this device awake";
-const PUT_AWAY: &str = "Put finished tasks away";
+const PUT_AWAY: &str = "Put finished and gone sessions away";
 const AFTER_RESET: &str = "Continue after a limit resets";
 const ENTER: &str = "While the agent works, Enter";
 const TELL_RUNS: &str = "Send the result of Run to the agent";
@@ -132,7 +132,7 @@ fn put_away(shared: Shared, cx: &App) -> Div {
         cx.background_spawn(async move { backend.put_finished_away(on) }).detach();
         window.refresh();
     });
-    let note = "A session that another one began goes to the archive ten minutes after its work is done. It stays when you wrote in it or pinned it, or when its work is not joined yet.";
+    let note = "A session that another one began goes to the archive ten minutes after its work is done, unless you wrote in it or its work is not joined yet. So does every session whose folder is gone for ten minutes. A pinned one, one with a draft and the one in front stay.";
     row("put-away-note", PUT_AWAY, Ok(note.into()), switch, cx)
 }
 

@@ -1029,3 +1029,13 @@ fn a_skill_that_went_out_with_a_dollar_and_a_note_stands_in_the_conversation_onc
     assert_eq!(at(&mut drafts, State::Working, &[given], &new, 2), texts(&[], &[]), "never twice");
     assert_eq!(plain("/tidy the cart"), plain(&went));
 }
+
+#[test]
+fn the_sessions_with_a_draft_are_those_with_words_in_a_box() {
+    let mut drafts = Drafts::default();
+    drafts.write("session:a", "Half a thought".into());
+    drafts.write(&format!("session:b{WISH}"), "A wish".into());
+    drafts.write("session:c", "  ".into());
+    drafts.write("new-task", "A new task".into());
+    assert_eq!(drafts.with_drafts().into_iter().collect::<Vec<_>>(), ["session:a", "session:b"]);
+}

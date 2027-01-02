@@ -130,6 +130,8 @@ pub struct App {
     left: Mutex<HashMap<String, Vec<Allowance>>>,
     /// Finished tasks by their id, see `finished::Clock`. Only in memory, so a restart begins the time anew.
     finished: Mutex<finished::Clock>,
+    /// See `note_in_hand`. None until the window said it since the start.
+    in_hand: Mutex<Option<Vec<String>>>,
     /// The system frees it when the program ends, also after a crash.
     _lock: File,
 }
@@ -311,6 +313,7 @@ impl App {
             shown: Mutex::default(),
             known: Mutex::default(),
             finished: Mutex::default(),
+            in_hand: Mutex::default(),
             seen: Mutex::default(),
             opening: Mutex::default(),
             background: Mutex::default(),

@@ -96,6 +96,8 @@ pub struct Shell {
     tabs: Vec<Entity<SessionView>>,
     /// Where the person left the window before, until the sessions have been read once.
     left: Option<WhereLeft>,
+    /// What the engine was told last that the window has in hand, see `App::note_in_hand`. None before the first time.
+    in_hand: Option<Vec<String>>,
     /// Tabs that came back and have not read their session yet.
     unopened: Vec<Entity<SessionView>>,
     /// Until "What is new" was considered once after the start, which it may do over any page.
@@ -219,6 +221,7 @@ impl Shell {
             session: None,
             tabs: Vec::new(),
             left,
+            in_hand: None,
             unopened: Vec::new(),
             starting: true,
             wanted: None,
