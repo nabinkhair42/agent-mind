@@ -589,8 +589,22 @@ fn after_a_quit_between_the_queue_and_the_window_a_message_does_not_come_back_to
     // The first one is in the queue, and the window closed before it heard of it.
     let mut back = drafts.kept();
     assert_eq!((back.unsent(), back.text("s")), (keys.clone(), "half a sentence"));
+    back.write("s", "typed since".into());
+    assert_eq!(back.kept().unsent(), keys, "a second Quit before the answer loses nothing");
     back.come_back(&keys[..1]);
-    assert_eq!((back.unsent(), back.text("s")), (vec![], "and this\n\nhalf a sentence"));
+    assert_eq!((back.unsent(), back.text("s")), (vec![], "and this\n\ntyped since"));
+}
+
+#[test]
+fn a_text_that_comes_back_while_a_follow_up_is_changed_waits_with_the_draft() {
+    let mut drafts = Drafts::default();
+    drafts.leave("s", "go on".into(), Vec::new(), false, Choice::default(), 0);
+    let mut back = drafts.kept();
+    back.write("s", "a draft".into());
+    let edit = Edit { followup: 7, whole: "one".into(), was: "one".into(), now: "one more".into() };
+    back.edits.insert("s".into(), edit);
+    back.come_back(&[]);
+    assert_eq!((back.edits["s"].now.as_str(), back.text("s")), ("one more", "go on\n\na draft"));
 }
 
 #[test]

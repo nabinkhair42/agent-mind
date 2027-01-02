@@ -282,6 +282,15 @@ impl Shared {
         picks.into_iter().for_each(|(session, pick, on)| self.backend.pick(&session, pick, on));
     }
 
+    /// The texts that were on their way to the queue at the last Quit come back into their boxes, those of `queued`
+    /// excepted. On the window's thread, and every open box shows them in the same step, so that nothing that the
+    /// person types writes over them (issue 110).
+    pub fn come_back(&self, queued: &[String], cx: &mut App) {
+        self.drafts().come_back(queued);
+        cx.set_global(composer::CameBack);
+        self.save_drafts(cx);
+    }
+
     pub fn save_drafts(&self, cx: &App) {
         if self.saving.replace(true) {
             return;

@@ -1122,3 +1122,53 @@ fn the_keys_paste_a_long_text_above_the_words_and_take_it_back(cx: &mut TestAppC
     composer.update(cx, |composer, cx| assert_eq!(composer.chooser.read(cx).whole(cx), "Why?"));
     let _ = std::fs::remove_dir_all(data);
 }
+
+/// After a restart the engine says late which texts are in the queue already. What the person typed meanwhile stays
+/// behind the one that comes back, in each open box and in one that opens later (issue 110).
+#[gpui_kit::test]
+fn a_text_that_comes_back_after_a_restart_stands_before_what_was_typed_meanwhile(cx: &mut TestAppContext) {
+    for queued in [false, true] {
+        let data = std::env::temp_dir().join(format!("agentmind-back-{queued}-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        cx.update(gpui_kit::init);
+        let key = {
+            let mut drafts = shared.drafts();
+            drafts.leave("session:a", "go on".into(), Vec::new(), false, Choice::default(), 0);
+            let kept = drafts.kept();
+            *drafts = kept;
+            drafts.unsent()
+        };
+        let session = Arc::new(Session { id: "session:a".into(), state: State::Working, ..Default::default() });
+        let (composer, window) = open_in(&shared, &session, cx);
+        composer.update_in(window, |composer, window, cx| composer.focus(window, cx));
+        window.simulate_input("typed");
+        window.run_until_parked();
+        assert_eq!(shared.drafts().text("session:a"), "typed");
+        let queued_keys = if queued { key } else { Vec::new() };
+        window.update(|_, cx| shared.come_back(&queued_keys, cx));
+        window.run_until_parked();
+        window.simulate_input("!");
+        window.run_until_parked();
+        let want = if queued { "typed!" } else { "go on\n\ntyped!" };
+        let shown = |composer: &Entity<Composer>, window: &mut VisualTestContext| {
+            composer.update(window, |composer, cx| composer.input.read(cx).value().to_string())
+        };
+        assert_eq!((shown(&composer, window), shared.drafts().text("session:a")), (want.into(), want), "{queued}");
+        let (later, window) = open_in(&shared, &session, cx);
+        assert_eq!(shown(&later, window), want, "{queued}");
+        std::fs::remove_dir_all(data).unwrap();
+    }
+}
+
+fn open_in<'a>(
+    shared: &Shared,
+    session: &Arc<Session>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    let (shared, session) = (shared.clone(), session.clone());
+    cx.add_window_view(move |window, cx| {
+        let mut composer = Composer::new(shared, window, cx);
+        composer.show(session, window, cx);
+        composer
+    })
+}

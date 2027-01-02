@@ -62,6 +62,11 @@ pub enum Did {
     Aside(String, Vec<Mentioned>),
 }
 
+/// Set when texts came back into the drafts after a restart, see `Shared::come_back`. Each open box shows them at once.
+pub struct CameBack;
+
+impl Global for CameBack {}
+
 pub struct Composer {
     shared: Shared,
     session: Option<Arc<Session>>,
@@ -148,7 +153,7 @@ pub struct Composer {
     adding: bool,
     /// When the program of a session was last asked to be ready.
     readied: Option<(String, Instant)>,
-    _watch: [Subscription; 3],
+    _watch: [Subscription; 4],
 }
 
 impl EventEmitter<Did> for Composer {}
@@ -199,6 +204,7 @@ impl Composer {
             }
         });
         let skill = cx.subscribe(&chooser, |_, _, open: &crate::ui::OpenSkill, cx| cx.emit(open.clone()));
+        let came_back = cx.observe_global_in::<CameBack>(window, |this, window, cx| this.refill(window, cx));
         let small = cx.new(|_| Small::new(shared.backend.clone()));
         cx.observe(&small, |_, _, cx| cx.notify()).detach();
         Self {
@@ -261,7 +267,7 @@ impl Composer {
             switching: false,
             adding: false,
             readied: None,
-            _watch: [watch, back, skill],
+            _watch: [watch, back, skill, came_back],
         }
     }
 

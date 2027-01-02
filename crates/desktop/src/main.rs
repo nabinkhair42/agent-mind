@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, TitleBar, v_flex};
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ui::menu::Ask;
 use ui::sidebar::Go;
@@ -174,11 +174,12 @@ impl Main {
             shared.save_kept(cx);
         }
         if !unsent.is_empty() {
-            let (backend, drafts) = (shared.backend.clone(), shared.drafts.clone());
-            cx.background_spawn(async move {
+            let shared = shared.clone();
+            cx.spawn(async move |cx| {
+                let backend = shared.backend.clone();
                 // Without an answer all of them come back, as before keys: the person sees them and decides.
-                let queued = backend.queued_keys(&unsent).unwrap_or_default();
-                drafts.lock().unwrap_or_else(PoisonError::into_inner).come_back(&queued);
+                let queued = cx.background_spawn(async move { backend.queued_keys(&unsent) }).await;
+                cx.update(|cx| shared.come_back(&queued.unwrap_or_default(), cx));
             })
             .detach();
         }

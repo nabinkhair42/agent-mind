@@ -181,8 +181,8 @@ impl Drafts {
         });
     }
 
-    /// Also a text that left the box, until it is safe in the queue.
-    fn kept(&self) -> Self {
+    /// What is saved, and so what a restart finds. Also a text that left the box, until it is safe in the queue.
+    pub fn kept(&self) -> Self {
         let keys = self.texts.keys().chain(self.sent.keys());
         // One that begins a session goes to no queue.
         let texts: BTreeMap<_, _> =
