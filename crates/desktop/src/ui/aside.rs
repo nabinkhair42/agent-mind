@@ -562,11 +562,8 @@ impl Render for Aside {
         }
         let count = self.thread.read(cx).all.len();
         let above = if count == 0 {
-            let there = words::computer(&self.session)
-                .map_or(String::new(), |name| format!(" on {name}, and the skills are those of {name}"));
-            let about = format!(
-                "A copy of the session answers and changes nothing, also with a skill. The session hears nothing. Each question costs credit{there}."
-            );
+            let there = words::computer(&self.session).map_or(String::new(), |name| format!(" on {name}"));
+            let about = format!("A copy of the session answers{there}. The session hears nothing.");
             note(Some("Ask on the side"), about, cx)
         } else {
             let mut all = (0..count).map(|ix| self.exchange(ix, ix + 1 == count, cx)).collect::<Vec<_>>();
