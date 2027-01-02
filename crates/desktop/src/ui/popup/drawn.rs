@@ -137,7 +137,7 @@ impl Menu {
             // Until the list was drawn once, nobody knows where its rows stand.
             .when(lit && !lamp, |d| d.bg(light(item.loses, cx)))
             .when(item.about.is_some(), |d| d.h_auto().py(theme::TIGHT))
-            .when_some(item.tip.clone(), |d, tip| {
+            .when_some(item.tip.as_deref().cloned(), |d, tip| {
                 d.tooltip(move |window, cx| Tooltip::new(tip.clone()).max_w(theme::MENU_WIDTH).build(window, cx))
             })
             .children(sign)

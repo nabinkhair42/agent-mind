@@ -25,10 +25,10 @@ impl App {
     /// This is what the person does. The provider of a session of this device hears a name and the archive too, see
     /// `provider`; what AgentMind puts away by itself goes by `keep`, which tells nobody.
     pub fn mark(&self, session: &str, marked: Marked) -> Reply<u64> {
-        if from_computer(session).is_none() {
-            if let Ok(graph) = self.graph() {
-                crate::provider::tell(&graph.store(), &self.folders.homes(), session, &marked);
-            }
+        if from_computer(session).is_none()
+            && let Ok(graph) = self.graph()
+        {
+            crate::provider::tell(&graph.store(), &self.folders.homes(), session, &marked);
         }
         self.keep(session, marked)
     }

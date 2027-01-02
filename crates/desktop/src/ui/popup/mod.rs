@@ -88,7 +88,8 @@ pub struct Item {
     pub keys: Option<Keystroke>,
     pub about: Option<SharedString>,
     /// Shown when the pointer rests on the row, for what is true of it and changes nothing in it.
-    pub tip: Option<SharedString>,
+    // Boxed: a row of the menu is as large as its largest item, and clippy stops at 200 bytes more than the smallest.
+    pub tip: Option<Box<SharedString>>,
     /// The key that takes it while the menu is open.
     pub letter: Option<&'static str>,
     pub now: bool,

@@ -137,7 +137,7 @@ pub fn rows<T: EventEmitter<Asked>>(from: &Entity<T>, session: &Session, shared:
         };
         let tip = session.agent.zip(change).and_then(|(agent, change)| only_here(agent, change));
         Row::Item(Item {
-            tip: tip.map(|why| format!("Only in AgentMind: {why}").into()),
+            tip: tip.map(|why| Box::new(format!("Only in AgentMind: {why}").into())),
             letter,
             note: why.map(Into::into),
             off: why.is_some(),
