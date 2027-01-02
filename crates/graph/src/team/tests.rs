@@ -614,3 +614,35 @@ fn own_projects_and_what_belongs_to_them() {
         assert!(!a.holds(x, id), "{id}");
     }
 }
+
+#[test]
+fn a_removed_device_loses_its_choice() {
+    let mut a = store();
+    a.share_with("b", &Shared::Everything).unwrap();
+    a.update_team(&[], &["b".into()]).unwrap();
+    assert_eq!(a.shared_with("b"), Shared::nothing());
+    a.conn.execute("UPDATE computer SET removed = 0 WHERE id = 'b'", []).unwrap();
+    assert_eq!(a.shared_with("b"), Shared::nothing(), "should it come back with this key, it gets nothing");
+}
+
+#[test]
+fn a_session_that_a_device_began_counts_until_the_graph_puts_it_into_a_project() {
+    let mut a = store();
+    projects(&mut a, &["x", "zprivate"]);
+    let x = only(&["x"]);
+    let x = x.projects().unwrap();
+    a.begin_request("b", "r1").unwrap();
+    a.end_request("b", "r1", Some("new")).unwrap();
+    assert!(a.holds_for("b", x, "session:new"), "not read yet");
+    assert!(!a.holds_for("eve", x, "session:new"), "only for the device that began it");
+    let tx = a.conn.transaction().unwrap();
+    put_node(&tx, "session:new", "session", "New", "", AT).unwrap();
+    put_edge(&tx, "session:new", "in", "project:local/2", AT).unwrap();
+    tx.commit().unwrap();
+    assert!(a.holds_for("b", x, "session:new"), "under its folder until git names the project");
+    a.conn
+        .execute("INSERT INTO edge(src, rel, dst) VALUES ('session:new', 'in', 'project:host/zprivate')", [])
+        .unwrap();
+    assert!(!a.holds_for("b", x, "session:new"), "from then on the graph says");
+    assert!(!a.holds_for("b", x, "session:zprivate"));
+}

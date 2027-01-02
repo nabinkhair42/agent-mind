@@ -87,6 +87,13 @@ impl Store {
         holds(&self.conn, projects, id).unwrap_or(false)
     }
 
+    /// Also a session that `device` began itself, by the reply to its request, until the graph puts it into a project with a
+    /// remote. A new one stands in no project for a few seconds, and then under its folder until git names the real one,
+    /// and a follow-up or a stop meanwhile would fail for good.
+    pub fn holds_for(&self, device: &str, projects: &BTreeSet<String>, id: &str) -> bool {
+        self.holds(projects, id) || began(&self.conn, device, id).unwrap_or(false)
+    }
+
     /// Whether an agent of this computer worked in the folder, in a session of one of `projects`.
     pub fn holds_folder(&self, projects: &BTreeSet<String>, folder: &str) -> bool {
         let projects = serde_json::to_string(projects).unwrap_or_default();
@@ -118,6 +125,15 @@ pub(super) fn holds(conn: &rusqlite::Connection, projects: &BTreeSet<String>, id
          OR (?1 GLOB 'project:local/*' AND ?1 IN (SELECT value FROM json_each(?2)) AND EXISTS (SELECT 1 FROM node WHERE id = ?1))",
     )?
     .query_row(params![id, projects], |r| r.get(0))
+}
+
+fn began(conn: &rusqlite::Connection, device: &str, id: &str) -> Result<bool> {
+    let Some(session) = id.strip_prefix("session:").filter(|session| !session.contains('@')) else { return Ok(false) };
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM request WHERE peer = ?1 AND reply = ?2)
+         AND NOT EXISTS (SELECT 1 FROM edge WHERE src = ?3 AND rel = 'in' AND dst NOT GLOB 'project:local/*')",
+    )?
+    .query_row([device, session, id], |r| r.get(0))
 }
 
 /// Logs the rows of these projects as changed, so that a device that gets them now catches up. The others get them once

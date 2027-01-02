@@ -96,18 +96,20 @@ fn full(session: &str) -> String {
 pub(crate) fn pass(
     store: &Mutex<Store>,
     handler: &dyn Handler,
-    projects: &BTreeSet<String>,
+    (device, projects): (&str, &BTreeSet<String>),
     named: &[Named],
 ) -> Result<(), String> {
     for one in named {
         let belongs = match one {
-            Named::Session(id) => held(store).holds(projects, &full(id)),
-            Named::Node(id) => held(store).holds(projects, id),
+            Named::Session(id) => held(store).holds_for(device, projects, &full(id)),
+            Named::Node(id) => held(store).holds_for(device, projects, id),
             Named::Folder(folder) => held(store).holds_folder(projects, folder),
             // Not while the graph is held: `live` holds it too.
             Named::Approval(id) => {
                 let wants = handler.live().approvals.into_iter().find(|one| one.id == *id);
-                wants.is_some_and(|wants| wants.leads.is_none() && held(store).holds(projects, &full(&wants.session)))
+                wants.is_some_and(|wants| {
+                    wants.leads.is_none() && held(store).holds_for(device, projects, &full(&wants.session))
+                })
             }
         };
         if !belongs {
@@ -119,7 +121,7 @@ pub(crate) fn pass(
 
 /// What runs here, as far as it belongs to `projects`, saying nothing of the rest. `device` is the one that asks.
 pub(crate) fn limit(store: &Store, projects: &BTreeSet<String>, device: &str, mut live: Live) -> Live {
-    let holds = |id: &String| store.holds(projects, &full(id));
+    let holds = |id: &String| store.holds_for(device, projects, &full(id));
     live.sessions.retain(|one| holds(&one.session));
     let folders = std::mem::take(&mut live.folders);
     let names = std::mem::take(&mut live.projects);

@@ -26,7 +26,7 @@ impl Team {
             let ask: Ask = receive(&mut rx, MAX_ASK, MESSAGE_WAIT).await?;
             let id = peer.id.clone();
             let shared = self.db(move |s| Ok(s.shared_with(&id))).await.unwrap_or_else(|_| Shared::nothing());
-            let answer = match self.gate(&ask, &shared).await {
+            let answer = match self.gate(&ask, (&peer, &shared)).await {
                 Err(e) => Err(e),
                 Ok(()) if let Ask::Follow { id } = ask => return self.tell_pictures(conn, &mut tx, id).await,
                 Ok(()) if let Ask::Shell(wanted) = ask => {
@@ -75,11 +75,12 @@ impl Team {
     }
 
     /// Before anything here is looked at. See `gate.rs`.
-    async fn gate(&self, ask: &Ask, shared: &Shared) -> Result<(), String> {
+    async fn gate(&self, ask: &Ask, (peer, shared): (&Peer, &Shared)) -> Result<(), String> {
         check(ask).map_err(|e| e.to_string())?;
         let Some(projects) = shared.projects().cloned() else { return Ok(()) };
-        let (handler, store, named) = (self.handler.clone(), self.store.clone(), gate::named(ask));
-        let passed = tokio::task::spawn_blocking(move || gate::pass(&store, &*handler, &projects, &named));
+        let (handler, store, named, device) =
+            (self.handler.clone(), self.store.clone(), gate::named(ask), peer.id.clone());
+        let passed = tokio::task::spawn_blocking(move || gate::pass(&store, &*handler, (&device, &projects), &named));
         passed.await.unwrap_or_else(|_| Err(gate::NOT_HERE.into()))
     }
 

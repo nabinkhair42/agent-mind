@@ -135,6 +135,8 @@ impl Store {
             if gone < MAX_COMPUTERS {
                 add(id)?;
             }
+            // Whatever it got chosen is over, also should it ever come back with this key.
+            tx.prepare_cached("DELETE FROM share WHERE computer = ?1")?.execute([id])?;
             if tx.prepare_cached("UPDATE computer SET removed = 1 WHERE id = ?1 AND NOT removed")?.execute([id])? > 0 {
                 gone += 1;
                 dropped.push(id.clone());
