@@ -77,6 +77,25 @@ impl New {
     }
 }
 
+/// A provider that has a newer version, as a row of the window for updates. Issue 144 finds them.
+#[derive(Clone)]
+pub struct ProviderUpdate {
+    /// Gives the row its mark and name.
+    pub agent: crate::graph::Agent,
+    pub from: String,
+    pub to: String,
+    pub state: ProviderState,
+    /// What a click on Update does. The window's thread calls it, so it only starts the work.
+    pub update: std::rc::Rc<dyn Fn(&mut gpui_kit::App)>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum ProviderState {
+    Out,
+    Updating,
+    Failed(String),
+}
+
 /// The way in which this one was installed, by the names of the files in packaging/linux/build.sh.
 fn how(system: &str, arch: &str, program: &Path, version: &str, there: impl Fn(&str) -> bool) -> String {
     if system != "linux" {
