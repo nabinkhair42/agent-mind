@@ -86,7 +86,11 @@ esac
 
 pub fn install(root: &Path, bin: &Path) {
     // The stand-in shell keeps a missing program from leading to a real agent.
-    let shell = format!("#!/bin/sh\nprintf '\\n%s' '{}:/usr/bin:/bin'\n", bin.display());
+    // It tells its PATH as a login shell does, and is a plain shell in a terminal.
+    let shell = format!(
+        "#!/bin/sh\ncase \"$1\" in ''|-l) exec /bin/sh \"$@\";; esac\nprintf '\\n%s' '{}:/usr/bin:/bin'\n",
+        bin.display()
+    );
     let opencode = "#!/bin/sh\n[ \"$1\" = --version ] && echo 2.6.4\n";
     for (name, script) in [("claude", CLAUDE), ("codex", CODEX), ("opencode", opencode), ("shell", &shell)] {
         fs::write(bin.join(name), script).unwrap();

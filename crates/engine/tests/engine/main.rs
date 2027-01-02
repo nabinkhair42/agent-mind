@@ -48,6 +48,7 @@ fn sessions_here_and_on_another_computer_take_follow_ups() {
 
     let ben = Ben::new(&here);
     let other = together::a_second_computer_joins(&here, &ben);
+    together::a_terminal_there_is_held_for_chosen_projects(&here, &ben, &other);
     together::a_follow_up_goes_there(&here, &ben);
     together::a_session_there_answers(&here, &ben);
     together::an_agent_there_refuses(&here, &ben);

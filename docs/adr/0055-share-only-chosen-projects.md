@@ -20,7 +20,7 @@ So the computer that shares keeps, for each other device, **everything** or **a 
 ## What it does not protect
 
 - **Sharing hides the other projects, it does not lock them.** Whoever may work in a shared project can run an agent there, in every mode, and an agent can read the whole computer, also what is not shared, and send it back. So it is for people whom one trusts.
-- **A terminal** of such a device opens in the folder of the session as today. Issue 80 holds it there with the system; `Here::shell` in `crates/engine/src/team/here.rs` knows the choice for that.
+- **A terminal** of such a device is [held in the folder of the session](0035-a-terminal-on-my-other-device.md#a-held-terminal) by the system: there it works as the person's own, outside of it files are closed, and where the system cannot hold one (Windows, Linux without bubblewrap) none opens. What it writes into the project, git's settings and hooks too, can run later when its person works there. A device that gets everything gets a free one, as before.
 - **What was sent stays there**, also after a project is taken away ([decision 0004](0004-direct-team-sync.md)).
 - **Text inside a shared session** that quotes or names a private one goes along, as any text of it.
 - **What a session here writes** to a session of that device, with `tell`, `ask` or the control room, goes with its title and project, whatever project it is in.

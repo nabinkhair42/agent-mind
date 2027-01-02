@@ -2,7 +2,9 @@
 
 use super::{ASKS, Find, Here, OPEN, TASK, agents, credit, is_open, listed, said, until_true, wait_for, words};
 use agentmind::store::Store;
-use agentmind_engine::app::{Answered, App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Stage, Way};
+use agentmind_engine::app::{
+    Answered, App, Blocked, Choice, Compare, FileChange, GONE, HERE, Link, Shown, Stage, Typed, Way,
+};
 use agentmind_engine::graph::{Agent, Page, Place, State, SubAgentState, Waits};
 use agentmind_engine::live::Doing;
 use agentmind_engine::{Folders, Network, Shared};
@@ -123,6 +125,44 @@ pub fn a_second_computer_joins(here: &Here, ben: &Ben) -> Arc<App> {
     let team = app.computers();
     assert!(team.len() == 2 && team[0].id == HERE && team[1].name == "ben" && team[1].online, "{team:?}");
     other
+}
+
+/// A device with chosen projects gets a terminal that the system keeps in the folder of the session, one with everything
+/// a free one (issue 80). Here Ben's computer answers for Ana's.
+pub fn a_terminal_there_is_held_for_chosen_projects(here: &Here, ben: &Ben, other: &App) {
+    let beside = here.root.join("beside.txt");
+    fs::write(&beside, "made-up beside\n").unwrap();
+    let read = || {
+        let (tell, told) = channel();
+        let size = agentmind_engine::shell::Size { columns: 80, lines: 24, cell: (1, 1) };
+        let shown = move |shown: Shown| match shown {
+            Shown::Printed(bytes) => drop(tell.send(String::from_utf8_lossy(bytes).into_owned())),
+            Shown::Refused(why) | Shown::Away(why) => drop(tell.send(why)),
+            _ => {}
+        };
+        let typed = here.app.shell_there(&ben.there, "m", size, shown).unwrap();
+        // The quotes keep the typed line itself from ending the wait.
+        typed(Typed::Bytes(format!("cat '{}' post.md; echo @do''ne\n", beside.display()).into_bytes()));
+        let (mut all, until) = (String::new(), Instant::now() + Duration::from_secs(30));
+        while !all.contains("@done") && Instant::now() < until {
+            all.push_str(&told.recv_timeout(Duration::from_millis(200)).unwrap_or_default());
+        }
+        typed(Typed::End);
+        all
+    };
+    let said = read();
+    assert!(said.contains("made-up beside") && said.contains("Hello"), "{said}");
+    let ana = other.computers().into_iter().find(|one| one.name == "ana").unwrap().id;
+    let projects = other.own_projects().unwrap().into_iter().map(|(id, _)| id).collect();
+    other.share(&ana, &Shared::Projects(projects)).unwrap();
+    let said = read();
+    if let Some(why) = agentmind_engine::shell::cannot() {
+        assert!(said.contains(why) && !said.contains("made-up beside"), "{said}");
+    } else {
+        let held = said.contains("sees only the folder") && said.contains("Hello") && !said.contains("made-up beside");
+        assert!(held && said.contains("not permitted"), "{said}");
+    }
+    other.share(&ana, &Shared::Everything).unwrap();
 }
 
 pub fn a_follow_up_goes_there(here: &Here, ben: &Ben) {

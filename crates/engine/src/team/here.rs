@@ -323,13 +323,13 @@ impl Handler for Here {
         sender: &Peer,
     ) -> Reply<Box<dyn Program>> {
         let session = own(session);
-        // The gate let only a session of its projects through. Issue 80 holds such a terminal in the folder of the session.
-        let _only = held(&self.store).shared_with(&sender.id).projects().is_some();
+        // The gate let only a session of its projects through, and the system keeps the terminal in its folder (ADR 0055, 0035).
+        let only = held(&self.store).shared_with(&sender.id).projects().is_some();
         let folder = app::folder(&self.store, &session)?;
         let more = app::terminal_of(&held(&self.store), &self.folders.data, &session);
         let start = Start { folder: &folder, more, size: grid.into(), data: &self.folders.data, mark };
-        // Free until the control room knows who gets only the project here (issue 138).
-        Ok(Box::new(start.far(out, Hold::Free).map_err(text)?))
+        let hold = if only { Hold::Held } else { Hold::Free };
+        Ok(Box::new(start.far(out, hold).map_err(text)?))
     }
 
     fn handed(&self, computer: &str) -> BTreeMap<String, i64> {

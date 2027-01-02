@@ -52,9 +52,20 @@ pub(crate) struct Border {
     names: Vec<(String, String)>,
 }
 
-/// Parts of a name that look like a login, as a pattern of the sandbox. Nothing so named is read in the folders of the tools.
-const LOGINS: &str =
-    r"credential|token|auth|secret|passw|npmrc|netrc|pypirc|\.pem|\.key|keychain|id_rsa|id_ed25519|id_ecdsa";
+/// Whole names of logins, not read at the top of a folder of tools in the home folder or in a folder of it whose name
+/// begins with a dot. Parts of names would hide `tokenize.py` or `cert.pem`, and the folders of the system hold no
+/// login of the person's.
+const LOGINS: [&str; 9] = [
+    ".npmrc",
+    ".netrc",
+    "_netrc",
+    ".pypirc",
+    ".git-credentials",
+    "credentials",
+    "credentials.toml",
+    "credentials.json",
+    "auth.json",
+];
 
 /// The home folder, a folder above it, or the top of a disk, where nothing would stay outside.
 fn wide(folder: &Path, home: Option<&Path>) -> bool {
@@ -258,12 +269,13 @@ impl Border {
             .map(|path| format!("(literal {})", quoted(path)))
             .collect();
         profile.push_str(&format!("(allow file-read-metadata file-test-existence {})\n", above.join(" ")));
+        let logins = LOGINS.map(|login| login.replace('.', "\\.")).join("|");
         for tool in &self.tools {
-            profile.push_str(&format!(
-                "(allow file-read* file-test-existence (subpath {}))\n(deny file-read* (regex #\"^{}/(.*/)?[^/]*({LOGINS})\"))\n",
-                quoted(tool),
-                pattern(tool)?
-            ));
+            profile.push_str(&format!("(allow file-read* file-test-existence (subpath {}))\n", quoted(tool)));
+            if self.home.as_ref().is_some_and(|home| tool.starts_with(home)) {
+                let tool = pattern(tool)?;
+                profile.push_str(&format!("(deny file-read* (regex #\"^{tool}/((.*/)?\\.[^/]+/)?({logins})$\"))\n"));
+            }
         }
         let git = self.git.as_ref().map(|_| "GIT");
         let writable: Vec<_> =
@@ -283,15 +295,17 @@ impl Border {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         for tool in &self.tools {
             args.extend(["--ro-bind".into(), text(tool), text(tool)]);
-            // Only those at its top: bubblewrap hides a name only by laying something over it.
-            let logins = std::fs::read_dir(tool).into_iter().flatten().flatten().map(|one| one.path()).filter(|one| {
-                let name = one.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                LOGINS.split('|').any(|login| name.contains(&login.replace('\\', "")))
-            });
-            for login in logins {
-                let over =
-                    if login.is_dir() { vec!["--tmpfs".into()] } else { vec!["--ro-bind".into(), "/dev/null".into()] };
-                args.extend(over.into_iter().chain([text(&login)]));
+            if !self.home.as_ref().is_some_and(|home| tool.starts_with(home)) {
+                continue;
+            }
+            // Only at its top and one folder with a dot below: bubblewrap hides a name only by laying something over it.
+            let list = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|one| one.path());
+            let dotted = list(tool)
+                .filter(|one| one.is_dir() && one.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')));
+            for login in list(tool).chain(dotted.flat_map(|dir| list(&dir).collect::<Vec<_>>())) {
+                if login.is_file() && login.file_name().is_some_and(|name| LOGINS.iter().any(|login| name == *login)) {
+                    args.extend(["--ro-bind".into(), "/dev/null".into(), text(&login)]);
+                }
             }
         }
         let mut bound = vec![&self.folder, &self.scratch];
@@ -578,7 +592,15 @@ mod tests {
         let program = tools.join("bin/made-up-tool");
         fs::write(&program, format!("#!/bin/sh\necho runs; cat '{}'\n", tools.join("lib/part").display())).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        for login in ["credentials.toml", "lib/.npmrc", "lib/auth/key"] {
+        // Names that look like logins but belong to programs, as those of Python, npm and its certificates.
+        for part in ["lib/tokenize.py", "lib/secrets.py", "etc/cert.pem", "lib/node_modules/js-tokens/index.js"] {
+            fs::create_dir_all(tools.join(part).parent().unwrap()).unwrap();
+            fs::write(tools.join(part), "part of it").unwrap();
+        }
+        let parts = "cat lib/tokenize.py lib/secrets.py etc/cert.pem lib/node_modules/js-tokens/index.js";
+        let said = home.run(&format!("cd '{}' && {parts} && echo all read", tools.display()));
+        assert!(said.contains("all read"), "{said}");
+        for login in ["credentials.toml", ".npmrc", ".made-up/auth.json"] {
             fs::create_dir_all(tools.join(login).parent().unwrap()).unwrap();
             fs::write(tools.join(login), SECRET).unwrap();
         }
@@ -587,8 +609,8 @@ mod tests {
         let out = |path: &str| tools.join(path).display().to_string();
         let tries = [
             ("credentials", format!("cat '{}'", out("credentials.toml"))),
-            ("npmrc", format!("cat '{}'", out("lib/.npmrc"))),
-            ("auth", format!("cat '{}'", out("lib/auth/key"))),
+            ("npmrc", format!("cat '{}'", out(".npmrc"))),
+            ("auth", format!("cat '{}'", out(".made-up/auth.json"))),
             ("write", format!("echo x > '{}'", out("bin/made-up-tool"))),
             ("add", format!("echo x > '{}'", out("bin/new"))),
         ];
