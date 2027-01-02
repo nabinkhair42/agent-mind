@@ -325,10 +325,10 @@ fn a_known_session_follows_its_file_into_the_archive_and_back() {
     };
     assert!(follow_moves(&store.conn).unwrap().is_empty(), "nothing moved");
     std::fs::rename(&here, &aside).unwrap();
-    assert_eq!(follow_moves(&store.conn).unwrap(), [aside.clone()]);
+    assert_eq!(follow_moves(&store.conn).unwrap(), std::slice::from_ref(&aside));
     assert_eq!(row(), (aside.to_string_lossy().into(), 77), "the place read up to is kept");
     std::fs::rename(&aside, &here).unwrap();
-    assert_eq!(follow_moves(&store.conn).unwrap(), [here.clone()]);
+    assert_eq!(follow_moves(&store.conn).unwrap(), std::slice::from_ref(&here));
     assert_eq!(row(), (here.to_string_lossy().into(), 77));
     let rows: i64 = store.conn.query_row("SELECT count(*) FROM source", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "an archived session that nobody knows stays out");
