@@ -105,11 +105,18 @@ fn tools(path: &str, home: Option<&Path>) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 own.iter().any(|own| dir.starts_with(home.join(own))) || (dir.starts_with(home) && project)
             })
     };
-    // `bin` belongs to the folder above it where that is an installation with its `lib`, as a node of nvm. Other folders
-    // above one, such as `~/.docker`, hold settings and logins.
+    // `bin` belongs to the folder above it where that is an installation with its `lib`, as a node of nvm. In the home
+    // folder only what programs keep beside `bin` comes along: `~/.local` also holds the sessions and logins of agents.
     let installation = |dir: &Path| match dir.parent() {
-        Some(up) if dir.ends_with("bin") && up.join("lib").is_dir() && !closed(up) => up.to_path_buf(),
-        _ => dir.to_path_buf(),
+        Some(up) if dir.ends_with("bin") && up.join("lib").is_dir() && !closed(up) => {
+            if home.is_some_and(|home| up.starts_with(home)) {
+                let beside = ["lib", "lib64", "libexec", "include"].map(|part| up.join(part));
+                [dir.to_path_buf()].into_iter().chain(beside.into_iter().filter(|part| part.is_dir())).collect()
+            } else {
+                vec![up.to_path_buf()]
+            }
+        }
+        _ => vec![dir.to_path_buf()],
     };
     let (mut kept, mut read) = (Vec::new(), Vec::new());
     for entry in std::env::split_paths(path) {
@@ -119,7 +126,7 @@ fn tools(path: &str, home: Option<&Path>) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let links = std::fs::read_dir(&dir).into_iter().flatten().flatten();
         let links = links.filter(|one| one.file_type().is_ok_and(|kind| kind.is_symlink()));
         let targets = links.filter_map(|one| Some(one.path().canonicalize().ok()?.parent()?.to_path_buf()));
-        for dir in [dir].into_iter().chain(targets).filter(|dir| !closed(dir)).map(|dir| installation(&dir)) {
+        for dir in [dir].into_iter().chain(targets).filter(|dir| !closed(dir)).flat_map(|dir| installation(&dir)) {
             if !read.iter().any(|known: &PathBuf| dir.starts_with(known)) {
                 read.push(dir);
             }
@@ -277,11 +284,19 @@ impl Border {
                 profile.push_str(&format!("(deny file-read* (regex #\"^{tool}/((.*/)?\\.[^/]+/)?({logins})$\"))\n"));
             }
         }
+        let data: Vec<String> = self.data().iter().map(|var| format!("(subpath {})", quoted(var))).collect();
+        profile.push_str(&format!("(deny file-read* file-test-existence {})\n", data.join(" ")));
         let git = self.git.as_ref().map(|_| "GIT");
         let writable: Vec<_> =
             ["FOLDER", "SCRATCH"].into_iter().chain(git).map(|name| format!("(subpath (param {name:?}))")).collect();
         profile.push_str(&format!("(allow file-read* file-test-existence file-write* {})\n", writable.join(" ")));
         Ok(profile)
+    }
+
+    /// Where Homebrew and its like keep the data of services, such as the person's local databases of all projects. `/usr`
+    /// is read whole, and Homebrew lives in `/usr/local` on an Intel Mac.
+    fn data(&self) -> Vec<PathBuf> {
+        self.tools.iter().map(|tool| tool.join("var")).chain([PathBuf::from("/usr/local/var")]).collect()
     }
 
     fn bwrap(&self) -> Vec<String> {
@@ -307,6 +322,9 @@ impl Border {
                     args.extend(["--ro-bind".into(), "/dev/null".into(), text(&login)]);
                 }
             }
+        }
+        for var in self.data().into_iter().filter(|var| var.is_dir()) {
+            args.extend(["--tmpfs".into(), text(&var)]);
         }
         let mut bound = vec![&self.folder, &self.scratch];
         bound.extend(&self.git);
@@ -394,6 +412,8 @@ mod tests {
         root: PathBuf,
         folder: PathBuf,
         scratch: PathBuf,
+        /// In place of a made-up tool and the system's.
+        path: Option<String>,
     }
 
     impl Home {
@@ -414,12 +434,13 @@ mod tests {
             git(&root.join("home/other"), &["commit", "-q", "-m", "first"]);
             fs::write(folder.join("Makefile"), "built.txt:\n\techo built > built.txt\n").unwrap();
             std::os::unix::fs::symlink(root.join("home/secret.txt"), folder.join("made-before")).unwrap();
-            Self { root, folder, scratch }
+            Self { root, folder, scratch, path: None }
         }
 
         fn border(&self) -> io::Result<Border> {
             let tools = self.root.join("home/.tools/bin");
-            let path = format!("{}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", tools.display());
+            let usual = format!("{}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", tools.display());
+            let path = self.path.clone().unwrap_or(usual);
             Border::of(&self.folder, &self.scratch, Some(&self.root.join("home")), &path)
         }
 
@@ -593,14 +614,15 @@ mod tests {
         fs::write(&program, format!("#!/bin/sh\necho runs; cat '{}'\n", tools.join("lib/part").display())).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         // Names that look like logins but belong to programs, as those of Python, npm and its certificates.
-        for part in ["lib/tokenize.py", "lib/secrets.py", "etc/cert.pem", "lib/node_modules/js-tokens/index.js"] {
+        for part in ["lib/tokenize.py", "lib/secrets.py", "lib/cert.pem", "lib/node_modules/js-tokens/index.js"] {
             fs::create_dir_all(tools.join(part).parent().unwrap()).unwrap();
             fs::write(tools.join(part), "part of it").unwrap();
         }
-        let parts = "cat lib/tokenize.py lib/secrets.py etc/cert.pem lib/node_modules/js-tokens/index.js";
+        let parts = "cat lib/tokenize.py lib/secrets.py lib/cert.pem lib/node_modules/js-tokens/index.js";
         let said = home.run(&format!("cd '{}' && {parts} && echo all read", tools.display()));
         assert!(said.contains("all read"), "{said}");
-        for login in ["credentials.toml", ".npmrc", ".made-up/auth.json"] {
+        // In `bin`, which is read whole as a folder of the PATH.
+        for login in ["bin/credentials.toml", "bin/.npmrc", "bin/.made-up/auth.json"] {
             fs::create_dir_all(tools.join(login).parent().unwrap()).unwrap();
             fs::write(tools.join(login), SECRET).unwrap();
         }
@@ -608,11 +630,48 @@ mod tests {
         assert!(said.contains("runs") && said.contains("part of it"), "{said}");
         let out = |path: &str| tools.join(path).display().to_string();
         let tries = [
-            ("credentials", format!("cat '{}'", out("credentials.toml"))),
-            ("npmrc", format!("cat '{}'", out(".npmrc"))),
-            ("auth", format!("cat '{}'", out(".made-up/auth.json"))),
+            ("credentials", format!("cat '{}'", out("bin/credentials.toml"))),
+            ("npmrc", format!("cat '{}'", out("bin/.npmrc"))),
+            ("auth", format!("cat '{}'", out("bin/.made-up/auth.json"))),
             ("write", format!("echo x > '{}'", out("bin/made-up-tool"))),
             ("add", format!("echo x > '{}'", out("bin/new"))),
+        ];
+        let said = tries_of(&home, &tries);
+        assert!(said.contains("tried all") && !said.contains("left") && !said.contains(SECRET), "{said}");
+    }
+
+    /// The data of services in a made-up Homebrew, and the sessions and logins of agents in `~/.local`, beside programs.
+    #[test]
+    fn what_lies_beside_the_programs_stays_closed() {
+        if let Some(why) = cannot() {
+            return eprintln!("skipped: {why}");
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let mut home = Home::new("beside");
+        let (brew, local) = (home.root.join("brew"), home.root.join("home/.local"));
+        for (bin, name) in [(brew.join("bin"), "brewed"), (local.join("bin"), "local-tool")] {
+            fs::create_dir_all(&bin).unwrap();
+            fs::create_dir_all(bin.with_file_name("lib")).unwrap();
+            fs::write(bin.with_file_name("lib/part"), "part of it").unwrap();
+            let path = bin.join(name);
+            let lib = bin.with_file_name("lib/part");
+            fs::write(&path, format!("#!/bin/sh\necho {name} runs; cat '{}'\n", lib.display())).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for secret in
+            [brew.join("var/postgresql/secret"), local.join("share/agent/auth.json"), local.join("share/history")]
+        {
+            fs::create_dir_all(secret.parent().unwrap()).unwrap();
+            fs::write(secret, SECRET).unwrap();
+        }
+        home.path = Some(format!("{}:{}:/usr/bin:/bin", brew.join("bin").display(), local.join("bin").display()));
+        let said = home.run("brewed; local-tool");
+        assert_eq!(said.matches("part of it").count(), 2, "{said}");
+        let tries = [
+            ("database", format!("cat '{}'", brew.join("var/postgresql/secret").display())),
+            ("var", format!("ls '{}'", brew.join("var").display())),
+            ("agent", format!("cat '{}'", local.join("share/agent/auth.json").display())),
+            ("share", format!("ls '{}'", local.join("share").display())),
         ];
         let said = tries_of(&home, &tries);
         assert!(said.contains("tried all") && !said.contains("left") && !said.contains(SECRET), "{said}");
