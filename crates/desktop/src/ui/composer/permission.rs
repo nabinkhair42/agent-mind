@@ -180,7 +180,12 @@ impl Question {
                         .disabled(done)
                         .on_click(press(Answer::AllowSession))
                 }))
-                .child(small_button("allow", "Allow", cx).when(self.chosen, |b| b.primary()).disabled(done).on_click(press(Answer::Allow)))
+                .child(
+                    small_button("allow", "Allow", cx)
+                        .when(self.chosen, |b| b.primary())
+                        .disabled(done)
+                        .on_click(press(Answer::Allow)),
+                )
         });
         let card = v_flex()
             .id("permission")

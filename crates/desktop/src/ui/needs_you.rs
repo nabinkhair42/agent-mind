@@ -142,8 +142,7 @@ impl NeedsYou {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let new: Vec<String> =
-            self.sessions.iter().map(|s| s.id.clone()).filter(|id| !self.hidden(id, cx)).collect();
+        let new: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).filter(|id| !self.hidden(id, cx)).collect();
         self.chosen.follow(&self.shown, &new, Instant::now());
         self.shown = new;
         self.changed(cx);
@@ -382,7 +381,9 @@ impl Render for NeedsYou {
                     .p(theme::PAGE)
                     .pt(theme::WIDE)
                     .gap(theme::APART)
-                    .children(cards.into_iter().map(|card| div().flex_none().w_full().max_w(theme::MEASURE).child(card)))
+                    .children(
+                        cards.into_iter().map(|card| div().flex_none().w_full().max_w(theme::MEASURE).child(card)),
+                    )
                     .children(empty),
             )
     }

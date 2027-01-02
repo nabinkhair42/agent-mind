@@ -32,7 +32,12 @@ impl Question {
         self.leave_blocked(cx);
     }
 
-    pub(super) fn blocked_card(&self, session: &Session, around: &Around, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn blocked_card(
+        &self,
+        session: &Session,
+        around: &Around,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let blocked = self.shown_blocked()?;
         let open = blocked.open && around.open && words::sending(session).is_ok();
         let theme = cx.theme();

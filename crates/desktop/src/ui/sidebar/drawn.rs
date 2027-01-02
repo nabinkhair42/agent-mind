@@ -80,12 +80,12 @@ impl Sidebar {
         name: &'static str,
         key: Option<&dyn Action>,
         icon: Icon,
-        count: Option<usize>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let here = self.page == go;
         let shown = self.lit(&go, window);
+        let count = self.needs_you().filter(|_| go == Go::NeedsYou);
         let label = count.filter(|n| *n > 0).map_or_else(|| name.to_string(), |n| format!("{name}, {n}"));
         let row = self.button(name, go, label, false, window, cx);
         let theme = cx.theme();

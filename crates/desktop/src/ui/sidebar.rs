@@ -367,7 +367,7 @@ impl Render for Sidebar {
             let mut rows = vec![
                 div()
                     .pb(theme::NEAR)
-                    .child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), None, window, cx))
+                    .child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), window, cx))
                     .into_any_element(),
             ];
             let mut group = "";
@@ -378,27 +378,26 @@ impl Render for Sidebar {
                         h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme())).child(group);
                     rows.push(name.when(group != Page::ALL[0].group(), |d| d.mt(theme::NEAR)).into_any_element());
                 }
-                rows.push(self.action(Go::Settings(page), page.name(), None, page.icon(), None, window, cx));
+                rows.push(self.action(Go::Settings(page), page.name(), None, page.icon(), window, cx));
             }
             rows
         } else {
             vec![
-                self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), None, window, cx),
-                self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), None, window, cx),
+                self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), window, cx),
+                self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), window, cx),
                 self.action(
                     Go::Board,
                     "Board",
                     Some(&ShowBoard),
                     Icon::new(assets::IconName::SquareKanban),
-                    None,
                     window,
                     cx,
                 ),
             ]
             .into_iter()
-            .chain(self.needs_you().map(|count| {
+            .chain(self.needs_you().map(|_| {
                 let icon = Icon::new(IconName::Inbox);
-                self.action(Go::NeedsYou, "Needs you", None, icon, Some(count), window, cx)
+                self.action(Go::NeedsYou, "Needs you", None, icon, window, cx)
             }))
             .collect()
         };

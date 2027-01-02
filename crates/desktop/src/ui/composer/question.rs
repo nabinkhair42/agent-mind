@@ -71,7 +71,9 @@ impl Question {
     pub fn choose(&mut self, chosen: bool, cx: &mut Context<Self>) {
         if self.chosen != chosen {
             self.chosen = chosen;
-            self.asking_words.iter().for_each(|asking| asking.update(cx, |asking, cx| (asking.chosen = chosen, cx.notify()).1));
+            self.asking_words
+                .iter()
+                .for_each(|asking| asking.update(cx, |asking, cx| (asking.chosen = chosen, cx.notify()).1));
             cx.notify();
         }
     }

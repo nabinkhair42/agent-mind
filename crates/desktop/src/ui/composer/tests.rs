@@ -113,7 +113,8 @@ fn an_empty_box_stops_the_turn_that_runs_and_one_with_text_sends(cx: &mut TestAp
             break;
         }
     }
-    let at = |cx: &mut VisualTestContext| composer.read_with(cx, |composer, cx| composer.question.read(cx).asked.offset().y);
+    let at =
+        |cx: &mut VisualTestContext| composer.read_with(cx, |composer, cx| composer.question.read(cx).asked.offset().y);
     assert_eq!(at(cx), px(0.));
     cx.dispatch_action(crate::ui::PageDown);
     assert!(at(cx) < px(0.));
@@ -563,7 +564,10 @@ fn an_answer_goes_to_the_question_that_was_seen(cx: &mut TestAppContext) {
         composer.question.read(cx).answering.clone()
     });
     assert_eq!(answering, None, "nothing is sent before the event arrived");
-    assert_eq!(composer.read_with(cx, |composer, cx| composer.question.read(cx).answering.clone()).as_deref(), Some("a"));
+    assert_eq!(
+        composer.read_with(cx, |composer, cx| composer.question.read(cx).answering.clone()).as_deref(),
+        Some("a")
+    );
     let _ = std::fs::remove_dir_all(data);
 }
 
