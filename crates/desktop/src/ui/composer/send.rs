@@ -489,6 +489,16 @@ fn ids(named: &[Mentioned]) -> Vec<String> {
 }
 
 /// One after the other. It goes on when the page or the window closes.
+/// The same as `Composer::allow_once`, from a page without the box of that session.
+pub fn allow_once<T: 'static>(shared: &Shared, id: String, text: String, window: &mut Window, cx: &mut Context<T>) {
+    let written = shared.drafts().text(&id).to_string();
+    shared.drafts().leave(&id, text, Vec::new(), false, Choice::default(), now());
+    shared.drafts().write(&id, written);
+    shared.save_drafts(cx);
+    let shared = shared.clone();
+    cx.spawn_in(window, async move |_, cx| bring(&shared, &id, &WeakEntity::new_invalid(), cx).await).detach();
+}
+
 pub(super) async fn bring(shared: &Shared, id: &String, page: &WeakEntity<Composer>, cx: &mut AsyncWindowContext) {
     if !shared.drafts().bring(id) {
         return;

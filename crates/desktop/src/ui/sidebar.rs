@@ -8,6 +8,7 @@ use crate::theme;
 use agentmind_desktop::board::difference;
 use agentmind_desktop::graph::Session;
 use agentmind_desktop::kept::project_pin;
+use agentmind_desktop::needs_you;
 use agentmind_desktop::sidebar::{Line, Place, Unfolded, filling, hold, lines, same_places};
 use drawn::{buttons, target};
 use gpui_kit::component::menu::{AppMenuBar, ShowContextMenu};
@@ -36,6 +37,8 @@ pub enum Go {
     Task,
     Search,
     Board,
+    /// Every session that asks the person. The row is there while one does, or while its page is open.
+    NeedsYou,
     Project(String),
     Session(String),
     /// The projects that are not listed, which it shows or hides.
@@ -219,6 +222,12 @@ impl Sidebar {
         ids.get(at.checked_add_signed(step)?).map(|id| id.to_string())
     }
 
+    /// How many sessions ask the person, as in the board's column. None while the row is not there.
+    fn needs_you(&self) -> Option<usize> {
+        let count = needs_you::count(&self.sessions);
+        (count > 0 || self.page == Go::NeedsYou).then_some(count)
+    }
+
     fn in_settings(&self) -> bool {
         matches!(self.page, Go::Settings(_))
     }
@@ -231,6 +240,7 @@ impl Sidebar {
 
     fn move_by(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let mut rows = vec![Go::NewTask, Go::Search, Go::Board];
+        rows.extend(self.needs_you().map(|_| Go::NeedsYou));
         if self.in_settings() {
             rows = vec![Go::Back];
             rows.extend(Page::ALL.map(Go::Settings));
@@ -357,7 +367,7 @@ impl Render for Sidebar {
             let mut rows = vec![
                 div()
                     .pb(theme::NEAR)
-                    .child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), window, cx))
+                    .child(self.action(Go::Back, "Back to app", None, Icon::new(IconName::ArrowLeft), None, window, cx))
                     .into_any_element(),
             ];
             let mut group = "";
@@ -368,22 +378,29 @@ impl Render for Sidebar {
                         h_flex().h(theme::NAV_ROW).px(PAD + px(1.)).text_color(theme::label(cx.theme())).child(group);
                     rows.push(name.when(group != Page::ALL[0].group(), |d| d.mt(theme::NEAR)).into_any_element());
                 }
-                rows.push(self.action(Go::Settings(page), page.name(), None, page.icon(), window, cx));
+                rows.push(self.action(Go::Settings(page), page.name(), None, page.icon(), None, window, cx));
             }
             rows
         } else {
             vec![
-                self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), window, cx),
-                self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), window, cx),
+                self.action(Go::NewTask, "New task", Some(&NewTask), Icon::new(IconName::Plus), None, window, cx),
+                self.action(Go::Search, "Search", Some(&Search), Icon::new(IconName::Search), None, window, cx),
                 self.action(
                     Go::Board,
                     "Board",
                     Some(&ShowBoard),
                     Icon::new(assets::IconName::SquareKanban),
+                    None,
                     window,
                     cx,
                 ),
             ]
+            .into_iter()
+            .chain(self.needs_you().map(|count| {
+                let icon = Icon::new(IconName::Inbox);
+                self.action(Go::NeedsYou, "Needs you", None, icon, Some(count), window, cx)
+            }))
+            .collect()
         };
         let actions = v_flex()
             .flex_none()

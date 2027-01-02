@@ -170,6 +170,18 @@ impl Asking {
         self.words.focus_handle(cx).is_focused(window)
     }
 
+    /// The click on a choice answers a single question, so there is nothing to press before own words are there.
+    fn has_button(&self, said: &Said) -> bool {
+        let (one, last) = (&self.asks[self.at], self.at + 1 == self.asks.len());
+        one.many || one.choices.is_empty() || one.optional || !said.words.is_empty() || self.asks.len() > 1 && last
+    }
+
+    /// Whether its blue button is there and can be pressed.
+    pub(super) fn presses(&self, cx: &App) -> bool {
+        let said = self.now(cx);
+        self.open && !self.sent && self.has_button(&said) && self.asks[self.at].takes(&said)
+    }
+
     pub(super) fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let said = self.now(cx);
         let last = self.at + 1 == self.asks.len();
@@ -407,8 +419,7 @@ impl Render for Asking {
                 .children((!one.choices.is_empty()).then(|| div().mt(px(-2.)).child(mark(one.many, own, cx))))
                 .child(field)
         });
-        // The click on a choice answers a single question, so there is nothing to press before own words are there.
-        let presses = one.many || one.choices.is_empty() || one.optional || !said.words.is_empty() || count > 1 && last;
+        let presses = self.has_button(&said);
         let press = match (one.optional && said == Said::default(), last) {
             (true, _) => "Skip",
             _ if one.text.is_empty() => "Keep planning",

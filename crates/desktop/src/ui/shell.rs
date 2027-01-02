@@ -8,6 +8,7 @@ mod tests;
 mod window_buttons;
 
 use super::board::Board;
+use super::needs_you::NeedsYou;
 use super::files::ShowFile;
 use super::menu::{self};
 use super::new_task::{Ended, NewTask as TaskPage};
@@ -85,6 +86,9 @@ pub struct Shell {
     over: bool,
     toggle: FocusHandle,
     board: Entity<Board>,
+    needs: Entity<NeedsYou>,
+    /// The page Needs you is there instead of the board.
+    asking: bool,
     results: Entity<Results>,
     pub session: Option<Entity<SessionView>>,
     /// With the one that is open. Each stays as the person left it.
@@ -140,6 +144,7 @@ impl Shell {
         .detach();
 
         let board = cx.new(|cx| Board::new(shared.clone(), cx));
+        let needs = cx.new(|cx| NeedsYou::new(shared.clone(), cx));
         let results = cx.new(|_| Results::new(shared.clone()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCHES));
         let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), cx));
@@ -149,6 +154,9 @@ impl Shell {
         let mut watch = vec![
             cx.subscribe_in(&task, window, |this, _, _: &Ended, window, cx| this.ended(window, cx)),
             cx.subscribe_in(&board, window, |this, _, open: &OpenSession, window, cx| {
+                this.open(open.clone(), window, cx)
+            }),
+            cx.subscribe_in(&needs, window, |this, _, open: &OpenSession, window, cx| {
                 this.open(open.clone(), window, cx)
             }),
             cx.subscribe_in(&results, window, |this, _, open: &OpenSession, window, cx| {
@@ -201,6 +209,8 @@ impl Shell {
             over: false,
             toggle: cx.focus_handle(),
             board,
+            needs,
+            asking: false,
             results,
             session: None,
             tabs: Vec::new(),
@@ -539,7 +549,8 @@ impl Shell {
         all.extend(self.sessions.iter().filter_map(|session| session.earlier_one()));
         self.listed = self.shared.kept().listed(&self.sessions);
         let listed = self.listed.clone();
-        self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed, now, cx));
+        self.sidebar.update(cx, |sidebar, cx| sidebar.show(listed.clone(), now, cx));
+        self.needs.update(cx, |needs, cx| needs.show(&listed, window, cx));
         self.arrange(cx);
         if let Some(session) = &self.session {
             let id = |cx: &App| session.read(cx).session().id.clone();
@@ -688,6 +699,7 @@ impl Shell {
                     (Some(settings), _) => settings.focus_handle(cx).focus(window, cx),
                     _ if this.writing => this.beside.update(cx, |page, cx| page.regain(window, cx)),
                     (None, Some(session)) => session.update(cx, |session, cx| session.regain(window, cx)),
+                    (None, None) if this.asking => this.needs.focus_handle(cx).focus(window, cx),
                     (None, None) => this.board.focus_handle(cx).focus(window, cx),
                 }
             });

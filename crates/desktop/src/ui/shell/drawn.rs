@@ -125,6 +125,7 @@ impl Shell {
             (Some(settings), _) => settings.clone().into_any_element(),
             _ if self.writing => self.beside.clone().into_any_element(),
             (None, Some(session)) => session.clone().into_any_element(),
+            (None, None) if self.asking => self.needs.clone().into_any_element(),
             (None, None) => {
                 let empty = !matches!(&self.overview, Some(Ok(overview)) if !overview.sessions.is_empty());
                 // The shortcuts need a focus also while no board is drawn.

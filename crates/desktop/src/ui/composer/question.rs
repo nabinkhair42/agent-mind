@@ -2,7 +2,8 @@
 
 use super::asking::Asking;
 use crate::ui::Shared;
-use agentmind_desktop::graph::{Blocked, Permission, Session};
+use agentmind_desktop::graph::{Answer, Blocked, Permission, Session};
+use agentmind_desktop::words;
 use gpui_kit::*;
 
 pub enum Went {
@@ -85,13 +86,38 @@ impl Question {
         shown.or_else(|| self.shown_blocked().map(|blocked| blocked.id.as_str()))
     }
 
-    /// Whether the card shows something: it has a question, or a stop that the person did not leave.
-    pub fn shows(&self) -> bool {
-        self.permission.is_some() || self.shown_blocked().is_some()
-    }
-
     pub(super) fn shown_blocked(&self) -> Option<&Blocked> {
         self.blocked.as_ref().filter(|blocked| self.left_blocked.as_ref() != Some(&blocked.id))
+    }
+
+    /// What its blue button does, for Enter on the page Needs you. "Allow for this session" is never that. False when it
+    /// has none.
+    pub fn press(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(asking) = self.asking_words.clone() {
+            let presses = asking.read(cx).presses(cx);
+            if presses {
+                asking.update(cx, |asking, cx| asking.next(window, cx));
+            }
+            return presses;
+        }
+        if let Some(asked) = self.permission.as_ref() {
+            let done = self.answered || self.answering.as_ref() == Some(&asked.id);
+            let allows = (asked.open && !done).then(|| asked.id.clone());
+            let pressed = allows.is_some();
+            allows.into_iter().for_each(|id| self.permit(id, Answer::Allow, cx));
+            return pressed;
+        }
+        let open = self.shown_blocked().is_some_and(|blocked| blocked.open && words::sending(session).is_ok());
+        if let Some(seen) = self.shown_blocked().map(|blocked| blocked.id.clone()).filter(|_| open) {
+            self.allow_once(&seen, cx);
+        }
+        open
+    }
+
+    /// Whether the person can answer it here.
+    pub fn answerable(&self, session: &Session) -> bool {
+        let blocked = self.shown_blocked().is_some_and(|blocked| blocked.open && words::sending(session).is_ok());
+        self.permission.as_ref().map_or(blocked, |asked| asked.answerable())
     }
 
     /// Both kinds, the question first. None when it shows nothing.

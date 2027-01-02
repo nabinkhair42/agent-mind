@@ -34,6 +34,7 @@ impl Shell {
             Go::Task => self.new_task(window, cx),
             Go::Search => self.palette(None, window, cx),
             Go::Board => self.show_board(None, window, cx),
+            Go::NeedsYou => self.show_needs(window, cx),
             Go::Project(name) => self.show_board(Some(name), window, cx),
             Go::Session(id) => self.open(OpenSession { id, hit: None }, window, cx),
             Go::Settings(page) => self.open_settings(page, window, cx),
@@ -48,10 +49,21 @@ impl Shell {
         self.close_settings();
         self.leave(window, cx);
         self.project = project;
-        self.writing = false;
+        (self.writing, self.asking) = (false, false);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(page, cx));
         self.arrange(cx);
         self.board.focus_handle(cx).focus(window, cx);
+        self.watch(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn show_needs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings();
+        self.leave(window, cx);
+        self.project = None;
+        (self.writing, self.asking) = (false, true);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::NeedsYou, cx));
+        self.needs.focus_handle(cx).focus(window, cx);
         self.watch(window, cx);
         cx.notify();
     }
@@ -91,7 +103,7 @@ impl Shell {
         self.seen(&id, cx);
         self.sidebar.update(cx, |sidebar, cx| sidebar.turn_to(Go::Session(id), cx));
         self.close_settings();
-        (self.session, self.writing) = (Some(view), false);
+        (self.session, self.writing, self.asking) = (Some(view), false, false);
         if again {
             // What happened since the person left it.
             self.sort(false, window, cx);
@@ -245,6 +257,8 @@ impl Shell {
         }
         let seen = !self.writing && self.settings.is_none();
         self.session.iter().for_each(|view| view.update(cx, |view, cx| view.watch(seen, window, cx)));
+        let asked = seen && self.asking && self.session.is_none();
+        self.needs.update(cx, |needs, cx| needs.watch(asked, window, cx));
         // The question of the page that they left.
         cx.defer_in(window, |this, window, cx| this.ask_approvals(window, cx));
     }
@@ -327,7 +341,13 @@ impl Shell {
             return self.new_task(window, cx);
         }
         if std::mem::take(&mut self.writing) || settings {
-            let Some(view) = self.session.clone() else { return self.show_board(self.project.clone(), window, cx) };
+            let Some(view) = self.session.clone() else {
+                return if self.asking {
+                    self.show_needs(window, cx)
+                } else {
+                    self.show_board(self.project.clone(), window, cx)
+                };
+            };
             let id = view.read(cx).session().id.clone();
             self.seen(&id, cx);
             let page = Go::Session(id);

@@ -80,12 +80,14 @@ impl Sidebar {
         name: &'static str,
         key: Option<&dyn Action>,
         icon: Icon,
+        count: Option<usize>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let here = self.page == go;
         let shown = self.lit(&go, window);
-        let row = self.button(name, go, name.to_string(), false, window, cx);
+        let label = count.filter(|n| *n > 0).map_or_else(|| name.to_string(), |n| format!("{name}, {n}"));
+        let row = self.button(name, go, label, false, window, cx);
         let theme = cx.theme();
         let icon = icon.with_size(theme::ICON).flex_none().text_color(if here {
             theme.foreground
@@ -96,10 +98,14 @@ impl Sidebar {
             let key = parts::caps(&key, cx);
             key.when(!shown, |d| d.invisible().group_hover(name, |d| d.visible()))
         });
+        let count = count.filter(|n| *n > 0).map(|n| {
+            div().flex_none().text_color(theme::label(cx.theme())).font_features(theme::numbers()).child(n.to_string())
+        });
         row.group(name)
             .child(icon)
             .child(div().flex_1().min_w_0().truncate().child(name))
             .children(key)
+            .children(count)
             .test_support()
             .into_any_element()
     }

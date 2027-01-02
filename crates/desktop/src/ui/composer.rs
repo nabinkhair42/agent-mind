@@ -22,6 +22,8 @@ use other::Switch;
 pub use pieces::{field, known, problem, quiet_line, refused, send_button, shelf, small_button, tipped, writing};
 use pieces::{hint, outside};
 use queue::Lift;
+pub use queue::refusal;
+pub use send::allow_once;
 pub use question::{Around, Question, Went};
 
 use super::in_context::InContext;

@@ -640,8 +640,8 @@ fn left_and_right_fold_what_a_session_began(cx: &mut TestAppContext) {
     assert_eq!(order(cx), "abcd");
     let sidebar = shell.read_with(cx, |shell, _| shell.sidebar.clone());
     cx.update(|window, cx| sidebar.focus_handle(cx).focus(window, cx));
-    // From Board over the project to the session.
-    press("down down left", cx);
+    // From Board over Needs you and the project to the session.
+    press("down down down left", cx);
     assert_eq!(order(cx), "ad");
     assert!(label("row:session:a", cx).unwrap().ends_with("Needs you below it"), "{:?}", label("row:session:a", cx));
     assert!(shell.read_with(cx, |shell, _| shell.shared.kept().folded.contains("session:a")));

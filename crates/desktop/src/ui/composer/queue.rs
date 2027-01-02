@@ -54,10 +54,7 @@ impl Row<'_> {
 impl Composer {
     /// Why a message did not go, as the tray says it. The line of one that another agent sent says the same (issue 118).
     pub(super) fn refusal(&self, why: &str) -> String {
-        let open = self.session.as_ref().and_then(|session| words::elsewhere(why, session));
-        let device = self.session.as_ref().and_then(|session| session.computer.as_deref());
-        let there = device.and_then(|device| words::trust_there(why, device, "send this again"));
-        open.unwrap_or_else(|| words::refusal(there.as_deref().unwrap_or(why)))
+        self.session.as_ref().map_or_else(|| words::refusal(why), |session| refusal(why, session))
     }
 
     fn row(&self, ix: usize, whole: &Whole, goes: Option<Result<(), Notice>>) -> Row<'_> {
@@ -536,4 +533,10 @@ impl Composer {
 /// AgentMind does not run it. Then "Stop and send" would only stop.
 fn takes_after_stop(session: &Session) -> bool {
     session.closed || session.ours || !matches!(session.agent, Some(Agent::Claude | Agent::Codex))
+}
+
+/// Why a follow-up was not delivered, in the words of its row.
+pub fn refusal(why: &str, session: &Session) -> String {
+    let there = session.computer.as_deref().and_then(|device| words::trust_there(why, device, "send this again"));
+    words::elsewhere(why, session).unwrap_or_else(|| words::refusal(there.as_deref().unwrap_or(why)))
 }

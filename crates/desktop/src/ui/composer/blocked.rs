@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl Question {
-    pub(super) fn blocks(&mut self, blocked: Option<Blocked>, cx: &mut Context<Self>) {
+    pub fn blocks(&mut self, blocked: Option<Blocked>, cx: &mut Context<Self>) {
         if self.blocked != blocked {
             self.blocked = blocked;
             cx.notify();

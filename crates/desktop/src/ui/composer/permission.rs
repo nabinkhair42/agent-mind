@@ -15,7 +15,7 @@ use std::time::Duration;
 const PICTURE: Duration = Duration::from_secs(1);
 
 impl Question {
-    pub(super) fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
+    pub fn asks(&mut self, permission: Option<Permission>, answering: bool, cx: &mut Context<Self>) {
         if (&self.permission, self.answered) == (&permission, answering) {
             return;
         }
@@ -41,7 +41,7 @@ impl Question {
     }
 
     /// `asked` is the question that the person saw. Another one can have come since, and must not get this answer.
-    fn permit(&mut self, asked: String, answer: Answer, cx: &mut Context<Self>) {
+    pub(super) fn permit(&mut self, asked: String, answer: Answer, cx: &mut Context<Self>) {
         let session = self.id.clone();
         if session.is_empty() {
             return;
