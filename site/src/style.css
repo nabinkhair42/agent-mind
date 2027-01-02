@@ -253,19 +253,22 @@ kbd + kbd { margin-left: 2px }
 @media (hover: hover) { .pick:hover .wipe::after { clip-path: inset(0) } }
 .pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px }
 
-/* What else: cards that go by sideways, from rail to rail, without gaps; the one in the middle is lit. */
+/* What else: cards that go by sideways without gaps, from 40 px in at the left to 40 px in at the right, like the headings; the one at the left is lit. */
 .carousel { padding-block: 80px 0 }
 .carousel-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 0 40px 32px }
 .carousel-head h2 { font-size: 34px; line-height: 1.3; font-weight: 460 }
 .carousel-head p { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 24px; letter-spacing: .015em }
-.arrows { display: flex; gap: 8px }
-.track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-block: 1px solid var(--border) }
+.arrows { display: flex; align-items: center; gap: 8px }
+.arrows .count { margin-right: 4px; color: var(--muted-foreground); font-size: 14px; font-variant-numeric: tabular-nums }
+.arrows [aria-disabled=true] { opacity: .4; pointer-events: none }
+.track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 40px; scrollbar-width: none; border-block: 1px solid var(--border) }
 .track::-webkit-scrollbar { display: none }
-.track::before, .track::after { content: ''; flex: 0 0 20% }
+.track::before, .track::after { content: ''; flex: 0 0 40px }
 .track:focus-visible { outline: none; box-shadow: inset var(--focus) }
 /* A card as the pages of the product show a part: its color, a title and one sentence, and the window below them that
    starts inside the left edge and runs off the right and the bottom. */
-.slide { position: relative; flex: 0 0 60%; height: 580px; overflow: hidden; padding: 44px 44px 0; scroll-snap-align: center; background: var(--tone); color: #fff; transition: opacity 400ms var(--ease-out) }
+.slide { position: relative; flex: 0 0 60%; height: 580px; overflow: hidden; padding: 44px 44px 0; scroll-snap-align: start; background: var(--tone); color: #fff; transition: opacity 400ms var(--ease-out) }
+.slide:last-child { scroll-snap-align: end }
 :root.js .slide:not(.on) { opacity: .45 }
 .slide.blue { --tone: #35609f }
 .slide.teal { --tone: #3b7f76 }
@@ -357,7 +360,6 @@ kbd + kbd { margin-left: 2px }
   .hero-shot .rim { top: 56px }
   .slide { flex-basis: 86%; height: 500px; padding: 28px 24px 0 }
   .slide .rim { top: 196px; left: 24px }
-  .track::before, .track::after { flex-basis: 7% }
   .feature.flip .scene { order: 0 }
   .faq { gap: 32px }
   .faq h2 { white-space: normal }
@@ -377,6 +379,8 @@ kbd + kbd { margin-left: 2px }
   .scene .rim { top: 24px; left: 24px }
   .scene .rim.right { left: auto; right: 24px }
   .carousel-head { padding-inline: 16px }
+  .track { scroll-padding-inline: 16px }
+  .track::before, .track::after { flex-basis: 16px }
   .hero h1 { font-size: 40px }
   .head h2, .title, .end h2, .carousel-head h2 { font-size: 28px }
   .big, .head .big { font-size: 36px }

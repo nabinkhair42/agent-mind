@@ -126,6 +126,7 @@ const description = 'Each new session starts at zero. With AgentMind your coding
         <p>Everything your agents need from you, in one window.</p>
       </div>
       <p class="arrows">
+        <span class="count"><span id="now">1</span> of {slides.length}</span>
         <button class="button secondary sm" type="button" data-go="-1" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg></button>
         <button class="button secondary sm" type="button" data-go="1" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>
       </p>
@@ -212,11 +213,27 @@ const description = 'Each new session starts at zero. With AgentMind your coding
       story.querySelectorAll('.step').forEach((step) => { step.hidden = step.dataset.n !== pick.dataset.n; });
     }));
   }
-  // The cards go by with the track's own scroll; the buttons move it by one card, and the card in the middle is lit.
+  // The cards go by with the track's own scroll; the buttons move it by one card. The lit card is the one at the left,
+  // and the last one when the track has reached its end; the number and the two buttons follow it.
   const track = document.querySelector('.track');
-  document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => {
-    track.scrollBy({ left: Number(button.dataset.go) * track.querySelector('.slide').offsetWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const slides = [...track.querySelectorAll('.slide')];
+  const buttons = [...document.querySelectorAll('[data-go]')];
+  const now = document.getElementById('now');
+  let frame = 0;
+  const show = () => {
+    frame = 0;
+    const end = track.scrollLeft >= track.scrollWidth - track.clientWidth - 2;
+    const at = end ? slides.length - 1 : Math.min(slides.length - 1, Math.round(track.scrollLeft / slides[0].offsetWidth));
+    slides.forEach((slide, index) => slide.classList.toggle('on', index === at));
+    now.textContent = at + 1;
+    buttons[0].setAttribute('aria-disabled', String(at === 0));
+    buttons[1].setAttribute('aria-disabled', String(end));
+  };
+  buttons.forEach((button) => button.addEventListener('click', () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    track.scrollBy({ left: Number(button.dataset.go) * slides[0].offsetWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }));
-  const middle = new IntersectionObserver((seen) => seen.forEach((one) => one.target.classList.toggle('on', one.isIntersecting)), { root: track, threshold: 0.6 });
-  track.querySelectorAll('.slide').forEach((slide) => middle.observe(slide));
+  track.addEventListener('scroll', () => { frame ||= requestAnimationFrame(show); }, { passive: true });
+  addEventListener('resize', show);
+  show();
 </script>
