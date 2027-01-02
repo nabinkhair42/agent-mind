@@ -284,6 +284,17 @@ pub struct Standing {
     pub add_on: Option<AddOn>,
 }
 
+impl Standing {
+    /// Where the button of the row can update the program, the command to copy goes, and what is left to do is only
+    /// to restart the open sessions.
+    pub fn by_button(self, offer: &Offer) -> Self {
+        if !matches!(offer, Offer::Update(_) | Offer::Check(_) | Offer::Waits(_)) || self.command.is_none() {
+            return self;
+        }
+        Self { step: Some("Then restart its open sessions.".into()), command: None, ..self }
+    }
+}
+
 fn sessions_here(agent: Agent, sessions: &[Arc<Session>]) -> impl Iterator<Item = &Arc<Session>> {
     sessions.iter().filter(move |s| s.agent == Some(agent) && s.computer.is_none())
 }
@@ -315,10 +326,10 @@ pub fn same_login(logins: &[Login], ix: usize) -> bool {
     !email.is_empty() && logins[..ix].iter().any(|other| other.who.email.eq_ignore_ascii_case(email))
 }
 
-/// "0.146.1, 0.180.0 is there", or only the version while it is the newest or nobody knows.
+/// "0.146.1, 0.180.0 is out", or only the version while it is the newest or nobody knows.
 pub fn version_text(installed: &str, newest: Option<&str>) -> String {
     match newest {
-        Some(newest) if behind_newest(installed, newest) => format!("{installed}, {newest} is there"),
+        Some(newest) if behind_newest(installed, newest) => format!("{installed}, {newest} is out"),
         _ => installed.into(),
     }
 }
@@ -386,6 +397,11 @@ pub fn asked_of_makers(
     how: impl FnOnce() -> HowToUpdate,
 ) -> (Option<String>, HowToUpdate) {
     (if npm { newest() } else { None }, how())
+}
+
+/// The quiet line of a row when an older copy of the program than the one that runs lies in another folder.
+pub fn older_note((version, folder): &(String, String)) -> String {
+    format!("An older one, {version}, is still in {folder}. Your terminal may start that one.")
 }
 
 /// Whether the state of the last update still holds. One that ran ends when its version changed since, or npm names a

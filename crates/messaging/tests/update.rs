@@ -19,6 +19,9 @@ fn main() {
                 std::process::exit(243);
             }
             fs::write(fake().join("version"), "0.180.0").unwrap();
+            // A real update replaces files, and the version of a program is asked again only when they changed.
+            let package = fake().join("home/.npm-global/lib/node_modules/@openai/codex/bin");
+            fs::write(package.join("updated"), "0.180.0").unwrap();
         }
         _ if args.iter().any(|a| a == "--list") => println!("an_update_runs_the_command_of_its_place: test"),
         _ => an_update_runs_the_command_of_its_place(),

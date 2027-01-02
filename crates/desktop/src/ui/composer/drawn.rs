@@ -10,12 +10,13 @@ use crate::ui::parts;
 use crate::ui::picker::{self, Looks};
 use crate::ui::popup::Opens;
 use crate::ui::{SendNow, StopEditing, folder, icons, session_menu};
-use agentmind_desktop::app::{Blocked, Other, codex_update};
+use agentmind_desktop::app::{Blocked, Other};
 use agentmind_desktop::drafts::Another;
 use agentmind_desktop::graph::{Paused, Session, State};
 use agentmind_desktop::keeper::{self, Able, Turn};
 use agentmind_desktop::queue;
 use agentmind_desktop::receiver::Receiver;
+use agentmind_desktop::settings::Doing;
 use agentmind_desktop::words::{self, AddOn, Notice, Step};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _, h_flex, v_flex,
@@ -53,10 +54,29 @@ impl Composer {
             )
             .on_click(cx.listener(move |this, _, _, cx| this.add(change, cx)))
             .into_any_element(),
-            Step::CopyUpdate => {
-                let command = codex_update()?;
-                small_button("copy-update", "Copy the command", cx)
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.into())))
+            Step::Update => {
+                let agent = session.agent?;
+                let failed = match crate::ui::settings::doing_of(agent, cx) {
+                    Doing::Failed { failed, .. } => Some(failed),
+                    _ => None,
+                };
+                let by_hand = failed.as_ref().and_then(|failed| failed.command.clone());
+                if let Some(command) = by_hand.or_else(|| crate::ui::settings::by_hand(agent, cx)) {
+                    return Some(
+                        small_button("copy-update", "Copy the command", cx)
+                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
+                            .into_any_element(),
+                    );
+                }
+                let updating = matches!(crate::ui::settings::doing_of(agent, cx), Doing::Updating);
+                let shared = self.shared.clone();
+                small_button("update", if updating { "Updating" } else { "Update" }, cx)
+                    .disabled(updating)
+                    .when_some(failed, |button, failed| button.tooltip(failed.why))
+                    .on_click(move |_, _, cx| {
+                        let sessions = shared.sessions.borrow().clone();
+                        crate::ui::settings::update_provider(&shared, agent, &sessions, cx)
+                    })
                     .into_any_element()
             }
             Step::OpenIn => {
@@ -215,9 +235,13 @@ impl Composer {
             })
             .or_else(|| {
                 let why = now.sentence.clone().filter(|_| !now.takes && !now.editing)?;
-                let old = Blocked::named(&why) == Some(Blocked::UpdateCodex) && codex_update().is_some();
+                // On a session of another device the update is that device's.
+                let old = now.session.agent.is_some()
+                    && now.session.computer.is_none()
+                    && (matches!(Blocked::named(&why), Some(Blocked::UpdateClaude | Blocked::UpdateCodex))
+                        || why.ends_with("Update it."));
                 let step = match () {
-                    _ if old => Step::CopyUpdate,
+                    _ if old => Step::Update,
                     _ if self.can_come() => Step::Come,
                     _ => Step::OpenIn,
                 };

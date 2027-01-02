@@ -316,6 +316,8 @@ impl Shell {
     pub(in crate::ui) fn show_updates(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !window.has_active_dialog(cx) {
             self.update_window = UpdateWindow::open(&self.shared, after, window, cx);
+            // It said the same: the window has it now, and after it there is nothing left to show.
+            Toast::close(&"update".into(), window, cx);
         }
     }
 

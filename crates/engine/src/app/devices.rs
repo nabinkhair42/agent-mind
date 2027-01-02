@@ -1,3 +1,4 @@
+use super::work::shown_path;
 use super::{AgentState, App, Computer, HERE, Invited, Link, Looking, Reach, Reply, THIS_COMPUTER, hide, text};
 use crate::graph::Agent;
 use crate::start::{VERSION, newer};
@@ -129,6 +130,17 @@ impl App {
     /// Reads the disk and may ask the person's shell.
     pub fn how_to_update(&self, agent: Agent) -> messaging::HowToUpdate {
         messaging::how_to_update(agent)
+    }
+
+    /// An older copy than the one that AgentMind runs, as its version and its folder: the terminal may start that one.
+    /// Asks the copies, so never on the window's thread.
+    pub fn older_copy(&self, agent: Agent) -> Option<(String, String)> {
+        let copies = messaging::programs(agent);
+        let runs = copies.runs?.version?;
+        copies.others.into_iter().find_map(|copy| {
+            let version = copy.version.filter(|version| messaging::behind_newest(version, &runs))?;
+            Some((version, shown_path(&copy.file.parent()?.to_string_lossy())))
+        })
     }
 
     /// Only after a click of the person. First lets go of `resting`, sessions that AgentMind runs and that wait for

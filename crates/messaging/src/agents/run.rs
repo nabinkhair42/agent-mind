@@ -24,7 +24,12 @@ impl Output {
             return Ok(self.out);
         }
         let Some(agent) = agent_of(&self.program).filter(|_| unknown(&self.err)) else {
-            return Err(format!("{} refused: {}", self.program, self.err.trim()).into());
+            let said = self.err.trim();
+            if said.is_empty() {
+                let name = agent_of(&self.program).map_or(self.program.as_str(), |agent| agent.title());
+                return Err(format!("{name} stopped without a reason.").into());
+            }
+            return Err(format!("{} refused: {said}", self.program).into());
         };
         // Its usage text helps nobody in a row, and the log keeps it for whoever looks into it.
         eprintln!("agentmind: {} did not know what it was asked: {}", self.program, clean(self.err.trim()));
@@ -272,11 +277,7 @@ pub(crate) fn agent_of(program: &str) -> Option<Agent> {
 fn chosen(program: &str) -> Option<PathBuf> {
     let agent = agent_of(program)?;
     let all = found(program, agent);
-    let ran = if all.len() < 2 { None } else { newest(&all) }.or_else(|| all.into_iter().next());
-    if agent == Agent::Codex {
-        *agentmind::store::held(&CODEX) = ran.clone().map(|ran| ran.canonicalize().unwrap_or(ran));
-    }
-    ran
+    if all.len() < 2 { None } else { newest(&all) }.or_else(|| all.into_iter().next())
 }
 
 /// One copy of the program of an agent on this computer.
@@ -298,6 +299,10 @@ pub struct Programs {
 /// Each copy of the program of `agent` that AgentMind finds, the one that runs first. Asks each copy for its version
 /// the first time and after it changed, so never on the window's thread.
 pub fn programs(agent: Agent) -> Programs {
+    // `version_of` starts the file itself, so it goes around `launch`.
+    if NO_AGENTS.load(Ordering::Relaxed) {
+        return Programs::default();
+    }
     let program = crate::acp::program(agent).unwrap_or(agent.name());
     let all = found(program, agent);
     let runs = chosen(program);
@@ -307,9 +312,6 @@ pub fn programs(agent: Agent) -> Programs {
         others: all.iter().filter(|file| Some(*file) != runs.as_ref()).map(copy).collect(),
     }
 }
-
-/// Where the file lies that it leads to, so the window can name an update without looking.
-static CODEX: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// The first of the newest. None where no version can be read.
 pub(super) fn newest(all: &[PathBuf]) -> Option<PathBuf> {
@@ -321,11 +323,6 @@ pub(super) fn newest(all: &[PathBuf]) -> Option<PathBuf> {
         }
     }
     best.map(|(_, program)| program.clone())
-}
-
-/// The one that AgentMind ran last. Asks nobody and reads nothing.
-pub(crate) fn codex_program() -> Option<PathBuf> {
-    agentmind::store::held(&CODEX).clone()
 }
 
 /// In the order of the PATH, each file once.

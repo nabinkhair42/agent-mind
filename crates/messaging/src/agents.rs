@@ -236,29 +236,6 @@ pub fn known_version(agent: Agent) -> Option<String> {
     }
 }
 
-/// The command that Codex itself names for an update, by where it was installed (`codex-rs/tui/src/update_action.rs` of
-/// openai/codex). None where that is not known.
-pub fn codex_update() -> Option<&'static str> {
-    update_for(&run::codex_program()?)
-}
-
-fn update_for(program: &Path) -> Option<&'static str> {
-    let place = program.to_string_lossy().replace('\\', "/").to_lowercase();
-    Some(match () {
-        _ if place.contains("/pnpm/") || place.contains("/.pnpm/") => "pnpm add -g @openai/codex",
-        _ if place.contains("/.bun/") => "bun install -g @openai/codex",
-        _ if place.contains("node_modules/") || place.ends_with(".cmd") => "npm install -g @openai/codex",
-        _ if place.contains("/homebrew/") || place.contains("/caskroom/") => "brew upgrade --cask codex",
-        _ if cfg!(windows) && (place.contains("/openai/codex/") || place.contains("/.codex/")) => {
-            "powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex'"
-        }
-        _ if cfg!(unix) && (place.contains("/.codex/") || place.ends_with("/.local/bin/codex")) => {
-            r#"sh -c 's=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 eval "$s"'"#
-        }
-        _ => return None,
-    })
-}
-
 /// False when one of the two cannot be read.
 pub fn older(version: &str, needed: &str) -> bool {
     let parts = |version: &str| {
@@ -408,6 +385,10 @@ mod tests {
         assert!(said("opencode", "error: unknown option '--made-up'").starts_with("OpenCode"));
         assert!(said("cursor-agent", "error: unknown command 'made-up'").starts_with("Cursor"));
         assert_eq!(said("codex", "Not signed in"), "codex refused: Not signed in", "what is no usage error stays");
+        for agent in Agent::ALL {
+            let program = crate::acp::program(agent).unwrap_or(agent.name());
+            assert_eq!(said(program, " \n"), format!("{} stopped without a reason.", agent.title()), "{program}");
+        }
     }
 
     /// Stand-ins that answer like Codex: an old one first on the PATH and a new one after it.
@@ -441,18 +422,9 @@ mod tests {
     }
 
     #[test]
-    fn the_update_is_the_one_that_codex_names_for_where_it_lies() {
-        let update = |place: &str| update_for(Path::new(place));
-        assert_eq!(update("/u/lib/node_modules/@openai/codex/bin/codex.js"), Some("npm install -g @openai/codex"));
-        assert_eq!(update(r"C:\Users\u\AppData\Roaming\npm\codex.cmd"), Some("npm install -g @openai/codex"));
-        assert_eq!(update("/opt/homebrew/Caskroom/codex/0.180.0/codex"), Some("brew upgrade --cask codex"));
-        assert_eq!(update("/usr/bin/codex"), None);
-        let standalone = if cfg!(windows) {
-            r"C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe"
-        } else {
-            "/home/u/.local/bin/codex"
-        };
-        assert!(update(standalone).unwrap().contains("chatgpt.com/codex/install."));
+    fn a_test_finds_no_copy_of_any_agent() {
+        // `version_of` starts the file itself, which `launch` would not let it.
+        assert!(Agent::ALL.into_iter().all(|agent| programs(agent) == Programs::default()));
     }
 
     #[test]

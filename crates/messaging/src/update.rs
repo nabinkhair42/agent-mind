@@ -7,7 +7,7 @@
 use crate::Agent;
 use crate::agents::run_set;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -149,9 +149,9 @@ fn own(agent: Agent) -> &'static [&'static str] {
 
 /// Reads the disk and may ask the person's shell.
 pub fn how(agent: Agent) -> How {
-    let Some(found) = place(program(agent)) else { return How::Unknown(NOT_HERE) };
-    let real = std::fs::canonicalize(&found).unwrap_or(found.clone());
-    how_at(agent, &found, &real, &version(agent).unwrap_or_default())
+    let Some(copy) = runs(agent) else { return How::Unknown(NOT_HERE) };
+    let real = std::fs::canonicalize(&copy.file).unwrap_or(copy.file.clone());
+    how_at(agent, &copy.file, &real, &copy.version.unwrap_or_default())
 }
 
 /// `found` is where the program was found, `real` the file that it leads to, and `version` what it says it is.
@@ -305,33 +305,13 @@ const CODEX_INSTALLER: &str = if cfg!(windows) {
     "curl -fsSL --proto =https https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"
 };
 
-fn version(agent: Agent) -> Option<String> {
-    let said =
-        crate::agents::run(program(agent), &["--version"], None, Duration::from_secs(10)).ok()?.checked().ok()?;
-    let word = said
-        .split_whitespace()
-        .map(|word| word.trim_start_matches('v'))
-        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
-    Some(word.trim_end_matches(['.', ',']).into())
+/// The copy that AgentMind runs: the one that its update changes. Asks the copies, so never on the window's thread.
+fn runs(agent: Agent) -> Option<crate::Program> {
+    crate::programs(agent).runs
 }
 
-/// The first of that name in the PATH, else in the one of the person's shell, as `agents::run` finds it.
-fn place(program: &str) -> Option<PathBuf> {
-    let names: Vec<String> = if cfg!(windows) {
-        ["exe", "cmd"].iter().map(|end| format!("{program}.{end}")).collect()
-    } else {
-        vec![program.into()]
-    };
-    let first = |paths: &std::ffi::OsStr| {
-        std::env::split_paths(paths)
-            .filter(|folder| folder.is_absolute())
-            .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
-            .find(|file| file.is_file())
-    };
-    let found = first(&std::env::var_os("PATH").unwrap_or_default());
-    #[cfg(unix)]
-    let found = found.or_else(|| first(crate::agents::shell_path().ok()?.as_ref()));
-    found
+fn version(agent: Agent) -> Option<String> {
+    runs(agent)?.version
 }
 
 fn curl() -> std::path::PathBuf {

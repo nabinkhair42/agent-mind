@@ -87,7 +87,9 @@ pub use agentmind_changes::{is_full, visible};
 pub use agentmind_messaging::facts::is_elsewhere;
 pub use agentmind_messaging::{
     ADD_ON_MISSING, ADD_ON_OFF, ADD_ON_RELOAD, ADD_ON_STARTING, ANSWERS, AgentState, Approval, Blocked, CLAUDE_NEEDED,
-    behind_newest, can_answer, CLAUDE_SILENT, codex_update, Command, CONTINUE, COPY, Event, FollowUps, Given, HowToUpdate, known_version, loads_alone, MAX_BYTES, no_answer, OLD_CODEX, Plan, program, REFUSED, RUNNING, speaker, Stopped, unsure, UpdateFailed, UpdateRan, UpdateStep, VSCODE_OFF, Wants, What as Happened, without_agents,
+    CLAUDE_SILENT, CONTINUE, COPY, Command, Event, FollowUps, Given, HowToUpdate, MAX_BYTES, OLD_CODEX, Plan, REFUSED,
+    RUNNING, Stopped, UpdateFailed, UpdateRan, UpdateStep, VSCODE_OFF, Wants, What as Happened, behind_newest,
+    can_answer, known_version, loads_alone, no_answer, program, speaker, unsure, without_agents,
 };
 use agentmind_sync::{self as sync, Deed, Near, Network};
 pub use agentmind_sync::{

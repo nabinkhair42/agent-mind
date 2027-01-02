@@ -7,8 +7,8 @@ use crate::theme;
 use agentmind_desktop::app::{AgentState, HowToUpdate};
 use agentmind_desktop::graph::{Agent, Session};
 use agentmind_desktop::settings::{
-    Doing, Offer, Standing, absent, asked_of_makers, change_add_on, in_the_way, offer, opened, said, settle, standing,
-    update_state, version_text, window_state,
+    Doing, Offer, Standing, absent, asked_of_makers, change_add_on, in_the_way, offer, older_note, opened, said,
+    settle, standing, update_state, version_text, window_state,
 };
 use agentmind_desktop::update::ProviderUpdate;
 use agentmind_desktop::words::{self, AddOn};
@@ -30,7 +30,7 @@ type Newest = [Option<String>; 9];
 /// What the programs and their makers answered the last time, how each is updated, and its update. Kept for when the
 /// page opens again, and the same for the window for updates.
 #[derive(Default)]
-struct Last(Found, Newest, [Option<HowToUpdate>; 9], [Doing; 9]);
+struct Last(Found, Newest, [Option<HowToUpdate>; 9], [Doing; 9], [Option<(String, String)>; 9]);
 
 impl Global for Last {}
 
@@ -93,13 +93,15 @@ impl Agents {
         for (ix, agent) in Agent::ALL.into_iter().enumerate() {
             let backend = self.shared.backend.clone();
             let newest = cx.background_spawn(async move {
-                asked_of_makers(npm, || backend.newest_agent(agent), || backend.how_to_update(agent))
+                let (newest, how) =
+                    asked_of_makers(npm, || backend.newest_agent(agent), || backend.how_to_update(agent));
+                (newest, how, backend.older_copy(agent))
             });
             cx.spawn(async move |this, cx| {
-                let (newest, how) = newest.await;
+                let (newest, how, older) = newest.await;
                 cx.update(|cx| {
                     let last = cx.default_global::<Last>();
-                    (last.1[ix], last.2[ix]) = (newest.clone(), Some(how));
+                    (last.1[ix], last.2[ix], last.4[ix]) = (newest.clone(), Some(how), older);
                 });
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     this.newest[ix] = newest;
@@ -270,8 +272,10 @@ impl Agents {
             version = version.tooltip(move |window, cx| Tooltip::new(why).build(window, cx));
         }
         let name = named(agent, cx).child(version);
-        let Standing { needs, line, step, command, add_on } =
-            self.found[ix].as_ref().map(|found| standing(agent, found, &self.sessions)).unwrap_or_default();
+        let Standing { needs, line, step, command, add_on } = self.found[ix]
+            .as_ref()
+            .map(|found| standing(agent, found, &self.sessions).by_button(&offer))
+            .unwrap_or_default();
         let broken = needs.is_some() && matches!(self.found[ix], Some(AgentState::NotFound | AgentState::Failed(_)));
         let theme = cx.theme();
         let needs = needs.map(|needs| parts::badge(Tone::You, needs, cx));
@@ -385,11 +389,20 @@ impl Agents {
                 .children(command)
                 .children(failed)
         });
-        let updating = (state_of_update.is_some() || update_command.is_some()).then(|| {
+        let older = cx.try_global::<Last>().and_then(|last| last.4[ix].as_ref().map(older_note)).map(|note| {
+            div()
+                .id("older-copy")
+                .text_color(cx.theme().muted_foreground)
+                .text_size(theme::SMALL)
+                .child(note)
+                .test_support()
+        });
+        let updating = (state_of_update.is_some() || update_command.is_some() || older.is_some()).then(|| {
             v_flex()
                 .py(theme::NEAR)
                 .gap(theme::CLOSE)
                 .children(state_of_update)
+                .children(older)
                 .children(update_command)
                 .children(said_text)
         });
@@ -416,6 +429,21 @@ fn offered(ix: usize, sessions: &[Arc<Session>], cx: &App) -> (Offer, Doing) {
     let newest = last.1[ix].as_deref();
     let offered = offer(version, newest, last.2[ix].as_ref(), in_the_way(Agent::ALL[ix], sessions).0);
     (offered, settle(&last.3[ix], version, newest))
+}
+
+/// What the update of `agent` is doing, for the row of a session that waits for it.
+pub fn doing_of(agent: Agent, cx: &App) -> Doing {
+    let ix = Agent::ALL.iter().position(|one| *one == agent).unwrap_or_default();
+    cx.try_global::<Last>().map(|last| last.3[ix].clone()).unwrap_or_default()
+}
+
+/// The command that only the person can run for the update of `agent`, where what the page knows says so.
+pub fn by_hand(agent: Agent, cx: &App) -> Option<String> {
+    let ix = Agent::ALL.iter().position(|one| *one == agent)?;
+    match cx.try_global::<Last>()?.2[ix].as_ref()? {
+        HowToUpdate::ByHand(command) => Some(command.clone()),
+        _ => None,
+    }
 }
 
 fn updating(cx: &App) -> bool {
@@ -531,14 +559,19 @@ pub fn keep_looking(shared: Shared, cx: &mut App) {
             let asked = Agent::ALL.map(|agent| {
                 let backend = shared.backend.clone();
                 cx.background_executor().spawn(async move {
-                    (backend.agent(agent), backend.newest_agent(agent), backend.how_to_update(agent))
+                    (
+                        backend.agent(agent),
+                        backend.newest_agent(agent),
+                        backend.how_to_update(agent),
+                        backend.older_copy(agent),
+                    )
                 })
             });
             for (ix, asked) in asked.into_iter().enumerate() {
-                let (state, newest, how) = asked.await;
+                let (state, newest, how, older) = asked.await;
                 cx.update(|cx| {
                     let last = cx.default_global::<Last>();
-                    (last.0[ix], last.1[ix], last.2[ix]) = (Some(state), newest, Some(how));
+                    (last.0[ix], last.1[ix], last.2[ix], last.4[ix]) = (Some(state), newest, Some(how), older);
                 });
             }
             cx.update(|cx| fill_updates(&shared, cx));
@@ -591,5 +624,37 @@ impl Render for Agents {
             })
         };
         v_flex().w_full().child(heading(Page::Agents)).child(v_flex().gap(theme::NEAR).children(here).children(last))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentmind_desktop::app::FollowUps;
+    use gpui_kit::test::TestWindowExt as _;
+    // The kit has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[gpui_kit::test]
+    fn the_card_of_an_agent_says_quietly_where_an_older_copy_lies(cx: &mut TestAppContext) {
+        let data = std::env::temp_dir().join(format!("agentmind-older-{}", std::process::id()));
+        let shared = Shared::made_up(data.clone(), cx);
+        cx.update(gpui_kit::init);
+        let (page, cx) = cx.add_window_view(|window, cx| Agents::new(shared, Vec::new(), window, cx));
+        cx.run_until_parked();
+        cx.update(|window, _| assert!(window.find_all("older-copy").is_empty()));
+        cx.update(|_, cx| {
+            let codex = Agent::ALL.iter().position(|agent| *agent == Agent::Codex).unwrap();
+            let last = cx.default_global::<Last>();
+            last.0[codex] = Some(AgentState::Found { version: "0.170.0".into(), follow_ups: FollowUps::Ready });
+            last.4[codex] = Some(("0.146.1".into(), "~/.local/bin".into()));
+        });
+        page.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            // Only the card of Codex has it; its words are those of `older_note`.
+            assert_eq!(window.find_all("older-copy").len(), 1);
+        });
+        let _ = std::fs::remove_dir_all(data);
     }
 }

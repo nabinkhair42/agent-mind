@@ -227,8 +227,9 @@ pub enum Step {
     /// Takes that back, or the reason why it did not.
     Stay,
     AddOn(AddOn),
-    /// The command that Codex names for its update, for a terminal of the person.
-    CopyUpdate,
+    /// The same update as Settings > Providers, for the agent of this session. Where only a terminal can run it, the
+    /// button copies the command.
+    Update,
     OpenIn,
     OpenCode,
     Attach,

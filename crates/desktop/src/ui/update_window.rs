@@ -165,7 +165,7 @@ fn providers(all: &[ProviderUpdate], cx: &App) -> Option<Div> {
         let (line, color) = match &provider.state {
             ProviderState::Failed(why) => (why.clone(), theme::danger(cx.theme())),
             ProviderState::Waits(until) => (until.clone(), quiet),
-            _ => (format!("{}, {} is there", provider.from, provider.to), quiet),
+            _ => (format!("{}, {} is out", provider.from, provider.to), quiet),
         };
         let words = v_flex().flex_1().min_w_0().child(name).child(div().text_color(color).child(line));
         h_flex().gap(theme::CLOSE).child(icons::mark(Some(provider.agent), cx)).child(words).child(button)

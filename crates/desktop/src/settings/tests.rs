@@ -293,7 +293,7 @@ fn a_login_that_is_there_twice_says_so() {
 
 #[test]
 fn a_row_names_a_newer_version_only_when_there_is_one() {
-    assert_eq!(version_text("0.146.1", Some("0.180.0")), "0.146.1, 0.180.0 is there");
+    assert_eq!(version_text("0.146.1", Some("0.180.0")), "0.146.1, 0.180.0 is out");
     assert_eq!(version_text("0.180.0", Some("0.180.0")), "0.180.0");
     assert_eq!(version_text("0.180.0", None), "0.180.0");
 }
@@ -401,4 +401,26 @@ fn without_updates_npm_is_not_asked_and_every_button_checks() {
     assert_eq!((newest.as_deref(), &how), (None, &runs()));
     assert_eq!(offer("2.0.25", newest.as_deref(), Some(&how), 0), Offer::Check("grok update".into()));
     assert_eq!(asked_of_makers(true, || Some("2.1.0".into()), runs).0.as_deref(), Some("2.1.0"));
+}
+
+#[test]
+fn an_older_copy_in_another_folder_is_said_quietly() {
+    assert_eq!(
+        older_note(&("0.146.1".into(), "~/.npm-global/bin".into())),
+        "An older one, 0.146.1, is still in ~/.npm-global/bin. Your terminal may start that one."
+    );
+}
+
+#[test]
+fn the_command_to_copy_stands_only_where_the_button_cannot_update() {
+    let state = AgentState::Found { version: "2.1.300".into(), follow_ups: crate::app::FollowUps::UpdateNeeded };
+    let standing = || standing(Agent::Claude, &state, &[]);
+    assert_eq!(standing().command.as_deref(), Some("claude update"));
+    for offer in [Offer::Update("claude update".into()), Offer::Check("claude update".into()), Offer::Waits(1)] {
+        let said = standing().by_button(&offer);
+        assert_eq!((said.command, said.step.as_deref()), (None, Some("Then restart its open sessions.")));
+        assert!(said.line.starts_with("Follow-ups need version"));
+    }
+    let by_hand = Offer::Command("winget upgrade Anthropic.ClaudeCode".into());
+    assert_eq!(standing().by_button(&by_hand), standing());
 }
