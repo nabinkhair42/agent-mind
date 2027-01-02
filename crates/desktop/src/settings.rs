@@ -337,7 +337,8 @@ pub enum Doing {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Offer {
     Nothing,
-    Update,
+    /// With the command that it runs, for the tooltip.
+    Update(String),
     /// Until so many of its sessions are done.
     Waits(usize),
     /// Only in a terminal.
@@ -352,7 +353,7 @@ pub fn offer(installed: &str, newest: Option<&str>, how: Option<&HowToUpdate>, w
     }
     match how {
         Some(HowToUpdate::Runs(_)) if working > 0 => Offer::Waits(working),
-        Some(HowToUpdate::Runs(_)) => Offer::Update,
+        Some(HowToUpdate::Runs(step)) => Offer::Update(step.shown()),
         Some(HowToUpdate::ByHand(command)) => Offer::Command(command.clone()),
         Some(HowToUpdate::Unknown(why)) => Offer::Note(why),
         None => Offer::Nothing,

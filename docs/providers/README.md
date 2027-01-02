@@ -140,10 +140,11 @@ A click on Update runs one command of a fixed list in `crates/messaging/src/upda
 | Claude Code | Homebrew `Caskroom/claude-code` or `claude-code@latest` | `brew upgrade --cask <that name>` | [setup](https://code.claude.com/docs/en/setup) |
 | Claude Code | WinGet | only shown to copy: `winget upgrade Anthropic.ClaudeCode` | [setup](https://code.claude.com/docs/en/setup) |
 | Codex | standalone installer: `packages/standalone/` | `codex update` | [`codex update`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) |
+| Codex | the same, before 0.126.0 | its installer with `CODEX_NON_INTERACTIVE=1` | [Codex](codex.md#updates) |
 | Codex | npm, pnpm, bun | `npm install -g @openai/codex@latest`, and so on | [CLI](https://developers.openai.com/codex/cli), [Codex's own list](https://github.com/openai/codex/blob/main/codex-rs/tui/src/update_action.rs) |
 | Codex | Homebrew `Caskroom/codex` | `brew upgrade --cask codex` | [CLI](https://developers.openai.com/codex/cli) |
 
-Any other place gets no button. It runs without a terminal, with no `sudo` and no question of an administrator: when the command refuses for want of rights, the row gives it to copy. It waits while a session of the agent works, on Windows also while one is open in a terminal, and first lets go of the resting sessions that AgentMind runs. The output goes through the secret filter before "Show what it said" shows it.
+Any other place gets no button. The tooltip of Update names the command. It runs without a terminal, with no `sudo` and no question of an administrator: when the command refuses for want of rights, the row gives it to copy. It waits while a session of the agent works, on Windows also while one is open in a terminal, and first lets go of the resting sessions that AgentMind runs. The output goes through the secret filter before "Show what it said" shows it.
 
 ## Why not
 

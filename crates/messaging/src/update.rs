@@ -80,6 +80,8 @@ pub enum Step {
     Claude,
     /// `codex update` of the standalone installer.
     Codex,
+    /// Its installer again, for a standalone Codex before `codex update`, as that Codex itself proposes.
+    CodexInstaller,
     Npm(&'static str),
     Pnpm(&'static str),
     Bun(&'static str),
@@ -93,6 +95,11 @@ impl Step {
         match self {
             Self::Claude => ("claude", vec!["update".into()]),
             Self::Codex => ("codex", vec!["update".into()]),
+            Self::CodexInstaller if cfg!(windows) => (
+                "powershell",
+                ["-NoProfile", "-ExecutionPolicy", "Bypass", "-c", CODEX_INSTALLER].map(Into::into).into(),
+            ),
+            Self::CodexInstaller => ("/bin/sh", vec!["-c".into(), CODEX_INSTALLER.into()]),
             Self::Npm(package) => ("npm", vec!["install".into(), "-g".into(), latest(package)]),
             Self::Pnpm(package) => ("pnpm", vec!["add".into(), "-g".into(), latest(package)]),
             Self::Bun(package) => ("bun", vec!["install".into(), "-g".into(), latest(package)]),
@@ -102,6 +109,13 @@ impl Step {
 
     /// As the person would type it.
     pub fn shown(self) -> String {
+        match self {
+            Self::CodexInstaller if cfg!(windows) => {
+                return format!("powershell -ExecutionPolicy Bypass -c '{CODEX_INSTALLER}'");
+            }
+            Self::CodexInstaller => return CODEX_INSTALLER.into(),
+            _ => {}
+        }
         let (program, args) = self.command();
         [program.to_string()].into_iter().chain(args).collect::<Vec<_>>().join(" ")
     }
@@ -109,14 +123,15 @@ impl Step {
 
 /// Reads the disk and may ask the person's shell.
 pub fn how(agent: Agent) -> How {
-    match place(agent.name()) {
-        Some(program) => how_at(agent, &program, &std::fs::canonicalize(&program).unwrap_or(program.clone())),
-        None => how_at(agent, Path::new(""), Path::new("")),
-    }
+    let Some(program) = place(agent.name()).filter(|_| matches!(agent, Agent::Claude | Agent::Codex)) else {
+        return how_at(agent, Path::new(""), Path::new(""), "");
+    };
+    let real = std::fs::canonicalize(&program).unwrap_or(program.clone());
+    how_at(agent, &program, &real, &version(agent).unwrap_or_default())
 }
 
-/// `found` is where the program was found, and `real` the file that it leads to.
-fn how_at(agent: Agent, found: &Path, real: &Path) -> How {
+/// `found` is where the program was found, `real` the file that it leads to, and `version` what it says it is.
+fn how_at(agent: Agent, found: &Path, real: &Path, version: &str) -> How {
     let paths = [found, real].map(|path| path.to_string_lossy().replace('\\', "/").to_lowercase());
     let has = |part: &str| paths.iter().any(|path| path.contains(part));
     let (package, cask, own, own_place) = match agent {
@@ -148,7 +163,8 @@ fn how_at(agent: Agent, found: &Path, real: &Path) -> How {
         return How::Runs(Step::Cask(cask));
     }
     if own_place.iter().any(|part| has(part)) {
-        return How::Runs(own);
+        let before = own == Step::Codex && crate::agents::older(version, CODEX_UPDATES);
+        return How::Runs(if before { Step::CodexInstaller } else { own });
     }
     if agent == Agent::Claude && has("/winget/") {
         // Its maker's command. WinGet may ask for an administrator, so only the person runs it.
@@ -213,20 +229,22 @@ fn run(step: Step) -> Result<(), Failed> {
         .any(|word| low.contains(word))
     {
         "It needs an administrator, which AgentMind never is. Run this in a terminal."
-    } else if matches!(step, Step::Codex) && low.contains("unrecognized subcommand") {
-        "This Codex cannot update itself yet. Run its installer again in a terminal."
     } else {
         "The update did not work."
     };
-    let command = if matches!(step, Step::Codex) { CODEX_INSTALL.into() } else { step.shown() };
+    let command = if step == Step::Codex { Step::CodexInstaller.shown() } else { step.shown() };
     Err(Failed { why: why.into(), said, command: Some(command) })
 }
 
-/// From the maker's page, developers.openai.com/codex/cli.
-const CODEX_INSTALL: &str = if cfg!(windows) {
-    r#"powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex""#
+/// The first Codex with `codex update`: rust-v0.126.0 has openai/codex#19933, and 0.125.0 not.
+const CODEX_UPDATES: &str = "0.126.0";
+
+/// From the maker's page, developers.openai.com/codex/cli, without its questions, as Codex itself runs it
+/// (codex-rs/tui/src/update_action.rs). Both addresses lead to releases.openai.com, and only over https.
+const CODEX_INSTALLER: &str = if cfg!(windows) {
+    "$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex"
 } else {
-    "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+    "curl -fsSL --proto =https https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"
 };
 
 fn version(agent: Agent) -> Option<String> {
@@ -286,7 +304,7 @@ mod tests {
     }
 
     fn how_here(agent: Agent, found: &str, real: &str) -> How {
-        how_at(agent, Path::new(found), Path::new(real))
+        how_at(agent, Path::new(found), Path::new(real), "0.180.0")
     }
 
     #[test]
@@ -320,6 +338,9 @@ mod tests {
         assert_eq!(how_here(Agent::Claude, windows, windows), How::Runs(Step::Claude));
         let standalone = format!("{home}/.codex/packages/standalone/releases/0.180.0/bin/codex");
         assert_eq!(how_here(Agent::Codex, &format!("{home}/.local/bin/codex"), &standalone), How::Runs(Step::Codex));
+        let old = format!("{home}/.codex/packages/standalone/releases/0.125.0/bin/codex");
+        let old = how_at(Agent::Codex, Path::new(&format!("{home}/.local/bin/codex")), Path::new(&old), "0.125.0");
+        assert_eq!(old, How::Runs(Step::CodexInstaller));
         let winget = r"C:\Users\ann\AppData\Local\Microsoft\WinGet\Links\claude.exe";
         assert_eq!(how_here(Agent::Claude, winget, winget), How::ByHand("winget upgrade Anthropic.ClaudeCode".into()));
     }
@@ -343,6 +364,8 @@ mod tests {
         assert_eq!(Step::Pnpm("@openai/codex").shown(), "pnpm add -g @openai/codex@latest");
         assert_eq!(Step::Bun("@openai/codex").shown(), "bun install -g @openai/codex@latest");
         assert_eq!(Step::Cask("codex").shown(), "brew upgrade --cask codex");
+        assert!(Step::CodexInstaller.shown().contains("CODEX_NON_INTERACTIVE=1"));
+        assert!(Step::CodexInstaller.shown().contains("https://chatgpt.com/codex/install."));
     }
 
     #[test]

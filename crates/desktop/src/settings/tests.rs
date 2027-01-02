@@ -302,7 +302,8 @@ fn a_row_names_a_newer_version_only_when_there_is_one() {
 fn the_update_waits_for_working_sessions_and_never_guesses() {
     use crate::app::{HowToUpdate, UpdateFailed};
     let runs = HowToUpdate::Runs(crate::app::UpdateStep::Npm("@openai/codex"));
-    assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 0), Offer::Update);
+    let npm = "npm install -g @openai/codex@latest".to_string();
+    assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 0), Offer::Update(npm.clone()));
     assert_eq!(offer("0.180.0", Some("0.180.0"), Some(&runs), 0), Offer::Nothing);
     assert_eq!(offer("0.146.1", None, Some(&runs), 0), Offer::Nothing);
     assert_eq!(offer("0.146.1", Some("0.180.0"), Some(&runs), 2), Offer::Waits(2));
@@ -319,8 +320,11 @@ fn the_update_waits_for_working_sessions_and_never_guesses() {
     assert_eq!(update_state(&Doing::Nothing, &Offer::Waits(2)).as_deref(), Some("After 2 sessions are done"));
     assert_eq!(update_state(&Doing::Updated("0.180.0".into()), &Offer::Nothing).as_deref(), Some("Updated to 0.180.0"));
     let failed = UpdateFailed { why: "The update did not work.".into(), said: String::new(), command: None };
-    assert_eq!(update_state(&Doing::Failed(failed), &Offer::Update).as_deref(), Some("The update did not work."));
-    assert_eq!(update_state(&Doing::Nothing, &Offer::Update), None);
+    assert_eq!(
+        update_state(&Doing::Failed(failed), &Offer::Update(npm.clone())).as_deref(),
+        Some("The update did not work.")
+    );
+    assert_eq!(update_state(&Doing::Nothing, &Offer::Update(npm)), None);
 }
 
 #[test]

@@ -217,14 +217,24 @@ impl Agents {
     fn update(&self, ix: usize, cx: &mut Context<Self>) -> (Option<Button>, Offer, Doing) {
         let (offer, doing) = offered(ix, &self.sessions, cx);
         let running = doing == Doing::Updating;
-        let button = matches!(offer, Offer::Update | Offer::Waits(_)).then(|| {
+        let runs = match (&offer, self.how(ix, cx)) {
+            (Offer::Update(command), _) => Some(command.clone()),
+            (Offer::Waits(_), Some(HowToUpdate::Runs(step))) => Some(step.shown()),
+            _ => None,
+        };
+        let button = runs.map(|runs| {
             let sessions = self.sessions.clone();
             let shared = self.shared.clone();
             parts::starts(parts::small(parts::normal(("update", ix), "Update")), IconName::ArrowDown, running)
                 .disabled(matches!(offer, Offer::Waits(_)) || updating(cx))
+                .tooltip(format!("Runs {runs}"))
                 .on_click(move |_, _, cx| update_provider(&shared, Agent::ALL[ix], &sessions, cx))
         });
         (button.filter(|_| !matches!(doing, Doing::Updated(_))), offer, doing)
+    }
+
+    fn how(&self, ix: usize, cx: &App) -> Option<HowToUpdate> {
+        cx.try_global::<Last>()?.2[ix].clone()
     }
 
     fn again(&self, ix: usize, cx: &mut Context<Self>) -> Button {
